@@ -163,17 +163,17 @@ fn find_base(repository: &Path, base_branches: &[String]) -> String {
     if let Ok(name) = read_git(repository, &remote_head) {
         return name.trim_end().to_owned();
     }
-    base_branches
+    // The version on the server first: compared with itself, work on the main branch would not show.
+    let candidates = base_branches
         .iter()
+        .map(|branch| format!("origin/{branch}"))
+        .chain(base_branches.iter().cloned());
+    candidates
+        .into_iter()
         .find(|branch| {
-            let reference = format!("refs/heads/{branch}");
-            read_git(
-                repository,
-                &["rev-parse", "--verify", "--quiet", &reference],
-            )
-            .is_ok()
+            let commit = format!("{branch}^{{commit}}");
+            read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
         })
-        .cloned()
         // Without a main branch there is still the work that isn't committed.
         .unwrap_or_else(|| "HEAD".to_owned())
 }

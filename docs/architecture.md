@@ -14,8 +14,8 @@ crates/
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two. `review.rs`
-reads the changes and the index in the background, takes over new edits and follows links, its folder `review/` has the live data, moving through the code and
-drawing. `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments, and `comments/line.rs` keeps
+reads the changes and the index in the background, takes over new edits and follows links, its folder `review/` has the live data, the steps, moving through
+the code and drawing. `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments, and `comments/line.rs` keeps
 each one at its line. `side_panel.rs` lists
 the changes and all files, and only tells the review what was chosen. `history.rs` remembers places to go back to. GPUI Kit's
 `Diff` draws all code, also unchanged code.
@@ -76,6 +76,22 @@ While a worktree is open, the index reads every file that changed on disk again,
 a merge also moves code the links lead to.
 
 `cargo run --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
+
+## Flow order
+
+`flow.rs` turns the changes into steps, only from the code index and the patches:
+
+1. A step is a changed method, with the changed helpers in its file that only it calls.
+2. Steps start at methods no other changed method calls, the longest flow first, and follow the calls down. A call to an
+   interface continues in the classes that implement it.
+3. A test goes with the first step it calls. What makes a file or function a test is in the language's data files.
+4. Imports, fields and the like go with the first step in their file.
+5. Everything else is "Not in the flow". A test checks that every changed line is shown exactly once.
+
+A wrong warning is worse than none. Only calls that surely go to a method count as callers, and "no test" shows only
+when not even a possible test call exists.
+
+`cargo run --release --example flow_trial -- <folder> <base>` prints the order of a real change, to judge by hand.
 
 ## Reading worktrees
 

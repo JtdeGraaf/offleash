@@ -1,9 +1,12 @@
 use std::path::Path;
 
+use globset::GlobSet;
 use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 use thiserror::Error;
 use tree_sitter::{Query, QueryError};
+
+use crate::settings::read_file_patterns;
 
 static LANGUAGE_FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages");
 const DESCRIPTION_FILE: &str = "language.json";
@@ -35,6 +38,9 @@ struct Description {
     own_object_words: Vec<String>,
     /// How generated methods start that only read or write a field. Empty when there are none.
     accessor_prefixes: Vec<String>,
+    /// Patterns for files with tests, or with something only tests use.
+    #[serde(deserialize_with = "read_file_patterns")]
+    test_files: GlobSet,
 }
 
 pub struct Language {
@@ -44,6 +50,7 @@ pub struct Language {
     pub(crate) types_start_uppercase: bool,
     pub(crate) own_object_words: Vec<String>,
     pub(crate) accessor_prefixes: Vec<String>,
+    pub(crate) test_files: GlobSet,
     file_extensions: Vec<String>,
 }
 
@@ -91,6 +98,7 @@ impl Language {
             types_start_uppercase: description.types_start_uppercase,
             own_object_words: description.own_object_words,
             accessor_prefixes: description.accessor_prefixes,
+            test_files: description.test_files,
             file_extensions: description.file_extensions,
         })
     }

@@ -64,8 +64,14 @@ Bitbucket first, then GitHub. Read only.
 
 ## 3. Flow order
 
-Worked out from the index. Before starting, write the order for one real ticket by hand and check that it makes the
-review easier.
+Worked out from the index.
+
+- [x] Steps that follow the calls, with tests beside the code they cover, and nothing left out.
+- [x] Review step by step, with a reviewed mark for each. A step comes back when it changed.
+- [x] Marks for callers that didn't change and for code without a test.
+- [ ] Jan judges it on a real ticket: does it review easier than the list of files?
+- [ ] Follow a call from the frontend to its endpoint, and from code to the database scripts.
+- [ ] Follow a call that goes through code that didn't change.
 
 ## 4. MCP control and comments
 

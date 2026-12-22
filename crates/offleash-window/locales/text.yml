@@ -59,7 +59,30 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
+flow:
+  position:
+    en: "%{number} of %{count}"
+  callers:
+    en: "Callers: %{count}"
+  callers_outside:
+    en: "Callers: %{count}, of which %{outside} not in these changes"
+  outside:
+    en: "outside callers: %{count}"
+  no_test:
+    en: no test
+  rest:
+    en: Not in the flow
+  all_changes:
+    en: Show all changes
+  previous:
+    en: Previous step
+  next:
+    en: Next step
+  finish:
+    en: "Reviewed, next"
 panel:
+  flow:
+    en: "Flow %{reviewed}/%{count}"
   changes:
     en: "Changes %{reviewed}/%{count}"
   all_files:

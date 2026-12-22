@@ -9,6 +9,7 @@ use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
 use crate::git::{GitError, read_git, run_git};
+use crate::patch::{LineKind, Patch, PatchLine};
 
 /// One changed file, with its change as a git patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,45 +25,23 @@ pub struct FileChange {
 impl FileChange {
     /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
     pub fn new_line_of(&self, old_line: usize) -> Option<usize> {
-        let (mut next_old, mut next_new) = (None, None);
-        for text in self.patch.lines() {
-            if text.starts_with("@@") {
-                next_old = start_after(text, '-');
-                next_new = start_after(text, '+');
-                continue;
-            }
-            let (Some(old), Some(new)) = (&mut next_old, &mut next_new) else {
-                continue;
-            };
-            match text.chars().next() {
-                Some(' ') if *old == old_line => return Some(*new),
-                Some(' ') => {
-                    *old += 1;
-                    *new += 1;
-                }
-                Some('-') => *old += 1,
-                Some('+') => *new += 1,
-                _ => {}
-            }
-        }
-        None
+        let patch = Patch::read(&self.patch);
+        let mut lines = patch.lines();
+        let line = lines.find(|line| line.kind == LineKind::Same && line.old == old_line)?;
+        Some(line.new)
     }
 
     /// The same as long as the change itself is the same, also when code around it moves.
     pub fn fingerprint(&self) -> String {
-        let mut changed_lines = self
-            .patch
-            .lines()
-            .skip_while(|line| !line.starts_with("@@"))
-            .filter(|line| line.starts_with(['+', '-']))
-            .peekable();
+        let patch = Patch::read(&self.patch);
+        let mut changed_lines = patch.changed_lines().peekable();
         let mut hash = Sha256::new();
         if changed_lines.peek().is_none() {
             // Such as a binary file, which git describes without its content.
             hash.update(&self.patch);
         }
         for line in changed_lines {
-            hash.update(line);
+            hash.update(line.text.trim_end_matches(['\r', '\n']));
             hash.update("\n");
         }
         hash.finalize()
@@ -262,42 +241,18 @@ fn as_new_file_patch(path: &str, content: &[u8]) -> String {
 
 /// The first added or removed line, in the new code, from where two patches of one file differ.
 fn first_difference(old: &str, new: &str) -> Option<usize> {
-    let new_lines = lines_with_numbers(new);
-    let same = lines_with_numbers(old)
-        .iter()
+    let (old, new) = (Patch::read(old), Patch::read(new));
+    let new_lines: Vec<&PatchLine> = new.lines().collect();
+    let same = old
+        .lines()
         .zip(&new_lines)
-        .take_while(|((_, old_text), (_, new_text))| old_text == new_text)
+        .take_while(|(old_line, new_line)| old_line.text == new_line.text)
         .count();
-    let is_changed = |(_, text): &&(usize, &str)| !text.starts_with(' ');
+    let is_changed = |line: &&&PatchLine| line.kind != LineKind::Same;
     new_lines[same..]
         .iter()
         .find(is_changed)
         // When a change was undone, the last one left is the closest.
         .or_else(|| new_lines.iter().rfind(is_changed))
-        .map(|(line, _)| *line)
-}
-
-/// The code lines of a patch with their line number in the new code.
-fn lines_with_numbers(patch: &str) -> Vec<(usize, &str)> {
-    let mut next_line = None;
-    let mut lines = Vec::new();
-    for text in patch.lines() {
-        if text.starts_with("@@") {
-            next_line = start_after(text, '+');
-        } else if let Some(line) = next_line {
-            if text.starts_with(['+', ' ']) {
-                lines.push((line, text));
-                next_line = Some(line + 1);
-            } else if text.starts_with('-') {
-                lines.push((line.max(1), text));
-            }
-        }
-    }
-    lines
-}
-
-/// `@@ -3,2 +5,4 @@` starts at line 3 of the old code, after the minus, and line 5 of the new.
-fn start_after(hunk: &str, sign: char) -> Option<usize> {
-    let (_, after_sign) = hunk.split_once(sign)?;
-    after_sign.split([',', ' ']).next()?.parse().ok()
+        .map(|line| line.new)
 }

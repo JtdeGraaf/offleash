@@ -65,6 +65,23 @@ fn finds_every_worktree_wherever_it_is() {
 }
 
 #[test]
+fn compares_with_the_main_branch_on_the_server_when_there_is_one() {
+    let repository = worktree_with_one_commit();
+    let base = || {
+        let worktrees = read_worktrees(repository.path(), &default_settings()).unwrap();
+        worktrees[0].base.clone()
+    };
+    assert_eq!(base(), "main");
+
+    run_git(
+        repository.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    assert_eq!(base(), "origin/main");
+}
+
+#[test]
 fn an_edit_counts_as_the_last_change() {
     let repository = worktree_with_one_commit();
     let later = SystemTime::now() + 2 * DAY;

@@ -5,5 +5,6 @@
   "queries": ["java/symbols.scm"],
   "typesStartUppercase": true,
   "ownObjectWords": ["this"],
-  "accessorPrefixes": ["", "get", "set", "is"]
+  "accessorPrefixes": ["", "get", "set", "is"],
+  "testFiles": ["**/src/test/**", "*Test.java", "*Tests.java", "*IT.java"]
 }

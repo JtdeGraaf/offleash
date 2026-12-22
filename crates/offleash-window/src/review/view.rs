@@ -22,7 +22,7 @@ use crate::peek::Peek;
 use crate::review::live::LiveChanges;
 use crate::review::{Content, Review};
 
-actions!(review, [GoBack, GoForward]);
+actions!(review, [GoBack, GoForward, NextPart, PreviousPart]);
 
 const KEY_CONTEXT: &str = "Review";
 
@@ -30,6 +30,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-down", NextPart, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", PreviousPart, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -64,6 +66,8 @@ impl Render for Review {
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
             .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
+            .on_action(cx.listener(|review, _: &NextPart, _, cx| review.show_next_part(cx)))
+            .on_action(cx.listener(|review, _: &PreviousPart, _, cx| review.show_previous_part(cx)))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|review, _, _, cx| review.go_back(cx)),
@@ -251,6 +255,92 @@ impl Review {
             .into_any_element()
     }
 
+    /// Above the code of one part: what it is, and the way to the next.
+    fn show_part_bar(&self, live: &LiveChanges, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let number = live.shown_part.as_ref()?.number;
+        let part = &live.parts[number];
+        let quiet = cx.theme().muted_foreground;
+        let title = part
+            .step
+            .as_ref()
+            .map_or_else(|| part.name(), |step| step.name.as_str());
+        let callers = part.step.as_ref().map(|step| match step.callers_outside {
+            0 => t!("flow.callers", count = step.callers),
+            outside => t!(
+                "flow.callers_outside",
+                count = step.callers,
+                outside = outside
+            ),
+        });
+        let lacks_test = part.step.as_ref().is_some_and(|step| !step.has_test);
+        let no_test = lacks_test.then(|| {
+            div()
+                .flex_none()
+                .text_color(cx.theme().warning)
+                .child(t!("flow.no_test").to_string())
+        });
+        let all = Button::new("all-changes")
+            .ghost()
+            .small()
+            .label(t!("flow.all_changes").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.show_all_changes(cx)));
+        let previous = Button::new("previous-part")
+            .ghost()
+            .small()
+            .icon(IconName::ArrowUp)
+            .tooltip(t!("flow.previous").to_string())
+            .accessibility_label(t!("flow.previous").to_string())
+            .disabled(number == 0)
+            .on_click(cx.listener(|review, _, _, cx| review.show_previous_part(cx)));
+        let next = Button::new("next-part")
+            .ghost()
+            .small()
+            .icon(IconName::ArrowDown)
+            .tooltip(t!("flow.next").to_string())
+            .accessibility_label(t!("flow.next").to_string())
+            .disabled(number + 1 == live.parts.len())
+            .on_click(cx.listener(|review, _, _, cx| review.show_next_part(cx)));
+        let finish = Button::new("finish-part")
+            .primary()
+            .small()
+            .label(t!("flow.finish").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.finish_part(cx)));
+        let position = t!(
+            "flow.position",
+            number = number + 1,
+            count = live.parts.len()
+        );
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(quiet)
+                        .child(position.to_string()),
+                )
+                .child(div().min_w_0().truncate().child(title.to_owned()))
+                .children(callers.map(|callers| {
+                    div()
+                        .flex_none()
+                        .text_color(quiet)
+                        .child(callers.to_string())
+                }))
+                .children(no_test)
+                .child(div().flex_1())
+                .child(all)
+                .child(div().flex().flex_none().child(previous).child(next))
+                .child(finish),
+        )
+    }
+
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let latest_edit = live.latest_edit.iter().map(|line| {
             DiffDecoration::new(DiffLineRange::new(
@@ -264,9 +354,13 @@ impl Review {
         let review = cx.entity();
         let commented = review.clone();
         let diff = self
-            .show_code(&live.diff, cx)
-            .decorations(latest_edit)
-            .render_header_suffix(move |file, _, _| {
+            .show_code(live.shown_diff(), cx)
+            .decorations(latest_edit);
+        // A part has only some of a file, so there the mark is about the part.
+        let diff = if live.shown_part.is_some() {
+            diff
+        } else {
+            diff.render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
                 let review = review.clone();
                 Checkbox::new(SharedString::from(format!("review {path}")))
@@ -276,7 +370,8 @@ impl Review {
                     .on_change(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
                     })
-            });
+            })
+        };
         let code = div()
             .size_full()
             // Any way of moving through the code means the reader takes over.
@@ -285,7 +380,7 @@ impl Review {
             .child(Comments::show_in(
                 &self.comments,
                 diff,
-                &live.diff,
+                live.shown_diff(),
                 move |position, cx| commented.read(cx).as_new_line(position),
                 cx,
             ));
@@ -294,6 +389,12 @@ impl Review {
         } else {
             code.into_any_element()
         };
+        let code = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(self.show_part_bar(live, cx))
+            .child(div().flex_1().min_h_0().child(code));
         let panels = v_resizable("review").child(resizable_panel().child(code));
         match &self.peek {
             Some(peek) => panels

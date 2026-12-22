@@ -153,7 +153,9 @@ fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Regex, D::
 }
 
 /// A pattern without a slash is about the file name, in any folder.
-fn read_file_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GlobSet, D::Error> {
+pub(crate) fn read_file_patterns<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<GlobSet, D::Error> {
     let mut patterns = GlobSetBuilder::new();
     for pattern in Vec::<String>::deserialize(deserializer)? {
         let full_pattern = if pattern.contains('/') {

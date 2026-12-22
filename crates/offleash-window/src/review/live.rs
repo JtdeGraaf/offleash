@@ -11,6 +11,7 @@ use gpui_kit::{App, Context, Entity};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::database::DatabaseError;
+use offleash_core::flow::work_out_flow;
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
@@ -21,6 +22,8 @@ use rust_i18n::t;
 use thiserror::Error;
 
 use crate::error_text::ErrorText;
+use crate::review::Review;
+use crate::review::steps::{ReviewPart, ShownPart};
 use crate::side_panel::{ListedChange, SidePanel};
 
 /// The changes on screen, and everything known about them.
@@ -30,7 +33,11 @@ pub(super) struct LiveChanges {
     pub(super) changes: Changes,
     /// Every changed file as the diff shows it, by path.
     pub(super) files: HashMap<String, DiffFile>,
+    /// All changes at once.
     pub(super) diff: Entity<DiffState>,
+    /// The same changes in the order to review them.
+    pub(super) parts: Vec<ReviewPart>,
+    pub(super) shown_part: Option<ShownPart>,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
@@ -46,6 +53,7 @@ pub(super) struct FirstLook {
     pub(super) changes: Changes,
     pub(super) files: HashMap<String, DiffFile>,
     pub(super) settings: Settings,
+    pub(super) parts: Vec<ReviewPart>,
     pub(super) comments: CommentStore,
     pub(super) worktree: WorktreeKey,
     pub(super) reviewed: ReviewedFiles,
@@ -161,12 +169,20 @@ impl LiveChanges {
             .iter()
             .filter(|change| change.state == ReviewState::Reviewed)
             .map(|change| change.path.to_string());
+        let parts = self.list_parts();
+        let shown_part = self.shown_part.as_ref().map(|shown| shown.number);
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
-        self.side_panel
-            .update(cx, |panel, cx| panel.show_changes(listed, cx));
+        self.side_panel.update(cx, |panel, cx| {
+            panel.show_changes(listed, cx);
+            panel.show_parts(parts, shown_part, cx);
+        });
     }
 
-    pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {
+    pub(super) fn take_over(
+        &mut self,
+        latest: LatestLook,
+        cx: &mut Context<Review>,
+    ) -> Result<Vec<Edit>, ReviewError> {
         match latest.code {
             Code::Changed(update) => self.index.take_over(update),
             Code::All(index) => self.index = index,
@@ -181,6 +197,9 @@ impl LiveChanges {
                     .insert(change.path.clone(), read_diff_file(change)?);
             }
         }
+        // Also without an edit on screen: a merge can change what calls what.
+        let flow = work_out_flow(&self.index, self.changes.files());
+        self.replace_parts(ReviewPart::all_in(flow)?, cx);
         Ok(edits)
     }
 }
@@ -206,6 +225,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         .collect::<Result<_, DiffParseError>>()?;
     let languages = Languages::load().expect("the built-in language files are valid");
     let index = Index::of_repository(&root, languages)?;
+    let parts = ReviewPart::all_in(work_out_flow(&index, changes.files()))?;
     let source = Source {
         languages: index.languages(),
         generated_files: settings.generated_files.clone(),
@@ -218,6 +238,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         index,
         changes,
         files,
+        parts,
         comments: CommentStore::open(&data_folder)?,
         reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
         worktree,
@@ -226,7 +247,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
     })
 }
 
-fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
+pub(super) fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
     let file = DiffFile::parse(&change.patch)?.into_iter().next();
     Ok(file.expect("a patch that can be read has a file in it"))
 }

@@ -35,6 +35,35 @@ pub struct IndexUpdate {
     files: Vec<(String, Symbols)>,
 }
 
+/// A call that may go to a method.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    pub place: Place,
+    /// Only the name of the method fits: it isn't known what it is called on.
+    pub is_guess: bool,
+}
+
+struct Target {
+    places: Vec<Place>,
+    is_guess: bool,
+}
+
+impl Target {
+    fn sure(places: Vec<Place>) -> Self {
+        Self {
+            places,
+            is_guess: false,
+        }
+    }
+
+    fn guess(places: Vec<Place>) -> Self {
+        Self {
+            places,
+            is_guess: true,
+        }
+    }
+}
+
 impl Index {
     pub fn new(languages: impl Into<Arc<Languages>>) -> Self {
         Self {
@@ -151,9 +180,15 @@ impl Index {
     /// Where the called method may be. More than one place means the name alone can't decide.
     /// Empty when it is not in this repository.
     pub fn find_definitions(&self, path: &str, call: &Call) -> Vec<Place> {
-        let mut places = self.find_places(path, call);
-        places.retain(|place| self.can_call(path, &place.path));
-        places
+        self.find_target(path, call).places
+    }
+
+    fn find_target(&self, path: &str, call: &Call) -> Target {
+        let mut target = self.find_places(path, call);
+        target
+            .places
+            .retain(|place| self.can_call(path, &place.path));
+        target
     }
 
     fn can_call(&self, from: &str, to: &str) -> bool {
@@ -165,29 +200,34 @@ impl Index {
         family_of(from) == family_of(to)
     }
 
-    fn find_places(&self, path: &str, call: &Call) -> Vec<Place> {
+    fn find_places(&self, path: &str, call: &Call) -> Target {
         let Some(symbols) = self.files.get(path) else {
-            return Vec::new();
+            return Target::sure(Vec::new());
         };
 
         let same_name = self.methods_where(&call.name, |_| true);
         match &call.receiver {
             Receiver::NewObject => {
                 let constructors = self.methods_owned_by(&call.name, &call.name);
-                if constructors.is_empty() {
+                Target::sure(if constructors.is_empty() {
                     self.find_type(&call.name)
                 } else {
                     constructors
-                }
+                })
             }
-            Receiver::OwnObject => self.on_own_object(path, symbols, call, same_name),
+            Receiver::OwnObject => Target::sure(self.on_own_object(path, symbols, call, same_name)),
             Receiver::Named(receiver) => self.on_named(path, symbols, call, receiver, same_name),
-            Receiver::Expression => same_name,
+            Receiver::Expression => Target::guess(same_name),
         }
     }
 
     /// The calls that may go to a method, also through a type it is inherited from or overridden in.
     pub fn find_callers(&self, path: &str, method: &Method) -> Vec<Place> {
+        let callers = self.find_possible_callers(path, method).into_iter();
+        callers.map(|caller| caller.place).collect()
+    }
+
+    pub fn find_possible_callers(&self, path: &str, method: &Method) -> Vec<Caller> {
         let mut wanted = vec![Place {
             path: path.to_owned(),
             line: method.line,
@@ -212,17 +252,55 @@ impl Index {
                     .calls
                     .iter()
                     .filter(|call| call.name == method.name)
-                    .filter(|call| {
-                        self.find_definitions(calling_path, call)
-                            .iter()
-                            .any(|place| wanted.contains(place))
-                    })
-                    .map(|call| Place {
-                        path: calling_path.clone(),
-                        line: call.line,
+                    .filter_map(|call| {
+                        let target = self.find_target(calling_path, call);
+                        let is_caller = target.places.iter().any(|place| wanted.contains(place));
+                        is_caller.then(|| Caller {
+                            place: Place {
+                                path: calling_path.clone(),
+                                line: call.line,
+                            },
+                            is_guess: target.is_guess,
+                        })
                     })
             })
             .collect()
+    }
+
+    /// The same method in types that extend or implement the type it is in.
+    pub fn find_overrides(&self, place: &Place) -> Vec<Place> {
+        let method = self
+            .files
+            .get(&place.path)
+            .into_iter()
+            .flat_map(|symbols| &symbols.methods)
+            .find(|method| method.line == place.line);
+        let Some((method, owner)) =
+            method.and_then(|method| Some((method, method.owner.as_ref()?)))
+        else {
+            return Vec::new();
+        };
+        self.all_related(owner, Self::children_of)
+            .iter()
+            .flat_map(|child| self.methods_owned_by(child, &method.name))
+            .collect()
+    }
+
+    pub fn is_test_file(&self, path: &str) -> bool {
+        self.languages
+            .for_file(Path::new(path))
+            .is_some_and(|language| language.test_files.is_match(path))
+    }
+
+    pub fn is_in_test(&self, place: &Place) -> bool {
+        let is_in_test_method = || {
+            self.files.get(&place.path).is_some_and(|symbols| {
+                symbols.methods.iter().any(|method| {
+                    method.is_test && (method.first_line..=method.last_line).contains(&place.line)
+                })
+            })
+        };
+        self.is_test_file(&place.path) || is_in_test_method()
     }
 
     fn on_own_object(
@@ -261,7 +339,7 @@ impl Index {
         call: &Call,
         receiver: &str,
         same_name: Vec<Place>,
-    ) -> Vec<Place> {
+    ) -> Target {
         let last_name = receiver.rsplit(['.', ':']).next().unwrap_or(receiver);
         let mut types: Vec<&str> = symbols
             .variables
@@ -282,18 +360,22 @@ impl Index {
                 .is_some_and(|language| language.types_start_uppercase);
         if types.is_empty() {
             return if is_typed || is_library_type {
-                Vec::new()
+                Target::sure(Vec::new())
             } else {
-                same_name
+                Target::guess(same_name)
             };
         }
 
         let on_type = self.methods_on_types(&types, &call.name);
         if !on_type.is_empty() {
-            return on_type;
+            return Target::sure(on_type);
         }
         let fields = self.fields_behind(path, &types, &call.name);
-        if fields.is_empty() { same_name } else { fields }
+        if fields.is_empty() {
+            Target::guess(same_name)
+        } else {
+            Target::sure(fields)
+        }
     }
 
     /// Generated getters and setters are not in the source, so they lead to their field.

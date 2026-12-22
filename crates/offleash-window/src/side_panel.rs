@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Window, div, rems, uniform_list,
@@ -16,10 +17,17 @@ use offleash_core::files::{TreeRow, list_files, search_files, show_tree};
 use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
-/// The changed files, and all files of the repository.
+/// Deeper steps don't move further to the right, or their names would not fit.
+const DEEPEST_INDENT: usize = 6;
+const INDENT_REMS: f32 = 0.75;
+
+/// The steps to review, the changed files, and all files of the repository.
 pub struct SidePanel {
     root: PathBuf,
     view: View,
+    /// In the order to review them.
+    parts: Vec<ListedPart>,
+    shown_part: Option<usize>,
     changes: Vec<ListedChange>,
     /// Empty until the reader asks for them.
     files: Vec<String>,
@@ -30,11 +38,12 @@ pub struct SidePanel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
+    Flow,
     Changes,
     AllFiles,
 }
 
-const VIEWS: [View; 2] = [View::Changes, View::AllFiles];
+const VIEWS: [View; 3] = [View::Flow, View::Changes, View::AllFiles];
 
 #[derive(Debug, Clone)]
 pub struct ListedChange {
@@ -45,13 +54,34 @@ pub struct ListedChange {
     pub is_generated: bool,
 }
 
+/// A step in the flow, or a file without a place in it.
+#[derive(Debug, Clone)]
+pub struct ListedPart {
+    pub title: SharedString,
+    /// Its file for a step, or its folder for a file.
+    pub place: SharedString,
+    pub depth: usize,
+    pub is_step: bool,
+    pub lacks_test: bool,
+    pub callers_outside: usize,
+    pub state: ReviewState,
+}
+
 pub enum PanelEvent {
+    PartChosen(usize),
+    PartReviewToggled(usize),
     ChangeChosen(SharedString),
     FileChosen(SharedString),
     ReviewToggled(SharedString),
 }
 
 impl EventEmitter<PanelEvent> for SidePanel {}
+
+/// One row in the flow.
+enum PartRow {
+    RestHeading,
+    Part(usize, ListedPart),
+}
 
 /// One line in the list of changes.
 enum ChangeRow {
@@ -63,7 +93,9 @@ impl SidePanel {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            view: View::Changes,
+            view: View::Flow,
+            parts: Vec::new(),
+            shown_part: None,
             changes: Vec::new(),
             files: Vec::new(),
             open_folders: HashSet::new(),
@@ -76,6 +108,17 @@ impl SidePanel {
         if self.view == View::AllFiles {
             self.read_files(cx);
         }
+        cx.notify();
+    }
+
+    pub fn show_parts(
+        &mut self,
+        parts: Vec<ListedPart>,
+        shown_part: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.parts = parts;
+        self.shown_part = shown_part;
         cx.notify();
     }
 
@@ -123,6 +166,31 @@ impl SidePanel {
         .detach();
         self.search = Some(search.clone());
         search
+    }
+
+    fn show_flow(&self, search: &str, cx: &Context<Self>) -> AnyElement {
+        let rows = part_rows(&self.parts, search);
+        if rows.is_empty() {
+            return show_nothing_found(cx);
+        }
+        let shown_part = self.shown_part;
+        uniform_list(
+            "flow",
+            rows.len(),
+            cx.processor(move |_, range: Range<usize>, _, cx| {
+                rows[range]
+                    .iter()
+                    .map(|row| match row {
+                        PartRow::RestHeading => show_rest_heading(cx),
+                        PartRow::Part(number, part) => {
+                            show_part(*number, part, shown_part == Some(*number), cx)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full()
+        .into_any_element()
     }
 
     fn show_change_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
@@ -189,15 +257,32 @@ impl Render for SidePanel {
             reviewed = reviewed,
             count = to_review().count()
         );
+        let reviewed_parts = self
+            .parts
+            .iter()
+            .filter(|part| part.state == ReviewState::Reviewed)
+            .count();
+        let flow = t!(
+            "panel.flow",
+            reviewed = reviewed_parts,
+            count = self.parts.len()
+        );
         let tabs = TabBar::new("views")
             .small()
-            .selected_index(usize::from(self.view == View::AllFiles))
+            .selected_index(
+                VIEWS
+                    .iter()
+                    .position(|view| *view == self.view)
+                    .unwrap_or(0),
+            )
+            .child(Tab::new().label(flow.to_string()))
             .child(Tab::new().label(changes.to_string()))
             .child(Tab::new().label(t!("panel.all_files").to_string()))
             .on_click(cx.listener(|panel, index: &usize, _, cx| {
                 panel.choose_view(VIEWS[*index], cx);
             }));
         let list = match self.view {
+            View::Flow => self.show_flow(&searched, cx),
             View::Changes => self.show_change_list(&searched, cx),
             View::AllFiles => self.show_all_files(&searched, cx),
         };
@@ -215,6 +300,115 @@ impl Render for SidePanel {
             )
             .child(div().flex_1().min_h_0().px_1().pb_1().child(list))
     }
+}
+
+fn part_rows(parts: &[ListedPart], search: &str) -> Vec<PartRow> {
+    let search = search.to_lowercase();
+    let is_found = |part: &ListedPart| {
+        let text = format!("{} {}", part.title, part.place).to_lowercase();
+        search.split_whitespace().all(|word| text.contains(word))
+    };
+    let mut rows = Vec::new();
+    let mut has_heading = false;
+    // Files without a place in the flow are last already.
+    for (number, part) in parts.iter().enumerate().filter(|(_, part)| is_found(part)) {
+        if !part.is_step && !has_heading {
+            rows.push(PartRow::RestHeading);
+            has_heading = true;
+        }
+        rows.push(PartRow::Part(number, part.clone()));
+    }
+    rows
+}
+
+fn show_part(
+    number: usize,
+    part: &ListedPart,
+    is_shown: bool,
+    cx: &Context<SidePanel>,
+) -> AnyElement {
+    let quiet = cx.theme().muted_foreground;
+    let warning = cx.theme().warning;
+    let is_reviewed = part.state == ReviewState::Reviewed;
+    let title_color = if is_reviewed {
+        quiet
+    } else {
+        cx.theme().foreground
+    };
+    let mark = |text: String| div().flex_none().text_color(warning).child(text);
+    let changed_again = (part.state == ReviewState::ChangedSince)
+        .then(|| mark(t!("panel.changed_since").to_string()));
+    let no_test = part
+        .lacks_test
+        .then(|| mark(t!("flow.no_test").to_string()));
+    let outside = (part.callers_outside > 0)
+        .then(|| mark(t!("flow.outside", count = part.callers_outside).to_string()));
+    let text = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pl(rems(part.depth.min(DEEPEST_INDENT) as f32 * INDENT_REMS))
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .text_color(title_color)
+                .child(part.title.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(quiet)
+                        .child(part.place.clone()),
+                )
+                .children(changed_again)
+                .children(no_test)
+                .children(outside),
+        );
+    let checkbox = Checkbox::new(("part reviewed", number))
+        .small()
+        .checked(is_reviewed)
+        .accessibility_label(t!("review.reviewed").to_string())
+        .on_change(cx.listener(move |_, _: &bool, _, cx| {
+            cx.emit(PanelEvent::PartReviewToggled(number));
+        }));
+    let row = Button::new(("part", number))
+        .ghost()
+        .flex_1()
+        .min_w_0()
+        .h_10()
+        .overflow_hidden()
+        .accessibility_label(part.title.clone())
+        .child(text)
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::PartChosen(number))));
+    div()
+        .flex()
+        .w_full()
+        .h_11()
+        .items_center()
+        .pl_1()
+        .rounded(cx.theme().radius)
+        .when(is_shown, |row| row.bg(cx.theme().list_active))
+        .child(checkbox)
+        .child(row)
+        .into_any_element()
+}
+
+fn show_rest_heading(cx: &Context<SidePanel>) -> AnyElement {
+    div()
+        .flex()
+        .h_11()
+        .items_end()
+        .pb_1()
+        .child(show_quiet_text(t!("flow.rest").to_string(), cx))
+        .into_any_element()
 }
 
 fn change_rows(changes: &[ListedChange], search: &str) -> Vec<ChangeRow> {
@@ -381,6 +575,40 @@ mod tests {
         );
         assert_eq!(shown(&changes, "PAGE src"), ["src/Page.java"]);
         assert_eq!(shown(&changes, "web"), ["-", "web/yarn.lock"]);
+    }
+
+    #[test]
+    fn files_outside_the_flow_get_one_heading_and_keep_their_number() {
+        let parts = [
+            part("Page.save", true),
+            part("README.md", false),
+            part("notes.md", false),
+        ];
+        let shown = |search: &str| -> Vec<String> {
+            part_rows(&parts, search)
+                .iter()
+                .map(|row| match row {
+                    PartRow::RestHeading => "-".to_owned(),
+                    PartRow::Part(number, part) => format!("{number} {}", part.title),
+                })
+                .collect()
+        };
+
+        assert_eq!(shown(""), ["0 Page.save", "-", "1 README.md", "2 notes.md"]);
+        assert_eq!(shown("NOTES"), ["-", "2 notes.md"]);
+        assert_eq!(shown("save"), ["0 Page.save"]);
+    }
+
+    fn part(title: &'static str, is_step: bool) -> ListedPart {
+        ListedPart {
+            title: title.into(),
+            place: "".into(),
+            depth: 0,
+            is_step,
+            lacks_test: false,
+            callers_outside: 0,
+            state: ReviewState::ToReview,
+        }
     }
 
     fn shown(changes: &[ListedChange], search: &str) -> Vec<String> {

@@ -1,5 +1,6 @@
 mod live;
 mod navigation;
+mod steps;
 mod view;
 
 use std::collections::HashSet;
@@ -235,6 +236,8 @@ impl Review {
             PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
             PanelEvent::FileChosen(path) => review.open_file(path, cx),
             PanelEvent::ReviewToggled(path) => review.toggle_reviewed(path, cx),
+            PanelEvent::PartChosen(number) => review.show_part(*number, cx),
+            PanelEvent::PartReviewToggled(number) => review.toggle_part_reviewed(*number, cx),
         })
         .detach();
         let mut live = LiveChanges {
@@ -242,6 +245,8 @@ impl Review {
             index: look.index,
             changes: look.changes,
             files: look.files,
+            parts: look.parts,
+            shown_part: None,
             diff,
             side_panel,
             reviewed: look.reviewed,
@@ -274,7 +279,7 @@ impl Review {
             return;
         };
         cx.notify();
-        let edits = match latest.and_then(|latest| live.take_over(latest)) {
+        let edits = match latest.and_then(|latest| live.take_over(latest, cx)) {
             Ok(edits) => edits,
             // What is on screen stays; the next edit tries again.
             Err(error) => {
@@ -284,6 +289,7 @@ impl Review {
         };
         self.notice = None;
         if edits.is_empty() {
+            live.list_changes(cx);
             return;
         }
 
@@ -350,6 +356,9 @@ impl Review {
     }
 
     fn set_following(&mut self, is_following: bool, cx: &mut Context<Self>) {
+        if is_following {
+            self.show_all_changes(cx);
+        }
         self.is_following = is_following;
         if let Content::Changes(live) = &self.content
             && let Some(latest_edit) = live.latest_edit.clone().filter(|_| is_following)
@@ -366,8 +375,10 @@ impl Review {
             return;
         };
         live.settings.side_by_side = is_on;
-        live.diff
-            .update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
+        let shown_part = live.shown_part.as_ref().map(|shown| &shown.diff);
+        for diff in [Some(&live.diff), shown_part].into_iter().flatten() {
+            diff.update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
+        }
         let saved = SettingsFile::find().and_then(|file| file.set_side_by_side(is_on));
         if let Err(error) = saved {
             let text = t!("review.not_remembered", reason = error.text()).to_string();
