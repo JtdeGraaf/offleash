@@ -36,7 +36,9 @@ them as handled:
 claude mcp add --scope user --transport http offleash http://127.0.0.1:47615/mcp
 ```
 
-To hand new comments to Claude while it is still working, add these hooks to `~/.claude/settings.json`, next to any
+That is enough: ask Claude to "handle my Offleash comments" whenever you like.
+
+Optional: to hand new comments to Claude by themselves while it is still working, add these hooks to `~/.claude/settings.json`, next to any
 hooks that are already there. Use the full path to the program:
 
 ```json

@@ -5219,6 +5219,7 @@ dependencies = [
  "offleash-core",
  "rust-i18n",
  "serde_json",
+ "similar",
  "thiserror 2.0.21",
 ]
 

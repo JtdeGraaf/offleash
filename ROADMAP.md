@@ -68,7 +68,7 @@ Including while an agent is building.
 - [x] An agent reads comments and marks them as handled, through MCP.
 - [x] New comments reach Claude Code while it works, through a hook.
 - [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
-- [ ] Keep a comment at its place when the agent changes that very line. Now it moves to the top of the file.
+- [x] Keep a comment at its place when the agent changes that very line.
 - [ ] `open_review`, `submit_plan`, `submit_walkthrough` and `find_usages`.
 
 ## 5. Several repos in one review

@@ -17,6 +17,7 @@ use offleash_core::comments::{
 };
 use offleash_core::git::read_git;
 use rust_i18n::t;
+use similar::{Algorithm, capture_diff_slices};
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
@@ -46,10 +47,11 @@ struct SavedComment {
     line: CommentedLine,
 }
 
+#[derive(Clone)]
 struct CommentedLine {
     position: DiffLinePosition,
     code: SharedString,
-    /// The line was edited away, so the comment moves to the top of the file.
+    /// The line is not among the changes, so the comment moves to the top of the file.
     is_lost: bool,
 }
 
@@ -107,8 +109,15 @@ impl Comments {
         match store.read(worktree) {
             Ok(comments) => {
                 self.problem = None;
+                let shown = std::mem::take(&mut self.saved);
                 self.saved = comments.into_iter().map(SavedComment::from).collect();
-                self.find_lines();
+                self.move_lines(|saved, files| {
+                    // A comment that is already on screen stays where it is.
+                    match shown.iter().find(|one| one.comment.id == saved.comment.id) {
+                        Some(shown) => saved.line = shown.line.clone(),
+                        None => saved.line.find_again(files),
+                    }
+                });
             }
             Err(error) => {
                 let text = t!("comment.not_read", reason = error).to_string();
@@ -155,24 +164,26 @@ impl Comments {
 
     /// Keeps comments with their code after edits above it.
     pub fn follow_code(&mut self, files: Vec<DiffFile>) {
-        self.files = files;
+        let before = std::mem::replace(&mut self.files, files);
         if let Some(draft) = &mut self.draft {
-            draft.line.follow_code(&self.files);
+            draft.line.follow_code(&before, &self.files);
         }
-        self.find_lines();
+        self.move_lines(|saved, files| saved.line.follow_code(&before, files));
     }
 
-    fn find_lines(&mut self) {
+    fn move_lines(&mut self, find: impl Fn(&mut SavedComment, &[DiffFile])) {
         for saved in &mut self.saved {
-            let line_before = saved.line.position.line();
-            saved.line.follow_code(&self.files);
+            let line_before = saved.comment.place.line;
+            find(saved, &self.files);
             let line = saved.line.position.line();
             if line == line_before {
                 continue;
             }
             // An agent has to hear the line as it is now. If this fails, it still has the code.
-            if let Some(saved_in) = &self.saved_in {
-                let _ = saved_in.store.move_to_line(saved.comment.id, line);
+            if let Some(saved_in) = &self.saved_in
+                && saved_in.store.move_to_line(saved.comment.id, line).is_ok()
+            {
+                saved.comment.place.line = line;
             }
         }
     }
@@ -393,18 +404,65 @@ impl CommentedLine {
         }
     }
 
-    fn follow_code(&mut self, files: &[DiffFile]) {
-        let nearest = files
+    /// Finds the line after an edit, also when the edit changed that very line.
+    fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
+        let old_lines = self.lines_in(before);
+        let new_lines = self.lines_in(now);
+        let old_index = old_lines
+            .iter()
+            .position(|(line, _)| *line == self.position.line());
+        let Some(old_index) = old_index else {
+            self.find_again(now);
+            return;
+        };
+
+        let texts = |lines: &[(usize, SharedString)]| -> Vec<SharedString> {
+            lines.iter().map(|(_, code)| code.clone()).collect()
+        };
+        let steps =
+            capture_diff_slices(Algorithm::Patience, &texts(&old_lines), &texts(&new_lines));
+        let new_index = steps
+            .iter()
+            .find(|step| step.old_range().contains(&old_index))
+            .map_or(0, |step| {
+                let offset = old_index - step.old_range().start;
+                let new_range = step.new_range();
+                // Fewer lines came back, or none: the closest one that is left.
+                (new_range.start + offset).min(new_range.end.max(new_range.start + 1) - 1)
+            })
+            .min(new_lines.len().saturating_sub(1));
+        self.move_to(new_lines.get(new_index).map(|(line, _)| *line));
+    }
+
+    /// Finds the line without knowing what happened, such as after a restart.
+    fn find_again(&mut self, files: &[DiffFile]) {
+        let lines = self.lines_in(files);
+        let own_line = self.position.line();
+        let nearest_with_same_code = lines
+            .iter()
+            .filter(|(_, code)| *code == self.code)
+            .map(|(line, _)| *line)
+            .min_by_key(|line| line.abs_diff(own_line));
+        let is_shown = lines.iter().any(|(line, _)| *line == own_line);
+        self.move_to(nearest_with_same_code.or(is_shown.then_some(own_line)));
+    }
+
+    fn move_to(&mut self, line: Option<usize>) {
+        self.is_lost = line.is_none();
+        if let Some(line) = line {
+            self.position =
+                DiffLinePosition::new(self.position.path().clone(), self.position.side(), line);
+        }
+    }
+
+    fn lines_in(&self, files: &[DiffFile]) -> Vec<(usize, SharedString)> {
+        files
             .iter()
             .filter(|file| file.path() == self.position.path())
             .flat_map(DiffFile::source_lines)
-            .filter(|(line, code)| line.side() == self.position.side() && **code == self.code)
-            .map(|(line, _)| line)
-            .min_by_key(|line| line.line().abs_diff(self.position.line()));
-        self.is_lost = nearest.is_none();
-        if let Some(position) = nearest {
-            self.position = position;
-        }
+            .filter(|(line, _)| line.side() == self.position.side())
+            .map(|(line, code)| (line.line(), code.clone()))
+            .collect()
     }
 
     fn annotation(&self, id: ElementId) -> DiffAnnotation {
@@ -422,41 +480,93 @@ mod tests {
 
     #[test]
     fn a_comment_moves_along_with_its_line() {
-        let mut line = commented("@@ -1,2 +1,3 @@\n one\n+same\n+same\n", 3);
-
-        line.follow_code(&files("@@ -1,2 +1,5 @@\n one\n+new\n+same\n+same\n+same\n"));
-        assert_eq!((line.position.line(), line.is_lost), (3, false));
-
-        line.follow_code(&files("@@ -1,2 +1,4 @@\n+a\n+b\n+c\n+same\n one\n"));
-        assert_eq!((line.position.line(), line.is_lost), (4, false));
+        assert_eq!(
+            line_after("one\n+two\n+three", 3, "one\n+new\n+two\n+three"),
+            Some(4)
+        );
+        assert_eq!(line_after("one\n+two\n+three", 3, "one\n+three"), Some(2));
     }
 
     #[test]
-    fn a_comment_goes_to_the_file_while_its_line_is_gone() {
-        let mut line = commented("@@ -1 +1,2 @@\n one\n+two\n", 2);
+    fn a_comment_stays_in_place_when_its_line_changes() {
+        assert_eq!(
+            line_after("one\n+two\n three", 2, "one\n+changed\n three"),
+            Some(2)
+        );
+        // Also with a line added above, and the old text somewhere else.
+        assert_eq!(
+            line_after(
+                "one\n+two\n three\n four",
+                2,
+                "+top\n one\n+changed\n three\n four\n+two"
+            ),
+            Some(3)
+        );
+    }
 
-        line.follow_code(&files("@@ -1 +1,2 @@\n one\n+three\n"));
+    #[test]
+    fn a_comment_goes_to_the_next_line_when_its_line_is_deleted() {
+        assert_eq!(
+            line_after("one\n+two\n three", 2, "one\n+new\n three"),
+            Some(2)
+        );
+        assert_eq!(
+            line_after("one\n+two\n+more\n three", 2, "one\n+more\n three"),
+            Some(2)
+        );
+        assert_eq!(line_after("one\n+two", 2, "one"), Some(1));
+    }
+
+    #[test]
+    fn a_comment_survives_the_file_leaving_the_changes() {
+        let shown = files("one\n+two\n+three");
+        let mut line = CommentedLine::at(position(3), &shown);
+
+        line.follow_code(&shown, &[]);
         assert_eq!(line.annotation("id".into()).position(), None);
 
-        line.follow_code(&files("@@ -1 +1,2 @@\n one\n+two\n"));
+        line.follow_code(&[], &files("one\n+new\n+two\n+three"));
+        assert_eq!(line.annotation("id".into()).position(), Some(&position(4)));
+    }
+
+    #[test]
+    fn after_a_restart_a_changed_line_is_found_by_its_number() {
+        let mut line = CommentedLine::at(position(2), &files("one\n+two"));
+
+        line.find_again(&files("one\n+changed"));
+
         assert_eq!(line.annotation("id".into()).position(), Some(&position(2)));
     }
 
-    fn commented(hunk: &str, line: usize) -> CommentedLine {
-        CommentedLine::at(position(line), &files(hunk))
+    /// Where a comment on a line of the new code ends up. Null when it is at the top of the file.
+    fn line_after(before: &str, line: usize, now: &str) -> Option<usize> {
+        let before = files(before);
+        let mut commented = CommentedLine::at(position(line), &before);
+        commented.follow_code(&before, &files(now));
+        commented
+            .annotation("id".into())
+            .position()
+            .map(DiffLinePosition::line)
     }
 
     fn position(line: usize) -> DiffLinePosition {
         DiffLinePosition::new("a.txt", DiffSide::Modified, line)
     }
 
-    fn files(hunk: &str) -> Vec<DiffFile> {
-        // The counts in the test hunks don't matter here, so they are worked out.
-        let body = hunk.split_once('\n').unwrap().1;
-        let old = body.lines().filter(|line| !line.starts_with('+')).count();
-        let new = body.lines().filter(|line| !line.starts_with('-')).count();
+    /// Lines start with a plus when they are added.
+    fn files(code: &str) -> Vec<DiffFile> {
+        let lines: Vec<String> = code
+            .lines()
+            .map(|line| match line.strip_prefix(['+', ' ']) {
+                Some(_) => line.to_owned(),
+                None => format!(" {line}"),
+            })
+            .collect();
+        let old = lines.iter().filter(|line| !line.starts_with('+')).count();
         DiffFile::parse(&format!(
-            "--- a/a.txt\n+++ b/a.txt\n@@ -1,{old} +1,{new} @@\n{body}"
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,{old} +1,{} @@\n{}\n",
+            lines.len(),
+            lines.join("\n")
         ))
         .unwrap()
     }
