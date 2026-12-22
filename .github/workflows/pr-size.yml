@@ -1,0 +1,46 @@
+name: PR size
+
+# Keeps pull requests small enough to review properly. Docs and Cargo.lock don't count.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+env:
+  MAX_CHANGED_LINES: 400
+  MAX_CHANGED_FILES: 20
+  EXCEPTION_LABEL: size-exception
+
+jobs:
+  pr-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Count reviewable changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          git diff --numstat "$BASE_SHA...$HEAD_SHA" -- . \
+            ':(exclude)docs/**' \
+            ':(glob,exclude)**/*.md' \
+            ':(exclude)Cargo.lock' > changes.txt
+
+          files=$(wc -l < changes.txt)
+          lines=$(awk '$1 != "-" { total += $1 + $2 } END { print total + 0 }' changes.txt)
+          echo "::notice title=PR size::$lines changed lines in $files files (limits: $MAX_CHANGED_LINES lines, $MAX_CHANGED_FILES files)"
+
+          if [ "$lines" -le "$MAX_CHANGED_LINES" ] && [ "$files" -le "$MAX_CHANGED_FILES" ]; then
+            exit 0
+          fi
+
+          if [[ ",$LABELS," == *",$EXCEPTION_LABEL,"* ]]; then
+            echo "::warning title=PR size::Over the limit, allowed by the '$EXCEPTION_LABEL' label."
+            exit 0
+          fi
+
+          echo "::error title=PR size::Too big to review: split it into smaller PRs, or add the '$EXCEPTION_LABEL' label yourself if it really can't be split."
+          exit 1

@@ -1,0 +1,24 @@
+name: PR title
+
+# Squash merges use the PR title as the commit message, so it must be a conventional commit.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title is a conventional commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|refactor|docs|test|chore)(\([a-z0-9-]+\))?: [a-z0-9].*[^.]$'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo "::error title=PR title::'$TITLE' must look like 'feat(scope): lowercase imperative subject' without a trailing period."
+            exit 1
+          fi
+          if [ ${#TITLE} -gt 72 ]; then
+            echo "::error title=PR title::Title is ${#TITLE} characters; keep it at 72 or fewer."
+            exit 1
+          fi

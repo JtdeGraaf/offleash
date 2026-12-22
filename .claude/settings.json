@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr review --approve:*)",
+      "Bash(gh stack merge:*)",
+      "Bash(gh api -X PUT repos/JtdeGraaf/offleash/pulls/*/merge-async:*)",
+      "Bash(gh api --method PUT repos/JtdeGraaf/offleash/pulls/*/merge-async:*)",
+      "mcp__github__merge_pull_request",
+      "mcp__github__enable_pr_auto_merge",
+      "Bash(gh api -X PUT repos/JtdeGraaf/offleash/pulls/*/merge:*)",
+      "Bash(gh api --method PUT repos/JtdeGraaf/offleash/pulls/*/merge:*)",
+      "Bash(gh api -X DELETE repos/JtdeGraaf/offleash/rulesets:*)",
+      "Bash(gh api -X PUT repos/JtdeGraaf/offleash/rulesets:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main:*)",
+      "Bash(git push --force origin main:*)",
+      "Bash(git push -f origin main:*)",
+      "Bash(git push --force-with-lease origin main:*)"
+    ]
+  }
+}
