@@ -4,5 +4,6 @@
   "fileExtensions": ["java"],
   "queries": ["java/symbols.scm"],
   "typesStartUppercase": true,
-  "ownObjectWords": ["this"]
+  "ownObjectWords": ["this"],
+  "accessorPrefixes": ["", "get", "set", "is"]
 }

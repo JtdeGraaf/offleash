@@ -4,5 +4,6 @@
   "fileExtensions": ["cs"],
   "queries": ["csharp/symbols.scm"],
   "typesStartUppercase": true,
-  "ownObjectWords": ["this"]
+  "ownObjectWords": ["this"],
+  "accessorPrefixes": []
 }

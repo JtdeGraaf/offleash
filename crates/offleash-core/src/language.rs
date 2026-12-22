@@ -33,6 +33,8 @@ struct Description {
     types_start_uppercase: bool,
     /// Words for the object a method runs on, such as `this`.
     own_object_words: Vec<String>,
+    /// How generated methods start that only read or write a field. Empty when there are none.
+    accessor_prefixes: Vec<String>,
 }
 
 pub struct Language {
@@ -41,6 +43,7 @@ pub struct Language {
     pub(crate) family: String,
     pub(crate) types_start_uppercase: bool,
     pub(crate) own_object_words: Vec<String>,
+    pub(crate) accessor_prefixes: Vec<String>,
     file_extensions: Vec<String>,
 }
 
@@ -87,6 +90,7 @@ impl Language {
             family: description.family,
             types_start_uppercase: description.types_start_uppercase,
             own_object_words: description.own_object_words,
+            accessor_prefixes: description.accessor_prefixes,
             file_extensions: description.file_extensions,
         })
     }

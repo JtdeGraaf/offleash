@@ -6,10 +6,11 @@ The order comes from [docs/idea.md](docs/idea.md).
 
 Prove the two least proven parts before building features: the light index and the GPUI window.
 
-- [ ] Index huusplat (Java, TypeScript/TSX, SQL), slop-overflow (C#) and Offleash itself (Rust) with tree-sitter, with
+- [x] Index huusplat (Java, TypeScript/TSX, SQL), slop-overflow (C#) and Offleash itself (Rust) with tree-sitter, with
       each language described in data files.
 - [ ] Follow one call in huusplat from the frontend, through the endpoint, to the database script.
-- [ ] Index the Spring Framework source to measure speed; huusplat is too small for that.
+- [x] Index the Spring Framework source to measure speed; huusplat is too small for that.
+- [ ] Keep the index on disk: Spring alone takes 272 MB in memory, nearly the whole budget with the window.
 - [ ] One GPUI screen: a large diff with code colours, Ctrl+click and one comment box. Try GPUI Kit's own `Diff`
       component first.
 - [ ] Try tree-sitter's PL/SQL support on real packages, once there are any to test with.
@@ -19,11 +20,16 @@ Prove the two least proven parts before building features: the light index and t
 | Measure | Target | Result |
 | --- | --- | --- |
 | Memory with the window open | Under 300 MB | |
-| First full index | Under 1 minute | |
-| Update after saving a file | Under 1 second | |
-| Ctrl+click on 50 sampled calls | At least 45 land right or show the right method in a short list | |
+| First full index | Under 1 minute | 1.2 s for Spring (9,313 files), 0.14 s for huusplat |
+| Update after saving a file | Under 1 second | 72 ms for the busiest file in Spring, without the wait for a pause in the edits |
+| Ctrl+click on 50 sampled calls | At least 45 land right or show the right method in a short list | Java 48, C# 48, TypeScript 49; TSX 24 of 25; Rust 48 of 49, on this small repository only |
 | Scrolling a 10,000-line diff | No visible stutter | |
 | Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | |
+
+Measured on 2026-12-22 with `cargo run --release --example index_trial`, on a PC with 16 threads and files that were
+likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in the repository. A call into a library
+counts as right when it leads nowhere. Calls on the result of another call, like `builder().build()`, are the main
+misses.
 
 If only the GPUI screen fails, build the same screen in Tauri and compare. If the index fails, rethink the
 click-through first.

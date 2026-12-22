@@ -3,6 +3,7 @@
   "family": "rust",
   "fileExtensions": ["rs"],
   "queries": ["rust/symbols.scm"],
-  "typesStartUppercase": false,
-  "ownObjectWords": ["self", "Self"]
+  "typesStartUppercase": true,
+  "ownObjectWords": ["self", "Self"],
+  "accessorPrefixes": []
 }

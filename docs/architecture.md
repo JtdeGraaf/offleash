@@ -21,7 +21,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
-| Languages | One folder per language in `crates/offleash-core/languages`: file extensions and tree-sitter queries that find methods and calls. Test file patterns follow with the missing tests mark |
+| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and tree-sitter queries that find methods, calls and variables. Test file patterns follow with the missing tests mark |
 | Settings and limits (planned) | A settings file with defaults, such as how long a worktree stays "active" |
 
 A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never
@@ -29,6 +29,18 @@ name a language.
 
 Data files are built into the program. Each one has a test that fails on a mistake in the file, because GPUI Kit
 silently skips theme settings it doesn't know.
+
+## The code index
+
+`symbols.rs` reads one file: its types, methods, calls and the types of its variables. `index.rs` combines the files of
+a repository and works out where a call leads:
+
+1. A new object leads to its constructor, or to the class when it has none.
+2. A call on the object itself leads to its own class, then to the same file.
+3. A call on a variable leads to the type of that variable. A type from a library leads nowhere.
+4. Anything else gives every method with that name, as a list to choose from.
+
+`cargo run --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
 
 ## Reading worktrees
 

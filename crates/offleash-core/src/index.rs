@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::path::Path;
 
+use rayon::prelude::*;
+
+use crate::git::{GitError, read_git};
 use crate::language::Languages;
 use crate::symbols::{Call, Method, Receiver, Symbols, read_symbols};
 
@@ -11,11 +15,12 @@ pub struct Place {
     pub line: usize,
 }
 
-/// Knows by name which files declare what, and works out which method a call goes to.
+/// Knows by name which files declare and call what, and works out which method a call goes to.
 pub struct Index {
     languages: Languages,
     files: BTreeMap<String, Symbols>,
     declared_in: HashMap<String, BTreeSet<String>>,
+    called_in: HashMap<String, BTreeSet<String>>,
 }
 
 impl Index {
@@ -24,13 +29,58 @@ impl Index {
             languages,
             files: BTreeMap::new(),
             declared_in: HashMap::new(),
+            called_in: HashMap::new(),
         }
     }
 
-    pub fn add_file(&mut self, path: &str, source: &str) {
+    /// Reads every file git knows or would add, so ignored folders stay out.
+    pub fn of_repository(root: &Path, languages: Languages) -> Result<Self, GitError> {
+        let listing = read_git(
+            root,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        )?;
+        let paths: BTreeSet<&str> = listing.split_terminator('\0').collect();
+        let read_files: Vec<(&str, Symbols)> = paths
+            .into_par_iter()
+            .filter_map(|path| {
+                let language = languages.for_file(Path::new(path))?;
+                // Git still lists a file that was deleted but not committed.
+                let content = fs::read(root.join(path)).ok()?;
+                let source = String::from_utf8_lossy(&content);
+                Some((path, read_symbols(language, &source)))
+            })
+            .collect();
+
+        let mut index = Self::new(languages);
+        for (path, symbols) in read_files {
+            index.insert(path, symbols);
+        }
+        Ok(index)
+    }
+
+    pub fn update_file(&mut self, path: &str, source: &str) {
+        self.remove_file(path);
         if let Some(language) = self.languages.for_file(Path::new(path)) {
             let symbols = read_symbols(language, source);
             self.insert(path, symbols);
+        }
+    }
+
+    pub fn remove_file(&mut self, path: &str) {
+        let Some(symbols) = self.files.remove(path) else {
+            return;
+        };
+        for name in declared_names(&symbols) {
+            forget(&mut self.declared_in, name, path);
+        }
+        for call in &symbols.calls {
+            forget(&mut self.called_in, &call.name, path);
         }
     }
 
@@ -74,6 +124,30 @@ impl Index {
             Receiver::Named(receiver) => self.on_named(path, symbols, call, receiver, same_name),
             Receiver::Expression => same_name,
         }
+    }
+
+    /// The calls that may go to a method: every one that has it among its definitions.
+    pub fn find_callers(&self, path: &str, method: &Method) -> Vec<Place> {
+        let wanted = Place {
+            path: path.to_owned(),
+            line: method.line,
+        };
+        self.called_in
+            .get(&method.name)
+            .into_iter()
+            .flatten()
+            .flat_map(|calling_path| {
+                self.files[calling_path]
+                    .calls
+                    .iter()
+                    .filter(|call| call.name == method.name)
+                    .filter(|call| self.find_definitions(calling_path, call).contains(&wanted))
+                    .map(|call| Place {
+                        path: calling_path.clone(),
+                        line: call.line,
+                    })
+            })
+            .collect()
     }
 
     fn on_own_object(
@@ -148,7 +222,43 @@ impl Index {
         if !on_type.is_empty() {
             return on_type;
         }
-        same_name
+        let fields = self.fields_behind(path, &types, &call.name);
+        if fields.is_empty() { same_name } else { fields }
+    }
+
+    /// Generated getters and setters are not in the source, so they lead to their field.
+    fn fields_behind(&self, path: &str, types: &[&str], method_name: &str) -> Vec<Place> {
+        let Some(language) = self.languages.for_file(Path::new(path)) else {
+            return Vec::new();
+        };
+        let field_names: Vec<String> = language
+            .accessor_prefixes
+            .iter()
+            .filter_map(|prefix| method_name.strip_prefix(prefix.as_str()))
+            .map(with_lowercase_start)
+            .collect();
+        types
+            .iter()
+            .filter_map(|name| self.declared_in.get(*name))
+            .flatten()
+            .flat_map(|path| {
+                self.files[path]
+                    .variables
+                    .iter()
+                    .filter(|variable| field_names.contains(&variable.name))
+                    .filter(|variable| {
+                        variable
+                            .owner
+                            .as_deref()
+                            .is_some_and(|owner| types.contains(&owner))
+                    })
+                    .map(|variable| Place {
+                        path: path.clone(),
+                        line: variable.line,
+                    })
+            })
+            .take(1)
+            .collect()
     }
 
     fn find_type(&self, name: &str) -> Vec<Place> {
@@ -195,6 +305,9 @@ impl Index {
         for name in declared_names(&symbols) {
             remember(&mut self.declared_in, name, path);
         }
+        for call in &symbols.calls {
+            remember(&mut self.called_in, &call.name, path);
+        }
         self.files.insert(path.to_owned(), symbols);
     }
 }
@@ -215,4 +328,20 @@ fn remember(files_by_name: &mut HashMap<String, BTreeSet<String>>, name: &str, p
             files_by_name.insert(name.to_owned(), BTreeSet::from([path.to_owned()]));
         }
     }
+}
+
+fn forget(files_by_name: &mut HashMap<String, BTreeSet<String>>, name: &str, path: &str) {
+    if let Some(paths) = files_by_name.get_mut(name) {
+        paths.remove(path);
+        if paths.is_empty() {
+            files_by_name.remove(name);
+        }
+    }
+}
+
+fn with_lowercase_start(name: &str) -> String {
+    let mut characters = name.chars();
+    characters.next().map_or(String::new(), |first| {
+        first.to_lowercase().chain(characters).collect()
+    })
 }
