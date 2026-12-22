@@ -1,1 +1,6 @@
-{ "grammar": "rust", "fileExtensions": ["rs"], "queries": ["rust/symbols.scm"] }
+{
+  "grammar": "rust",
+  "fileExtensions": ["rs"],
+  "queries": ["rust/symbols.scm"],
+  "ownObjectWords": ["self", "Self"]
+}

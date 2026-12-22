@@ -28,7 +28,7 @@ fn reads_java() {
         calls(&symbols),
         [
             "create: this.viewers.save 4",
-            "create: SharedViewer 4",
+            "create: new SharedViewer 4",
             "create: emails.stream 5",
             "create: ?.map 5",
             "create: Email.normalise 5",
@@ -59,7 +59,7 @@ open();",
         [
             "createShareLink: api.post 2",
             "open: createShareLink 4",
-            "copy: Link 5",
+            "copy: new Link 5",
             "-: open 6"
         ]
     );
@@ -98,7 +98,7 @@ fn reads_csharp() {
             "Land: board.Clear 2",
             "Land: Find 2",
             "Land: ?.Install 2",
-            "Land: Release 2"
+            "Land: new Release 2"
         ]
     );
 }
@@ -123,6 +123,76 @@ fn main() { status(); }",
             "main: status 4"
         ]
     );
+}
+
+#[test]
+fn reads_the_types_of_variables() {
+    let java = read(
+        "Viewers.java",
+        "class Viewers {
+  private final java.util.List<Email> emails;
+  void add(Email email) { var link = new Link(); for (Email each : emails) {} }
+}",
+    );
+    let typescript = read(
+        "links.ts",
+        "class Links { api: Api; }
+function copy(link: Link, from?: Date) { const board = new Board(); let done: Done; }",
+    );
+    let csharp = read(
+        "Board.cs",
+        "class Board { Column first; Card? Top { get; } void Add(Card card) { var link = new Link(); } }",
+    );
+    let rust = read(
+        "repo.rs",
+        "struct Repo { git: Git }
+fn read(repo: &mut Repo) { let folder = TempDir::new(); let path: Path = x; }",
+    );
+
+    assert_eq!(
+        variables(&java),
+        [
+            "Viewers.emails: List",
+            "Viewers.email: Email",
+            "Viewers.link: Link",
+            "Viewers.each: Email"
+        ]
+    );
+    assert_eq!(
+        variables(&typescript),
+        [
+            "Links.api: Api",
+            "link: Link",
+            "from: Date",
+            "board: Board",
+            "done: Done"
+        ]
+    );
+    assert_eq!(
+        variables(&csharp),
+        [
+            "Board.first: Column",
+            "Board.Top: Card",
+            "Board.card: Card",
+            "Board.link: Link"
+        ]
+    );
+    assert_eq!(
+        variables(&rust),
+        [
+            "Repo.git: Git",
+            "repo: Repo",
+            "folder: TempDir",
+            "path: Path"
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_this_is_a_call_on_the_own_object() {
+    let symbols = read("Own.java", "class Own { void run() { this.stop(); } }");
+
+    assert_eq!(calls(&symbols), ["run: stop 1"]);
 }
 
 #[test]
@@ -153,7 +223,7 @@ fn methods(symbols: &Symbols) -> Vec<String> {
         .iter()
         .map(|method| {
             let type_prefix = method
-                .type_name
+                .owner
                 .as_ref()
                 .map_or(String::new(), |name| format!("{name}."));
             format!(
@@ -173,11 +243,26 @@ fn calls(symbols: &Symbols) -> Vec<String> {
                 .caller
                 .map_or("-", |index| symbols.methods[index].name.as_str());
             let receiver = match &call.receiver {
-                Receiver::Nothing => String::new(),
+                Receiver::OwnObject => String::new(),
                 Receiver::Named(name) => format!("{name}."),
+                Receiver::NewObject => "new ".to_owned(),
                 Receiver::Expression => "?.".to_owned(),
             };
             format!("{caller}: {receiver}{} {}", call.name, call.line)
+        })
+        .collect()
+}
+
+fn variables(symbols: &Symbols) -> Vec<String> {
+    symbols
+        .variables
+        .iter()
+        .map(|variable| {
+            let owner = variable
+                .owner
+                .as_ref()
+                .map_or(String::new(), |name| format!("{name}."));
+            format!("{owner}{}: {}", variable.name, variable.type_name)
         })
         .collect()
 }

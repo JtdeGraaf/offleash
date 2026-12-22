@@ -27,11 +27,14 @@ struct Description {
     file_extensions: Vec<String>,
     /// Paths from the `languages` folder, so languages can share a query.
     queries: Vec<String>,
+    /// Words for the object a method runs on, such as `this`.
+    own_object_words: Vec<String>,
 }
 
 pub struct Language {
     pub(crate) grammar: tree_sitter::Language,
     pub(crate) query: Query,
+    pub(crate) own_object_words: Vec<String>,
     file_extensions: Vec<String>,
 }
 
@@ -75,6 +78,7 @@ impl Language {
         Ok(Self {
             grammar,
             query,
+            own_object_words: description.own_object_words,
             file_extensions: description.file_extensions,
         })
     }

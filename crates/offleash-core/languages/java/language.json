@@ -1,1 +1,6 @@
-{ "grammar": "java", "fileExtensions": ["java"], "queries": ["java/symbols.scm"] }
+{
+  "grammar": "java",
+  "fileExtensions": ["java"],
+  "queries": ["java/symbols.scm"],
+  "ownObjectWords": ["this"]
+}

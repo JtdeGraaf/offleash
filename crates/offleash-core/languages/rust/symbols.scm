@@ -18,3 +18,13 @@
 (call_expression
   function: (generic_function
     function: (field_expression value: (_) @call.receiver field: (field_identifier) @call.name)))
+
+(struct_item name: (type_identifier) @type.name) @type
+(enum_item name: (type_identifier) @type.name) @type
+
+(parameter pattern: (identifier) @variable.name type: (_) @variable.type)
+(field_declaration name: (field_identifier) @variable.name type: (_) @variable.type)
+(let_declaration pattern: (identifier) @variable.name type: (_) @variable.type)
+(let_declaration
+  pattern: (identifier) @variable.name
+  value: (call_expression function: (scoped_identifier path: (identifier) @variable.type)))

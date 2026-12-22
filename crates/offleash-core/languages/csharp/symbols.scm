@@ -18,5 +18,16 @@
   function: (member_binding_expression
     name: [(identifier) @call.name (generic_name (identifier) @call.name)]) @call.receiver)
 
-(object_creation_expression type: (identifier) @call.name)
-(object_creation_expression type: (generic_name (identifier) @call.name))
+(object_creation_expression type: (identifier) @call.name) @call.new
+(object_creation_expression type: (generic_name (identifier) @call.name)) @call.new
+
+(parameter type: (_) @variable.type name: (identifier) @variable.name)
+(property_declaration type: (_) @variable.type name: (identifier) @variable.name)
+((variable_declaration
+  type: (_) @variable.type
+  (variable_declarator name: (identifier) @variable.name))
+  (#not-eq? @variable.type "var"))
+(variable_declaration
+  (variable_declarator
+    name: (identifier) @variable.name
+    (object_creation_expression type: (_) @variable.type)))
