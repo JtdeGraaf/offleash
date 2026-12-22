@@ -5,6 +5,13 @@ app:
 inbox:
   empty:
     en: No worktrees yet
+comment:
+  placeholder:
+    en: Write a comment
+  save:
+    en: Save
+  cancel:
+    en: Cancel
 review:
   loading:
     en: Reading the changes…

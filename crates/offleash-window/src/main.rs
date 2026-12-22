@@ -1,6 +1,7 @@
 // Release builds open without a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod comments;
 mod inbox;
 mod peek;
 mod review;

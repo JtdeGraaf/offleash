@@ -21,11 +21,13 @@ use offleash_core::language::Languages;
 use rust_i18n::t;
 use thiserror::Error;
 
+use crate::comments::Comments;
 use crate::peek::{Peek, position_of};
 
 /// Everything a worktree changed since it left its base.
 pub struct Review {
     content: Content,
+    comments: Entity<Comments>,
     peek: Option<Peek>,
     /// The name under the pointer while Ctrl is down.
     link: Option<(DiffLinePosition, Range<usize>)>,
@@ -73,8 +75,12 @@ impl Review {
         })
         .detach();
 
+        let comments = cx.new(|_| Comments::default());
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+
         Self {
             content: message(t!("review.loading")),
+            comments,
             peek: None,
             link: None,
         }
@@ -219,8 +225,8 @@ impl Render for Review {
                 .justify_center()
                 .child(Label::new(text.clone())),
             Content::Changes(changes) => {
-                let panels = v_resizable("review")
-                    .child(resizable_panel().child(self.show_code(&changes.diff, cx)));
+                let code = Comments::show_in(&self.comments, self.show_code(&changes.diff, cx), cx);
+                let panels = v_resizable("review").child(resizable_panel().child(code));
                 page.child(match &self.peek {
                     Some(peek) => panels.child(resizable_panel().child(self.show_peek(peek, cx))),
                     None => panels,
