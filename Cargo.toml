@@ -11,6 +11,8 @@ publish = false
 [workspace.dependencies]
 # Exact on purpose: GPUI breaks often, and GPUI Kit's minor releases can pass that on.
 gpui-kit = "=1.1.0"
+rust-i18n = "4.2.0"
+serde_json = "1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 
