@@ -1,8 +1,8 @@
 // Release builds open without a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod command;
 mod comments;
-mod hook;
 mod inbox;
 mod peek;
 mod review;
@@ -11,31 +11,47 @@ mod theme;
 mod time;
 
 use std::env;
-use std::path::PathBuf;
+use std::error::Error;
+use std::process::exit;
 
 use gpui_kit::{
     AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, assets, init,
     open_window,
 };
+use offleash_core::settings::find_data_folder;
+use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
-use crate::review::Opened;
 use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
-const USAGE: &str = "usage: offleash [<worktree folder> <base branch or commit> | hook]";
+const USAGE: &str =
+    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook]";
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let opened = match arguments.as_slice() {
-        [] => None,
-        [command] if command == "hook" => hook::run(),
-        [folder, base] => Some(Opened::from_folder(PathBuf::from(folder), base.clone())),
-        _ => {
-            eprintln!("{USAGE}");
-            std::process::exit(2);
-        }
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let result = match words.as_slice() {
+        [] => show_window(),
+        ["open", folder] => command::open(folder, None),
+        ["open", folder, _] => command::open(folder, arguments.last()),
+        ["mcp"] => command::mcp(),
+        ["hook"] => command::hook(),
+        _ => Err(USAGE.into()),
+    };
+    if let Err(error) = result {
+        eprintln!("offleash: {error}");
+        exit(1);
+    }
+}
+
+fn show_window() -> Result<(), Box<dyn Error>> {
+    let data_folder = find_data_folder()?;
+    let Some(lock) = claim_window(&data_folder)? else {
+        // It is open already, so that one comes to the front.
+        WindowRequests::open(&data_folder)?.ask(&WindowRequest::default())?;
+        return Ok(());
     };
 
     application().with_assets(assets::Assets).run(|cx| {
@@ -49,9 +65,12 @@ fn main() {
             }),
             ..Default::default()
         };
-        open_window(options, cx, |_, cx| cx.new(|cx| Shell::new(opened, cx)))
-            .detach_and_log_err(cx);
+        open_window(options, cx, |window, cx| {
+            cx.new(|cx| Shell::new(lock, data_folder, window, cx))
+        })
+        .detach_and_log_err(cx);
     });
+    Ok(())
 }
 
 #[cfg(test)]

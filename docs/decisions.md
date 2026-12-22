@@ -3,6 +3,18 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-22 · AI tools start their own MCP helper, no local web server
+
+`offleash mcp` talks over standard input and output, and shares the database with the window. Replaces the MCP server
+over local HTTP from [idea.md](idea.md#tech-stack).
+**Why:** Jan wants Claude to open Offleash, which a server inside a closed app can't do. Without a port there is also
+nothing for a website or another program to connect to.
+
+## 2026-12-22 · Offleash passes on comments, and never chats
+
+It may hand comments to an AI tool, but never starts, prompts or chats with one.
+**Why:** a chat would make it a second Claude Desktop, which solves none of the problems Offleash is for.
+
 ## 2026-12-22 · GPUI, without a fallback
 
 The window is built with GPUI Kit. Tauri with React is no longer an option to compare with, so a part that falls short

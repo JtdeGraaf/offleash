@@ -29,30 +29,28 @@ The first build compiles GPUI and takes a while.
 
 ## Connect Claude Code
 
-Build the app first with `cargo build --release`. Then add the MCP server, so Claude can read your comments and mark
-them as handled:
+Install the program first, and again after every change you want to use:
 
 ```
-claude mcp add --scope user --transport http offleash http://127.0.0.1:47615/mcp
+bash scripts/install.sh
 ```
 
-That is enough: ask Claude to "handle my Offleash comments" whenever you like.
+Then let Claude Code use it in all your projects, with the full path to the program:
 
-Optional: to hand new comments to Claude by themselves while it is still working, add these hooks to `~/.claude/settings.json`, next to any
-hooks that are already there. Use the full path to the program:
-
-```json
-{
-  "hooks": {
-    "PostToolBatch": [
-      { "hooks": [{ "type": "command", "command": "C:/path/to/offleash.exe", "args": ["hook"], "timeout": 10 }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "C:/path/to/offleash.exe", "args": ["hook"], "timeout": 10 }] }
-    ]
-  }
-}
+```
+claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe mcp
 ```
 
-The first hook runs after every step Claude takes, the second when it is about to stop. Claude does not wake up for a
-comment you write after that: ask it to read your Offleash comments.
+Claude can now open Offleash on the worktree it works in, find and show another worktree, and read and handle your
+comments. This also works while Offleash is closed. Ask for example "open this in Offleash", "show me the worktree of
+HUUS-142" or "handle my Offleash comments".
+
+Optional: hooks hand new comments to Claude by themselves while it is still working. This repository has them in
+`.claude/settings.json`; copy the `hooks` part to `~/.claude/settings.json` to have them everywhere. The first runs
+after every step Claude takes, the second when it is about to stop. Claude does not wake up for a comment you write
+after that.
+
+## From a terminal
+
+`offleash` opens the inbox, and `offleash open <worktree folder> [<base branch or commit>]` a worktree. Both use the
+window that is already open.

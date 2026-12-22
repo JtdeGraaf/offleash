@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -11,7 +10,7 @@ use gpui_kit::{
     Styled as _, Task, Window, div, relative,
 };
 use offleash_core::git::{GitError, find_worktree_root};
-use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_worktrees};
+use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_all_worktrees};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use rust_i18n::t;
 
@@ -271,21 +270,14 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
 
 fn find_worktrees() -> Result<Found, SettingsError> {
     let settings = SettingsFile::find()?.read()?;
-    let mut worktrees = Vec::new();
-    let mut problems = Vec::new();
-    for repository in &settings.repositories {
-        match read_worktrees(repository, &settings) {
-            Ok(found) => worktrees.extend(found),
-            Err(error) => problems.push(not_read(repository, &error)),
-        }
-    }
-    // Two chosen folders can be worktrees of the same repository.
-    let mut known = HashSet::new();
-    worktrees.retain(|worktree| known.insert(worktree.path.clone()));
+    let (worktrees, problems) = read_all_worktrees(&settings);
     Ok(Found {
         settings,
         entries: group_by_ticket(worktrees),
-        problems,
+        problems: problems
+            .iter()
+            .map(|(repository, error)| not_read(repository, error))
+            .collect(),
     })
 }
 

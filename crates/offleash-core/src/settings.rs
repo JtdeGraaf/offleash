@@ -39,9 +39,8 @@ pub struct Settings {
     pub inbox_refresh_seconds: u64,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
-    /// Where AI tools connect, on this PC only.
-    pub mcp_port: u16,
-    pub comment_refresh_milliseconds: u64,
+    /// How soon the window notices what an AI tool did.
+    pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
     pub longest_hook_text: usize,
     pub watch: WatchSettings,

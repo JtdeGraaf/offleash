@@ -16,18 +16,20 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, CursorStyle, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, Context, CursorStyle, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, transparent_black,
 };
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
-use offleash_core::comments::{CommentError, CommentStore, WorktreeKey};
+use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::database::DatabaseError;
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::Worktree;
 use offleash_core::index::{Index, Place};
 use offleash_core::language::Languages;
 use offleash_core::settings::{SettingsError, SettingsFile, find_data_folder};
 use offleash_core::watch::{WatchEvent, WorktreeWatch, watch_worktree};
+use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 use thiserror::Error;
 
@@ -37,6 +39,7 @@ use crate::peek::{Peek, position_of};
 
 /// Everything a worktree changed since it left its base, kept up to date while someone works in it.
 pub struct Review {
+    folder: PathBuf,
     title: SharedString,
     base: String,
     content: Content,
@@ -58,7 +61,14 @@ impl EventEmitter<ReviewClosed> for Review {}
 pub struct Opened {
     folder: PathBuf,
     base: String,
-    title: SharedString,
+    pub title: SharedString,
+    pub place: Option<ShownPlace>,
+}
+
+/// A file to go to, and a line in it.
+pub struct ShownPlace {
+    path: String,
+    line: Option<usize>,
 }
 
 enum Content {
@@ -96,18 +106,22 @@ enum ReviewError {
     #[error(transparent)]
     Settings(#[from] SettingsError),
     #[error(transparent)]
-    Comments(#[from] CommentError),
+    Comments(#[from] DatabaseError),
     #[error(transparent)]
     NotUnderstood(#[from] DiffParseError),
 }
 
 impl Opened {
-    pub fn from_folder(folder: PathBuf, base: String) -> Self {
-        let name = folder.file_name().map(|name| name.to_string_lossy());
+    /// What another program asked for.
+    pub fn asked(worktree: &Worktree, request: WindowRequest) -> Self {
+        let opened = Self::from(worktree);
         Self {
-            title: name.unwrap_or_default().into_owned().into(),
-            folder,
-            base,
+            base: request.base.unwrap_or(opened.base),
+            place: request.path.map(|path| ShownPlace {
+                path,
+                line: request.line,
+            }),
+            ..opened
         }
     }
 }
@@ -117,7 +131,14 @@ impl From<&Worktree> for Opened {
         Self {
             folder: worktree.path.clone(),
             base: worktree.base.clone(),
-            title: worktree_name(worktree),
+            title: t!(
+                "review.title",
+                repository = worktree.repository,
+                name = worktree_name(worktree)
+            )
+            .to_string()
+            .into(),
+            place: None,
         }
     }
 }
@@ -128,14 +149,20 @@ impl Review {
             folder,
             base,
             title,
+            place,
         } = opened;
+        let opened_folder = folder.clone();
         let compared_with = base.clone();
         let updates = cx.spawn(async move |review, cx| {
             let first_base = compared_with.clone();
             let first_look = cx
                 .background_spawn(async move { look_first(&folder, &first_base) })
                 .await;
-            let started = review.update(cx, |review, cx| review.start(first_look, cx));
+            let started = review.update(cx, |review, cx| {
+                let started = review.start(first_look, cx);
+                review.show_place(place, cx);
+                started
+            });
             let Ok(Some((root, _watch, events))) = started else {
                 return;
             };
@@ -161,6 +188,7 @@ impl Review {
         let comments = cx.new(|_| Comments::default());
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
         Self {
+            folder: opened_folder,
             title,
             base,
             content: Content::Message(t!("review.loading").to_string().into()),
@@ -171,6 +199,34 @@ impl Review {
             notice: None,
             _updates: updates,
         }
+    }
+
+    pub fn shows(&self, opened: &Opened) -> bool {
+        self.folder == opened.folder && self.base == opened.base
+    }
+
+    pub fn is_writing(&self, cx: &App) -> bool {
+        self.comments.read(cx).is_writing(cx)
+    }
+
+    /// Goes to a line, or to the changes in a file.
+    pub fn show_place(&mut self, place: Option<ShownPlace>, cx: &mut Context<Self>) {
+        let (Some(place), Content::Changes(live)) = (place, &self.content) else {
+            return;
+        };
+        self.is_following = false;
+        if place.line.is_none() && live.files.contains_key(&place.path) {
+            live.diff
+                .update(cx, |diff, cx| diff.scroll_to_file(&place.path, cx));
+            self.peek = None;
+            cx.notify();
+            return;
+        }
+        let place = Place {
+            path: place.path,
+            line: place.line.unwrap_or(1),
+        };
+        self.go_to(&place, cx);
     }
 
     /// Gives back what is needed to wait for the next edits.
@@ -262,7 +318,7 @@ impl Review {
             let place = diff.top_visible_line(DiffSide::Modified);
             diff.set_files(shown, cx);
             if let Some(latest_edit) = latest_edit {
-                jump_to_edit(diff, &latest_edit, lines_above, cx);
+                jump_to_line(diff, &latest_edit, lines_above, cx);
             } else if let Some(place) = place {
                 diff.scroll_to_line(place, cx);
             }
@@ -283,7 +339,7 @@ impl Review {
             && let Some(latest_edit) = live.latest_edit.clone().filter(|_| is_following)
         {
             live.diff.update(cx, |diff, cx| {
-                jump_to_edit(diff, &latest_edit, live.lines_above_edit, cx);
+                jump_to_line(diff, &latest_edit, live.lines_above_edit, cx);
             });
         }
         cx.notify();
@@ -334,8 +390,10 @@ impl Review {
         };
         let position = position_of(place);
         if live.diff.read(cx).has_line(&position) {
-            live.diff
-                .update(cx, |diff, cx| diff.scroll_to_line(position, cx));
+            let lines_above = live.lines_above_edit;
+            live.diff.update(cx, |diff, cx| {
+                jump_to_line(diff, &position, lines_above, cx);
+            });
             self.peek = None;
         } else {
             self.peek = Some(Peek::at(&live.root, place, cx));
@@ -552,16 +610,16 @@ fn show_message(text: SharedString) -> AnyElement {
         .into_any_element()
 }
 
-/// Shows some code above the edit as well, as far as the diff has it.
-fn jump_to_edit(
+/// Shows some code above the line as well, as far as the diff has it.
+fn jump_to_line(
     diff: &mut DiffState,
-    edit: &DiffLinePosition,
+    line: &DiffLinePosition,
     lines_above: usize,
     cx: &mut Context<DiffState>,
 ) {
-    let first_line = edit.line().saturating_sub(lines_above).max(1);
-    let top = (first_line..=edit.line())
-        .map(|line| DiffLinePosition::new(edit.path().clone(), edit.side(), line))
+    let first_line = line.line().saturating_sub(lines_above).max(1);
+    let top = (first_line..=line.line())
+        .map(|number| DiffLinePosition::new(line.path().clone(), line.side(), number))
         .find(|position| diff.has_line(position));
     if let Some(top) = top {
         diff.scroll_to_line(top, cx);
@@ -595,7 +653,7 @@ fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
         files,
         lines_above_edit: settings.lines_above_edit,
         comments: CommentStore::open(&find_data_folder()?)?,
-        comment_refresh: Duration::from_millis(settings.comment_refresh_milliseconds),
+        comment_refresh: Duration::from_millis(settings.refresh_milliseconds),
         watch,
     })
 }

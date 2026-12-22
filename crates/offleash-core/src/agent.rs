@@ -1,14 +1,19 @@
 //! What Offleash tells an AI tool from outside. It never starts or prompts one itself.
 
+use std::cmp::Reverse;
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 
 use crate::comments::{Comment, CommentError, CommentStore, Side, WorktreeKey};
+use crate::git::GitError;
+use crate::inbox::Worktree;
 
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const NEW_COMMENTS: &str = include_str!("../agent-texts/new-comments.md");
 
 #[derive(Debug, Error)]
@@ -75,6 +80,48 @@ pub fn describe(comments: &[Comment]) -> String {
             place.line,
             place.code.trim(),
             comment.text
+        )
+        .expect("writing to a string never fails");
+    }
+    text
+}
+
+/// Worktrees as an AI tool reads them, the last changed one first.
+pub fn describe_worktrees(
+    mut worktrees: Vec<Worktree>,
+    problems: &[(PathBuf, GitError)],
+    search: &str,
+    now: SystemTime,
+) -> String {
+    let search = search.to_lowercase();
+    worktrees.sort_by_key(|worktree| Reverse(worktree.last_change));
+    let mut text = String::new();
+    for worktree in worktrees {
+        let branch = worktree.branch.as_deref().unwrap_or("no branch");
+        let days = worktree
+            .last_change
+            .and_then(|change| now.duration_since(change).ok())
+            .map_or(0, |age| age.as_secs() / SECONDS_PER_DAY);
+        // The branch has the ticket in it.
+        let line = format!(
+            "{} | {branch} | {} | changed {days} days ago\n",
+            worktree.repository,
+            worktree.path.display()
+        );
+        if line.to_lowercase().contains(&search) {
+            text.push_str(&line);
+        }
+    }
+    if text.is_empty() {
+        text.push_str(
+            "No worktree found. The user can add repositories in the inbox of Offleash.\n",
+        );
+    }
+    for (repository, problem) in problems {
+        writeln!(
+            text,
+            "{} could not be read: {problem}",
+            repository.display()
         )
         .expect("writing to a string never fails");
     }

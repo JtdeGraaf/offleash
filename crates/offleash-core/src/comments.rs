@@ -1,26 +1,24 @@
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-use std::{fs, io};
+use std::fs;
+use std::path::Path;
+use std::time::SystemTime;
 
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use thiserror::Error;
 
-const FILE_NAME: &str = "offleash.db";
-const SCHEMA: &str = include_str!("../database/1-comments.sql");
-const SCHEMA_VERSION: i64 = 1;
-/// The window, the MCP server and the hook can all write at the same moment.
-const LONGEST_WAIT: Duration = Duration::from_secs(5);
+use crate::database::{DatabaseError, open_database, read_version};
 
 #[derive(Debug, Error)]
 pub enum CommentError {
-    #[error("the folder for comments could not be made: {0}")]
-    Folder(#[source] io::Error),
-    #[error("the comments could not be read or saved: {0}")]
-    Database(#[from] rusqlite::Error),
-    #[error("the comments were saved by a newer version of Offleash")]
-    TooNew,
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
     #[error("there is no open comment {0} in this worktree")]
     NotFound(i64),
+}
+
+impl From<rusqlite::Error> for CommentError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error.into())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,25 +70,8 @@ impl WorktreeKey {
 pub struct CommentStore(Connection);
 
 impl CommentStore {
-    pub fn open(data_folder: &Path) -> Result<Self, CommentError> {
-        fs::create_dir_all(data_folder).map_err(CommentError::Folder)?;
-        let path: PathBuf = data_folder.join(FILE_NAME);
-        let mut connection = Connection::open(path)?;
-        connection.busy_timeout(LONGEST_WAIT)?;
-        connection.pragma_update(None, "journal_mode", "wal")?;
-
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 =
-            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > SCHEMA_VERSION {
-            return Err(CommentError::TooNew);
-        }
-        if version < SCHEMA_VERSION {
-            transaction.execute_batch(SCHEMA)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
-        transaction.commit()?;
-        Ok(Self(connection))
+    pub fn open(data_folder: &Path) -> Result<Self, DatabaseError> {
+        Ok(Self(open_database(data_folder)?))
     }
 
     /// `commit` is the one that was checked out.
@@ -197,11 +178,9 @@ impl CommentStore {
         Ok(())
     }
 
-    /// A number that changes when the MCP server or the hook saved something.
-    pub fn version(&self) -> Result<i64, CommentError> {
-        Ok(self
-            .0
-            .pragma_query_value(None, "data_version", |row| row.get(0))?)
+    /// A number that changes when an AI tool saved something.
+    pub fn version(&self) -> Result<i64, DatabaseError> {
+        read_version(&self.0)
     }
 
     fn select(

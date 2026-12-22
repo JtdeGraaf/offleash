@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod changes;
 pub mod comments;
+pub mod database;
 pub mod git;
 pub mod inbox;
 pub mod index;
@@ -11,3 +12,4 @@ pub mod mcp;
 pub mod settings;
 pub mod symbols;
 pub mod watch;
+pub mod window;

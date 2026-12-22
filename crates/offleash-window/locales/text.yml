@@ -53,14 +53,22 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
-agent:
-  not_connected:
-    en: "AI tools can't connect: %{reason}"
+window:
+  not_reachable:
+    en: "AI tools can't open worktrees here: %{reason}"
+  not_shown:
+    en: "The worktree could not be opened: %{reason}"
+  waiting:
+    en: "An AI tool wants to show %{title}. Your comment is not saved yet."
+  show:
+    en: Show it
 review:
   loading:
     en: Reading the changes…
   empty:
     en: "No changes since %{base} yet"
+  title:
+    en: "%{repository} · %{name}"
   since:
     en: "since %{base}"
   back:

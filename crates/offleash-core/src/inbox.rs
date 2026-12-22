@@ -1,11 +1,12 @@
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::git::{GitError, read_git};
+use crate::git::{GitError, find_worktree_root, read_git};
 use crate::settings::Settings;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
@@ -83,6 +84,39 @@ pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Work
         })
         .collect();
     Ok(worktrees)
+}
+
+/// The worktree that `folder` is in, also when its repository is not in the inbox.
+pub fn find_worktree(folder: &Path, settings: &Settings) -> Result<Worktree, GitError> {
+    let root = find_worktree_root(folder)?;
+    let known = read_worktrees(&root, settings)?;
+    let found = known
+        .into_iter()
+        .find(|worktree| is_same_folder(&worktree.path, &root));
+    found.ok_or_else(|| GitError::Failed(format!("{} is not a worktree", root.display())))
+}
+
+fn is_same_folder(one: &Path, other: &Path) -> bool {
+    match (fs::canonicalize(one), fs::canonicalize(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
+}
+
+/// The worktrees of all repositories in the inbox, and what went wrong per repository.
+pub fn read_all_worktrees(settings: &Settings) -> (Vec<Worktree>, Vec<(PathBuf, GitError)>) {
+    let mut worktrees = Vec::new();
+    let mut problems = Vec::new();
+    for repository in &settings.repositories {
+        match read_worktrees(repository, settings) {
+            Ok(found) => worktrees.extend(found),
+            Err(error) => problems.push((repository.clone(), error)),
+        }
+    }
+    // Two added folders can be worktrees of the same repository.
+    let mut known = HashSet::new();
+    worktrees.retain(|worktree| known.insert(worktree.path.clone()));
+    (worktrees, problems)
 }
 
 /// Puts work on the same ticket together, with the latest work on top.

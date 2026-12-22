@@ -94,6 +94,13 @@ impl Comments {
         }));
     }
 
+    /// Whether there is text that isn't saved yet.
+    pub fn is_writing(&self, cx: &App) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
+    }
+
     /// Why comments could not be read or saved the last time.
     pub fn problem(&self) -> Option<&SharedString> {
         self.problem.as_ref()

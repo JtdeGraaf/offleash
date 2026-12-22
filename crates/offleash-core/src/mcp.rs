@@ -1,73 +1,47 @@
-//! The MCP server that AI tools on this PC connect to.
+//! The MCP server. An AI tool starts it as its own process, so it also works while the window is closed.
 
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{io, thread};
+use std::sync::Arc;
+use std::time::SystemTime;
+use std::{error, io};
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
+use rmcp::transport::stdio;
+use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use thiserror::Error;
 
-use crate::agent::describe;
-use crate::comments::{CommentError, CommentStore, WorktreeKey};
+use crate::agent::{describe, describe_worktrees};
+use crate::comments::{CommentStore, WorktreeKey};
+use crate::inbox::{find_worktree, read_all_worktrees};
+use crate::settings::SettingsFile;
+use crate::window::{WindowRequest, WindowRequests, claim_window};
 
-const PATH: &str = "/mcp";
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
 
-#[derive(Debug, Error)]
-pub enum McpError {
-    #[error("port {0} is not free: {1}")]
-    PortTaken(u16, #[source] io::Error),
-    #[error("the server could not start: {0}")]
-    NotStarted(#[source] io::Error),
-    #[error(transparent)]
-    Comments(#[from] CommentError),
-}
+/// Starts the program that shows the window.
+pub type StartWindow = fn() -> io::Result<()>;
 
-/// Starts the server for as long as the program runs, and tells where it listens.
-/// Port 0 takes any free port.
-pub fn start_server(port: u16, data_folder: &Path) -> Result<SocketAddr, McpError> {
-    let store = Arc::new(Mutex::new(CommentStore::open(data_folder)?));
-    // Never on the network: the comments and code are only for this PC.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .map_err(|error| McpError::PortTaken(port, error))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(McpError::NotStarted)?;
-    let address = listener.local_addr().map_err(McpError::NotStarted)?;
+/// Serves the tools over standard input and output, until the AI tool hangs up.
+pub fn serve(data_folder: PathBuf, start_window: StartWindow) -> Result<(), Box<dyn error::Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()
-        .map_err(McpError::NotStarted)?;
-
-    // Browsers always name the website a request comes from, and no website is allowed.
-    // Without sessions, an AI tool stays connected when Offleash restarts.
-    let config = StreamableHttpServerConfig::default()
-        .enforce_origin_validation()
-        .with_legacy_session_mode(false)
-        .with_json_response(true);
-    let service = StreamableHttpService::new(
-        move || Ok(OffleashTools(store.clone())),
-        Arc::new(LocalSessionManager::default()),
-        config,
-    );
-    let router = axum::Router::new().route_service(PATH, service);
-    thread::spawn(move || {
-        runtime.block_on(async {
-            let listener = tokio::net::TcpListener::from_std(listener)?;
-            axum::serve(listener, router).await
-        })
-    });
-    Ok(address)
+        .build()?;
+    let tools = OffleashTools {
+        data_folder: data_folder.into(),
+        start_window,
+    };
+    runtime.block_on(async {
+        tools.serve(stdio()).await?.waiting().await?;
+        Ok(())
+    })
 }
 
 #[derive(Clone)]
-struct OffleashTools(Arc<Mutex<CommentStore>>);
+struct OffleashTools {
+    data_folder: Arc<Path>,
+    start_window: StartWindow,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -87,6 +61,24 @@ struct ResolveComment {
     answer: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ListWorktrees {
+    /// Only worktrees with this in their ticket, branch, repository or folder. Leave out for all.
+    search: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct OpenReview {
+    /// The absolute path of the worktree to show.
+    folder: PathBuf,
+    /// A file to jump to, relative to the worktree, such as src/Page.java.
+    file: Option<String>,
+    /// A line in that file.
+    line: Option<usize>,
+}
+
 #[tool_router]
 impl OffleashTools {
     #[tool(
@@ -96,14 +88,10 @@ impl OffleashTools {
         &self,
         Parameters(GetComments { folder }): Parameters<GetComments>,
     ) -> Result<String, String> {
-        let worktree = find_worktree(&folder)?;
-        let mut store = self.store();
-        store
-            .take_unsent(&worktree, <[_]>::len)
-            .map_err(|error| error.to_string())?;
-        let comments = store
-            .read_open(&worktree)
-            .map_err(|error| error.to_string())?;
+        let worktree = find_key(&folder)?;
+        let mut store = CommentStore::open(&self.data_folder).map_err(as_text)?;
+        store.take_unsent(&worktree, <[_]>::len).map_err(as_text)?;
+        let comments = store.read_open(&worktree).map_err(as_text)?;
         if comments.is_empty() {
             return Ok("There are no open comments.".to_owned());
         }
@@ -117,15 +105,54 @@ impl OffleashTools {
         &self,
         Parameters(ResolveComment { folder, id, answer }): Parameters<ResolveComment>,
     ) -> Result<String, String> {
-        let worktree = find_worktree(&folder)?;
-        self.store()
+        let worktree = find_key(&folder)?;
+        CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
             .resolve(&worktree, id, answer.trim())
-            .map_err(|error| error.to_string())?;
+            .map_err(as_text)?;
         Ok(format!("Comment {id} is marked as handled."))
     }
 
-    fn store(&self) -> MutexGuard<'_, CommentStore> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    #[tool(
+        description = "Lists the worktrees of the user's repositories, the last changed one first."
+    )]
+    fn list_worktrees(
+        &self,
+        Parameters(ListWorktrees { search }): Parameters<ListWorktrees>,
+    ) -> Result<String, String> {
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let (worktrees, problems) = read_all_worktrees(&settings);
+        let search = search.unwrap_or_default();
+        Ok(describe_worktrees(
+            worktrees,
+            &problems,
+            &search,
+            SystemTime::now(),
+        ))
+    }
+
+    #[tool(
+        description = "Shows a worktree to the user in Offleash, with its changes since the main branch. Starts Offleash when it is closed."
+    )]
+    fn open_review(
+        &self,
+        Parameters(OpenReview { folder, file, line }): Parameters<OpenReview>,
+    ) -> Result<String, String> {
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let worktree = find_worktree(&folder, &settings).map_err(as_text)?;
+        let shown = worktree.path.display().to_string();
+        let request = WindowRequest {
+            worktree: Some(worktree.path),
+            base: None,
+            path: file.map(|file| file.replace('\\', "/")),
+            line,
+        };
+        ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
+        Ok(format!("Offleash shows {shown}."))
     }
 }
 
@@ -137,7 +164,26 @@ impl ServerHandler for OffleashTools {
     }
 }
 
-fn find_worktree(folder: &Path) -> Result<WorktreeKey, String> {
+/// Has the open window show something, or starts one that does.
+pub fn ask_for_window(
+    data_folder: &Path,
+    request: &WindowRequest,
+    start_window: StartWindow,
+) -> Result<(), Box<dyn error::Error>> {
+    WindowRequests::open(data_folder)?.ask(request)?;
+    // Let go of again right away, so the new window can have it.
+    let is_closed = claim_window(data_folder)?.is_some();
+    if is_closed {
+        start_window()?;
+    }
+    Ok(())
+}
+
+fn find_key(folder: &Path) -> Result<WorktreeKey, String> {
     WorktreeKey::find(folder)
         .ok_or_else(|| format!("{} is not in a git worktree.", folder.display()))
+}
+
+fn as_text(error: impl ToString) -> String {
+    error.to_string()
 }

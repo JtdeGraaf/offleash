@@ -6,8 +6,7 @@
   "activeDays": 7,
   "inboxRefreshSeconds": 30,
   "linesAboveEdit": 4,
-  "mcpPort": 47615,
-  "commentRefreshMilliseconds": 500,
+  "refreshMilliseconds": 500,
   "longestHookText": 8000,
   "watch": {
     "quietMilliseconds": 300,

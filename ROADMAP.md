@@ -69,7 +69,8 @@ Including while an agent is building.
 - [x] New comments reach Claude Code while it works, through a hook.
 - [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
 - [x] Keep a comment at its place when the agent changes that very line.
-- [ ] `open_review`, `submit_plan`, `submit_walkthrough` and `find_usages`.
+- [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.
+- [ ] `submit_plan`, `submit_walkthrough` and `find_usages`.
 
 ## 5. Several repos in one review
 
