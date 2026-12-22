@@ -103,6 +103,24 @@ fn every_file_is_in_exactly_one_group_and_small_settings_come_first() {
 }
 
 #[test]
+fn a_folder_with_capitals_and_a_language_without_an_index_are_still_known() {
+    let groups = groups_of(&[
+        new_file("game/Locales/ui.csv", "ok,OK\n"),
+        new_file("tools/report.py", "print(1)\n"),
+        new_file("app/Latest.java", &java("Latest", "")),
+    ]);
+
+    assert_eq!(
+        outline(&groups),
+        [
+            "Code Latest: Latest.java",
+            "Code report: report.py",
+            "Translations: ui.csv",
+        ]
+    );
+}
+
+#[test]
 fn says_what_a_group_uses_from_another() {
     let long = |name: &str, body: &str| java(name, &format!("{body}\n{}", "int x;\n".repeat(200)));
     let groups = groups_of(&[

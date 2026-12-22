@@ -213,6 +213,12 @@ fn show_settings_change(change: &SettingsChange, cx: &Context<Review>) -> impl I
             .text_color(color)
             .child(line.clone())
     });
+    let has_lines = !change.lines.is_empty();
+    let no_lines = (!has_lines).then(|| {
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .child(t!("overview.no_lines").to_string())
+    });
     let hidden = (change.hidden_lines > 0).then(|| {
         div()
             .text_color(cx.theme().muted_foreground)
@@ -224,8 +230,15 @@ fn show_settings_change(change: &SettingsChange, cx: &Context<Review>) -> impl I
         .w_full()
         .pl_6()
         .pt_1()
-        .child(div().flex().child(open))
         .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(open)
+                .children(no_lines),
+        )
+        .children(has_lines.then(|| {
             div()
                 .flex()
                 .flex_col()
@@ -236,6 +249,6 @@ fn show_settings_change(change: &SettingsChange, cx: &Context<Review>) -> impl I
                 .bg(cx.theme().muted)
                 .font_family(cx.theme().mono_font_family.clone())
                 .children(lines)
-                .children(hidden),
-        )
+                .children(hidden)
+        }))
 }

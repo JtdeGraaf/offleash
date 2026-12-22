@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -73,7 +73,7 @@ pub struct FileKinds {
     pub translations: GlobSet,
     #[serde(deserialize_with = "read_file_patterns")]
     pub docs: GlobSet,
-    /// Belongs next to code, such as database scripts and style sheets.
+    /// Belongs next to code, such as database scripts, style sheets, and code in a language the index can't read.
     #[serde(deserialize_with = "read_file_patterns")]
     pub beside_code: GlobSet,
     /// Top folders with what the user sees, which are read before the rest.
@@ -179,8 +179,21 @@ fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Regex, D::
 }
 
 /// A pattern without a slash is about the file name, in any folder.
-pub(crate) fn read_file_patterns<'de, D: Deserializer<'de>>(
+/// `locales` is also for a folder that is called `Locales`.
+fn read_file_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GlobSet, D::Error> {
+    read_globs(deserializer, true)
+}
+
+/// Capitals count, or `*Test.java` would be for `Latest.java` too.
+pub(crate) fn read_exact_file_patterns<'de, D: Deserializer<'de>>(
     deserializer: D,
+) -> Result<GlobSet, D::Error> {
+    read_globs(deserializer, false)
+}
+
+fn read_globs<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    ignores_case: bool,
 ) -> Result<GlobSet, D::Error> {
     let mut patterns = GlobSetBuilder::new();
     for pattern in Vec::<String>::deserialize(deserializer)? {
@@ -189,7 +202,10 @@ pub(crate) fn read_file_patterns<'de, D: Deserializer<'de>>(
         } else {
             format!("**/{pattern}")
         };
-        patterns.add(Glob::new(&full_pattern).map_err(serde::de::Error::custom)?);
+        let glob = GlobBuilder::new(&full_pattern)
+            .case_insensitive(ignores_case)
+            .build();
+        patterns.add(glob.map_err(serde::de::Error::custom)?);
     }
     patterns.build().map_err(serde::de::Error::custom)
 }

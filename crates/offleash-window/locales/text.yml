@@ -107,6 +107,8 @@ overview:
     en: "%{names} (%{number})"
   uses:
     en: "Uses %{uses}"
+  no_lines:
+    en: Changed without lines to show, such as an image or a new name
   hidden_lines:
     en: "%{count} more lines"
 panel:

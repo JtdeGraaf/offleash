@@ -30,6 +30,7 @@
     "*.g.cs",
     "*.uid",
     "*.import",
+    "*.translation",
     "*.gen.*",
     "**/generated/**"
   ],
@@ -38,6 +39,8 @@
     "docs": ["*.md", "*.txt", "*.adoc"],
     "besideCode": [
       "*.sql", "*.html", "*.css", "*.scss", "*.vue", "*.xaml", "*.axaml", "*.tscn", "*.graphql", "*.proto", "*.scm",
+      "*.js", "*.jsx", "*.py", "*.go", "*.kt", "*.kts", "*.groovy", "*.c", "*.cpp", "*.h", "*.hpp", "*.php", "*.rb",
+      "*.swift", "*.sh", "*.ps1", "*.bat", "*.gd", "*.gdshader", "*.pks", "*.pkb",
       "**/resources/**/*.md", "**/resources/**/*.txt"
     ],
     "screenFolders": ["*front*", "*client*", "*web*", "*app*", "*ui*", "*game*"]
