@@ -14,7 +14,8 @@ crates/
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two. `review.rs`
-reads the changes and the index in the background, takes over new edits and follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. GPUI Kit's
+reads the changes and the index in the background, takes over new edits and follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. `side_panel.rs` lists
+the changes and all files, and only tells the review what was chosen. `history.rs` remembers places to go back to. GPUI Kit's
 `Diff` draws all code, also unchanged code.
 
 ## Comments and AI tools

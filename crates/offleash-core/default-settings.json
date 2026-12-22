@@ -8,6 +8,23 @@
   "linesAboveEdit": 4,
   "refreshMilliseconds": 500,
   "longestHookText": 8000,
+  "sidePanelFromWidth": 1000,
+  "sidePanelWidth": 320,
+  "generatedFiles": [
+    "Cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "packages.lock.json",
+    "gradle.lockfile",
+    "*.min.js",
+    "*.min.css",
+    "*.snap",
+    "*.Designer.cs",
+    "*.g.cs",
+    "*.uid",
+    "*.import"
+  ],
   "watch": {
     "quietMilliseconds": 300,
     "longestWaitMilliseconds": 1000,

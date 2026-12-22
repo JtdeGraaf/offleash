@@ -35,7 +35,6 @@ gave 33 right.
 The window was measured in a release build at 1920x1080, scrolled by a script through the whole diff at up to 3,000
 pixels per step. It timed how often the window was drawn, not what reached the screen.
 
-The review screen still misses comments that survive closing it, and back and forward after a jump.
 
 If the index fails, rethink the click-through first. The window stays GPUI, see
 [docs/decisions.md](docs/decisions.md).
@@ -49,7 +48,11 @@ For local worktrees.
 - [x] Comments move along with their code while it is edited.
 - [x] Keep comments after closing a worktree or the window.
 - [ ] Remove a repository from the inbox. For now, edit the settings file.
-- [ ] Back and forward after a jump.
+- [x] Back and forward after a jump, also with Alt+Left, Alt+Right and the mouse.
+- [x] A list of changed files, and an explorer with all files of the repository. Both can be searched.
+- [x] Generated files come last and folded, by the patterns in the settings.
+- [x] Mark files as reviewed. A file comes back when its change is different.
+- [ ] Show only what changed since the last review of a file, instead of its whole change again.
 - [ ] Closing the window leaves the app in the system tray.
 
 ## 2. Pull requests

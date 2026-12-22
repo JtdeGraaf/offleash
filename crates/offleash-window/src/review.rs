@@ -1,24 +1,28 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use async_channel::{Receiver, unbounded};
+use globset::GlobSet;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffParseError,
     DiffSide, DiffSpanHighlight, DiffState, DiffTextPosition,
 };
 use gpui_kit::component::label::Label;
-use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, CursorStyle, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, transparent_black,
+    AnyElement, App, AppContext as _, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, actions, div, px, transparent_black,
 };
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
@@ -27,15 +31,29 @@ use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::Worktree;
 use offleash_core::index::{Index, Place};
 use offleash_core::language::Languages;
-use offleash_core::settings::{SettingsError, SettingsFile, find_data_folder};
+use offleash_core::reviewed::{ReviewState, ReviewedFiles};
+use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use offleash_core::watch::{WatchEvent, WorktreeWatch, watch_worktree};
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 use thiserror::Error;
 
 use crate::comments::{Comments, SavedIn};
+use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::peek::{Peek, position_of};
+use crate::side_panel::{ListedChange, PanelEvent, SidePanel};
+
+actions!(review, [GoBack, GoForward]);
+
+const KEY_CONTEXT: &str = "Review";
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
+    ]);
+}
 
 /// Everything a worktree changed since it left its base, kept up to date while someone works in it.
 pub struct Review {
@@ -50,7 +68,18 @@ pub struct Review {
     /// Jumps to every new edit, until the reader takes over.
     is_following: bool,
     notice: Option<SharedString>,
+    history: History<Spot>,
+    /// Null until the reader decides. Until then the width of the window does.
+    shows_files: Option<bool>,
+    focus: FocusHandle,
     _updates: Task<()>,
+}
+
+/// A place in the code to come back to.
+enum Spot {
+    /// Null at the very top.
+    Changes(Option<DiffLinePosition>),
+    File(Place),
 }
 
 pub struct ReviewClosed;
@@ -83,8 +112,12 @@ struct LiveChanges {
     /// Every changed file as the diff shows it, by path.
     files: HashMap<String, DiffFile>,
     diff: Entity<DiffState>,
+    side_panel: Entity<SidePanel>,
+    reviewed: ReviewedFiles,
+    /// The files that need no more attention, for the marks above them.
+    reviewed_paths: Rc<HashSet<String>>,
     latest_edit: Option<DiffLinePosition>,
-    lines_above_edit: usize,
+    settings: Settings,
 }
 
 struct FirstLook {
@@ -92,9 +125,10 @@ struct FirstLook {
     index: Index,
     changes: Changes,
     files: HashMap<String, DiffFile>,
-    lines_above_edit: usize,
+    settings: Settings,
     comments: CommentStore,
-    comment_refresh: Duration,
+    worktree: WorktreeKey,
+    reviewed: ReviewedFiles,
     /// Null with the reason when new edits can't be noticed.
     watch: Result<(WorktreeWatch, Receiver<WatchEvent>), String>,
 }
@@ -163,7 +197,7 @@ impl Review {
                 review.show_place(place, cx);
                 started
             });
-            let Ok(Some((root, _watch, events))) = started else {
+            let Ok(Some((root, generated_files, _watch, events))) = started else {
                 return;
             };
             while let Ok(event) = events.recv().await {
@@ -175,8 +209,9 @@ impl Review {
                     return;
                 }
                 let (folder, base) = (root.clone(), compared_with.clone());
+                let generated_files = generated_files.clone();
                 let files = cx
-                    .background_spawn(async move { read_changes(&folder, &base) })
+                    .background_spawn(async move { read_changes(&folder, &base, &generated_files) })
                     .await;
                 let updated = review.update(cx, |review, cx| review.take_over(files, cx));
                 if updated.is_err() {
@@ -197,6 +232,9 @@ impl Review {
             link: None,
             is_following: true,
             notice: None,
+            history: History::default(),
+            shows_files: None,
+            focus: cx.focus_handle(),
             _updates: updates,
         }
     }
@@ -216,10 +254,7 @@ impl Review {
         };
         self.is_following = false;
         if place.line.is_none() && live.files.contains_key(&place.path) {
-            live.diff
-                .update(cx, |diff, cx| diff.scroll_to_file(&place.path, cx));
-            self.peek = None;
-            cx.notify();
+            self.show_change(&place.path, cx);
             return;
         }
         let place = Place {
@@ -234,7 +269,7 @@ impl Review {
         &mut self,
         first_look: Result<FirstLook, ReviewError>,
         cx: &mut Context<Self>,
-    ) -> Option<(PathBuf, WorktreeWatch, Receiver<WatchEvent>)> {
+    ) -> Option<(PathBuf, GlobSet, WorktreeWatch, Receiver<WatchEvent>)> {
         cx.notify();
         let look = match first_look {
             Ok(look) => look,
@@ -244,17 +279,16 @@ impl Review {
             }
         };
         let shown = in_order(&look.changes, &look.files);
-        if let Some(worktree) = WorktreeKey::find(&look.root) {
-            let saved_in = SavedIn {
-                store: look.comments,
-                worktree,
-                root: look.root.clone(),
-            };
-            let files = shown.clone();
-            self.comments.update(cx, |comments, cx| {
-                comments.connect(saved_in, files, look.comment_refresh, cx);
-            });
-        }
+        let saved_in = SavedIn {
+            store: look.comments,
+            worktree: look.worktree,
+            root: look.root.clone(),
+        };
+        let files = shown.clone();
+        let refresh_time = Duration::from_millis(look.settings.refresh_milliseconds);
+        self.comments.update(cx, |comments, cx| {
+            comments.connect(saved_in, files, refresh_time, cx);
+        });
         let diff = cx.new(|cx| DiffState::new(shown, cx));
         cx.subscribe(&diff, |review, _, event, cx| {
             if matches!(event, DiffEvent::Scrolled) {
@@ -262,17 +296,35 @@ impl Review {
             }
         })
         .detach();
-        self.content = Content::Changes(Box::new(LiveChanges {
+        let side_panel = cx.new(|_| SidePanel::new(look.root.clone()));
+        cx.subscribe(&side_panel, |review, _, event, cx| match event {
+            PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
+            PanelEvent::FileChosen(path) => review.open_file(path, cx),
+            PanelEvent::ReviewToggled(path) => review.toggle_reviewed(path, cx),
+        })
+        .detach();
+        let generated_files = look.settings.generated_files.clone();
+        let mut live = LiveChanges {
             root: look.root.clone(),
             index: look.index,
             changes: look.changes,
             files: look.files,
             diff,
+            side_panel,
+            reviewed: look.reviewed,
+            reviewed_paths: Rc::default(),
             latest_edit: None,
-            lines_above_edit: look.lines_above_edit,
-        }));
+            settings: look.settings,
+        };
+        for change in live.changes.files() {
+            live.fold(change, cx);
+        }
+        live.list_changes(cx);
+        // Folding moves the view.
+        live.scroll_to_top(cx);
+        self.content = Content::Changes(Box::new(live));
         match look.watch {
-            Ok((watch, events)) => Some((look.root, watch, events)),
+            Ok((watch, events)) => Some((look.root, generated_files, watch, events)),
             Err(reason) => {
                 self.notice = Some(t!("review.not_watched", reason = reason).to_string().into());
                 None
@@ -301,28 +353,58 @@ impl Review {
             return;
         }
 
-        live.latest_edit = edits.iter().find_map(|edit| {
-            let line = edit.line?;
+        let generated: HashSet<&str> = live
+            .changes
+            .files()
+            .iter()
+            .filter(|change| change.is_generated)
+            .map(|change| change.path.as_str())
+            .collect();
+        // An edit in a generated file is nothing to jump to.
+        let new_edit = edits.iter().find_map(|edit| {
+            let line = edit
+                .line
+                .filter(|_| !generated.contains(edit.path.as_str()))?;
             Some(DiffLinePosition::new(
                 edit.path.clone(),
                 DiffSide::Modified,
                 line,
             ))
         });
+        let known: HashSet<SharedString> = live
+            .diff
+            .read(cx)
+            .files()
+            .iter()
+            .map(|file| file.path().clone())
+            .collect();
         let shown = in_order(&live.changes, &live.files);
         self.comments
             .update(cx, |comments, _| comments.follow_code(shown.clone()));
-        let latest_edit = live.latest_edit.clone().filter(|_| self.is_following);
-        let lines_above = live.lines_above_edit;
+        let followed_edit = new_edit.clone().filter(|_| self.is_following);
+        live.latest_edit = new_edit.or(live.latest_edit.take());
+        let lines_above = live.settings.lines_above_edit;
+        let place = live.diff.read(cx).top_visible_line(DiffSide::Modified);
+        live.diff.update(cx, |diff, cx| diff.set_files(shown, cx));
+        let edited: HashSet<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
+        for change in live.changes.files() {
+            // A generated file the reader unfolded stays that way.
+            let is_new = !known.contains(change.path.as_str());
+            if edited.contains(change.path.as_str()) && (is_new || !change.is_generated) {
+                live.fold(change, cx);
+            }
+        }
+        // Folding moves the view, so this comes last.
         live.diff.update(cx, |diff, cx| {
-            let place = diff.top_visible_line(DiffSide::Modified);
-            diff.set_files(shown, cx);
-            if let Some(latest_edit) = latest_edit {
-                jump_to_line(diff, &latest_edit, lines_above, cx);
-            } else if let Some(place) = place {
+            if let Some(edit) = followed_edit {
+                jump_to_line(diff, &edit, lines_above, cx);
+            } else if let Some(place) = place
+                && !diff.is_file_collapsed(place.path())
+            {
                 diff.scroll_to_line(place, cx);
             }
         });
+        live.list_changes(cx);
         self.link = None;
     }
 
@@ -339,7 +421,7 @@ impl Review {
             && let Some(latest_edit) = live.latest_edit.clone().filter(|_| is_following)
         {
             live.diff.update(cx, |diff, cx| {
-                jump_to_line(diff, &latest_edit, live.lines_above_edit, cx);
+                jump_to_line(diff, &latest_edit, live.settings.lines_above_edit, cx);
             });
         }
         cx.notify();
@@ -385,12 +467,13 @@ impl Review {
     }
 
     fn go_to(&mut self, place: &Place, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
         let Content::Changes(live) = &self.content else {
             return;
         };
         let position = position_of(place);
         if live.diff.read(cx).has_line(&position) {
-            let lines_above = live.lines_above_edit;
+            let lines_above = live.settings.lines_above_edit;
             live.diff.update(cx, |diff, cx| {
                 jump_to_line(diff, &position, lines_above, cx);
             });
@@ -398,6 +481,110 @@ impl Review {
         } else {
             self.peek = Some(Peek::at(&live.root, place, cx));
         }
+        self.pause_following(cx);
+        cx.notify();
+    }
+
+    fn show_change(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
+        if let Content::Changes(live) = &self.content {
+            live.diff.update(cx, |diff, cx| {
+                diff.set_file_collapsed(path, false, cx);
+                diff.scroll_to_file(path, cx);
+            });
+        }
+        self.peek = None;
+        self.pause_following(cx);
+        cx.notify();
+    }
+
+    fn open_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
+        let place = Place {
+            path: path.to_owned(),
+            line: 1,
+        };
+        self.return_to(Spot::File(place), cx);
+    }
+
+    fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &mut self.content else {
+            return;
+        };
+        let Some(change) = live.changes.files().iter().find(|one| one.path == path) else {
+            return;
+        };
+        let result = match live.reviewed.state_of(change) {
+            ReviewState::Reviewed => live.reviewed.unmark(path),
+            ReviewState::ToReview | ReviewState::ChangedSince => live.reviewed.mark(change),
+        };
+        if let Err(error) = result {
+            self.notice = Some(t!("review.not_marked", reason = error).to_string().into());
+        }
+        live.fold(change, cx);
+        live.list_changes(cx);
+        self.pause_following(cx);
+        cx.notify();
+    }
+
+    fn remember_spot(&mut self, cx: &App) {
+        if let Some(spot) = self.current_spot(cx) {
+            self.history.leave(spot);
+        }
+    }
+
+    fn current_spot(&self, cx: &App) -> Option<Spot> {
+        let Content::Changes(live) = &self.content else {
+            return None;
+        };
+        let Some(Peek::File(file)) = &self.peek else {
+            let top = live.diff.read(cx).top_visible_line(DiffSide::Modified);
+            return Some(Spot::Changes(top));
+        };
+        let file = file.read(cx);
+        Some(Spot::File(Place {
+            path: file.files().first()?.path().to_string(),
+            line: file
+                .top_visible_line(DiffSide::Modified)
+                .map_or(1, |top| top.line()),
+        }))
+    }
+
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.current_spot(cx) else {
+            return;
+        };
+        if let Some(spot) = self.history.go_back(current) {
+            self.return_to(spot, cx);
+        }
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.current_spot(cx) else {
+            return;
+        };
+        if let Some(spot) = self.history.go_forward(current) {
+            self.return_to(spot, cx);
+        }
+    }
+
+    fn return_to(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        self.peek = match spot {
+            Spot::File(place) => Some(Peek::at(&live.root, &place, cx)),
+            Spot::Changes(top) => {
+                match top {
+                    Some(line) => live
+                        .diff
+                        .update(cx, |diff, cx| diff.scroll_to_line(line, cx)),
+                    None => live.scroll_to_top(cx),
+                }
+                None
+            }
+        };
+        self.pause_following(cx);
         cx.notify();
     }
 
@@ -486,6 +673,32 @@ impl Review {
             .checked(self.is_following)
             .on_click(cx.listener(|review, is_on, _, cx| review.set_following(*is_on, cx)));
         let since = t!("review.since", base = self.base).to_string();
+        let go_back = Button::new("go-back")
+            .ghost()
+            .small()
+            .icon(IconName::ChevronLeft)
+            .tooltip(t!("review.go_back").to_string())
+            .accessibility_label(t!("review.go_back").to_string())
+            .disabled(!self.history.has_back())
+            .on_click(cx.listener(|review, _, _, cx| review.go_back(cx)));
+        let go_forward = Button::new("go-forward")
+            .ghost()
+            .small()
+            .icon(IconName::ChevronRight)
+            .tooltip(t!("review.go_forward").to_string())
+            .accessibility_label(t!("review.go_forward").to_string())
+            .disabled(!self.history.has_forward())
+            .on_click(cx.listener(|review, _, _, cx| review.go_forward(cx)));
+        let files = Button::new("toggle-files")
+            .ghost()
+            .small()
+            .icon(IconName::PanelLeft)
+            .tooltip(t!("panel.toggle").to_string())
+            .accessibility_label(t!("panel.toggle").to_string())
+            .on_click(cx.listener(|review, _, window, cx| {
+                review.shows_files = Some(!review.is_showing_files(window));
+                cx.notify();
+            }));
         div()
             .flex()
             .flex_none()
@@ -495,6 +708,8 @@ impl Review {
             .py_1()
             .bg(cx.theme().sidebar)
             .child(back)
+            .child(files)
+            .child(div().flex().child(go_back).child(go_forward))
             .child(div().truncate().child(self.title.clone()))
             .child(
                 div()
@@ -507,12 +722,30 @@ impl Review {
             .child(follow)
     }
 
-    fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
-        if live.changes.files().is_empty() {
-            let text = t!("review.empty", base = self.base).to_string();
-            return show_message(text.into());
-        }
+    fn is_showing_files(&self, window: &Window) -> bool {
+        let Content::Changes(live) = &self.content else {
+            return false;
+        };
+        let wide_enough = px(live.settings.side_panel_from_width as f32);
+        self.shows_files
+            .unwrap_or_else(|| window.viewport_size().width >= wide_enough)
+    }
 
+    fn show_live(&self, live: &LiveChanges, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let changes = self.show_changes(live, cx);
+        if !self.is_showing_files(window) {
+            return changes;
+        }
+        let files = resizable_panel()
+            .size(px(live.settings.side_panel_width as f32))
+            .child(live.side_panel.clone());
+        h_resizable("files-and-code")
+            .child(files)
+            .child(resizable_panel().child(changes))
+            .into_any_element()
+    }
+
+    fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let latest_edit = live.latest_edit.iter().map(|line| {
             DiffDecoration::new(DiffLineRange::new(
                 line.path().clone(),
@@ -521,13 +754,33 @@ impl Review {
                 line.line(),
             ))
         });
-        let diff = self.show_code(&live.diff, cx).decorations(latest_edit);
+        let reviewed = live.reviewed_paths.clone();
+        let review = cx.entity();
+        let diff = self
+            .show_code(&live.diff, cx)
+            .decorations(latest_edit)
+            .render_header_suffix(move |file, _, _| {
+                let path = file.path().clone();
+                let review = review.clone();
+                Checkbox::new(SharedString::from(format!("review {path}")))
+                    .small()
+                    .label(t!("review.reviewed").to_string())
+                    .checked(reviewed.contains(path.as_str()))
+                    .on_change(move |_, _, cx| {
+                        review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
+                    })
+            });
         let code = div()
             .size_full()
             // Any way of moving through the code means the reader takes over.
             .capture_any_mouse_down(cx.listener(|review, _, _, cx| review.pause_following(cx)))
             .capture_key_down(cx.listener(|review, _, _, cx| review.pause_following(cx)))
             .child(Comments::show_in(&self.comments, diff, &live.diff, cx));
+        let code = if live.changes.files().is_empty() {
+            show_message(t!("review.empty", base = self.base).to_string().into())
+        } else {
+            code.into_any_element()
+        };
         let panels = v_resizable("review").child(resizable_panel().child(code));
         match &self.peek {
             Some(peek) => panels
@@ -539,7 +792,11 @@ impl Review {
 }
 
 impl Render for Review {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Without focus somewhere, the keys for back and forward would do nothing.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
         let problem = self.comments.read(cx).problem();
         let notices = self.notice.iter().chain(problem).map(|notice| {
             let text = Label::new(notice.clone()).text_color(cx.theme().warning);
@@ -547,12 +804,24 @@ impl Render for Review {
         });
         let body = match &self.content {
             Content::Message(text) => show_message(text.clone()),
-            Content::Changes(live) => self.show_changes(live, cx),
+            Content::Changes(live) => self.show_live(live, window, cx),
         };
         div()
             .flex()
             .flex_col()
             .size_full()
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
+            .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|review, _, _, cx| review.go_back(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|review, _, _, cx| review.go_forward(cx)),
+            )
             .child(self.show_bar(cx))
             .children(notices)
             .child(div().flex_1().min_h_0().child(body))
@@ -560,6 +829,47 @@ impl Render for Review {
 }
 
 impl LiveChanges {
+    /// Folds what doesn't need attention, and unfolds what does again.
+    fn fold(&self, change: &FileChange, cx: &mut App) {
+        let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
+        self.diff.update(cx, |diff, cx| {
+            diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
+        });
+    }
+
+    fn scroll_to_top(&self, cx: &mut App) {
+        self.diff.update(cx, |diff, cx| {
+            if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
+                diff.scroll_to_file(&first, cx);
+            }
+        });
+    }
+
+    fn list_changes(&mut self, cx: &mut App) {
+        let listed: Vec<ListedChange> = self
+            .changes
+            .files()
+            .iter()
+            .map(|change| {
+                let file = &self.files[&change.path];
+                ListedChange {
+                    path: change.path.clone().into(),
+                    added: file.additions(),
+                    removed: file.deletions(),
+                    state: self.reviewed.state_of(change),
+                    is_generated: change.is_generated,
+                }
+            })
+            .collect();
+        let reviewed_paths = listed
+            .iter()
+            .filter(|change| change.state == ReviewState::Reviewed)
+            .map(|change| change.path.to_string());
+        self.reviewed_paths = Rc::new(reviewed_paths.collect());
+        self.side_panel
+            .update(cx, |panel, cx| panel.show_changes(listed, cx));
+    }
+
     fn update(&mut self, files: Vec<FileChange>) -> Result<Vec<Edit>, DiffParseError> {
         let edits = self.changes.update(files, SystemTime::now());
         for edit in &edits {
@@ -627,7 +937,8 @@ fn jump_to_line(
 }
 
 fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
-    let settings = SettingsFile::find()?.read()?;
+    let data_folder = find_data_folder()?;
+    let settings = SettingsFile::in_folder(&data_folder).read()?;
     let root = find_worktree_root(folder)?;
     // Watching starts before reading, so no edit falls in between.
     let (sender, events) = unbounded();
@@ -638,7 +949,7 @@ fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
     .map(|watch| (watch, events))
     .map_err(|error| error.to_string());
 
-    let changes = Changes::new(read_changes(&root, base)?);
+    let changes = Changes::new(read_changes(&root, base, &settings.generated_files)?);
     let files = changes
         .files()
         .iter()
@@ -646,14 +957,18 @@ fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
         .collect::<Result<_, DiffParseError>>()?;
     let languages = Languages::load().expect("the built-in language files are valid");
     let index = Index::of_repository(&root, languages)?;
+    let worktree = WorktreeKey::find(&root).ok_or_else(|| {
+        GitError::Failed(format!("{} is not a worktree any more", root.display()))
+    })?;
     Ok(FirstLook {
         root,
         index,
         changes,
         files,
-        lines_above_edit: settings.lines_above_edit,
-        comments: CommentStore::open(&find_data_folder()?)?,
-        comment_refresh: Duration::from_millis(settings.refresh_milliseconds),
+        comments: CommentStore::open(&data_folder)?,
+        reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
+        worktree,
+        settings,
         watch,
     })
 }
@@ -722,6 +1037,7 @@ mod tests {
                 path: path.to_owned(),
                 patch: patch.to_owned(),
                 changed_at: None,
+                is_generated: false,
             };
             assert_eq!(read_diff_file(&change).unwrap().path().as_str(), path);
         }

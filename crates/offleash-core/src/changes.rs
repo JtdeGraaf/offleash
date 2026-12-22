@@ -5,6 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
+use globset::GlobSet;
+use sha2::{Digest as _, Sha256};
+
 use crate::git::{GitError, read_git, run_git};
 
 /// One changed file, with its change as a git patch.
@@ -14,6 +17,33 @@ pub struct FileChange {
     pub patch: String,
     /// Null when it isn't known, such as for a file that was deleted before the app looked.
     pub changed_at: Option<SystemTime>,
+    /// Nobody wrote it by hand.
+    pub is_generated: bool,
+}
+
+impl FileChange {
+    /// The same as long as the change itself is the same, also when code around it moves.
+    pub fn fingerprint(&self) -> String {
+        let mut changed_lines = self
+            .patch
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .filter(|line| line.starts_with(['+', '-']))
+            .peekable();
+        let mut hash = Sha256::new();
+        if changed_lines.peek().is_none() {
+            // Such as a binary file, which git describes without its content.
+            hash.update(&self.patch);
+        }
+        for line in changed_lines {
+            hash.update(line);
+            hash.update("\n");
+        }
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
 }
 
 /// A file that changed since the last look.
@@ -24,7 +54,7 @@ pub struct Edit {
     pub line: Option<usize>,
 }
 
-/// Everything a worktree changed, with the latest change on top.
+/// Everything a worktree changed, with the latest change on top and generated files last.
 #[derive(Debug, Default)]
 pub struct Changes(Vec<FileChange>);
 
@@ -76,7 +106,11 @@ impl Changes {
 }
 
 /// Everything in the worktree that changed since it left `base`: committed, edited and new files.
-pub fn read_changes(root: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
+pub fn read_changes(
+    root: &Path,
+    base: &str,
+    generated_files: &GlobSet,
+) -> Result<Vec<FileChange>, GitError> {
     let patch = run_git(
         root,
         &[
@@ -103,6 +137,7 @@ pub fn read_changes(root: &Path, base: &str) -> Result<Vec<FileChange>, GitError
             let path = path_in(patch)?;
             Some(FileChange {
                 changed_at: read_edit_time(root, &path),
+                is_generated: generated_files.is_match(&path),
                 patch: patch.to_owned(),
                 path,
             })
@@ -117,6 +152,7 @@ pub fn read_changes(root: &Path, base: &str) -> Result<Vec<FileChange>, GitError
             path: path.to_owned(),
             patch: as_new_file_patch(path, &content),
             changed_at: read_edit_time(root, path),
+            is_generated: generated_files.is_match(path),
         })
     }));
     Ok(files)
@@ -124,7 +160,10 @@ pub fn read_changes(root: &Path, base: &str) -> Result<Vec<FileChange>, GitError
 
 fn sort_latest_first(files: &mut [FileChange]) {
     files.sort_by(|one, other| {
-        (Reverse(one.changed_at), &one.path).cmp(&(Reverse(other.changed_at), &other.path))
+        let order = |file: &FileChange| (file.is_generated, Reverse(file.changed_at));
+        order(one)
+            .cmp(&order(other))
+            .then_with(|| one.path.cmp(&other.path))
     });
 }
 

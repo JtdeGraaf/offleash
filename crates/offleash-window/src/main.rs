@@ -3,10 +3,12 @@
 
 mod command;
 mod comments;
+mod history;
 mod inbox;
 mod peek;
 mod review;
 mod shell;
+mod side_panel;
 mod theme;
 mod time;
 
@@ -57,6 +59,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
         theme::apply(cx);
+        review::bind_keys(cx);
 
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {

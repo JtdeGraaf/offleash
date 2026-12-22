@@ -56,6 +56,10 @@ pub struct Comment {
 pub struct WorktreeKey(String);
 
 impl WorktreeKey {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The worktree that `folder` is in. Null outside a worktree.
     pub fn find(folder: &Path) -> Option<Self> {
         let folder = fs::canonicalize(folder).ok()?;

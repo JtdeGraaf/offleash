@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
+use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -43,6 +44,12 @@ pub struct Settings {
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
     pub longest_hook_text: usize,
+    /// In a narrower window the file list is hidden at first.
+    pub side_panel_from_width: u32,
+    pub side_panel_width: u32,
+    /// Files nobody writes by hand. They come last and folded.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub generated_files: GlobSet,
     pub watch: WatchSettings,
 }
 
@@ -133,4 +140,18 @@ fn read_defaults() -> Map<String, Value> {
 fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Regex, D::Error> {
     let pattern = String::deserialize(deserializer)?;
     Regex::new(&pattern).map_err(serde::de::Error::custom)
+}
+
+/// A pattern without a slash is about the file name, in any folder.
+fn read_file_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GlobSet, D::Error> {
+    let mut patterns = GlobSetBuilder::new();
+    for pattern in Vec::<String>::deserialize(deserializer)? {
+        let full_pattern = if pattern.contains('/') {
+            pattern
+        } else {
+            format!("**/{pattern}")
+        };
+        patterns.add(Glob::new(&full_pattern).map_err(serde::de::Error::custom)?);
+    }
+    patterns.build().map_err(serde::de::Error::custom)
 }

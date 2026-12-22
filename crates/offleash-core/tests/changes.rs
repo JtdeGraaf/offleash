@@ -1,9 +1,13 @@
 mod repository;
 
 use std::fs;
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
+use offleash_core::git::GitError;
+use offleash_core::settings::SettingsFile;
+use tempfile::TempDir;
 
 use repository::{commit, run_git, worktree_with_one_commit};
 
@@ -16,7 +20,7 @@ fn read_changes_covers_commits_and_edits_since_the_branch_started() {
     commit(folder);
     fs::write(folder.join("notes.txt"), "third").unwrap();
 
-    let changes = read_changes(folder, "base").unwrap();
+    let changes = read(folder, "base").unwrap();
 
     assert_eq!(changed_lines(&changes), ["-first", "+third"]);
 }
@@ -30,7 +34,7 @@ fn read_changes_leaves_out_what_happened_on_the_base_later() {
     commit(folder);
     run_git(folder, &["switch", "--quiet", "-"]);
 
-    assert_eq!(read_changes(folder, "base").unwrap(), []);
+    assert_eq!(read(folder, "base").unwrap(), []);
 }
 
 #[test]
@@ -41,7 +45,7 @@ fn read_changes_ignores_the_users_diff_settings() {
     run_git(folder, &["config", "color.diff", "always"]);
     fs::write(folder.join("notes.txt"), "second").unwrap();
 
-    let changes = read_changes(folder, "HEAD").unwrap();
+    let changes = read(folder, "HEAD").unwrap();
 
     assert!(
         changes[0]
@@ -56,7 +60,7 @@ fn read_changes_shows_text_in_an_old_encoding() {
     let worktree = worktree_with_one_commit();
     fs::write(worktree.path().join("notes.txt"), b"caf\xe9").unwrap();
 
-    let changes = read_changes(worktree.path(), "HEAD").unwrap();
+    let changes = read(worktree.path(), "HEAD").unwrap();
 
     assert_eq!(changed_lines(&changes), ["-first", "+caf\u{fffd}"]);
 }
@@ -80,7 +84,7 @@ fn read_changes_has_new_files_that_were_never_added() {
     fs::write(folder.join("logo.png"), [1, 0, 2]).unwrap();
     fs::write(folder.join("empty.txt"), "").unwrap();
 
-    let changes = read_changes(folder, "HEAD").unwrap();
+    let changes = read(folder, "HEAD").unwrap();
 
     let paths: Vec<&str> = changes.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(
@@ -104,7 +108,7 @@ fn read_changes_knows_the_path_of_every_kind_of_change() {
     fs::write(folder.join("a logo.png"), [1, 0, 3]).unwrap();
     fs::write(folder.join("caf\u{e9}.txt"), "diff --git a/x b/x\n").unwrap();
 
-    let mut paths: Vec<String> = read_changes(folder, "HEAD")
+    let mut paths: Vec<String> = read(folder, "HEAD")
         .unwrap()
         .into_iter()
         .map(|file| file.path)
@@ -194,6 +198,7 @@ fn change(path: &str, patch: &str, second: u64) -> FileChange {
         path: path.to_owned(),
         patch: patch.to_owned(),
         changed_at: Some(moment(second)),
+        is_generated: false,
     }
 }
 
@@ -206,4 +211,28 @@ fn edit(path: &str, line: Option<usize>) -> Edit {
 
 fn moment(second: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(second)
+}
+
+fn read(folder: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
+    let data = TempDir::new().unwrap();
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    read_changes(folder, base, &settings.generated_files)
+}
+
+#[test]
+fn generated_files_come_last() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::create_dir(folder.join("web")).unwrap();
+    fs::write(folder.join("page.ts"), "page").unwrap();
+    fs::write(folder.join("web/package-lock.json"), "{}").unwrap();
+
+    let changes = Changes::new(read(folder, "HEAD").unwrap());
+
+    let files: Vec<_> = changes
+        .files()
+        .iter()
+        .map(|file| (file.path.as_str(), file.is_generated))
+        .collect();
+    assert_eq!(files, [("page.ts", false), ("web/package-lock.json", true)]);
 }

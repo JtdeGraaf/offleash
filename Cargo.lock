@@ -5130,6 +5130,7 @@ name = "offleash-core"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
+ "globset",
  "include_dir",
  "memory-stats",
  "notify",
@@ -5139,6 +5140,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "streaming-iterator",
  "tempfile",
  "thiserror 2.0.21",
@@ -5155,6 +5157,7 @@ name = "offleash-window"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "globset",
  "gpui-kit",
  "offleash-core",
  "open",

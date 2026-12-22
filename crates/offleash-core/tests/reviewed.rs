@@ -1,0 +1,55 @@
+mod repository;
+
+use offleash_core::changes::FileChange;
+use offleash_core::comments::WorktreeKey;
+use offleash_core::reviewed::{ReviewState, ReviewedFiles};
+use tempfile::TempDir;
+
+use repository::worktree_with_one_commit;
+
+const PATCH: &str = "+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+three\n";
+
+#[test]
+fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let open = || {
+        let key = WorktreeKey::find(worktree.path()).unwrap();
+        ReviewedFiles::open(data.path(), key).unwrap()
+    };
+    let mut reviewed = open();
+    assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::ToReview);
+
+    reviewed.mark(&change(PATCH)).unwrap();
+
+    let mut reviewed = open();
+    assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::Reviewed);
+    let moved = PATCH
+        .replace("-1,2 +1,2", "-8,2 +9,2")
+        .replace(" one", " other");
+    assert_eq!(reviewed.state_of(&change(&moved)), ReviewState::Reviewed);
+    let edited = PATCH.replace("+three", "+four");
+    assert_eq!(
+        reviewed.state_of(&change(&edited)),
+        ReviewState::ChangedSince
+    );
+
+    reviewed.unmark("a.txt").unwrap();
+    assert_eq!(open().state_of(&change(PATCH)), ReviewState::ToReview);
+}
+
+#[test]
+fn a_binary_file_comes_back_when_its_content_is_different() {
+    let binary = |id: &str| change(&format!("index 111..{id}\nBinary files a and b differ\n"));
+
+    assert_eq!(binary("222").fingerprint(), binary("222").fingerprint());
+    assert_ne!(binary("222").fingerprint(), binary("333").fingerprint());
+}
+
+fn change(patch: &str) -> FileChange {
+    FileChange {
+        path: "a.txt".to_owned(),
+        patch: patch.to_owned(),
+        changed_at: None,
+        is_generated: false,
+    }
+}

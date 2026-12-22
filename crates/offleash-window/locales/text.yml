@@ -53,6 +53,21 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
+panel:
+  changes:
+    en: "Changes %{reviewed}/%{count}"
+  all_files:
+    en: All files
+  search:
+    en: Search files
+  generated:
+    en: Generated files
+  changed_since:
+    en: changed again
+  not_found:
+    en: No files found
+  toggle:
+    en: Show or hide the files
 window:
   not_reachable:
     en: "AI tools can't open worktrees here: %{reason}"
@@ -75,6 +90,16 @@ review:
     en: Inbox
   follow:
     en: Follow
+  reviewed:
+    en: Reviewed
+  not_marked:
+    en: "The file could not be marked: %{reason}"
+  go_back:
+    en: Back
+  go_forward:
+    en: Forward
+  no_text:
+    en: "%{path} has no text to show"
   gone:
     en: This worktree was deleted. You still see its last changes.
   not_watched:

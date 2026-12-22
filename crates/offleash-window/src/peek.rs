@@ -13,13 +13,17 @@ use crate::review::Review;
 pub enum Peek {
     Message(SharedString),
     Choice(Vec<Place>),
-    /// A file, or the part of it, that is not among the changes.
+    /// A whole file.
     File(Entity<DiffState>),
 }
 
 impl Peek {
     pub fn at(root: &Path, place: &Place, cx: &mut Context<Review>) -> Self {
         let source = match fs::read(root.join(&place.path)) {
+            Ok(content) if content.is_empty() || content.contains(&0) => {
+                let text = t!("review.no_text", path = place.path);
+                return Self::Message(text.to_string().into());
+            }
             Ok(content) => String::from_utf8_lossy(&content).into_owned(),
             Err(error) => {
                 let text = t!("review.file_not_read", path = place.path, reason = error);
