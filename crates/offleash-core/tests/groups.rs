@@ -178,6 +178,13 @@ fn real_changes_are_never_put_away_as_quiet() {
             "-const a = 'http://a'\n+const a = 'http://b'\n",
         ),
         ("only_gone.java", "-check(user);\n"),
+        ("capitals.java", "-is(\"Admin\");\n+is(\"admin\");\n"),
+        ("spaces.java", "-is(\"a  b\");\n+is(\"a b\");\n"),
+        ("indent.py", "-    return 1\n+        return 1\n"),
+        ("package-info.java", "-@NullMarked\n package a;\n"),
+        ("index.ts", "+export { a } from './a'\n"),
+        ("effect.ts", "+import './polyfill'\n"),
+        ("public.rs", "+pub use a::b;\n"),
     ] {
         let kinds: Vec<GroupKind> = groups_of(&[edited(path, change)])
             .iter()
@@ -192,14 +199,49 @@ fn the_same_small_edit_in_many_files_is_one_group() {
     let rename = |name: &str| {
         edited(
             &format!("app/{name}.java"),
-            "-dennis.ping(1);\n+manager.ping(1);\n",
+            "-Dennis boss;\n+Manager boss;\n",
         )
     };
-    let mut changes = vec![rename("One"), rename("Two"), rename("Three")];
-    assert_eq!(kinds_of(&changes), [GroupKind::Code]);
+    let mut changes = vec![
+        new_file("app/Manager.java", &java("Manager", "")),
+        rename("One"),
+        rename("Two"),
+        rename("Three"),
+    ];
+    assert!(!kinds_of(&changes).contains(&GroupKind::RepeatedEdit));
 
     changes.push(rename("Four"));
-    assert_eq!(kinds_of(&changes), [GroupKind::RepeatedEdit]);
+    assert_eq!(
+        outline(&groups_of(&changes)),
+        [
+            "Code Manager: Manager.java",
+            "RepeatedEdit: Four.java One.java Three.java Two.java",
+        ]
+    );
+}
+
+#[test]
+fn another_type_or_value_in_many_files_is_not_a_rename() {
+    for edit in [
+        "-int size;\n+Integer size;\n",
+        "-Action<TextKey> said;\n+Action<ChatLine> said;\n",
+        "-claim(\"org\");\n+claim(\"workspace\");\n",
+        "-wait(5);\n+wait(50);\n",
+    ] {
+        // Both types are still there.
+        let mut changes = vec![
+            new_file("app/TextKey.java", &java("TextKey", "")),
+            new_file("app/ChatLine.java", &java("ChatLine", "")),
+        ];
+        changes.extend(
+            ["One", "Two", "Three", "Four"].map(|name| edited(&format!("app/{name}.java"), edit)),
+        );
+        let kinds = kinds_of(&changes);
+        assert!(
+            kinds.iter().all(|kind| *kind == GroupKind::Code),
+            "{edit}: {kinds:?}"
+        );
+    }
 }
 
 #[test]

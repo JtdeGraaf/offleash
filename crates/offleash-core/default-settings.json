@@ -35,9 +35,13 @@
     "**/generated/**"
   ],
   "fileKinds": {
-    "translations": ["**/locales/**", "**/locale/**", "**/i18n/**", "**/translations/**", "**/lang/**"],
-    "docs": ["*.md", "*.txt", "*.adoc"],
+    "translations": [
+      "**/messages*.properties", "*.resx",
+      "**/locales/**", "**/locale/**", "**/i18n/**", "**/translations/**", "**/lang/**"
+    ],
+    "docs": ["*.md", "*.adoc", "**/docs/**/*.txt", "README*", "LICENSE*", "NOTICE*"],
     "besideCode": [
+      "*.approved.txt",
       "*.sql", "*.html", "*.css", "*.scss", "*.vue", "*.xaml", "*.axaml", "*.tscn", "*.graphql", "*.proto", "*.scm",
       "*.js", "*.jsx", "*.py", "*.go", "*.kt", "*.kts", "*.groovy", "*.c", "*.cpp", "*.h", "*.hpp", "*.php", "*.rb",
       "*.swift", "*.sh", "*.ps1", "*.bat", "*.gd", "*.gdshader", "*.pks", "*.pkb",

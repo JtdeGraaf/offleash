@@ -7,6 +7,7 @@ use streaming_iterator::StreamingIterator as _;
 use tree_sitter::{Parser, QueryCursor};
 
 use crate::groups::changed_file::{ChangedFile, FileKind};
+use crate::index::Index;
 use crate::language::Language;
 use crate::patch::{LineKind, Patch, PatchLine};
 
@@ -14,11 +15,14 @@ use crate::patch::{LineKind, Patch, PatchLine};
 const FILES_FOR_REPEATED: usize = 4;
 /// A longer edit is always worth reading.
 const LONGEST_SMALL_EDIT: usize = 40;
+const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 /// Changed lines that touch each other.
 pub(super) struct Edit {
     line_count: usize,
     content: EditContent,
+    /// Old and new names, when only names were replaced. Null when anything else changed too.
+    renames: Option<Vec<(String, String)>>,
 }
 
 enum EditContent {
@@ -54,28 +58,39 @@ pub(super) fn read_edits(patch: &Patch, language: Option<&Language>) -> Vec<Edit
     patch
         .blocks()
         .map(|lines| {
-            let tokens = |kind: LineKind| -> Vec<String> {
-                lines
+            let code = |kind: LineKind| -> String {
+                let code: Vec<&str> = lines
                     .iter()
                     .filter(|line| line.kind == kind)
                     .filter_map(|line| match kind {
                         LineKind::Removed => old_code.get(&line.old),
                         _ => new_code.get(&line.new),
                     })
-                    .flat_map(|code| split_tokens(code))
-                    .collect()
+                    .map(String::as_str)
+                    .collect();
+                code.join("\n")
             };
-            let (before, after) = (tokens(LineKind::Removed), tokens(LineKind::Added));
+            let (before, after) = (code(LineKind::Removed), code(LineKind::Added));
+            // Without a known language, white space can mean something, as in Python.
+            let is_same = match language {
+                Some(_) => without_layout(&before) == without_layout(&after),
+                None => before == after,
+            };
             Edit {
                 line_count: lines.len(),
-                content: compare(&before, &after, lines.len()),
+                content: if is_same {
+                    EditContent::Quiet
+                } else {
+                    find_replacements(&split_tokens(&before), &split_tokens(&after), lines.len())
+                },
+                renames: find_renames(&before, &after),
             }
         })
         .collect()
 }
 
 impl QuietFiles {
-    pub fn find(files: &[ChangedFile]) -> Self {
+    pub fn find(files: &[ChangedFile], index: &Index) -> Self {
         let mut files_with: HashMap<&Replacement, usize> = HashMap::new();
         for file in files {
             let own: HashSet<&Replacement> =
@@ -84,12 +99,8 @@ impl QuietFiles {
                 *files_with.entry(replacement).or_default() += 1;
             }
         }
-        let is_repeated = |replacement: &Replacement, file: &ChangedFile| {
-            // Outside tests, a line that only came or went can be real work.
-            let is_replacement = !replacement.before.is_empty() && !replacement.after.is_empty();
-            files_with[replacement] >= FILES_FOR_REPEATED
-                && replacement.has_letters()
-                && (is_replacement || file.is_test())
+        let is_repeated = |replacement: &Replacement| {
+            files_with[replacement] >= FILES_FOR_REPEATED && replacement.has_letters()
         };
 
         let mut found = Self {
@@ -103,8 +114,10 @@ impl QuietFiles {
                     .replacements()
                     .filter(|replacement| !replacement.is_punctuation())
                     .collect();
-                let is_repeated_edit =
-                    !hard.is_empty() && hard.iter().all(|one| is_repeated(one, file));
+                let is_repeated_edit = !hard.is_empty()
+                    && hard.iter().all(|one| is_repeated(one))
+                    // Outside tests, the same edit in many files can still change what the program does.
+                    && (file.is_test() || edit.only_renames(index));
                 if is_repeated_edit || matches!(edit.content, EditContent::Quiet) {
                     quiet_lines += edit.line_count;
                     has_repeated |= is_repeated_edit;
@@ -130,6 +143,15 @@ impl QuietFiles {
 }
 
 impl Edit {
+    /// The new name exists and the old one is gone, so this is not another type or value.
+    fn only_renames(&self, index: &Index) -> bool {
+        self.renames.as_ref().is_some_and(|renames| {
+            renames
+                .iter()
+                .all(|(old, new)| index.declares(new) && !index.declares(old))
+        })
+    }
+
     fn replacements(&self) -> impl Iterator<Item = &Replacement> {
         match &self.content {
             EditContent::Quiet => None,
@@ -153,10 +175,7 @@ impl Replacement {
     }
 }
 
-fn compare(before: &[String], after: &[String], line_count: usize) -> EditContent {
-    if before == after {
-        return EditContent::Quiet;
-    }
+fn find_replacements(before: &[String], after: &[String], line_count: usize) -> EditContent {
     if line_count > LONGEST_SMALL_EDIT {
         return EditContent::Replaced(HashSet::new());
     }
@@ -169,6 +188,73 @@ fn compare(before: &[String], after: &[String], line_count: usize) -> EditConten
         })
         .collect();
     EditContent::Replaced(replacements)
+}
+
+/// Null when more than names changed, or when text in quotes may have changed.
+fn find_renames(before: &str, after: &str) -> Option<Vec<(String, String)>> {
+    if before.contains(QUOTES) || after.contains(QUOTES) {
+        return None;
+    }
+    let (before, after) = (split_names(before), split_names(after));
+    let mut renames = Vec::new();
+    for step in capture_diff_slices(Algorithm::Myers, &before, &after) {
+        if step.tag() == DiffTag::Equal {
+            continue;
+        }
+        let (old, new) = (&before[step.old_range()], &after[step.new_range()]);
+        if old.len() != new.len() || !old.iter().chain(new).all(|part| is_name(part)) {
+            return None;
+        }
+        renames.extend(
+            old.iter()
+                .zip(new)
+                .map(|(old, new)| (old.to_string(), new.to_string())),
+        );
+    }
+    Some(renames)
+}
+
+/// Whole names, and every other character by itself.
+fn split_names(code: &str) -> Vec<&str> {
+    let is_in_name = |character: char| character.is_alphanumeric() || character == '_';
+    code.split_inclusive(|character| !is_in_name(character))
+        .flat_map(|part| {
+            let end = part
+                .trim_end_matches(|character| !is_in_name(character))
+                .len();
+            [&part[..end], &part[end..]]
+        })
+        .filter(|part| !part.trim().is_empty())
+        .collect()
+}
+
+fn is_name(part: &str) -> bool {
+    part.starts_with(|character: char| character.is_alphabetic() || character == '_')
+}
+
+/// Keeps white space in quotes, and one space where words would otherwise become one.
+fn without_layout(code: &str) -> String {
+    let mut result = String::new();
+    let mut quote = None;
+    let mut has_gap = false;
+    for character in code.chars() {
+        if quote.is_none() && character.is_whitespace() {
+            has_gap = true;
+            continue;
+        }
+        let is_word = |character: char| character.is_alphanumeric() || character == '_';
+        if has_gap && is_word(character) && result.ends_with(is_word) {
+            result.push(' ');
+        }
+        has_gap = false;
+        result.push(character);
+        if quote == Some(character) {
+            quote = None;
+        } else if quote.is_none() && QUOTES.contains(&character) {
+            quote = Some(character);
+        }
+    }
+    result
 }
 
 /// The code of one side by line number, with comments and imports taken out.
@@ -268,13 +354,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cuts_names_at_capitals_and_keeps_white_space_in_text_apart() {
+    fn layout_is_only_white_space_outside_quotes() {
+        assert_eq!(without_layout("fn  a( ) {\n}"), without_layout("fn a() {}"));
+        assert_ne!(without_layout("\"a  b\""), without_layout("\"a b\""));
+        assert_ne!(without_layout("let a"), without_layout("leta"));
+        assert_ne!(without_layout("Admin"), without_layout("admin"));
+    }
+
+    #[test]
+    fn a_rename_replaces_names_and_nothing_else() {
+        let names = |old: &str, new: &str| Some(vec![(old.to_owned(), new.to_owned())]);
+        assert_eq!(find_renames("Old a;", "New a;"), names("Old", "New"));
+        assert_eq!(find_renames("old.go(1)", "new.go(1)"), names("old", "new"));
+        assert_eq!(find_renames("go(1)", "go(2)"), None);
+        assert_eq!(find_renames("a", "!a"), None);
+        assert_eq!(find_renames("go(\"Old\")", "go(\"New\")"), None);
+    }
+
+    #[test]
+    fn cuts_names_at_capitals() {
         assert_eq!(
             split_tokens("dennisPing(HTTP2, \"a b\");"),
             [
                 "dennis", "ping", "(", "http", "2", ",", "\"", "a", "b", "\"", ")", ";"
             ]
         );
-        assert_ne!(split_tokens("\"a b\""), split_tokens("\"ab\""));
     }
 }

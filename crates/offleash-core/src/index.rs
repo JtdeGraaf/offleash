@@ -481,6 +481,13 @@ impl Index {
             .collect()
     }
 
+    /// Whether any file in the repository declares something with this name.
+    pub fn declares(&self, name: &str) -> bool {
+        self.declared_in
+            .get(name)
+            .is_some_and(|files| !files.is_empty())
+    }
+
     fn insert(&mut self, path: &str, symbols: Symbols) {
         for name in declared_names(&symbols) {
             remember(&mut self.declared_in, name, path);

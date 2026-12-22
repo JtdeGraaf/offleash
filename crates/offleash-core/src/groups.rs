@@ -70,7 +70,7 @@ pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -
         .iter()
         .map(|change| ChangedFile::read(change, index, kinds))
         .collect();
-    let quiet = QuietFiles::find(&files);
+    let quiet = QuietFiles::find(&files, index);
     let is_quiet: Vec<bool> = quiet.reasons.iter().map(Option::is_some).collect();
     let mentions = Mentions::find(&files, &changes, &is_quiet, index);
     let sources = Sources {
