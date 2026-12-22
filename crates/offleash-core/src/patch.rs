@@ -28,6 +28,7 @@ pub(crate) struct PatchLine<'a> {
 pub(crate) struct Patch<'a> {
     /// Everything above the first hunk, such as the paths.
     header: &'a str,
+    /// Git's word for one connected piece of a changed file. Each starts with `@@` and its line numbers.
     hunks: Vec<Vec<PatchLine<'a>>>,
 }
 
