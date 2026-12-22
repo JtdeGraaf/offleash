@@ -1,0 +1,44 @@
+//! Real repositories to test with.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+pub fn worktree_with_one_commit() -> TempDir {
+    let folder = TempDir::new().unwrap();
+    fs::write(folder.path().join("notes.txt"), "first").unwrap();
+    run_git(folder.path(), &["init", "--quiet", "--initial-branch=main"]);
+    commit(folder.path());
+    folder
+}
+
+pub fn commit(folder: &Path) {
+    run_git(folder, &["add", "--all"]);
+    run_git(
+        folder,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--message",
+            "change",
+        ],
+    );
+}
+
+pub fn run_git(folder: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

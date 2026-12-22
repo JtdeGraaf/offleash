@@ -1,0 +1,163 @@
+use std::cmp::Reverse;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rayon::prelude::*;
+
+use crate::git::{GitError, read_git};
+use crate::settings::Settings;
+
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// The name of the repository's folder.
+    pub repository: String,
+    /// Null when a commit is checked out instead of a branch.
+    pub branch: Option<String>,
+    pub ticket: Option<Ticket>,
+    /// What its changes are compared with.
+    pub base: String,
+    /// The last commit or edit. Null when git could not read the worktree.
+    pub last_change: Option<SystemTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ticket {
+    /// A key such as `HUUS-142`, which can have work in several repositories.
+    Key(String),
+    /// An issue number, which only means something within its repository.
+    Issue { repository: String, number: String },
+}
+
+/// Worktrees that belong together: one ticket, or one worktree without a ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub ticket: Option<Ticket>,
+    pub worktrees: Vec<Worktree>,
+}
+
+impl Worktree {
+    /// One that can't be read counts as active, so it isn't hidden without anyone noticing.
+    pub fn is_active(&self, now: SystemTime, active_days: u64) -> bool {
+        let longest = Duration::from_secs(active_days * SECONDS_PER_DAY);
+        self.last_change
+            .and_then(|last_change| now.duration_since(last_change).ok())
+            .is_none_or(|age| age <= longest)
+    }
+}
+
+/// Every worktree of a repository that still exists, wherever it is on disk.
+pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
+    let listing = read_git(repository, &["worktree", "list", "--porcelain", "-z"])?;
+    let base = find_base(repository, &settings.base_branches);
+    let blocks: Vec<&str> = listing.split("\0\0").collect();
+    let name = blocks
+        .first()
+        .and_then(|block| value_of(block, "worktree "))
+        .and_then(|path| Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let worktrees = blocks
+        .into_par_iter()
+        .filter_map(|block| {
+            let path = PathBuf::from(value_of(block, "worktree ")?);
+            let has_files = !block.split('\0').any(|line| line == "bare");
+            if !has_files || !path.is_dir() {
+                return None;
+            }
+            let branch = value_of(block, "branch refs/heads/").map(str::to_owned);
+            Some(Worktree {
+                ticket: branch
+                    .as_deref()
+                    .and_then(|branch| find_ticket(branch, &name, settings)),
+                last_change: read_last_change(&path).ok(),
+                repository: name.clone(),
+                base: base.clone(),
+                branch,
+                path,
+            })
+        })
+        .collect();
+    Ok(worktrees)
+}
+
+/// Puts work on the same ticket together, with the latest work on top.
+pub fn group_by_ticket(mut worktrees: Vec<Worktree>) -> Vec<Entry> {
+    worktrees.sort_by_key(|worktree| Reverse(worktree.last_change));
+    let mut entries: Vec<Entry> = Vec::new();
+    for worktree in worktrees {
+        let same_ticket = entries
+            .iter_mut()
+            .find(|entry| entry.ticket.is_some() && entry.ticket == worktree.ticket);
+        match same_ticket {
+            Some(entry) => entry.worktrees.push(worktree),
+            None => entries.push(Entry {
+                ticket: worktree.ticket.clone(),
+                worktrees: vec![worktree],
+            }),
+        }
+    }
+    entries
+}
+
+fn value_of<'a>(block: &'a str, name: &str) -> Option<&'a str> {
+    block.split('\0').find_map(|line| line.strip_prefix(name))
+}
+
+fn find_ticket(branch: &str, repository: &str, settings: &Settings) -> Option<Ticket> {
+    if let Some(key) = settings.ticket_pattern.find(branch) {
+        return Some(Ticket::Key(key.as_str().to_owned()));
+    }
+    let number = settings.issue_pattern.captures(branch)?.get(1)?;
+    Some(Ticket::Issue {
+        repository: repository.to_owned(),
+        number: number.as_str().to_owned(),
+    })
+}
+
+fn find_base(repository: &Path, base_branches: &[String]) -> String {
+    let remote_head = [
+        "symbolic-ref",
+        "--quiet",
+        "--short",
+        "refs/remotes/origin/HEAD",
+    ];
+    if let Ok(name) = read_git(repository, &remote_head) {
+        return name.trim_end().to_owned();
+    }
+    base_branches
+        .iter()
+        .find(|branch| {
+            let reference = format!("refs/heads/{branch}");
+            read_git(
+                repository,
+                &["rev-parse", "--verify", "--quiet", &reference],
+            )
+            .is_ok()
+        })
+        .cloned()
+        // Without a main branch there is still the work that isn't committed.
+        .unwrap_or_else(|| "HEAD".to_owned())
+}
+
+fn read_last_change(worktree: &Path) -> Result<SystemTime, GitError> {
+    // A new repository has no commit yet.
+    let commit_time = read_git(worktree, &["log", "-1", "--format=%ct"])
+        .ok()
+        .and_then(|seconds| seconds.trim_end().parse().ok())
+        .map_or(SystemTime::UNIX_EPOCH, |seconds| {
+            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+        });
+    let status = read_git(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
+    let last_edit = status
+        .split_terminator('\0')
+        // Two letters and a space come before the path.
+        .filter_map(|line| line.get(3..))
+        .filter_map(|path| fs::metadata(worktree.join(path)).ok()?.modified().ok())
+        .max();
+    Ok(last_edit.map_or(commit_time, |edit| edit.max(commit_time)))
+}

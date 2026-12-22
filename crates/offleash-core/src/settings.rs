@@ -1,0 +1,116 @@
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
+
+use regex::Regex;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
+use thiserror::Error;
+
+const DEFAULTS: &str = include_str!("../default-settings.json");
+const FILE_NAME: &str = "settings.json";
+const FOLDER_NAME: &str = "Offleash";
+const FOLDER_VARIABLE: &str = "OFFLEASH_DATA";
+
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    #[error("this PC has no folder for app data")]
+    NoDataFolder,
+    #[error("{0} could not be read or written: {1}")]
+    File(PathBuf, #[source] io::Error),
+    #[error("{0} has a mistake in it: {1}")]
+    Invalid(PathBuf, #[source] serde_json::Error),
+}
+
+/// What is not in the user's own file comes from `default-settings.json`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Settings {
+    pub repositories: Vec<PathBuf>,
+    /// Tried in order when a repository doesn't say what its main branch is.
+    pub base_branches: Vec<String>,
+    /// Finds a ticket key in a branch name. The same key in two repositories is one ticket.
+    #[serde(deserialize_with = "read_pattern")]
+    pub ticket_pattern: Regex,
+    /// Finds an issue number, in the first group. Every repository counts its own issues.
+    #[serde(deserialize_with = "read_pattern")]
+    pub issue_pattern: Regex,
+    /// A worktree without changes for longer is hidden at first.
+    pub active_days: u64,
+    pub inbox_refresh_seconds: u64,
+}
+
+/// The settings file in the app's own data folder.
+pub struct SettingsFile(PathBuf);
+
+impl SettingsFile {
+    /// `OFFLEASH_DATA` points to another data folder, for trying things out.
+    pub fn find() -> Result<Self, SettingsError> {
+        let folder = match env::var_os(FOLDER_VARIABLE) {
+            Some(folder) => PathBuf::from(folder),
+            None => dirs::data_dir()
+                .ok_or(SettingsError::NoDataFolder)?
+                .join(FOLDER_NAME),
+        };
+        Ok(Self::in_folder(&folder))
+    }
+
+    pub fn in_folder(folder: &Path) -> Self {
+        Self(folder.join(FILE_NAME))
+    }
+
+    pub fn read(&self) -> Result<Settings, SettingsError> {
+        let mut values = read_defaults();
+        values.extend(self.read_own_values()?);
+        serde_json::from_value(Value::Object(values)).map_err(|error| self.invalid(error))
+    }
+
+    /// Keeps everything else in the file as the user wrote it.
+    pub fn add_repository(&self, repository: &Path) -> Result<Settings, SettingsError> {
+        let mut repositories = self.read()?.repositories;
+        if !repositories.iter().any(|known| known == repository) {
+            repositories.push(repository.to_owned());
+        }
+        let mut own_values = self.read_own_values()?;
+        let listed = serde_json::to_value(&repositories).map_err(|error| self.invalid(error))?;
+        own_values.insert("repositories".to_owned(), listed);
+        self.write(&own_values)?;
+        self.read()
+    }
+
+    fn read_own_values(&self) -> Result<Map<String, Value>, SettingsError> {
+        match fs::read_to_string(&self.0) {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| self.invalid(error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+            Err(error) => Err(self.not_usable(error)),
+        }
+    }
+
+    fn write(&self, values: &Map<String, Value>) -> Result<(), SettingsError> {
+        let text = serde_json::to_string_pretty(values).map_err(|error| self.invalid(error))?;
+        // Written beside it first, so a crash never leaves half a file.
+        let unfinished = self.0.with_extension("json.new");
+        self.0
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(&unfinished, text + "\n"))
+            .and_then(|()| fs::rename(&unfinished, &self.0))
+            .map_err(|error| self.not_usable(error))
+    }
+
+    fn invalid(&self, error: serde_json::Error) -> SettingsError {
+        SettingsError::Invalid(self.0.clone(), error)
+    }
+
+    fn not_usable(&self, error: io::Error) -> SettingsError {
+        SettingsError::File(self.0.clone(), error)
+    }
+}
+
+fn read_defaults() -> Map<String, Value> {
+    serde_json::from_str(DEFAULTS).expect("the default settings are valid")
+}
+
+fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Regex, D::Error> {
+    let pattern = String::deserialize(deserializer)?;
+    Regex::new(&pattern).map_err(serde::de::Error::custom)
+}

@@ -1,0 +1,8 @@
+{
+  "repositories": [],
+  "baseBranches": ["main", "master", "develop"],
+  "ticketPattern": "[A-Z][A-Z0-9]+-[0-9]+",
+  "issuePattern": "(?:^|/)#?([0-9]+)(?:-|$)",
+  "activeDays": 7,
+  "inboxRefreshSeconds": 30
+}

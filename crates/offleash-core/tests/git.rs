@@ -1,10 +1,12 @@
+mod repository;
+
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use offleash_core::git::{GitError, find_worktree_root, read_changes, read_git};
 use tempfile::TempDir;
+
+use repository::{commit, run_git, worktree_with_one_commit};
 
 #[test]
 fn read_git_returns_what_git_prints() {
@@ -113,41 +115,4 @@ fn changed_lines(patch: &str) -> Vec<&str> {
         .filter(|line| line.starts_with(['-', '+']))
         .filter(|line| !line.starts_with("---") && !line.starts_with("+++"))
         .collect()
-}
-
-fn worktree_with_one_commit() -> TempDir {
-    let folder = TempDir::new().unwrap();
-    fs::write(folder.path().join("notes.txt"), "first").unwrap();
-    run_git(folder.path(), &["init", "--quiet"]);
-    commit(folder.path());
-    folder
-}
-
-fn commit(folder: &Path) {
-    run_git(folder, &["add", "notes.txt"]);
-    run_git(
-        folder,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--message",
-            "change",
-        ],
-    );
-}
-
-fn run_git(folder: &Path, arguments: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(folder)
-        .args(arguments)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }

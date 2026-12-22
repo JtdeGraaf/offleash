@@ -1,0 +1,145 @@
+mod repository;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_worktrees};
+use offleash_core::settings::{Settings, SettingsFile};
+use tempfile::TempDir;
+
+use repository::{run_git, worktree_with_one_commit};
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[test]
+fn finds_every_worktree_wherever_it_is() {
+    let repository = worktree_with_one_commit();
+    let elsewhere = TempDir::new().unwrap();
+    add_worktree(
+        repository.path(),
+        &elsewhere.path().join("ticket"),
+        "feat/HUUS-142-share",
+    );
+    add_worktree(
+        repository.path(),
+        &elsewhere.path().join("issue"),
+        "fix/31-reset",
+    );
+    add_worktree(repository.path(), &elsewhere.path().join("gone"), "gone");
+    fs::remove_dir_all(elsewhere.path().join("gone")).unwrap();
+
+    let mut worktrees = read_worktrees(repository.path(), &default_settings()).unwrap();
+    worktrees.sort_by_key(|worktree| worktree.branch.clone());
+
+    let name = repository
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let found: Vec<_> = worktrees
+        .iter()
+        .map(|worktree| (worktree.branch.as_deref().unwrap(), worktree.ticket.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "feat/HUUS-142-share",
+                Some(Ticket::Key("HUUS-142".to_owned()))
+            ),
+            (
+                "fix/31-reset",
+                Some(Ticket::Issue {
+                    repository: name.clone(),
+                    number: "31".to_owned()
+                })
+            ),
+            ("main", None),
+        ]
+    );
+    assert!(worktrees.iter().all(|worktree| worktree.repository == name));
+    assert!(worktrees.iter().all(|worktree| worktree.base == "main"));
+}
+
+#[test]
+fn an_edit_counts_as_the_last_change() {
+    let repository = worktree_with_one_commit();
+    let later = SystemTime::now() + 2 * DAY;
+    fs::File::create(repository.path().join("new.txt"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    let worktrees = read_worktrees(repository.path(), &default_settings()).unwrap();
+
+    assert_eq!(worktrees[0].last_change, Some(later));
+}
+
+#[test]
+fn work_on_one_ticket_is_one_entry_with_the_latest_on_top() {
+    let share = Some(Ticket::Key("HUUS-142".to_owned()));
+    let entries = group_by_ticket(vec![
+        worktree("old", None, 9),
+        worktree("frontend", share.clone(), 5),
+        worktree("other", None, 3),
+        worktree("backend", share, 1),
+    ]);
+
+    assert_eq!(
+        names(&entries),
+        [vec!["backend", "frontend"], vec!["other"], vec!["old"]]
+    );
+}
+
+#[test]
+fn a_worktree_is_active_until_its_last_change_is_too_old() {
+    let now = SystemTime::now();
+    let mut worktree = worktree("work", None, 0);
+
+    worktree.last_change = Some(now - 7 * DAY);
+    assert!(worktree.is_active(now, 7));
+    worktree.last_change = Some(now - 7 * DAY - Duration::from_secs(1));
+    assert!(!worktree.is_active(now, 7));
+    worktree.last_change = None;
+    assert!(worktree.is_active(now, 7));
+}
+
+fn default_settings() -> Settings {
+    let folder = TempDir::new().unwrap();
+    SettingsFile::in_folder(folder.path()).read().unwrap()
+}
+
+fn add_worktree(repository: &Path, path: &Path, branch: &str) {
+    let path = path.to_str().unwrap();
+    run_git(
+        repository,
+        &["worktree", "add", "--quiet", "-b", branch, path],
+    );
+}
+
+fn worktree(name: &str, ticket: Option<Ticket>, days_ago: u32) -> Worktree {
+    Worktree {
+        path: PathBuf::from(name),
+        repository: "shop".to_owned(),
+        branch: Some(name.to_owned()),
+        ticket,
+        base: "main".to_owned(),
+        last_change: Some(SystemTime::UNIX_EPOCH + (100 - days_ago) * DAY),
+    }
+}
+
+fn names(entries: &[Entry]) -> Vec<Vec<&str>> {
+    entries
+        .iter()
+        .map(|entry| {
+            entry
+                .worktrees
+                .iter()
+                .map(|one| one.branch.as_deref().unwrap())
+                .collect()
+        })
+        .collect()
+}

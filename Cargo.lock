@@ -5045,9 +5045,11 @@ dependencies = [
 name = "offleash-core"
 version = "0.1.0"
 dependencies = [
+ "dirs 6.0.0",
  "include_dir",
  "memory-stats",
  "rayon",
+ "regex",
  "serde",
  "serde_json",
  "streaming-iterator",
