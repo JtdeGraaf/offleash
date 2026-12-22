@@ -31,6 +31,14 @@ impl FileChange {
         Some(line.new)
     }
 
+    /// Added and removed lines, with their sign in front.
+    pub fn changed_lines(&self) -> Vec<&str> {
+        Patch::read(&self.patch)
+            .changed_lines()
+            .map(|line| line.text.trim_end())
+            .collect()
+    }
+
     /// The same as long as the change itself is the same, also when code around it moves.
     pub fn fingerprint(&self) -> String {
         let patch = Patch::read(&self.patch);

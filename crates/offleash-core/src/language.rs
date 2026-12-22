@@ -32,6 +32,8 @@ struct Description {
     file_extensions: Vec<String>,
     /// Paths from the `languages` folder, so languages can share a query.
     queries: Vec<String>,
+    /// Finds comments, imports and other code that does nothing.
+    quiet_query: String,
     /// Whether a capitalised name that isn't declared here can be taken for a library type.
     types_start_uppercase: bool,
     /// Words for the object a method runs on, such as `this`.
@@ -46,6 +48,7 @@ struct Description {
 pub struct Language {
     pub(crate) grammar: tree_sitter::Language,
     pub(crate) query: Query,
+    pub(crate) quiet_query: Query,
     pub(crate) family: String,
     pub(crate) types_start_uppercase: bool,
     pub(crate) own_object_words: Vec<String>,
@@ -88,12 +91,17 @@ impl Language {
             .map(|path| read_file(Path::new(path)))
             .collect::<Result<Vec<_>, _>>()?
             .join("\n");
-        let query = Query::new(&grammar, &query_text)
-            .map_err(|error| LanguageError::InvalidQuery(shown_path, error))?;
+        let read_query = |text: &str| {
+            Query::new(&grammar, text)
+                .map_err(|error| LanguageError::InvalidQuery(shown_path.clone(), error))
+        };
+        let query = read_query(&query_text)?;
+        let quiet_query = read_query(read_file(Path::new(&description.quiet_query))?)?;
 
         Ok(Self {
             grammar,
             query,
+            quiet_query,
             family: description.family,
             types_start_uppercase: description.types_start_uppercase,
             own_object_words: description.own_object_words,

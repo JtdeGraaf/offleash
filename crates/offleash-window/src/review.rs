@@ -1,18 +1,23 @@
+mod groups;
 mod live;
 mod navigation;
-mod steps;
+mod overview;
 mod view;
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
 };
+use offleash_core::changes::FileChange;
 use offleash_core::inbox::Worktree;
+use offleash_core::index::Index;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::SettingsFile;
 use offleash_core::watch::WatchEvent;
@@ -24,9 +29,10 @@ use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::peek::Peek;
+use crate::review::groups::Page;
 use crate::review::live::{
     FirstLook, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order, jump_to_line,
-    look_first, new_diff,
+    look_first, new_diff, scroll_to_top,
 };
 use crate::review::navigation::Spot;
 use crate::side_panel::{PanelEvent, SidePanel};
@@ -71,6 +77,13 @@ pub struct Opened {
 pub struct ShownPlace {
     path: String,
     line: Option<usize>,
+}
+
+/// What the groups are worked out from after an edit.
+struct Updated {
+    edited: HashSet<String>,
+    index: Arc<Index>,
+    changes: Vec<FileChange>,
 }
 
 enum Content {
@@ -146,7 +159,28 @@ impl Review {
                     .background_spawn(async move { source.look_again(&paths) })
                     .await;
                 let updated = review.update(cx, |review, cx| review.take_over(latest, cx));
-                if updated.is_err() {
+                let Ok(updated) = updated else {
+                    return;
+                };
+                let Some(Updated {
+                    edited,
+                    index,
+                    changes,
+                }) = updated
+                else {
+                    continue;
+                };
+                let source = watched.source.clone();
+                let groups = cx
+                    .background_spawn(async move { source.group(&index, &changes) })
+                    .await;
+                let regrouped = review.update(cx, |review, cx| {
+                    if let Content::Changes(live) = &mut review.content {
+                        live.replace_groups(groups, &edited, cx);
+                        cx.notify();
+                    }
+                });
+                if regrouped.is_err() {
                     return;
                 }
             }
@@ -171,7 +205,7 @@ impl Review {
             comments,
             peek: None,
             link: None,
-            is_following: true,
+            is_following: false,
             notice: None,
             has_tried_to_leave: false,
             history: History::default(),
@@ -246,17 +280,21 @@ impl Review {
                     .comments
                     .update(cx, |comments, cx| comments.change(*id, *change, cx));
             }
-            PanelEvent::PartChosen(number) => review.show_part(*number, cx),
-            PanelEvent::PartReviewToggled(number) => review.toggle_part_reviewed(*number, cx),
+            PanelEvent::OverviewChosen => review.show_overview(cx),
+            PanelEvent::GroupChosen(number) => review.show_group(*number, cx),
+            PanelEvent::GroupFileChosen(path) => review.show_file_in_group(path, cx),
+            PanelEvent::GroupReviewToggled(number) => review.toggle_group_reviewed(*number, cx),
         })
         .detach();
         let mut live = LiveChanges {
             root: look.source.root.clone(),
-            index: look.index,
+            index: Arc::new(look.index),
             changes: look.changes,
             files: look.files,
-            parts: look.parts,
-            shown_part: None,
+            groups: look.groups,
+            listed_groups: Rc::new([]),
+            settings_changes: Vec::new(),
+            page: Page::Overview,
             diff,
             side_panel,
             reviewed: look.reviewed,
@@ -269,7 +307,7 @@ impl Review {
         }
         live.list_changes(cx);
         // Folding moves the view.
-        live.scroll_to_top(cx);
+        scroll_to_top(&live.diff, cx);
         let history = self.comments.read(cx).history();
         live.side_panel
             .update(cx, |panel, cx| panel.show_comments(history, cx));
@@ -287,23 +325,33 @@ impl Review {
         }
     }
 
-    fn take_over(&mut self, latest: Result<LatestLook, ReviewError>, cx: &mut Context<Self>) {
+    /// Gives back what to group again. Also without an edit on screen, because a merge can change what uses what.
+    fn take_over(
+        &mut self,
+        latest: Result<LatestLook, ReviewError>,
+        cx: &mut Context<Self>,
+    ) -> Option<Updated> {
         let Content::Changes(live) = &mut self.content else {
-            return;
+            return None;
         };
         cx.notify();
-        let edits = match latest.and_then(|latest| live.take_over(latest, cx)) {
+        let edits = match latest.and_then(|latest| live.take_over(latest)) {
             Ok(edits) => edits,
             // What is on screen stays; the next edit tries again.
             Err(error) => {
                 self.notice = Some(error.text().into());
-                return;
+                return None;
             }
         };
         self.notice = None;
+        let updated = Updated {
+            edited: edits.iter().map(|edit| edit.path.clone()).collect(),
+            index: live.index.clone(),
+            changes: live.changes.files().to_vec(),
+        };
         if edits.is_empty() {
             live.list_changes(cx);
-            return;
+            return Some(updated);
         }
 
         let generated: HashSet<&str> = live
@@ -339,11 +387,10 @@ impl Review {
         let lines_above = live.settings.lines_above_edit;
         let place = live.diff.read(cx).top_visible_line(DiffSide::Modified);
         live.diff.update(cx, |diff, cx| diff.set_files(shown, cx));
-        let edited: HashSet<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
         for change in live.changes.files() {
             // A generated file the reader unfolded stays that way.
             let is_new = !known.contains(change.path.as_str());
-            if edited.contains(change.path.as_str()) && (is_new || !change.is_generated) {
+            if updated.edited.contains(&change.path) && (is_new || !change.is_generated) {
                 live.fold(change, cx);
             }
         }
@@ -359,6 +406,7 @@ impl Review {
         });
         live.list_changes(cx);
         self.link = None;
+        Some(updated)
     }
 
     fn pause_following(&mut self, cx: &mut Context<Self>) {
@@ -370,6 +418,7 @@ impl Review {
 
     fn set_following(&mut self, is_following: bool, cx: &mut Context<Self>) {
         if is_following {
+            self.remember_spot(cx);
             self.show_all_changes(cx);
         }
         self.is_following = is_following;
@@ -388,8 +437,7 @@ impl Review {
             return;
         };
         live.settings.side_by_side = is_on;
-        let shown_part = live.shown_part.as_ref().map(|shown| &shown.diff);
-        for diff in [Some(&live.diff), shown_part].into_iter().flatten() {
+        for diff in live.diffs() {
             diff.update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
         }
         let saved = SettingsFile::find().and_then(|file| file.set_side_by_side(is_on));
@@ -401,24 +449,35 @@ impl Review {
     }
 
     fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let Some(change) = live.find_change(path) else {
+            return;
+        };
+        let is_reviewed = live.reviewed.state_of(change) == ReviewState::Reviewed;
+        self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
+    }
+
+    fn set_reviewed(&mut self, paths: &[String], is_reviewed: bool, cx: &mut Context<Self>) {
         let Content::Changes(live) = &mut self.content else {
             return;
         };
-        let Some(change) = live.changes.files().iter().find(|one| one.path == path) else {
-            return;
-        };
-        let result = match live.reviewed.state_of(change) {
-            ReviewState::Reviewed => live.reviewed.unmark(path),
-            ReviewState::ToReview | ReviewState::ChangedSince => live.reviewed.mark(change),
-        };
-        if let Err(error) = result {
-            self.notice = Some(
-                t!("review.not_marked", reason = error.text())
-                    .to_string()
-                    .into(),
-            );
+        for path in paths {
+            let Some(change) = live.changes.files().iter().find(|one| one.path == *path) else {
+                continue;
+            };
+            let result = if is_reviewed {
+                live.reviewed.mark(change)
+            } else {
+                live.reviewed.unmark(path)
+            };
+            if let Err(error) = result {
+                let text = t!("review.not_marked", reason = error.text()).to_string();
+                self.notice = Some(text.into());
+            }
+            live.fold(change, cx);
         }
-        live.fold(change, cx);
         live.list_changes(cx);
         self.pause_following(cx);
         cx.notify();

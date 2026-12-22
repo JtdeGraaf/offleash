@@ -1,6 +1,4 @@
-//! Takes git patches apart line by line, and makes smaller ones out of them.
-
-use std::fmt::Write as _;
+//! Takes git patches apart line by line.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineKind {
@@ -18,8 +16,6 @@ pub(crate) struct PatchLine<'a> {
     pub old: usize,
     /// The line in the new code. For a removed line, the one that took its place.
     pub new: usize,
-    /// Git says below it that the file ends here without a new line.
-    has_no_line_end: bool,
 }
 
 pub(crate) struct Patch<'a> {
@@ -27,6 +23,13 @@ pub(crate) struct Patch<'a> {
     header: &'a str,
     /// Git's word for one connected piece of a changed file. Each starts with `@@` and its line numbers.
     hunks: Vec<Vec<PatchLine<'a>>>,
+}
+
+impl<'a> PatchLine<'a> {
+    /// Without the sign in front.
+    pub fn code(&self) -> &'a str {
+        self.text.get(1..).unwrap_or_default()
+    }
 }
 
 impl<'a> Patch<'a> {
@@ -52,19 +55,14 @@ impl<'a> Patch<'a> {
                 Some(' ') => LineKind::Same,
                 Some('+') => LineKind::Added,
                 Some('-') => LineKind::Removed,
-                _ => {
-                    if let Some(line) = hunk.last_mut() {
-                        line.has_no_line_end = true;
-                    }
-                    continue;
-                }
+                // Such as the note that the file has no new line at the end.
+                _ => continue,
             };
             hunk.push(PatchLine {
                 kind,
                 text,
                 old,
                 new,
-                has_no_line_end: false,
             });
             old += usize::from(kind != LineKind::Added);
             new += usize::from(kind != LineKind::Removed);
@@ -79,45 +77,28 @@ impl<'a> Patch<'a> {
         self.hunks.iter().flatten()
     }
 
+    /// Changed lines that touch each other.
+    pub fn blocks(&self) -> impl Iterator<Item = &[PatchLine<'a>]> {
+        self.hunks
+            .iter()
+            .flat_map(|hunk| hunk.split(|line| line.kind == LineKind::Same))
+            .filter(|block| !block.is_empty())
+    }
+
+    pub fn is_new_file(&self) -> bool {
+        self.has_header("new file mode")
+    }
+
+    pub fn is_deleted_file(&self) -> bool {
+        self.has_header("deleted file mode")
+    }
+
+    fn has_header(&self, start: &str) -> bool {
+        self.header.lines().any(|line| line.starts_with(start))
+    }
+
     pub fn changed_lines(&self) -> impl Iterator<Item = &PatchLine<'a>> {
         self.lines().filter(|line| line.kind != LineKind::Same)
-    }
-
-    /// The same patch with only some of its changed lines. Null when none are left.
-    pub fn with_only(&self, is_kept: impl Fn(&PatchLine) -> bool) -> Option<String> {
-        let mut patch = self.header.to_owned();
-        for hunk in &self.hunks {
-            // Another change in between can't be left out quietly: the line numbers would be wrong.
-            let pieces = hunk.split(|line| line.kind != LineKind::Same && !is_kept(line));
-            for piece in pieces.filter(|piece| has_change(piece)) {
-                write_hunk(piece, &mut patch);
-            }
-        }
-        (patch.len() > self.header.len()).then_some(patch)
-    }
-}
-
-fn has_change(lines: &[PatchLine]) -> bool {
-    lines.iter().any(|line| line.kind != LineKind::Same)
-}
-
-fn write_hunk(lines: &[PatchLine], patch: &mut String) {
-    let count = |other: LineKind| lines.iter().filter(|line| line.kind != other).count();
-    let (old_count, new_count) = (count(LineKind::Added), count(LineKind::Removed));
-    // Git names the line above when one side has no lines.
-    let start = |line: usize, count: usize| if count == 0 { line - 1 } else { line };
-    writeln!(
-        patch,
-        "@@ -{},{old_count} +{},{new_count} @@",
-        start(lines[0].old, old_count),
-        start(lines[0].new, new_count)
-    )
-    .expect("writing to a string never fails");
-    for line in lines {
-        patch.push_str(line.text);
-        if line.has_no_line_end {
-            patch.push_str("\\ No newline at end of file\n");
-        }
     }
 }
 
@@ -131,34 +112,28 @@ fn start_after(hunk: &str, sign: char) -> Option<usize> {
 mod tests {
     use super::*;
 
-    const HEADER: &str = "--- a/a.txt\n+++ b/a.txt\n";
-
     #[test]
-    fn keeps_some_changes_with_the_right_line_numbers() {
-        let patch = format!(
-            "{HEADER}@@ -1,6 +1,7 @@\n one\n-two\n+2\n three\n+extra\n four\n five\n-six\n+6\n"
+    fn numbers_the_lines_of_both_sides_and_keeps_touching_changes_together() {
+        let patch = Patch::read(
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1,4 +1,5 @@\n one\n-two\n+2\n three\n+extra\n four\n",
         );
-        let patch = Patch::read(&patch);
 
-        assert_eq!(
-            patch.with_only(|line| line.new >= 5).unwrap(),
-            format!("{HEADER}@@ -4,3 +5,3 @@\n four\n five\n-six\n+6\n")
-        );
-        assert_eq!(
-            patch.with_only(|line| line.new == 4).unwrap(),
-            format!("{HEADER}@@ -3,3 +3,4 @@\n three\n+extra\n four\n five\n")
-        );
-        assert!(patch.with_only(|_| false).is_none());
+        let lines: Vec<_> = patch
+            .changed_lines()
+            .map(|line| (line.text.trim_end(), line.old, line.new))
+            .collect();
+        let blocks: Vec<usize> = patch.blocks().map(<[_]>::len).collect();
+
+        assert_eq!(lines, [("-two", 2, 2), ("+2", 3, 2), ("+extra", 4, 4)]);
+        assert_eq!(blocks, [2, 1]);
     }
 
     #[test]
-    fn a_piece_of_a_new_file_has_no_old_lines() {
-        let patch =
-            format!("{HEADER}@@ -0,0 +1,3 @@\n+one\n+two\n+three\n\\ No newline at end of file\n");
+    fn knows_new_and_deleted_files() {
+        let new_file = Patch::read("diff --git a/a b/a\nnew file mode 100644\n");
+        let deleted_file = Patch::read("diff --git a/a b/a\ndeleted file mode 100644\n");
 
-        assert_eq!(
-            Patch::read(&patch).with_only(|line| line.new > 1).unwrap(),
-            format!("{HEADER}@@ -0,0 +2,2 @@\n+two\n+three\n\\ No newline at end of file\n")
-        );
+        assert!(new_file.is_new_file() && !new_file.is_deleted_file());
+        assert!(deleted_file.is_deleted_file() && !deleted_file.is_new_file());
     }
 }

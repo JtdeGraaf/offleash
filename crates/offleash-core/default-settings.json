@@ -14,6 +14,7 @@
   "sideBySide": false,
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 380,
+  "settingsLinesOnOverview": 12,
   "generatedFiles": [
     "Cargo.lock",
     "package-lock.json",
@@ -27,8 +28,19 @@
     "*.Designer.cs",
     "*.g.cs",
     "*.uid",
-    "*.import"
+    "*.import",
+    "*.gen.*",
+    "**/generated/**"
   ],
+  "fileKinds": {
+    "translations": ["**/locales/**", "**/locale/**", "**/i18n/**", "**/translations/**", "**/lang/**"],
+    "docs": ["*.md", "*.txt", "*.adoc"],
+    "besideCode": [
+      "*.sql", "*.html", "*.css", "*.scss", "*.vue", "*.xaml", "*.axaml", "*.tscn", "*.graphql", "*.proto", "*.scm",
+      "**/resources/**/*.md", "**/resources/**/*.txt"
+    ],
+    "screenFolders": ["*front*", "*client*", "*web*", "*app*", "*ui*", "*game*"]
+  },
   "watch": {
     "quietMilliseconds": 300,
     "longestWaitMilliseconds": 1000,

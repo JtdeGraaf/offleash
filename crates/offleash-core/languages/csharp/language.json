@@ -3,6 +3,7 @@
   "family": "csharp",
   "fileExtensions": ["cs"],
   "queries": ["csharp/symbols.scm"],
+  "quietQuery": "csharp/quiet.scm",
   "typesStartUppercase": true,
   "ownObjectWords": ["this"],
   "accessorPrefixes": [],

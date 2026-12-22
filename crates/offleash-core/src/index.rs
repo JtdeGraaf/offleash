@@ -8,7 +8,7 @@ use rayon::prelude::*;
 
 use crate::files::list_files;
 use crate::git::GitError;
-use crate::language::Languages;
+use crate::language::{Language, Languages};
 use crate::symbols::{Call, Inheritance, Method, Receiver, Symbols, read_symbols};
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
@@ -19,6 +19,7 @@ pub struct Place {
 }
 
 /// Knows by name which files declare and call what, and works out which method a call goes to.
+#[derive(Clone)]
 pub struct Index {
     languages: Arc<Languages>,
     files: BTreeMap<String, Symbols>,
@@ -33,14 +34,6 @@ pub struct IndexUpdate {
     /// Files, and folders with everything in them.
     gone: Vec<String>,
     files: Vec<(String, Symbols)>,
-}
-
-/// A call that may go to a method.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Caller {
-    pub place: Place,
-    /// Only the name of the method fits: it isn't known what it is called on.
-    pub is_guess: bool,
 }
 
 struct Target {
@@ -183,6 +176,20 @@ impl Index {
         self.find_target(path, call).places
     }
 
+    /// The one place a call surely goes to. Null when only its name fits, or more than one place does.
+    pub fn find_sure_definition(&self, path: &str, call: &Call) -> Option<Place> {
+        let target = self.find_target(path, call);
+        match target.places.as_slice() {
+            [place] if !target.is_guess => Some(place.clone()),
+            _ => None,
+        }
+    }
+
+    /// Null for a file in a language without a description.
+    pub(crate) fn language_of(&self, path: &str) -> Option<&Language> {
+        self.languages.for_file(Path::new(path))
+    }
+
     fn find_target(&self, path: &str, call: &Call) -> Target {
         let mut target = self.find_places(path, call);
         target
@@ -223,11 +230,6 @@ impl Index {
 
     /// The calls that may go to a method, also through a type it is inherited from or overridden in.
     pub fn find_callers(&self, path: &str, method: &Method) -> Vec<Place> {
-        let callers = self.find_possible_callers(path, method).into_iter();
-        callers.map(|caller| caller.place).collect()
-    }
-
-    pub fn find_possible_callers(&self, path: &str, method: &Method) -> Vec<Caller> {
         let mut wanted = vec![Place {
             path: path.to_owned(),
             line: method.line,
@@ -252,37 +254,16 @@ impl Index {
                     .calls
                     .iter()
                     .filter(|call| call.name == method.name)
-                    .filter_map(|call| {
-                        let target = self.find_target(calling_path, call);
-                        let is_caller = target.places.iter().any(|place| wanted.contains(place));
-                        is_caller.then(|| Caller {
-                            place: Place {
-                                path: calling_path.clone(),
-                                line: call.line,
-                            },
-                            is_guess: target.is_guess,
-                        })
+                    .filter(|call| {
+                        self.find_definitions(calling_path, call)
+                            .iter()
+                            .any(|place| wanted.contains(place))
+                    })
+                    .map(|call| Place {
+                        path: calling_path.clone(),
+                        line: call.line,
                     })
             })
-            .collect()
-    }
-
-    /// The same method in types that extend or implement the type it is in.
-    pub fn find_overrides(&self, place: &Place) -> Vec<Place> {
-        let method = self
-            .files
-            .get(&place.path)
-            .into_iter()
-            .flat_map(|symbols| &symbols.methods)
-            .find(|method| method.line == place.line);
-        let Some((method, owner)) =
-            method.and_then(|method| Some((method, method.owner.as_ref()?)))
-        else {
-            return Vec::new();
-        };
-        self.all_related(owner, Self::children_of)
-            .iter()
-            .flat_map(|child| self.methods_owned_by(child, &method.name))
             .collect()
     }
 
@@ -290,17 +271,6 @@ impl Index {
         self.languages
             .for_file(Path::new(path))
             .is_some_and(|language| language.test_files.is_match(path))
-    }
-
-    pub fn is_in_test(&self, place: &Place) -> bool {
-        let is_in_test_method = || {
-            self.files.get(&place.path).is_some_and(|symbols| {
-                symbols.methods.iter().any(|method| {
-                    method.is_test && (method.first_line..=method.last_line).contains(&place.line)
-                })
-            })
-        };
-        self.is_test_file(&place.path) || is_in_test_method()
     }
 
     fn on_own_object(

@@ -11,33 +11,35 @@ use gpui_kit::{App, Context, Entity};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::database::DatabaseError;
-use offleash_core::flow::work_out_flow;
 use offleash_core::git::{GitError, find_worktree_root};
+use offleash_core::groups::{Group, group_changes};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::reviewed::{ReviewState, ReviewedFiles};
-use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
+use offleash_core::settings::{FileKinds, Settings, SettingsError, SettingsFile, find_data_folder};
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 use rust_i18n::t;
 use thiserror::Error;
 
 use crate::error_text::ErrorText;
-use crate::review::Review;
-use crate::review::steps::{ReviewPart, ShownPart};
-use crate::side_panel::{ListedChange, SidePanel};
+use crate::review::groups::{Page, SettingsChange};
+use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 
 /// The changes on screen, and everything known about them.
 pub(super) struct LiveChanges {
     pub(super) root: PathBuf,
-    pub(super) index: Index,
+    /// Shared with the work in the background.
+    pub(super) index: Arc<Index>,
     pub(super) changes: Changes,
     /// Every changed file as the diff shows it, by path.
     pub(super) files: HashMap<String, DiffFile>,
     /// All changes at once.
     pub(super) diff: Entity<DiffState>,
-    /// The same changes in the order to review them.
-    pub(super) parts: Vec<ReviewPart>,
-    pub(super) shown_part: Option<ShownPart>,
+    /// The same changes in the order to review them. For a moment after an edit they are from before it.
+    pub(super) groups: Vec<Group>,
+    pub(super) listed_groups: Rc<[ListedGroup]>,
+    pub(super) settings_changes: Vec<SettingsChange>,
+    pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
@@ -53,7 +55,7 @@ pub(super) struct FirstLook {
     pub(super) changes: Changes,
     pub(super) files: HashMap<String, DiffFile>,
     pub(super) settings: Settings,
-    pub(super) parts: Vec<ReviewPart>,
+    pub(super) groups: Vec<Group>,
     pub(super) comments: CommentStore,
     pub(super) worktree: WorktreeKey,
     pub(super) reviewed: ReviewedFiles,
@@ -68,6 +70,7 @@ pub(super) struct Source {
     base: String,
     lines_around_change: usize,
     generated_files: GlobSet,
+    file_kinds: FileKinds,
     languages: Arc<Languages>,
 }
 
@@ -136,23 +139,28 @@ impl Source {
         };
         Ok(LatestLook { changes, code })
     }
+
+    pub(super) fn group(&self, index: &Index, changes: &[FileChange]) -> Vec<Group> {
+        group_changes(index, changes, &self.file_kinds)
+    }
 }
 
 impl LiveChanges {
     /// Folds what doesn't need attention, and unfolds what does again.
     pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
         let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
-        self.diff.update(cx, |diff, cx| {
-            diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
-        });
+        for diff in self.diffs() {
+            diff.update(cx, |diff, cx| {
+                diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
+            });
+        }
     }
 
-    pub(super) fn scroll_to_top(&self, cx: &mut App) {
-        self.diff.update(cx, |diff, cx| {
-            if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
-                diff.scroll_to_file(&first, cx);
-            }
-        });
+    pub(super) fn find_change(&self, path: &str) -> Option<&FileChange> {
+        self.changes
+            .files()
+            .iter()
+            .find(|change| change.path == path)
     }
 
     pub(super) fn list_changes(&mut self, cx: &mut App) {
@@ -175,23 +183,20 @@ impl LiveChanges {
             .iter()
             .filter(|change| change.state == ReviewState::Reviewed)
             .map(|change| change.path.to_string());
-        let parts = self.list_parts();
-        let shown_part = self.shown_part.as_ref().map(|shown| shown.number);
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
+        self.listed_groups = self.list_groups(&listed);
+        self.settings_changes = self.find_settings_changes();
+        let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
-            panel.show_parts(parts, shown_part, cx);
+            panel.show_groups(groups, page, cx);
         });
     }
 
-    pub(super) fn take_over(
-        &mut self,
-        latest: LatestLook,
-        cx: &mut Context<Review>,
-    ) -> Result<Vec<Edit>, ReviewError> {
+    pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {
         match latest.code {
-            Code::Changed(update) => self.index.take_over(update),
-            Code::All(index) => self.index = index,
+            Code::Changed(update) => Arc::make_mut(&mut self.index).take_over(update),
+            Code::All(index) => self.index = Arc::new(index),
         }
         let edits = self.changes.update(latest.changes, SystemTime::now());
         for edit in &edits {
@@ -203,9 +208,6 @@ impl LiveChanges {
                     .insert(change.path.clone(), read_diff_file(change)?);
             }
         }
-        // Also without an edit on screen: a merge can change what calls what.
-        let flow = work_out_flow(&self.index, self.changes.files());
-        self.replace_parts(ReviewPart::all_in(flow)?, cx);
         Ok(edits)
     }
 }
@@ -236,21 +238,22 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         .collect::<Result<_, DiffParseError>>()?;
     let languages = Languages::load().expect("the built-in language files are valid");
     let index = Index::of_repository(&root, languages)?;
-    let parts = ReviewPart::all_in(work_out_flow(&index, changes.files()))?;
     let source = Source {
         languages: index.languages(),
         generated_files: settings.generated_files.clone(),
+        file_kinds: settings.file_kinds.clone(),
         lines_around_change: settings.hidden_lines_around_change,
         base: base.to_owned(),
         root: root.clone(),
     };
+    let groups = source.group(&index, changes.files());
     let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
     Ok(FirstLook {
         source,
         index,
         changes,
         files,
-        parts,
+        groups,
         comments: CommentStore::open(&data_folder)?,
         reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
         worktree,
@@ -290,6 +293,14 @@ pub(super) fn diff_mode(side_by_side: bool) -> DiffMode {
     } else {
         DiffMode::Unified
     }
+}
+
+pub(super) fn scroll_to_top(diff: &Entity<DiffState>, cx: &mut App) {
+    diff.update(cx, |diff, cx| {
+        if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
+            diff.scroll_to_file(&first, cx);
+        }
+    });
 }
 
 /// Shows some code above the line as well, as far as the diff has it.

@@ -54,10 +54,29 @@ pub struct Settings {
     /// In a narrower window the file list is hidden at first.
     pub side_panel_from_width: u32,
     pub side_panel_width: u32,
+    /// How many changed lines of each settings file the start page of a review shows.
+    pub settings_lines_on_overview: usize,
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
+    pub file_kinds: FileKinds,
     pub watch: WatchSettings,
+}
+
+/// Patterns that tell what files without code are for. What fits none of them is a settings file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileKinds {
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub translations: GlobSet,
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub docs: GlobSet,
+    /// Belongs next to code, such as database scripts and style sheets.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub beside_code: GlobSet,
+    /// Top folders with what the user sees, which are read before the rest.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub screen_folders: GlobSet,
 }
 
 #[derive(Debug, Clone, Deserialize)]

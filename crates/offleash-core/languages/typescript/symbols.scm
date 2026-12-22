@@ -53,3 +53,8 @@
 (interface_declaration
   name: (type_identifier) @child.name
   (extends_type_clause type: (_) @child.parent))
+
+(type_alias_declaration name: (type_identifier) @type.name) @type
+(enum_declaration name: (identifier) @type.name) @type
+(export_statement
+  (lexical_declaration (variable_declarator name: (identifier) @constant.name)))

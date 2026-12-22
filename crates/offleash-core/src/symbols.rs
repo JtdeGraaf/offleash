@@ -10,6 +10,8 @@ use crate::language::Language;
 pub struct Symbols {
     pub types: Vec<Type>,
     pub inheritances: Vec<Inheritance>,
+    /// Named values other files can use.
+    pub constants: Vec<String>,
     pub variables: Vec<Variable>,
     pub methods: Vec<Method>,
     pub calls: Vec<Call>,
@@ -51,8 +53,6 @@ pub struct Method {
     pub column: usize,
     pub first_line: usize,
     pub last_line: usize,
-    /// It is in a part of the file that is only for tests.
-    pub is_test: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
     let text_of = |node: Node| &source[node.byte_range()];
     let line_of = |node: Node| node.start_position().row + 1;
     let mut types: Vec<(Range<usize>, Type)> = Vec::new();
-    let mut test_areas: Vec<Range<usize>> = Vec::new();
+    let mut constants: Vec<String> = Vec::new();
     let mut inheritances: Vec<Inheritance> = Vec::new();
     let mut variables: Vec<(Range<usize>, Variable)> = Vec::new();
     let mut methods: Vec<(Range<usize>, Method)> = Vec::new();
@@ -117,8 +117,8 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
             };
             types.push((node.byte_range(), declared));
         }
-        if let Some(area) = node_named("test.area") {
-            test_areas.push(area.byte_range());
+        if let Some(name) = node_named("constant.name") {
+            constants.push(text_of(name).to_owned());
         }
         if let (Some(child), Some(parent)) = (node_named("child.name"), node_named("child.parent"))
         {
@@ -146,7 +146,6 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
                 column: name.start_position().column,
                 first_line: line_of(node),
                 last_line: node.end_position().row + 1,
-                is_test: false,
             };
             methods.push((node.byte_range(), method));
         }
@@ -181,7 +180,6 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
     }
     for (range, method) in &mut methods {
         method.owner = type_around(range.start);
-        method.is_test = test_areas.iter().any(|area| area.contains(&range.start));
     }
     for (range, call) in &mut calls {
         call.caller = innermost_around(&methods, range.start);
@@ -190,6 +188,7 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
     Symbols {
         types: without_ranges(types),
         inheritances,
+        constants,
         variables: without_ranges(variables),
         methods: without_ranges(methods),
         calls: without_ranges(calls),

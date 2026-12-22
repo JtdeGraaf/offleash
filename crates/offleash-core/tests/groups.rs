@@ -1,0 +1,320 @@
+use offleash_core::changes::FileChange;
+use offleash_core::groups::{Group, GroupKind, group_changes};
+use offleash_core::index::Index;
+use offleash_core::language::Languages;
+use offleash_core::settings::SettingsFile;
+use tempfile::TempDir;
+
+#[test]
+fn screens_come_before_what_they_use_and_tests_go_with_their_code() {
+    let groups = groups_of(&[
+        new_file(
+            "backend/src/main/shares/ShareService.java",
+            &java(
+                "ShareService",
+                "ShareStore store; void share() { store.save(); }",
+            ),
+        ),
+        new_file(
+            "backend/src/main/shares/ShareStore.java",
+            &java("ShareStore", "void save() {}"),
+        ),
+        new_file(
+            "backend/src/test/shares/ShareStoreTest.java",
+            &java(
+                "ShareStoreTest",
+                "void saves() { new ShareStore().save(); }",
+            ),
+        ),
+        new_file(
+            "frontend/src/ShareDialog.tsx",
+            "export function ShareDialog() {}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        outline(&groups),
+        [
+            "Code ShareDialog: ShareDialog.tsx",
+            "Code ShareService, ShareStore: ShareService.java ShareStore.java ShareStoreTest.java",
+        ]
+    );
+}
+
+#[test]
+fn different_work_in_one_change_becomes_different_groups() {
+    let long = |name: &str| java(name, &"void step() {}\n".repeat(120));
+    let groups = groups_of(&[
+        new_file("app/orders/OrderPage.java", &long("OrderPage")),
+        new_file(
+            "app/orders/OrderList.java",
+            &java("OrderList", "OrderPage page;"),
+        ),
+        new_file("app/invoices/InvoicePage.java", &long("InvoicePage")),
+        new_file(
+            "app/invoices/InvoiceList.java",
+            &java("InvoiceList", "InvoicePage page;"),
+        ),
+    ]);
+
+    assert_eq!(
+        outline(&groups),
+        [
+            "Code InvoicePage: InvoiceList.java InvoicePage.java",
+            "Code OrderPage: OrderList.java OrderPage.java",
+        ]
+    );
+}
+
+#[test]
+fn every_file_is_in_exactly_one_group_and_small_settings_come_first() {
+    let changes = [
+        new_file("app/Page.java", &java("Page", "")),
+        new_file("app/other/PageHelp.md", "text\n"),
+        new_file("app/i18n/nl.json", "{}\n"),
+        edited("pom.xml", "-<version>3</version>\n+<version>2</version>\n"),
+        edited("app/Old.java", "-// old\n+// new\n"),
+        generated("yarn.lock"),
+        new_file("src/test/LonelyTest.java", &java("LonelyTest", "")),
+    ];
+
+    let groups = groups_of(&changes);
+
+    assert_eq!(
+        outline(&groups),
+        [
+            "Settings: pom.xml",
+            "Code Page: Page.java",
+            "OtherTests: LonelyTest.java",
+            "Docs: PageHelp.md",
+            "Translations: nl.json",
+            "NoCode: Old.java",
+            "Generated: yarn.lock",
+        ]
+    );
+    let mut paths: Vec<&str> = groups
+        .iter()
+        .flat_map(|group| group.paths.iter().map(String::as_str))
+        .collect();
+    paths.sort_unstable();
+    let mut expected: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    expected.sort_unstable();
+    assert_eq!(paths, expected);
+}
+
+#[test]
+fn says_what_a_group_uses_from_another() {
+    let long = |name: &str, body: &str| java(name, &format!("{body}\n{}", "int x;\n".repeat(200)));
+    let groups = groups_of(&[
+        new_file(
+            "app/screens/OrderScreen.java",
+            &long("OrderScreen", "PriceTable prices;"),
+        ),
+        new_file("lib/money/PriceTable.java", &long("PriceTable", "")),
+    ]);
+
+    let uses: Vec<_> = groups[0]
+        .uses
+        .iter()
+        .map(|used| (used.group, used.names.join(" ")))
+        .collect();
+    assert_eq!(groups[0].names, ["OrderScreen"]);
+    assert_eq!(uses, [(1, "PriceTable".to_owned())]);
+    assert_eq!(groups[1].uses, []);
+}
+
+#[test]
+fn only_comments_imports_and_layout_need_no_careful_reading_in_every_language() {
+    for (path, change) in [
+        (
+            "A.java",
+            "-import a.B;\n+import a.C;\n+/** What it is. */\n",
+        ),
+        ("a.ts", "-import { b } from './b'\n+// Why it is.\n"),
+        ("A.cs", "-using A.B;\n+/// <summary>What it is.</summary>\n"),
+        ("a.rs", "-use a::b;\n+//! What it is.\n"),
+        ("b.rs", "-fn  a() {}\n+fn a()  {}\n"),
+    ] {
+        let kinds: Vec<GroupKind> = groups_of(&[edited(path, change)])
+            .iter()
+            .map(|group| group.kind)
+            .collect();
+        assert_eq!(kinds, [GroupKind::NoCode], "{path}");
+    }
+}
+
+#[test]
+fn real_changes_are_never_put_away_as_quiet() {
+    for (path, change) in [
+        (
+            "code_after_comment.java",
+            "-int a = 1; // one\n+int a = 2; // one\n",
+        ),
+        ("pointer.rs", "-*count = 1;\n+*count = 5;\n"),
+        (
+            "space_in_text.java",
+            "-String a = \"a b\";\n+String a = \"ab\";\n",
+        ),
+        (
+            "comment_in_text.ts",
+            "-const a = 'http://a'\n+const a = 'http://b'\n",
+        ),
+        ("only_gone.java", "-check(user);\n"),
+    ] {
+        let kinds: Vec<GroupKind> = groups_of(&[edited(path, change)])
+            .iter()
+            .map(|group| group.kind)
+            .collect();
+        assert_eq!(kinds, [GroupKind::Code], "{path}");
+    }
+}
+
+#[test]
+fn the_same_small_edit_in_many_files_is_one_group() {
+    let rename = |name: &str| {
+        edited(
+            &format!("app/{name}.java"),
+            "-dennis.ping(1);\n+manager.ping(1);\n",
+        )
+    };
+    let mut changes = vec![rename("One"), rename("Two"), rename("Three")];
+    assert_eq!(kinds_of(&changes), [GroupKind::Code]);
+
+    changes.push(rename("Four"));
+    assert_eq!(kinds_of(&changes), [GroupKind::RepeatedEdit]);
+}
+
+#[test]
+fn a_repeated_edit_that_adds_or_widens_something_stays_in_sight() {
+    let names = ["One", "Two", "Three", "Four"];
+    let widened = names.map(|name| {
+        edited(
+            &format!("app/{name}.java"),
+            "-allow(\"/api/viewer/**\");\n+allow(\"/api/*/viewer/**\");\n",
+        )
+    });
+    assert_eq!(kinds_of(&widened), [GroupKind::Code]);
+
+    let added = names.map(|name| edited(&format!("app/{name}.java"), "+skipCheck();\n"));
+    assert_eq!(kinds_of(&added), [GroupKind::Code]);
+}
+
+#[test]
+fn a_database_script_goes_with_the_class_of_its_table() {
+    let long = |name: &str| java(name, &"int x;\n".repeat(200));
+    let groups = groups_of(&[
+        new_file("app/viewers/SharedViewer.java", &long("SharedViewer")),
+        new_file("app/plans/FloorPlan.java", &long("FloorPlan")),
+        new_file(
+            "app/resources/db/V1__viewers.sql",
+            "CREATE TABLE IF NOT EXISTS shared_viewers (id INT);\n",
+        ),
+    ]);
+
+    assert_eq!(
+        outline(&groups),
+        [
+            "Code FloorPlan: FloorPlan.java",
+            "Code SharedViewer: SharedViewer.java V1__viewers.sql",
+        ]
+    );
+}
+
+#[test]
+fn an_edit_that_changes_what_was_edited_last_moves_nothing() {
+    let mut changes = [
+        new_file("app/OnePage.java", &java("OnePage", "")),
+        new_file("app/TwoPage.java", &java("TwoPage", "OnePage one;")),
+    ];
+    let before = groups_of(&changes);
+
+    changes.reverse();
+
+    assert_eq!(groups_of(&changes), before);
+}
+
+#[test]
+fn no_changes_give_no_groups() {
+    assert_eq!(groups_of(&[]), []);
+}
+
+fn kinds_of(changes: &[FileChange]) -> Vec<GroupKind> {
+    groups_of(changes).iter().map(|group| group.kind).collect()
+}
+
+fn groups_of(changes: &[FileChange]) -> Vec<Group> {
+    let mut index = Index::new(Languages::load().unwrap());
+    for change in changes {
+        let source: String = change
+            .patch
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .skip(1)
+            .filter(|line| !line.starts_with('-'))
+            .map(|line| format!("{}\n", &line[1..]))
+            .collect();
+        index.update_file(&change.path, &source);
+    }
+    let data = TempDir::new().unwrap();
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    group_changes(&index, changes, &settings.file_kinds)
+}
+
+/// The kind, the names and the files without their folders.
+fn outline(groups: &[Group]) -> Vec<String> {
+    groups
+        .iter()
+        .map(|group| {
+            let title = format!("{:?} {}", group.kind, group.names.join(", "));
+            let files: Vec<&str> = group
+                .paths
+                .iter()
+                .map(|path| path.rsplit('/').next().unwrap())
+                .collect();
+            format!("{}: {}", title.trim_end(), files.join(" "))
+        })
+        .collect()
+}
+
+fn java(name: &str, body: &str) -> String {
+    format!("class {name} {{\n{body}\n}}\n")
+}
+
+fn new_file(path: &str, source: &str) -> FileChange {
+    let lines: String = source.lines().map(|line| format!("+{line}\n")).collect();
+    let count = source.lines().count();
+    change(
+        path,
+        format!(
+            "new file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{count} @@\n{lines}"
+        ),
+    )
+}
+
+fn edited(path: &str, lines: &str) -> FileChange {
+    let count = |sign: char| lines.lines().filter(|line| !line.starts_with(sign)).count();
+    change(
+        path,
+        format!(
+            "--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n{lines}",
+            count('+'),
+            count('-')
+        ),
+    )
+}
+
+fn generated(path: &str) -> FileChange {
+    FileChange {
+        is_generated: true,
+        ..edited(path, "-1\n+2\n")
+    }
+}
+
+fn change(path: &str, patch: String) -> FileChange {
+    FileChange {
+        path: path.to_owned(),
+        patch,
+        changed_at: None,
+        is_generated: false,
+    }
+}

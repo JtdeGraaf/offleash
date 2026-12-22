@@ -63,28 +63,57 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
-flow:
+group:
   position:
     en: "%{number} of %{count}"
-  callers:
-    en: "Callers: %{count}"
-  callers_outside:
-    en: "Callers: %{count}, of which %{outside} not in these changes"
-  no_test:
-    en: no test
-  rest:
-    en: Not in the flow
-  all_changes:
-    en: Show all changes
+  names_and_more:
+    en: "%{names} and %{count} more"
+  settings:
+    en: Settings
+  other_tests:
+    en: Other tests
+  docs:
+    en: Documentation
+  translations:
+    en: Translations
+  repeated_edit:
+    en: The same small edit in many files
+  no_code:
+    en: Only comments, imports or layout
+  generated:
+    en: Generated files
   previous:
-    en: Previous step
+    en: Previous group
   next:
-    en: Next step
+    en: Next group
   finish:
     en: "Reviewed, next"
+overview:
+  start:
+    en: Start reviewing
+  continue:
+    en: Continue reviewing
+  progress:
+    en: "%{reviewed} of %{count} files reviewed"
+  settings:
+    en: Easy to miss
+  code:
+    en: Code, in the order to read it
+  rest:
+    en: Also changed
+  files:
+    en: "%{reviewed}/%{count} files"
+  use:
+    en: "%{names} (%{number})"
+  uses:
+    en: "Uses %{uses}"
+  hidden_lines:
+    en: "%{count} more lines"
 panel:
-  flow:
-    en: "Flow %{reviewed}/%{count}"
+  review:
+    en: "Review %{reviewed}/%{count}"
+  overview:
+    en: Overview
   changes:
     en: "Changes %{reviewed}/%{count}"
   comments:

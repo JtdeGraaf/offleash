@@ -19,10 +19,11 @@ use rust_i18n::t;
 
 use crate::comments::Comments;
 use crate::peek::Peek;
+use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::{Content, Review};
 
-actions!(review, [GoBack, GoForward, NextPart, PreviousPart]);
+actions!(review, [GoBack, GoForward, NextGroup, PreviousGroup]);
 
 const KEY_CONTEXT: &str = "Review";
 
@@ -30,8 +31,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
-        KeyBinding::new("alt-down", NextPart, Some(KEY_CONTEXT)),
-        KeyBinding::new("alt-up", PreviousPart, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-down", NextGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", PreviousGroup, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -66,8 +67,10 @@ impl Render for Review {
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
             .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
-            .on_action(cx.listener(|review, _: &NextPart, _, cx| review.show_next_part(cx)))
-            .on_action(cx.listener(|review, _: &PreviousPart, _, cx| review.show_previous_part(cx)))
+            .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
+            .on_action(
+                cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)),
+            )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|review, _, _, cx| review.go_back(cx)),
@@ -257,61 +260,47 @@ impl Review {
             .into_any_element()
     }
 
-    /// Above the code of one part: what it is, and the way to the next.
-    fn show_part_bar(&self, live: &LiveChanges, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let number = live.shown_part.as_ref()?.number;
-        let part = &live.parts[number];
+    /// Above the code of one group: what it is, and the way to the next.
+    fn show_group_bar(&self, live: &LiveChanges, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let Page::Group(shown) = &live.page else {
+            return None;
+        };
+        let group = live.listed_groups.get(shown.number)?;
         let quiet = cx.theme().muted_foreground;
-        let title = part
-            .step
-            .as_ref()
-            .map_or_else(|| part.name(), |step| step.name.as_str());
-        let callers = part.step.as_ref().map(|step| match step.callers_outside {
-            0 => t!("flow.callers", count = step.callers),
-            outside => t!(
-                "flow.callers_outside",
-                count = step.callers,
-                outside = outside
-            ),
+        let count = live
+            .listed_groups
+            .iter()
+            .filter(|group| group.number.is_some())
+            .count();
+        let position = group.number.map(|number| {
+            let text = t!("group.position", number = number, count = count);
+            div().flex_none().text_color(quiet).child(text.to_string())
         });
-        let lacks_test = part.step.as_ref().is_some_and(|step| !step.has_test);
-        let no_test = lacks_test.then(|| {
-            div()
-                .flex_none()
-                .text_color(quiet)
-                .child(t!("flow.no_test").to_string())
-        });
-        let all = Button::new("all-changes")
+        let overview = Button::new("overview")
             .ghost()
             .small()
-            .label(t!("flow.all_changes").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.show_all_changes(cx)));
-        let previous = Button::new("previous-part")
+            .label(t!("panel.overview").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)));
+        let previous = Button::new("previous-group")
             .ghost()
             .small()
             .icon(IconName::ArrowUp)
-            .tooltip(t!("flow.previous").to_string())
-            .accessibility_label(t!("flow.previous").to_string())
-            .disabled(number == 0)
-            .on_click(cx.listener(|review, _, _, cx| review.show_previous_part(cx)));
-        let next = Button::new("next-part")
+            .tooltip(t!("group.previous").to_string())
+            .accessibility_label(t!("group.previous").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.show_previous_group(cx)));
+        let next = Button::new("next-group")
             .ghost()
             .small()
             .icon(IconName::ArrowDown)
-            .tooltip(t!("flow.next").to_string())
-            .accessibility_label(t!("flow.next").to_string())
-            .disabled(number + 1 == live.parts.len())
-            .on_click(cx.listener(|review, _, _, cx| review.show_next_part(cx)));
-        let finish = Button::new("finish-part")
+            .tooltip(t!("group.next").to_string())
+            .accessibility_label(t!("group.next").to_string())
+            .disabled(shown.number + 1 == live.groups.len())
+            .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
+        let finish = Button::new("finish-group")
             .primary()
             .small()
-            .label(t!("flow.finish").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.finish_part(cx)));
-        let position = t!(
-            "flow.position",
-            number = number + 1,
-            count = live.parts.len()
-        );
+            .label(t!("group.finish").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.finish_group(cx)));
         Some(
             div()
                 .flex()
@@ -322,28 +311,51 @@ impl Review {
                 .py_1()
                 .border_b_1()
                 .border_color(cx.theme().border)
+                .children(position)
+                .child(div().min_w_0().truncate().child(group.title.clone()))
                 .child(
                     div()
-                        .flex_none()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_color(quiet)
-                        .child(position.to_string()),
+                        .child(group.folder.clone()),
                 )
-                .child(div().min_w_0().truncate().child(title.to_owned()))
-                .children(callers.map(|callers| {
-                    div()
-                        .flex_none()
-                        .text_color(quiet)
-                        .child(callers.to_string())
-                }))
-                .children(no_test)
-                .child(div().flex_1())
-                .child(all)
+                .child(overview)
                 .child(div().flex().flex_none().child(previous).child(next))
                 .child(finish),
         )
     }
 
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
+        let page = match live.shown_diff() {
+            _ if live.changes.files().is_empty() => {
+                show_message(t!("review.empty", base = self.base).to_string().into())
+            }
+            None => self.show_start(live, cx),
+            Some(state) => self.show_changed_code(live, state, cx),
+        };
+        let page = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(self.show_group_bar(live, cx))
+            .child(div().flex_1().min_h_0().child(page));
+        let panels = v_resizable("review").child(resizable_panel().child(page));
+        match &self.peek {
+            Some(peek) => panels
+                .child(resizable_panel().child(self.show_peek(peek, cx)))
+                .into_any_element(),
+            None => panels.into_any_element(),
+        }
+    }
+
+    fn show_changed_code(
+        &self,
+        live: &LiveChanges,
+        state: &Entity<DiffState>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let latest_edit = live.latest_edit.iter().map(|line| {
             DiffDecoration::new(DiffLineRange::new(
                 line.path().clone(),
@@ -356,13 +368,9 @@ impl Review {
         let review = cx.entity();
         let commented = review.clone();
         let diff = self
-            .show_code(live.shown_diff(), cx)
-            .decorations(latest_edit);
-        // A part has only some of a file, so there the mark is about the part.
-        let diff = if live.shown_part.is_some() {
-            diff
-        } else {
-            diff.render_header_suffix(move |file, _, _| {
+            .show_code(state, cx)
+            .decorations(latest_edit)
+            .render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
                 let review = review.clone();
                 Checkbox::new(SharedString::from(format!("review {path}")))
@@ -372,9 +380,8 @@ impl Review {
                     .on_change(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
                     })
-            })
-        };
-        let code = div()
+            });
+        div()
             .size_full()
             // Any way of moving through the code means the reader takes over.
             .capture_any_mouse_down(cx.listener(|review, _, _, cx| review.pause_following(cx)))
@@ -382,28 +389,11 @@ impl Review {
             .child(Comments::show_in(
                 &self.comments,
                 diff,
-                live.shown_diff(),
+                state,
                 move |position, cx| commented.read(cx).as_new_line(position),
                 cx,
-            ));
-        let code = if live.changes.files().is_empty() {
-            show_message(t!("review.empty", base = self.base).to_string().into())
-        } else {
-            code.into_any_element()
-        };
-        let code = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .children(self.show_part_bar(live, cx))
-            .child(div().flex_1().min_h_0().child(code));
-        let panels = v_resizable("review").child(resizable_panel().child(code));
-        match &self.peek {
-            Some(peek) => panels
-                .child(resizable_panel().child(self.show_peek(peek, cx)))
-                .into_any_element(),
-            None => panels.into_any_element(),
-        }
+            ))
+            .into_any_element()
     }
 }
 

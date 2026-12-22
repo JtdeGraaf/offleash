@@ -13,12 +13,18 @@ crates/
 
 ## The review screen
 
-The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two. `review.rs`
-reads the changes and the index in the background, takes over new edits and follows links, its folder `review/` has the live data, the steps, moving through
-the code and drawing. `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments, and `comments/line.rs` keeps
-each one at its line. `side_panel.rs` lists
-the changes and all files, and only tells the review what was chosen. `history.rs` remembers places to go back to. GPUI Kit's
-`Diff` draws all code, also unchanged code.
+The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.
+
+- `review.rs` reads the changes and the index in the background and takes over new edits. In `review/`, `live.rs` has
+  the data, `groups.rs` which page is on screen, `overview.rs` the start page, `navigation.rs` links and going back,
+  and `view.rs` the drawing.
+- A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
+  changes in one page, the latest edit on top.
+- A link keeps the reader at their place: code outside the page opens in a panel below it. Comments and AI tools go to
+  the group of the file.
+- `peek.rs` shows code that isn't among the changes. `comments.rs` holds the comments, and `comments/line.rs` keeps
+  each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
+  `history.rs` remembers places to go back to. GPUI Kit's `Diff` draws all code, also unchanged code.
 
 ## Comments and AI tools
 
@@ -50,10 +56,10 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
-| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and tree-sitter queries that find methods, calls and variables. Test file patterns follow with the missing tests mark |
+| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
 | Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win, from `%APPDATA%\Offleash\settings.json` |
 
-A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never
+A new language needs its parser crate added and registered, plus its data folder. The index and the groups must never
 name a language.
 
 Data files are built into the program. Each one has a test that fails on a mistake in the file, because GPUI Kit
@@ -75,25 +81,26 @@ include calls through those types, and through types that override it.
 While a worktree is open, the index reads every file that changed on disk again, not only the changed files on screen:
 a merge also moves code the links lead to.
 
-`cargo run --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
+`cargo run -p offleash-core --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
 
-## Flow order
+## Groups to review
 
-`flow.rs` turns the changes into steps, only from the code index and the patches:
+`groups.rs` splits the changes into a handful of groups of whole files, only from the code index and the patches. Every
+changed file is in exactly one group.
 
-1. A step is a changed method, with the changed helpers in its file that only it calls.
-2. Steps start at methods no other changed method calls, the longest flow first, and follow the calls down. A call to an
-   interface continues in the classes that implement it.
-3. A test goes with the first step it calls. What makes a file or function a test is in the language's data files.
-4. Imports, fields and the like go with the first step in their file.
-5. A step can be unfolded up to the next change of another step. Showing that one too would make the line numbers
-   wrong.
-6. Everything else is "Not in the flow". A test checks that every changed line is shown exactly once.
+1. `groups/changed_file.rs` tells what kind of file each one is, by the patterns in the settings.
+2. `groups/quiet.rs` takes out files with nothing to follow: only comments, imports or layout, or the same small edit in
+   at least four files. A repeated edit that adds or widens something stays in sight.
+3. `groups/mentions.rs` finds which files use each other, by the names they declare and by calls that surely go there.
+4. `groups/cluster.rs` keeps files together that are never read apart, such as a test and its code, and joins them while
+   they are alike and the group stays small enough. Its limits come from 20 real changes in four languages.
+5. `groups/order.rs` puts what uses something before it, finishes the frontend before the backend, and does not depend
+   on what was edited last.
 
-A wrong warning is worse than none. Only calls that surely go to a method count as callers, and "no test" shows only
-when not even a possible test call exists.
+Hiding a real change is worse than showing a dull one, so when in doubt a file counts as code. Reviewed marks belong to
+files, not groups, because an edit can change the groups. Groups are worked out in the background after every edit.
 
-`cargo run --release --example flow_trial -- <folder> <base>` prints the order of a real change, to judge by hand.
+`cargo run -p offleash-core --release --example groups_trial -- <folder> <base>` prints the groups of a real change, to judge by hand.
 
 ## Reading worktrees
 
@@ -104,7 +111,7 @@ An agent may be working in any worktree the app watches, so:
 - Read a file and close it at once.
 - `watch.rs` waits for a short pause in the edits before anything is read. While files are only being deleted it keeps
   waiting, because a git command running in a folder stops Windows from deleting it.
-- After a change here, run `cargo run --release --example watch_trial -- inbox`. No command may fail.
+- After a change here, run `cargo run -p offleash-core --release --example watch_trial -- inbox`. No command may fail.
 - Stop watching a folder as soon as it is gone.
 - Comments, plans and the index live in the app's own data folder.
 

@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · Review groups of whole files, not one method at a time
+
+A review starts with a page that shows changed settings and 5 to 12 groups of files. A group is one page with its whole
+files, tests beside their code and callers first. Files with only small repeated edits, comments or imports are apart.
+Replaces the flow order from [idea.md](idea.md#flow-order-without-ai), including the marks for callers and missing tests.
+**Why:** on a real change of 59 files the flow gave 90 steps and 23 leftover files, so the reader saw each file in
+pieces and never the whole. Grouping gave 7 groups and 5 small ones. Jan did not find the marks useful.
+
 ## 2026-12-22 · AI tools start their own MCP helper, no local web server
 
 `offleash mcp` talks over standard input and output, and shares the database with the window. Replaces the MCP server

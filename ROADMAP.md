@@ -26,9 +26,9 @@ Prove the two least proven parts before building features: the light index and t
 | Update after saving a file | Under 1 second | 72 ms for the busiest file in Spring, without the wait for a pause in the edits |
 | Ctrl+click on 50 sampled calls | At least 45 land right or show the right method in a short list | Java 48, C# 48, TypeScript 49; TSX 24 of 25; Rust 48 of 49, on this small repository only |
 | Scrolling a 10,000-line diff | No visible stutter | At most 12.4 ms between two draws, on a 14,800-line diff |
-| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | 0 of 100 commits and 0 of 25 deletes failed, by a script: `cargo run --release --example watch_trial` |
+| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | 0 of 100 commits and 0 of 25 deletes failed, by a script: `cargo run -p offleash-core --release --example watch_trial` |
 
-Measured on 2026-12-22 with `cargo run --release --example index_trial`, on a PC with 16 threads and files that were
+Measured on 2026-12-22 with `cargo run -p offleash-core --release --example index_trial`, on a PC with 16 threads and files that were
 likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in
 the repository. A call into a library counts as right when it leads nowhere. Calls on the result of another call, like
 `builder().build()`, are the main misses. C# has since moved to the parser version GPUI Kit uses; 34 calls sampled again
@@ -62,18 +62,18 @@ For local worktrees.
 
 Bitbucket first, then GitHub. Read only.
 
-## 3. Flow order
+## 3. Review in groups
 
-Worked out from the index.
+Worked out from the index. It first showed one step for each method; see [docs/decisions.md](docs/decisions.md).
 
-- [x] Steps that follow the calls, with tests beside the code they cover, and nothing left out.
-- [x] Review step by step, with a reviewed mark for each. A step comes back when it changed.
-- [x] Callers that didn't change and code without a test, in small text above a step. Jan found them too loud in the
-      list.
-- [x] Unfold the code above and below a change. In a step this stops at a change that belongs to another step.
+- [x] Groups of whole files, with tests beside the code they cover, callers first, and nothing left out.
+- [x] A start page with changed settings, all groups and what they use from each other.
+- [x] Review group by group. A file comes back when it changed.
+- [x] Small repeated edits, comments, translations and generated files apart, with one tick for each kind.
+- [x] Unfold the code above and below a change.
+- [ ] Open called code right under the line, instead of in the panel below.
 - [ ] Jan judges it on a real ticket: does it review easier than the list of files?
 - [ ] Follow a call from the frontend to its endpoint, and from code to the database scripts.
-- [ ] Follow a call that goes through code that didn't change.
 
 ## 4. MCP control and comments
 

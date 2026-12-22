@@ -1,20 +1,22 @@
 use std::ops::Range;
 
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffTextPosition};
-use gpui_kit::{App, Context};
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
+use gpui_kit::{App, Context, Entity};
 use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::peek::{Peek, position_of};
-use crate::review::live::jump_to_line;
+use crate::review::groups::Page;
+use crate::review::live::{jump_to_line, scroll_to_top};
 use crate::review::{Content, Review, ShownPlace};
 
 /// A place in the code to come back to.
 pub(super) enum Spot {
+    Overview,
     /// Null at the very top.
     Changes(Option<DiffLinePosition>),
-    /// A part by its name, because its number changes with every edit.
-    Part(String, Option<DiffLinePosition>),
+    /// A group by its first file, because its number can change with every edit.
+    Group(String, Option<DiffLinePosition>),
     File(Place),
 }
 
@@ -26,14 +28,14 @@ impl Review {
         };
         self.is_following = false;
         if place.line.is_none() && live.files.contains_key(&place.path) {
-            self.show_change(&place.path, cx);
+            self.show_file_in_group(&place.path, cx);
             return;
         }
         let place = Place {
             path: place.path,
             line: place.line.unwrap_or(1),
         };
-        self.go_to(&place, cx);
+        self.show_line(position_of(&place), cx);
     }
 
     /// The same line on the new side, when it is an unchanged line on the old side.
@@ -45,8 +47,10 @@ impl Review {
             return position;
         }
         let path = position.path().clone();
-        let change = live.changes.files().iter().find(|one| path == one.path);
-        match change.and_then(|change| change.new_line_of(position.line())) {
+        match live
+            .find_change(&path)
+            .and_then(|change| change.new_line_of(position.line()))
+        {
             Some(line) => DiffLinePosition::new(path, DiffSide::Modified, line),
             None => position,
         }
@@ -98,25 +102,59 @@ impl Review {
         cx.notify();
     }
 
+    /// Follows a link. The reader keeps their place when it leads outside the code on screen.
     pub(super) fn go_to(&mut self, place: &Place, cx: &mut Context<Self>) {
         self.remember_spot(cx);
-        let position = position_of(place);
-        let is_in_parts = matches!(&self.content, Content::Changes(live) if live.shown_part.is_some())
-            && self.show_line_in_parts(&position, cx);
-        if is_in_parts {
-            return;
-        }
         let Content::Changes(live) = &self.content else {
             return;
         };
-        if live.shown_part.is_none() && live.diff.read(cx).has_line(&position) {
-            let lines_above = live.settings.lines_above_edit;
-            live.diff.update(cx, |diff, cx| {
-                jump_to_line(diff, &position, lines_above, cx);
-            });
+        let position = position_of(place);
+        let shown = live
+            .shown_diff()
+            .filter(|diff| diff.read(cx).has_line(&position));
+        self.peek = match shown {
+            Some(diff) => {
+                let lines_above = live.settings.lines_above_edit;
+                diff.update(cx, |diff, cx| {
+                    jump_to_line(diff, &position, lines_above, cx)
+                });
+                None
+            }
+            None => Some(Peek::at(&live.root, place, cx)),
+        };
+        self.pause_following(cx);
+        cx.notify();
+    }
+
+    /// Goes to a line between all changes when they are on screen, or else in its group. Code that is not among the
+    /// changes opens below them.
+    pub(super) fn show_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let group = live.group_of(position.path());
+        let shows_all = matches!(live.page, Page::AllChanges);
+        if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {
+            if let Some(number) = group.filter(|_| !shows_all) {
+                self.open_group(number, cx);
+            }
+            if let Content::Changes(live) = &self.content
+                && let Some(diff) = live.shown_diff()
+            {
+                let lines_above = live.settings.lines_above_edit;
+                diff.update(cx, |diff, cx| {
+                    diff.set_file_collapsed(position.path(), false, cx);
+                    jump_to_line(diff, &position, lines_above, cx);
+                });
+            }
             self.peek = None;
         } else {
-            self.peek = Some(Peek::at(&live.root, place, cx));
+            let place = Place {
+                path: position.path().to_string(),
+                line: position.line(),
+            };
+            self.peek = Some(Peek::at(&live.root, &place, cx));
         }
         self.pause_following(cx);
         cx.notify();
@@ -147,28 +185,9 @@ impl Review {
 
     /// Goes to the code of a comment, also when it is not among the changes any more.
     pub(super) fn show_comment(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(position) = self.comments.read(cx).find_line(id) else {
-            return;
-        };
-        let place = Place {
-            path: position.path().to_string(),
-            line: position.line(),
-        };
-        let is_removed_line = matches!(&self.content, Content::Changes(live)
-            if position.side() == DiffSide::Original && live.diff.read(cx).has_line(&position));
-        if !is_removed_line {
-            self.go_to(&place, cx);
-            return;
+        if let Some(position) = self.comments.read(cx).find_line(id) {
+            self.show_line(position, cx);
         }
-        self.remember_spot(cx);
-        self.show_all_changes(cx);
-        if let Content::Changes(live) = &self.content {
-            live.diff
-                .update(cx, |diff, cx| diff.scroll_to_line(position, cx));
-        }
-        self.peek = None;
-        self.pause_following(cx);
-        cx.notify();
     }
 
     pub(super) fn remember_spot(&mut self, cx: &App) {
@@ -182,13 +201,14 @@ impl Review {
             return None;
         };
         let Some(Peek::File(file)) = &self.peek else {
-            let top = live
-                .shown_diff()
-                .read(cx)
-                .top_visible_line(DiffSide::Modified);
-            return Some(match &live.shown_part {
-                Some(shown) => Spot::Part(live.parts[shown.number].name().to_owned(), top),
-                None => Spot::Changes(top),
+            let top = |diff: &Entity<DiffState>| diff.read(cx).top_visible_line(DiffSide::Modified);
+            return Some(match &live.page {
+                Page::Overview => Spot::Overview,
+                Page::Group(shown) => {
+                    let first_file = live.groups[shown.number].paths[0].clone();
+                    Spot::Group(first_file, top(&shown.diff))
+                }
+                Page::AllChanges => Spot::Changes(top(&live.diff)),
             });
         };
         let file = file.read(cx);
@@ -219,51 +239,39 @@ impl Review {
     }
 
     pub(super) fn return_to(&mut self, spot: Spot, cx: &mut Context<Self>) {
-        if let Spot::Part(name, top) = &spot {
-            self.return_to_part(name, top.clone(), cx);
-            return;
-        }
-        if matches!(spot, Spot::Changes(_)) {
-            self.show_all_changes(cx);
+        match &spot {
+            Spot::Overview => self.show_page(Page::Overview, cx),
+            Spot::Changes(_) => self.show_all_changes(cx),
+            Spot::Group(first_file, _) => {
+                let Content::Changes(live) = &self.content else {
+                    return;
+                };
+                // An edit can have taken the file away.
+                match live.group_of(first_file) {
+                    Some(number) => self.open_group(number, cx),
+                    None => self.show_page(Page::Overview, cx),
+                }
+            }
+            Spot::File(_) => {}
         }
         let Content::Changes(live) = &self.content else {
             return;
         };
         self.peek = match spot {
             Spot::File(place) => Some(Peek::at(&live.root, &place, cx)),
-            Spot::Part(..) => None,
-            Spot::Changes(top) => {
-                match top {
-                    Some(line) => live
-                        .diff
-                        .update(cx, |diff, cx| diff.scroll_to_line(line, cx)),
-                    None => live.scroll_to_top(cx),
+            Spot::Overview => None,
+            Spot::Changes(top) | Spot::Group(_, top) => {
+                match (top, live.shown_diff()) {
+                    (Some(line), Some(diff)) => {
+                        diff.update(cx, |diff, cx| diff.scroll_to_line(line, cx));
+                    }
+                    (None, Some(diff)) => scroll_to_top(diff, cx),
+                    (_, None) => {}
                 }
                 None
             }
         };
         self.pause_following(cx);
         cx.notify();
-    }
-
-    fn return_to_part(
-        &mut self,
-        name: &str,
-        top: Option<DiffLinePosition>,
-        cx: &mut Context<Self>,
-    ) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
-        // An edit can have taken it away.
-        let Some(number) = live.parts.iter().position(|part| part.name() == name) else {
-            return;
-        };
-        self.open_part(number, cx);
-        if let (Content::Changes(live), Some(top)) = (&self.content, top) {
-            live.shown_diff()
-                .clone()
-                .update(cx, |diff, cx| diff.scroll_to_line(top, cx));
-        }
     }
 }

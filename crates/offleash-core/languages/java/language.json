@@ -3,6 +3,7 @@
   "family": "java",
   "fileExtensions": ["java"],
   "queries": ["java/symbols.scm"],
+  "quietQuery": "java/quiet.scm",
   "typesStartUppercase": true,
   "ownObjectWords": ["this"],
   "accessorPrefixes": ["", "get", "set", "is"],

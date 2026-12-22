@@ -37,5 +37,5 @@
   name: (type_identifier) @child.name
   bounds: (trait_bounds [(type_identifier) (generic_type) (scoped_type_identifier)] @child.parent))
 
-((attribute_item) @_attribute . (mod_item) @test.area
-  (#match? @_attribute "cfg\\(test\\)"))
+(const_item name: (identifier) @constant.name)
+(static_item name: (identifier) @constant.name)
