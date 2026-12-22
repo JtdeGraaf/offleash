@@ -1,0 +1,1 @@
+{ "grammar": "csharp", "fileExtensions": ["cs"], "queries": ["csharp/symbols.scm"] }

@@ -1,0 +1,5 @@
+{
+  "grammar": "tsx",
+  "fileExtensions": ["tsx", "jsx", "js", "mjs"],
+  "queries": ["typescript/symbols.scm", "tsx/components.scm"]
+}

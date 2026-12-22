@@ -39,6 +39,93 @@ fn reads_java() {
 }
 
 #[test]
+fn reads_typescript() {
+    let symbols = read(
+        "share.ts",
+        "export const createShareLink = async (id: string) => {
+  await api.post(id);
+};
+function open() { createShareLink('1'); }
+class Links { copy() { return new Link(); } }
+open();",
+    );
+
+    assert_eq!(
+        methods(&symbols),
+        ["createShareLink 1-3", "open 4-4", "Links.copy 5-5"]
+    );
+    assert_eq!(
+        calls(&symbols),
+        [
+            "createShareLink: api.post 2",
+            "open: createShareLink 4",
+            "copy: Link 5",
+            "-: open 6"
+        ]
+    );
+}
+
+#[test]
+fn reads_components_in_markup_as_calls() {
+    let symbols = read(
+        "ShareDialog.tsx",
+        "function ShareDialog() { return <div><CopyButton /><Panel>{label()}</Panel></div>; }",
+    );
+
+    assert_eq!(
+        calls(&symbols),
+        [
+            "ShareDialog: CopyButton 1",
+            "ShareDialog: Panel 1",
+            "ShareDialog: label 1"
+        ]
+    );
+}
+
+#[test]
+fn reads_csharp() {
+    let symbols = read(
+        "Sprint.cs",
+        "record Sprint {
+  public void Land() { board.Clear(); Find<Ticket>(); feature?.Install(); new Release<int>(); }
+}",
+    );
+
+    assert_eq!(methods(&symbols), ["Sprint.Land 2-2"]);
+    assert_eq!(
+        calls(&symbols),
+        [
+            "Land: board.Clear 2",
+            "Land: Find 2",
+            "Land: ?.Install 2",
+            "Land: Release 2"
+        ]
+    );
+}
+
+#[test]
+fn reads_rust() {
+    let symbols = read(
+        "git.rs",
+        "impl Repo<Local> {
+  fn status(&self) { self.git.read(); Command::new(\"git\"); parse::<Status>(); }
+}
+fn main() { status(); }",
+    );
+
+    assert_eq!(methods(&symbols), ["Repo.status 2-2", "main 4-4"]);
+    assert_eq!(
+        calls(&symbols),
+        [
+            "status: self.git.read 2",
+            "status: Command.new 2",
+            "status: parse 2",
+            "main: status 4"
+        ]
+    );
+}
+
+#[test]
 fn keeps_reading_after_a_mistake_in_the_code() {
     let symbols = read(
         "Half.java",

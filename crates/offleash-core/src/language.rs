@@ -91,6 +91,10 @@ fn read_file(path: &Path) -> Result<&'static str, LanguageError> {
 fn find_grammar(name: &str) -> Option<tree_sitter::Language> {
     let grammar = match name {
         "java" => tree_sitter_java::LANGUAGE,
+        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
+        "csharp" => tree_sitter_c_sharp::LANGUAGE,
+        "rust" => tree_sitter_rust::LANGUAGE,
         _ => return None,
     };
     Some(grammar.into())

@@ -1,0 +1,1 @@
+{ "grammar": "rust", "fileExtensions": ["rs"], "queries": ["rust/symbols.scm"] }
