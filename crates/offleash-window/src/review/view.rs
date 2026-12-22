@@ -10,10 +10,10 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, CursorStyle, Entity, InteractiveElement as _, IntoElement,
-    KeyBinding, MouseButton, NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
-    transparent_black,
+    AnyElement, AnyView, App, Context, CursorStyle, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Window, actions, div, px, transparent_black,
 };
 use offleash_core::index::Place;
 use rust_i18n::t;
@@ -24,7 +24,10 @@ use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
 use crate::review::{Content, Review};
 
-actions!(review, [GoBack, GoForward, NextGroup, PreviousGroup]);
+actions!(
+    review,
+    [GoBack, GoForward, NextGroup, PreviousGroup, CloseOpened]
+);
 
 const KEY_CONTEXT: &str = "Review";
 
@@ -41,6 +44,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-down", NextGroup, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-up", PreviousGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -50,6 +54,16 @@ impl Render for Review {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        if std::mem::take(&mut self.wants_focus_on_code)
+            && let Content::Changes(live) = &self.content
+            && let Some(diff) = live.shown_diff()
+        {
+            diff.focus_handle(cx).focus(window, cx);
+        }
+        let loose_draft = self.has_loose_draft(cx).then(|| {
+            self.comments
+                .update(cx, |comments, cx| comments.show_loose_draft(cx))
+        });
         let problem = self.comments.read(cx).problem();
         let unsaved = self
             .has_tried_to_leave
@@ -73,6 +87,13 @@ impl Render for Review {
             .size_full()
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|review, _: &CloseOpened, _, cx| {
+                // Escape is for the comment first.
+                if review.comments.read(cx).draft_line().is_some() || review.peek.take().is_none() {
+                    cx.propagate();
+                }
+                cx.notify();
+            }))
             .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
             .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
             .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
@@ -89,11 +110,30 @@ impl Render for Review {
             )
             .child(self.show_bar(cx))
             .children(notices)
+            .children(loose_draft.flatten())
             .child(div().flex_1().min_h_0().child(body))
     }
 }
 
 impl Review {
+    /// Whether text is being written for a line that is gone, or that is not on this page while the reader leaves.
+    fn has_loose_draft(&self, cx: &App) -> bool {
+        let Content::Changes(live) = &self.content else {
+            return false;
+        };
+        let comments = self.comments.read(cx);
+        let Some(line) = comments.draft_line() else {
+            return false;
+        };
+        let is_on_page = live.shown_diff().is_some_and(|diff| {
+            let diff = diff.read(cx);
+            let mut files = diff.files().iter();
+            files.any(|file| file.path() == line.path()) && !diff.is_file_collapsed(line.path())
+        });
+        let is_gone = !live.files.contains_key(line.path().as_str());
+        !is_on_page && (is_gone || self.has_tried_to_leave)
+    }
+
     fn show_code(&self, state: &Entity<DiffState>, link_in: LinkIn, cx: &Context<Self>) -> Diff {
         let review = cx.entity();
         let clicked_review = review.clone();

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::component::diff::{DiffSide, DiffState};
+use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
 use offleash_core::groups::{Group, GroupKind};
 use rust_i18n::t;
@@ -124,63 +124,40 @@ impl LiveChanges {
     }
 
     /// Takes over the groups after an edit, and keeps showing the same code if it still exists.
-    pub(super) fn replace_groups(
-        &mut self,
-        groups: Vec<Group>,
-        edited: &HashSet<String>,
-        cx: &mut Context<Review>,
-    ) {
+    pub(super) fn replace_groups(&mut self, groups: Vec<Group>, cx: &mut App) {
         let before = std::mem::replace(&mut self.groups, groups);
         if let Page::Group(shown) = &self.page {
-            let paths_before = &before[shown.number].paths;
-            // The first of its files that is still there tells which group it is now.
-            let number = paths_before.iter().find_map(|path| self.group_of(path));
-            match number {
-                Some(number) => self.follow_group(number, paths_before, edited, cx),
+            match self.find_group(&before[shown.number].paths) {
+                Some(number) => {
+                    let diff = shown.diff.clone();
+                    self.page = Page::Group(ShownGroup { number, diff });
+                }
                 None => self.page = Page::Overview,
             }
         }
+        self.refresh_group(&HashSet::new(), cx);
         self.list_changes(cx);
     }
 
-    fn follow_group(
-        &mut self,
-        number: usize,
-        paths_before: &[String],
-        edited: &HashSet<String>,
-        cx: &mut Context<Review>,
-    ) {
-        let Page::Group(shown) = &mut self.page else {
-            return;
-        };
-        shown.number = number;
-        let diff = shown.diff.clone();
-        let paths = &self.groups[number].paths;
-        if paths == paths_before && !paths.iter().any(|path| edited.contains(path)) {
-            return;
+    /// Shows the files of the open group as they are now. A mark is about the latest code, so older code must not stay
+    /// on screen.
+    pub(super) fn refresh_group(&self, edited: &HashSet<String>, cx: &mut App) {
+        if let Page::Group(shown) = &self.page {
+            let files = self.files_of(&self.groups[shown.number]);
+            self.replace_files(&shown.diff, files, edited, cx);
         }
-        let files: Vec<_> = paths
-            .iter()
+    }
+
+    fn files_of(&self, group: &Group) -> Vec<DiffFile> {
+        let paths = group.paths.iter();
+        paths
             .filter_map(|path| self.files.get(path).cloned())
-            .collect();
-        let place = diff.read(cx).top_visible_line(DiffSide::Modified);
-        diff.update(cx, |diff, cx| diff.set_files(files, cx));
-        for path in paths {
-            let is_new = !paths_before.contains(path);
-            if let Some(change) = self.find_change(path)
-                && (is_new || edited.contains(path) && !change.is_generated)
-            {
-                self.fold(change, cx);
-            }
-        }
-        // Folding moves the view, so this comes last.
-        diff.update(cx, |diff, cx| {
-            if let Some(place) = place
-                && !diff.is_file_collapsed(place.path())
-            {
-                diff.scroll_to_line(place, cx);
-            }
-        });
+            .collect()
+    }
+
+    /// The group with the first of these files that is still there.
+    pub(super) fn find_group(&self, paths: &[String]) -> Option<usize> {
+        paths.iter().find_map(|path| self.group_of(path))
     }
 }
 
@@ -213,10 +190,7 @@ impl Review {
             return;
         };
         let paths = group.paths.clone();
-        let files = paths
-            .iter()
-            .filter_map(|path| live.files.get(path).cloned())
-            .collect();
+        let files = live.files_of(group);
         let settings = live.settings.clone();
         let diff = cx.new(|cx| new_diff(files, &settings, cx));
         self.show_page(
@@ -233,6 +207,7 @@ impl Review {
             // Folding moves the view.
             scroll_to_top(&diff, cx);
         }
+        self.wants_focus_on_code = true;
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {

@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -160,8 +160,13 @@ pub fn read_changes(
         .collect();
 
     let new_files = read_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let tracked: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+    // After `git rm --cached` a file is in both lists.
+    let new_files = new_files
+        .split_terminator('\0')
+        .filter(|path| !tracked.contains(*path));
     // A file can be gone again by now, and another repository inside this one is no file.
-    files.extend(new_files.split_terminator('\0').filter_map(|path| {
+    files.extend(new_files.filter_map(|path| {
         let content = fs::read(root.join(path)).ok()?;
         Some(FileChange {
             path: path.to_owned(),

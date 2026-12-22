@@ -6,7 +6,9 @@ use std::time::SystemTime;
 
 use async_channel::{Receiver, unbounded};
 use globset::GlobSet;
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffState};
+use gpui_kit::component::diff::{
+    DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
+};
 use gpui_kit::{App, Context, Entity};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
@@ -21,6 +23,7 @@ use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktre
 use rust_i18n::t;
 use thiserror::Error;
 
+use crate::comments::follow_line;
 use crate::error_text::ErrorText;
 use crate::review::groups::{Page, SettingsChange};
 use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
@@ -148,12 +151,57 @@ impl Source {
 impl LiveChanges {
     /// Folds what doesn't need attention, and unfolds what does again.
     pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
-        let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
         for diff in self.diffs() {
-            diff.update(cx, |diff, cx| {
-                diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
-            });
+            self.fold_in(diff, change, cx);
         }
+    }
+
+    /// Shows the files after an edit, with the same code in sight.
+    pub(super) fn replace_files(
+        &self,
+        diff: &Entity<DiffState>,
+        files: Vec<DiffFile>,
+        edited: &HashSet<String>,
+        cx: &mut App,
+    ) {
+        let before = diff.read(cx).files().to_vec();
+        let paths_before: HashSet<&str> = before.iter().map(|file| file.path().as_str()).collect();
+        let is_new = |path: &str| !paths_before.contains(path);
+        let has_changed = files.len() != before.len()
+            || files.iter().zip(&before).any(|(now, before)| {
+                now.path() != before.path() || edited.contains(now.path().as_str())
+            });
+        if !has_changed {
+            return;
+        }
+        let top = diff.read(cx).top_visible_line(DiffSide::Modified);
+        let top = top.and_then(|top| follow_line(&top, &before, &files));
+        diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
+        for file in &files {
+            let path = file.path().as_str();
+            let Some(change) = self.find_change(path) else {
+                continue;
+            };
+            // A generated file the reader unfolded stays that way.
+            if is_new(path) || (edited.contains(path) && !change.is_generated) {
+                self.fold_in(diff, change, cx);
+            }
+        }
+        // Folding moves the view, so this comes last.
+        diff.update(cx, |diff, cx| {
+            if let Some(top) = top
+                && !diff.is_file_collapsed(top.path())
+            {
+                diff.scroll_to_line(top, cx);
+            }
+        });
+    }
+
+    fn fold_in(&self, diff: &Entity<DiffState>, change: &FileChange, cx: &mut App) {
+        let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
+        diff.update(cx, |diff, cx| {
+            diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
+        });
     }
 
     pub(super) fn find_change(&self, path: &str) -> Option<&FileChange> {
@@ -194,20 +242,26 @@ impl LiveChanges {
     }
 
     pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {
+        // First what can fail, so an error leaves everything as it was.
+        let mut files = HashMap::new();
+        for change in &latest.changes {
+            let is_same = |known: &&FileChange| known.patch == change.patch;
+            let known = self
+                .find_change(&change.path)
+                .filter(is_same)
+                .and_then(|known| self.files.get(&known.path));
+            let file = match known {
+                Some(file) => file.clone(),
+                None => read_diff_file(change)?,
+            };
+            files.insert(change.path.clone(), file);
+        }
         match latest.code {
             Code::Changed(update) => Arc::make_mut(&mut self.index).take_over(update),
             Code::All(index) => self.index = Arc::new(index),
         }
+        self.files = files;
         let edits = self.changes.update(latest.changes, SystemTime::now());
-        for edit in &edits {
-            self.files.remove(&edit.path);
-        }
-        for change in self.changes.files() {
-            if !self.files.contains_key(&change.path) {
-                self.files
-                    .insert(change.path.clone(), read_diff_file(change)?);
-            }
-        }
         Ok(edits)
     }
 }

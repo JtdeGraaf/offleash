@@ -45,23 +45,38 @@ impl ReviewedFiles {
         }
     }
 
-    pub fn mark(&mut self, change: &FileChange) -> Result<(), DatabaseError> {
-        let fingerprint = change.fingerprint();
-        self.connection.execute(
-            "INSERT OR REPLACE INTO reviewed_files (worktree, path, fingerprint)
-             VALUES (?1, ?2, ?3)",
-            params![self.worktree.as_str(), change.path, fingerprint],
-        )?;
-        self.fingerprints.insert(change.path.clone(), fingerprint);
+    /// All of them, or none when it fails.
+    pub fn mark(&mut self, changes: &[&FileChange]) -> Result<(), DatabaseError> {
+        let marked: Vec<(String, String)> = changes
+            .iter()
+            .map(|change| (change.path.clone(), change.fingerprint()))
+            .collect();
+        let transaction = self.connection.transaction()?;
+        for (path, fingerprint) in &marked {
+            transaction.execute(
+                "INSERT OR REPLACE INTO reviewed_files (worktree, path, fingerprint)
+                 VALUES (?1, ?2, ?3)",
+                params![self.worktree.as_str(), path, fingerprint],
+            )?;
+        }
+        transaction.commit()?;
+        self.fingerprints.extend(marked);
         Ok(())
     }
 
-    pub fn unmark(&mut self, path: &str) -> Result<(), DatabaseError> {
-        self.connection.execute(
-            "DELETE FROM reviewed_files WHERE worktree = ?1 AND path = ?2",
-            params![self.worktree.as_str(), path],
-        )?;
-        self.fingerprints.remove(path);
+    /// All of them, or none when it fails.
+    pub fn unmark(&mut self, changes: &[&FileChange]) -> Result<(), DatabaseError> {
+        let transaction = self.connection.transaction()?;
+        for change in changes {
+            transaction.execute(
+                "DELETE FROM reviewed_files WHERE worktree = ?1 AND path = ?2",
+                params![self.worktree.as_str(), change.path],
+            )?;
+        }
+        transaction.commit()?;
+        for change in changes {
+            self.fingerprints.remove(&change.path);
+        }
         Ok(())
     }
 }

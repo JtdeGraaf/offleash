@@ -21,8 +21,8 @@ pub(super) struct Spot {
 enum PageSpot {
     Overview,
     AllChanges(Option<DiffLinePosition>),
-    /// A group by its first file, because its number can change with every edit.
-    Group(String, Option<DiffLinePosition>),
+    /// A group by its files, because its number can change with every edit.
+    Group(Vec<String>, Option<DiffLinePosition>),
 }
 
 impl Review {
@@ -216,8 +216,8 @@ impl Review {
         let page = match &live.page {
             Page::Overview => PageSpot::Overview,
             Page::Group(shown) => {
-                let first_file = live.groups[shown.number].paths[0].clone();
-                PageSpot::Group(first_file, top(&shown.diff))
+                let paths = live.groups[shown.number].paths.clone();
+                PageSpot::Group(paths, top(&shown.diff))
             }
             Page::AllChanges => PageSpot::AllChanges(top(&live.diff)),
         };
@@ -262,12 +262,12 @@ impl Review {
                 self.show_all_changes(cx);
                 top
             }
-            PageSpot::Group(first_file, top) => {
+            PageSpot::Group(paths, top) => {
                 let Content::Changes(live) = &self.content else {
                     return;
                 };
-                // An edit can have taken the file away.
-                match live.group_of(&first_file) {
+                // An edit can have taken them all away.
+                match live.find_group(&paths) {
                     Some(number) => self.open_group(number, cx),
                     None => self.show_page(Page::Overview, cx),
                 }

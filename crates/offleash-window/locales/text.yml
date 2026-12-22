@@ -120,6 +120,8 @@ panel:
     en: "Changes %{reviewed}/%{count}"
   comments:
     en: "Comments %{count}"
+  comments_answered:
+    en: "Answered %{count}"
   no_comments:
     en: No comments yet. Point at a line and click the plus button.
   closed_comments:

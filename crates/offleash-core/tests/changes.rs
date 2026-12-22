@@ -95,6 +95,21 @@ fn read_changes_has_new_files_that_were_never_added() {
 }
 
 #[test]
+fn a_file_git_no_longer_tracks_is_one_change() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["branch", "base"]);
+    fs::write(folder.join("new.txt"), "new").unwrap();
+    commit(folder);
+    run_git(folder, &["rm", "--quiet", "--cached", "new.txt"]);
+
+    let changes = read(folder, "base").unwrap();
+
+    let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    assert_eq!(paths, ["new.txt"]);
+}
+
+#[test]
 fn read_changes_knows_the_path_of_every_kind_of_change() {
     let worktree = worktree_with_one_commit();
     let folder = worktree.path();

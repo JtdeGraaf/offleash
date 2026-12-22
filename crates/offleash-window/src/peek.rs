@@ -7,6 +7,7 @@ use gpui_kit::{AppContext as _, Context, Entity, SharedString};
 use offleash_core::index::Place;
 use rust_i18n::t;
 
+use crate::comments::follow_line;
 use crate::review::Review;
 
 /// What a link leads to, shown while the reader keeps their place.
@@ -24,6 +25,30 @@ pub enum PeekContent {
 }
 
 impl PeekContent {
+    /// Shows the file as it is now, with the same code in sight. Links would lead to the wrong place otherwise.
+    pub fn refresh(&mut self, root: &Path, cx: &mut Context<Review>) {
+        let Self::File(state) = self else {
+            return;
+        };
+        let before = state.read(cx).files().to_vec();
+        let place = Place {
+            path: before[0].path().to_string(),
+            line: 1,
+        };
+        let now = Self::at(root, &place, cx);
+        if let Self::File(new_state) = &now {
+            let files = new_state.read(cx).files().to_vec();
+            if before[0].source_lines().eq(files[0].source_lines()) {
+                return;
+            }
+            let top = state.read(cx).top_visible_line(DiffSide::Modified);
+            if let Some(line) = top.and_then(|top| follow_line(&top, &before, &files)) {
+                new_state.update(cx, |state, cx| state.scroll_to_line(line, cx));
+            }
+        }
+        *self = now;
+    }
+
     pub fn at(root: &Path, place: &Place, cx: &mut Context<Review>) -> Self {
         let source = match fs::read(root.join(&place.path)) {
             Ok(content) if content.is_empty() || content.contains(&0) => {

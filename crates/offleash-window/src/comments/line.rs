@@ -124,6 +124,17 @@ impl CommentedLine {
     }
 }
 
+/// Where a line is after an edit. Null when nothing of its file is left.
+pub fn follow_line(
+    line: &DiffLinePosition,
+    before: &[DiffFile],
+    now: &[DiffFile],
+) -> Option<DiffLinePosition> {
+    let mut followed = CommentedLine::at(line.clone(), before);
+    followed.follow_code(before, now);
+    (!followed.is_lost).then_some(followed.position)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

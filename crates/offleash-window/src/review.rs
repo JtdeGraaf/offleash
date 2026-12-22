@@ -24,7 +24,7 @@ use offleash_core::watch::WatchEvent;
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 
-use crate::comments::{Comments, SavedIn};
+use crate::comments::{Comments, SavedIn, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
@@ -58,6 +58,8 @@ pub struct Review {
     /// Null until the reader decides. Until then the width of the window does.
     shows_files: Option<bool>,
     focus: FocusHandle,
+    /// So Page Down works right after opening a group.
+    wants_focus_on_code: bool,
     _updates: Task<()>,
 }
 
@@ -162,12 +164,7 @@ impl Review {
                 let Ok(updated) = updated else {
                     return;
                 };
-                let Some(Updated {
-                    edited,
-                    index,
-                    changes,
-                }) = updated
-                else {
+                let Some(Updated { index, changes, .. }) = updated else {
                     continue;
                 };
                 let source = watched.source.clone();
@@ -176,7 +173,7 @@ impl Review {
                     .await;
                 let regrouped = review.update(cx, |review, cx| {
                     if let Content::Changes(live) = &mut review.content {
-                        live.replace_groups(groups, &edited, cx);
+                        live.replace_groups(groups, cx);
                         cx.notify();
                     }
                 });
@@ -211,6 +208,7 @@ impl Review {
             history: History::default(),
             shows_files: None,
             focus: cx.focus_handle(),
+            wants_focus_on_code: false,
             _updates: updates,
         }
     }
@@ -344,18 +342,14 @@ impl Review {
             }
         };
         self.notice = None;
-        // The line with the link may be another one now.
-        if let Some(peek) = &mut self.peek
-            && let Some(line) = &peek.under
-            && edits.iter().any(|edit| *line.path() == edit.path)
-        {
-            peek.under = None;
-        }
         let updated = Updated {
             edited: edits.iter().map(|edit| edit.path.clone()).collect(),
             index: live.index.clone(),
             changes: live.changes.files().to_vec(),
         };
+        if let Some(peek) = &mut self.peek {
+            peek.content.refresh(&live.root, cx);
+        }
         if edits.is_empty() {
             live.list_changes(cx);
             return Some(updated);
@@ -379,38 +373,25 @@ impl Review {
                 line,
             ))
         });
-        let known: HashSet<SharedString> = live
-            .diff
-            .read(cx)
-            .files()
-            .iter()
-            .map(|file| file.path().clone())
-            .collect();
+        let before = live.diff.read(cx).files().to_vec();
         let shown = in_order(&live.changes, &live.files);
         self.comments
             .update(cx, |comments, _| comments.follow_code(shown.clone()));
+        if let Some(peek) = &mut self.peek {
+            peek.under = peek
+                .under
+                .take()
+                .and_then(|line| follow_line(&line, &before, &shown));
+        }
         let followed_edit = new_edit.clone().filter(|_| self.is_following);
         live.latest_edit = new_edit.or(live.latest_edit.take());
-        let lines_above = live.settings.lines_above_edit;
-        let place = live.diff.read(cx).top_visible_line(DiffSide::Modified);
-        live.diff.update(cx, |diff, cx| diff.set_files(shown, cx));
-        for change in live.changes.files() {
-            // A generated file the reader unfolded stays that way.
-            let is_new = !known.contains(change.path.as_str());
-            if updated.edited.contains(&change.path) && (is_new || !change.is_generated) {
-                live.fold(change, cx);
-            }
+        live.replace_files(&live.diff, shown, &updated.edited, cx);
+        live.refresh_group(&updated.edited, cx);
+        if let Some(edit) = followed_edit {
+            let lines_above = live.settings.lines_above_edit;
+            live.diff
+                .update(cx, |diff, cx| jump_to_line(diff, &edit, lines_above, cx));
         }
-        // Folding moves the view, so this comes last.
-        live.diff.update(cx, |diff, cx| {
-            if let Some(edit) = followed_edit {
-                jump_to_line(diff, &edit, lines_above, cx);
-            } else if let Some(place) = place
-                && !diff.is_file_collapsed(place.path())
-            {
-                diff.scroll_to_line(place, cx);
-            }
-        });
         live.list_changes(cx);
         self.link = None;
         Some(updated)
@@ -470,20 +451,23 @@ impl Review {
         let Content::Changes(live) = &mut self.content else {
             return;
         };
+        let changes: Vec<&FileChange> = paths
+            .iter()
+            .filter_map(|path| live.changes.files().iter().find(|one| one.path == *path))
+            .collect();
+        let result = if is_reviewed {
+            live.reviewed.mark(&changes)
+        } else {
+            live.reviewed.unmark(&changes)
+        };
+        if let Err(error) = result {
+            let text = t!("review.not_marked", reason = error.text()).to_string();
+            self.notice = Some(text.into());
+        }
         for path in paths {
-            let Some(change) = live.changes.files().iter().find(|one| one.path == *path) else {
-                continue;
-            };
-            let result = if is_reviewed {
-                live.reviewed.mark(change)
-            } else {
-                live.reviewed.unmark(path)
-            };
-            if let Err(error) = result {
-                let text = t!("review.not_marked", reason = error.text()).to_string();
-                self.notice = Some(text.into());
+            if let Some(change) = live.find_change(path) {
+                live.fold(change, cx);
             }
-            live.fold(change, cx);
         }
         live.list_changes(cx);
         self.pause_following(cx);

@@ -97,7 +97,8 @@ impl ListedGroup {
     }
 
     pub fn is_reviewed(&self) -> bool {
-        self.files.iter().all(ListedChange::is_reviewed)
+        // Just after an edit a group can be empty for a moment.
+        !self.files.is_empty() && self.files.iter().all(ListedChange::is_reviewed)
     }
 
     pub fn has_changed_since(&self) -> bool {
@@ -363,7 +364,15 @@ impl Render for SidePanel {
             count = self.groups.len()
         );
         let open_comments = self.comments.iter().filter(|one| !one.is_closed).count();
-        let comments = t!("panel.comments", count = open_comments);
+        let answered = self
+            .comments
+            .iter()
+            .filter(|one| !one.is_closed && one.handled_at.is_some())
+            .count();
+        let comments = match answered {
+            0 => t!("panel.comments", count = open_comments),
+            _ => t!("panel.comments_answered", count = answered),
+        };
         let tabs = TabBar::new("views")
             .small()
             .selected_index(

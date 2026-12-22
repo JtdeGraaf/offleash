@@ -19,7 +19,11 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
     let mut reviewed = open();
     assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::ToReview);
 
-    reviewed.mark(&change(PATCH)).unwrap();
+    let other = FileChange {
+        path: "b.txt".to_owned(),
+        ..change(PATCH)
+    };
+    reviewed.mark(&[&change(PATCH), &other]).unwrap();
 
     let mut reviewed = open();
     assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::Reviewed);
@@ -33,8 +37,9 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
         ReviewState::ChangedSince
     );
 
-    reviewed.unmark("a.txt").unwrap();
+    reviewed.unmark(&[&change(PATCH)]).unwrap();
     assert_eq!(open().state_of(&change(PATCH)), ReviewState::ToReview);
+    assert_eq!(open().state_of(&other), ReviewState::Reviewed);
 }
 
 #[test]

@@ -17,6 +17,7 @@ use offleash_core::git::read_git;
 use rust_i18n::t;
 
 use crate::comments::line::CommentedLine;
+pub use crate::comments::line::follow_line;
 use crate::error_text::ErrorText as _;
 use crate::time::text_for_age;
 
@@ -114,6 +115,27 @@ impl Comments {
         self.draft
             .as_ref()
             .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
+    }
+
+    /// The line that is being commented on.
+    pub fn draft_line(&self) -> Option<&DiffLinePosition> {
+        self.draft.as_ref().map(|draft| &draft.line.position)
+    }
+
+    /// The text that is being written, for when its line is not on screen.
+    pub fn show_loose_draft(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let line = self.draft_line()?;
+        let place = format!("{}:{}", line.path(), line.line());
+        let quiet = cx.theme().muted_foreground;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(div().px_4().pt_2().text_color(quiet).child(place))
+                .child(self.show(&DRAFT_ID.into(), cx))
+                .into_any_element(),
+        )
     }
 
     pub fn history(&self) -> Vec<Comment> {
