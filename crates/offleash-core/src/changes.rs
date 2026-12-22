@@ -22,6 +22,32 @@ pub struct FileChange {
 }
 
 impl FileChange {
+    /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
+    pub fn new_line_of(&self, old_line: usize) -> Option<usize> {
+        let (mut next_old, mut next_new) = (None, None);
+        for text in self.patch.lines() {
+            if text.starts_with("@@") {
+                next_old = start_after(text, '-');
+                next_new = start_after(text, '+');
+                continue;
+            }
+            let (Some(old), Some(new)) = (&mut next_old, &mut next_new) else {
+                continue;
+            };
+            match text.chars().next() {
+                Some(' ') if *old == old_line => return Some(*new),
+                Some(' ') => {
+                    *old += 1;
+                    *new += 1;
+                }
+                Some('-') => *old += 1,
+                Some('+') => *new += 1,
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// The same as long as the change itself is the same, also when code around it moves.
     pub fn fingerprint(&self) -> String {
         let mut changed_lines = self
@@ -257,7 +283,7 @@ fn lines_with_numbers(patch: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
     for text in patch.lines() {
         if text.starts_with("@@") {
-            next_line = start_in_new_code(text);
+            next_line = start_after(text, '+');
         } else if let Some(line) = next_line {
             if text.starts_with(['+', ' ']) {
                 lines.push((line, text));
@@ -270,8 +296,8 @@ fn lines_with_numbers(patch: &str) -> Vec<(usize, &str)> {
     lines
 }
 
-/// `@@ -3,2 +5,4 @@` starts at line 5.
-fn start_in_new_code(hunk: &str) -> Option<usize> {
-    let (_, after_plus) = hunk.split_once('+')?;
-    after_plus.split([',', ' ']).next()?.parse().ok()
+/// `@@ -3,2 +5,4 @@` starts at line 3 of the old code, after the minus, and line 5 of the new.
+fn start_after(hunk: &str, sign: char) -> Option<usize> {
+    let (_, after_sign) = hunk.split_once(sign)?;
+    after_sign.split([',', ' ']).next()?.parse().ok()
 }

@@ -9,6 +9,7 @@ use crate::language::Language;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Symbols {
     pub types: Vec<Type>,
+    pub inheritances: Vec<Inheritance>,
     pub variables: Vec<Variable>,
     pub methods: Vec<Method>,
     pub calls: Vec<Call>,
@@ -18,6 +19,14 @@ pub struct Symbols {
 pub struct Type {
     pub name: String,
     pub line: usize,
+}
+
+/// A type that extends or implements another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inheritance {
+    pub child: String,
+    /// Without package or type arguments, like the type of a variable.
+    pub parent: String,
 }
 
 /// A field, parameter or local variable with a known type.
@@ -82,6 +91,7 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
     let text_of = |node: Node| &source[node.byte_range()];
     let line_of = |node: Node| node.start_position().row + 1;
     let mut types: Vec<(Range<usize>, Type)> = Vec::new();
+    let mut inheritances: Vec<Inheritance> = Vec::new();
     let mut variables: Vec<(Range<usize>, Variable)> = Vec::new();
     let mut methods: Vec<(Range<usize>, Method)> = Vec::new();
     let mut calls: Vec<(Range<usize>, Call)> = Vec::new();
@@ -103,6 +113,13 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
                 line: line_of(name),
             };
             types.push((node.byte_range(), declared));
+        }
+        if let (Some(child), Some(parent)) = (node_named("child.name"), node_named("child.parent"))
+        {
+            inheritances.push(Inheritance {
+                child: text_of(child).to_owned(),
+                parent: simple_type_name(text_of(parent)).to_owned(),
+            });
         }
         if let (Some(name), Some(type_node)) =
             (node_named("variable.name"), node_named("variable.type"))
@@ -164,6 +181,7 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
 
     Symbols {
         types: without_ranges(types),
+        inheritances,
         variables: without_ranges(variables),
         methods: without_ranges(methods),
         calls: without_ranges(calls),

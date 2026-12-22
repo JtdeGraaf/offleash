@@ -90,6 +90,22 @@ fn a_closed_comment_is_gone_and_a_reopened_one_is_sent_again() {
 }
 
 #[test]
+fn closing_a_comment_can_be_undone() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    add(&store, &key, "Why?");
+    store.resolve(&key, 1, "Because").unwrap();
+    let before = store.read(&key).unwrap();
+
+    store.close(1).unwrap();
+    assert_eq!(store.read(&key).unwrap(), []);
+    store.undo_close(1).unwrap();
+
+    assert_eq!(store.read(&key).unwrap(), before);
+}
+
+#[test]
 fn the_version_changes_when_someone_else_saves() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let key = WorktreeKey::find(worktree.path()).unwrap();

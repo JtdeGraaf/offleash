@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::git::{GitError, read_git};
+use crate::files::list_files;
+use crate::git::GitError;
 use crate::language::Languages;
-use crate::symbols::{Call, Method, Receiver, Symbols, read_symbols};
+use crate::symbols::{Call, Inheritance, Method, Receiver, Symbols, read_symbols};
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,49 +20,51 @@ pub struct Place {
 
 /// Knows by name which files declare and call what, and works out which method a call goes to.
 pub struct Index {
-    languages: Languages,
+    languages: Arc<Languages>,
     files: BTreeMap<String, Symbols>,
     declared_in: HashMap<String, BTreeSet<String>>,
     called_in: HashMap<String, BTreeSet<String>>,
+    /// Where types extend or implement a type, by its name.
+    inherited_in: HashMap<String, BTreeSet<String>>,
+}
+
+/// What changed in the code since the index last saw it, read and ready to take over.
+pub struct IndexUpdate {
+    /// Files, and folders with everything in them.
+    gone: Vec<String>,
+    files: Vec<(String, Symbols)>,
 }
 
 impl Index {
-    pub fn new(languages: Languages) -> Self {
+    pub fn new(languages: impl Into<Arc<Languages>>) -> Self {
         Self {
-            languages,
+            languages: languages.into(),
             files: BTreeMap::new(),
             declared_in: HashMap::new(),
             called_in: HashMap::new(),
+            inherited_in: HashMap::new(),
         }
     }
 
     /// Reads every file git knows or would add, so ignored folders stay out.
-    pub fn of_repository(root: &Path, languages: Languages) -> Result<Self, GitError> {
-        let listing = read_git(
-            root,
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-        )?;
-        let paths: BTreeSet<&str> = listing.split_terminator('\0').collect();
-        let read_files: Vec<(&str, Symbols)> = paths
+    pub fn of_repository(
+        root: &Path,
+        languages: impl Into<Arc<Languages>>,
+    ) -> Result<Self, GitError> {
+        let languages = languages.into();
+        let paths = list_files(root)?;
+        let read_files: Vec<(String, Symbols)> = paths
             .into_par_iter()
+            // Git still lists a file that was deleted but not committed.
             .filter_map(|path| {
-                let language = languages.for_file(Path::new(path))?;
-                // Git still lists a file that was deleted but not committed.
-                let content = fs::read(root.join(path)).ok()?;
-                let source = String::from_utf8_lossy(&content);
-                Some((path, read_symbols(language, &source)))
+                let symbols = read_file(root, &path, &languages)?;
+                Some((path, symbols))
             })
             .collect();
 
         let mut index = Self::new(languages);
         for (path, symbols) in read_files {
-            index.insert(path, symbols);
+            index.insert(&path, symbols);
         }
         Ok(index)
     }
@@ -73,6 +77,31 @@ impl Index {
         }
     }
 
+    pub fn languages(&self) -> Arc<Languages> {
+        self.languages.clone()
+    }
+
+    pub fn take_over(&mut self, update: IndexUpdate) {
+        for gone in &update.gone {
+            let folder = format!("{gone}/");
+            let in_folder: Vec<String> = self
+                .files
+                .range(folder.clone()..)
+                .map(|(path, _)| path)
+                .take_while(|path| path.starts_with(&folder))
+                .cloned()
+                .collect();
+            self.remove_file(gone);
+            for path in in_folder {
+                self.remove_file(&path);
+            }
+        }
+        for (path, symbols) in update.files {
+            self.remove_file(&path);
+            self.insert(&path, symbols);
+        }
+    }
+
     pub fn remove_file(&mut self, path: &str) {
         let Some(symbols) = self.files.remove(path) else {
             return;
@@ -82,6 +111,9 @@ impl Index {
         }
         for call in &symbols.calls {
             forget(&mut self.called_in, &call.name, path);
+        }
+        for inheritance in &symbols.inheritances {
+            forget(&mut self.inherited_in, &inheritance.parent, path);
         }
     }
 
@@ -154,12 +186,23 @@ impl Index {
         }
     }
 
-    /// The calls that may go to a method: every one that has it among its definitions.
+    /// The calls that may go to a method, also through a type it is inherited from or overridden in.
     pub fn find_callers(&self, path: &str, method: &Method) -> Vec<Place> {
-        let wanted = Place {
+        let mut wanted = vec![Place {
             path: path.to_owned(),
             line: method.line,
-        };
+        }];
+        // A constructor belongs to its own type only.
+        if let Some(owner) = method
+            .owner
+            .as_deref()
+            .filter(|owner| *owner != method.name)
+        {
+            let related = self.all_related(owner, Self::parents_of).into_iter();
+            for relative in related.chain(self.all_related(owner, Self::children_of)) {
+                wanted.extend(self.methods_owned_by(&relative, &method.name));
+            }
+        }
         self.called_in
             .get(&method.name)
             .into_iter()
@@ -169,7 +212,11 @@ impl Index {
                     .calls
                     .iter()
                     .filter(|call| call.name == method.name)
-                    .filter(|call| self.find_definitions(calling_path, call).contains(&wanted))
+                    .filter(|call| {
+                        self.find_definitions(calling_path, call)
+                            .iter()
+                            .any(|place| wanted.contains(place))
+                    })
                     .map(|call| Place {
                         path: calling_path.clone(),
                         line: call.line,
@@ -189,7 +236,7 @@ impl Index {
             .caller
             .and_then(|index| symbols.methods[index].owner.as_deref());
         if let Some(own_type) = own_type {
-            let own_methods = self.methods_owned_by(own_type, &call.name);
+            let own_methods = self.methods_on_types(&[own_type], &call.name);
             if !own_methods.is_empty() {
                 return own_methods;
             }
@@ -241,12 +288,7 @@ impl Index {
             };
         }
 
-        let on_type = self.methods_where(&call.name, |method| {
-            method
-                .owner
-                .as_deref()
-                .is_some_and(|owner| types.contains(&owner))
-        });
+        let on_type = self.methods_on_types(&types, &call.name);
         if !on_type.is_empty() {
             return on_type;
         }
@@ -307,6 +349,64 @@ impl Index {
             .collect()
     }
 
+    /// The method as these types have it: their own, or else the closest one they inherit.
+    fn methods_on_types(&self, types: &[&str], name: &str) -> Vec<Place> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut level: Vec<String> = types.iter().map(|name| (*name).to_owned()).collect();
+        while !level.is_empty() {
+            let found: Vec<Place> = level
+                .iter()
+                .flat_map(|owner| self.methods_owned_by(owner, name))
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+            seen.extend(level.iter().cloned());
+            level = level
+                .iter()
+                .flat_map(|child| self.parents_of(child))
+                .filter(|parent| !seen.contains(parent))
+                .collect();
+        }
+        Vec::new()
+    }
+
+    /// Everything reached by taking the same step again and again, without the start.
+    fn all_related(&self, start: &str, step: fn(&Self, &str) -> Vec<String>) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut waiting = step(self, start);
+        while let Some(name) = waiting.pop() {
+            if name != start && found.insert(name.clone()) {
+                waiting.extend(step(self, &name));
+            }
+        }
+        found
+    }
+
+    fn parents_of(&self, child: &str) -> Vec<String> {
+        self.inheritances_in(self.declared_in.get(child))
+            .filter(|inheritance| inheritance.child == child)
+            .map(|inheritance| inheritance.parent.clone())
+            .collect()
+    }
+
+    fn children_of(&self, parent: &str) -> Vec<String> {
+        self.inheritances_in(self.inherited_in.get(parent))
+            .filter(|inheritance| inheritance.parent == parent)
+            .map(|inheritance| inheritance.child.clone())
+            .collect()
+    }
+
+    fn inheritances_in<'a>(
+        &'a self,
+        paths: Option<&'a BTreeSet<String>>,
+    ) -> impl Iterator<Item = &'a Inheritance> {
+        paths
+            .into_iter()
+            .flatten()
+            .flat_map(|path| &self.files[path].inheritances)
+    }
+
     fn methods_owned_by(&self, owner: &str, name: &str) -> Vec<Place> {
         self.methods_where(name, |method| method.owner.as_deref() == Some(owner))
     }
@@ -336,8 +436,53 @@ impl Index {
         for call in &symbols.calls {
             remember(&mut self.called_in, &call.name, path);
         }
+        for inheritance in &symbols.inheritances {
+            remember(&mut self.inherited_in, &inheritance.parent, path);
+        }
         self.files.insert(path.to_owned(), symbols);
     }
+}
+
+impl IndexUpdate {
+    /// Reads what changed on disk. A path can also be a folder that was moved or deleted.
+    pub fn read(root: &Path, changed: &BTreeSet<String>, languages: &Languages) -> Self {
+        let is_folder = |path: &&String| root.join(path).is_dir();
+        let folders: Vec<String> = changed
+            .iter()
+            .filter(is_folder)
+            .map(|path| format!("{path}/"))
+            .collect();
+        let mut paths: BTreeSet<String> = changed
+            .iter()
+            .filter(|path| !is_folder(path))
+            .cloned()
+            .collect();
+        if !folders.is_empty() {
+            // When git fails, the next edit in the folder still counts.
+            let all_files = list_files(root).unwrap_or_default();
+            paths.extend(
+                all_files
+                    .into_iter()
+                    .filter(|path| folders.iter().any(|folder| path.starts_with(folder))),
+            );
+        }
+
+        let files: Vec<(String, Symbols)> = paths
+            .par_iter()
+            .filter_map(|path| Some((path.clone(), read_file(root, path, languages)?)))
+            .collect();
+        Self {
+            gone: changed.iter().cloned().collect(),
+            files,
+        }
+    }
+}
+
+/// Null for a file that is gone or in a language without a description.
+fn read_file(root: &Path, path: &str, languages: &Languages) -> Option<Symbols> {
+    let language = languages.for_file(Path::new(path))?;
+    let content = fs::read(root.join(path)).ok()?;
+    Some(read_symbols(language, &String::from_utf8_lossy(&content)))
 }
 
 enum Name<'a> {

@@ -28,3 +28,11 @@
 (let_declaration
   pattern: (identifier) @variable.name
   value: (call_expression function: (scoped_identifier path: (identifier) @variable.type)))
+
+(impl_item trait: (_) @child.parent type: (type_identifier) @child.name)
+(impl_item
+  trait: (_) @child.parent
+  type: (generic_type type: (type_identifier) @child.name))
+(trait_item
+  name: (type_identifier) @child.name
+  bounds: (trait_bounds [(type_identifier) (generic_type) (scoped_type_identifier)] @child.parent))

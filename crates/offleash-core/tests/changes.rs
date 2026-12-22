@@ -186,6 +186,28 @@ fn an_update_covers_deleted_and_restored_files() {
 }
 
 #[test]
+fn finds_an_unchanged_line_in_the_new_code() {
+    let file = change(
+        "first.txt",
+        "@@ -1,3 +1,4 @@
+ one
+-two
++more
++extra
+ three
+@@ -9,2 +10,2 @@
+ nine
+ ten
+",
+        1,
+    );
+
+    let lines: Vec<_> = [1, 2, 3, 5, 10].map(|line| file.new_line_of(line)).into();
+
+    assert_eq!(lines, [Some(1), None, Some(4), None, Some(11)]);
+}
+
+#[test]
 fn an_update_without_a_difference_has_no_edits() {
     let same = || vec![change("first.txt", "@@ -1 +1 @@\n-a\n+b\n", 1)];
     let mut changes = Changes::new(same());

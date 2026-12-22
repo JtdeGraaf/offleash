@@ -3,6 +3,7 @@
 
 mod command;
 mod comments;
+mod error_text;
 mod history;
 mod inbox;
 mod peek;

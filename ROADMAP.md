@@ -12,7 +12,9 @@ Prove the two least proven parts before building features: the light index and t
 - [x] Index the Spring Framework source to measure speed; huusplat is too small for that.
 - [ ] Keep the index on disk: Spring alone takes 272 MB in memory, nearly the whole budget with the window.
 - [x] One GPUI screen: a large diff with code colours, Ctrl+click and one comment box, on GPUI Kit's own `Diff`.
-- [ ] Follow calls through a base class or interface: usages of an overriding method are missed now.
+- [x] Follow calls through a base class or interface.
+- [ ] Usages of a very common name are slow in a huge repository: 1 second for `get` in Spring, during which the
+      window waits.
 - [ ] Try tree-sitter's PL/SQL support on real packages, once there are any to test with.
 - [x] Check that `notify` stops cleanly when a watched folder is deleted.
 - [ ] Measure on Windows:

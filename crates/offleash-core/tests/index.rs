@@ -1,7 +1,8 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
 
-use offleash_core::index::{Index, Place};
+use offleash_core::index::{Index, IndexUpdate, Place};
 use offleash_core::language::Languages;
 use tempfile::TempDir;
 
@@ -167,6 +168,150 @@ fn there_is_no_link_beside_a_name_or_on_a_call_into_a_library() {
     assert_eq!(
         shown(index.follow_link("ViewerService.java", 6, 11)),
         [""; 0]
+    );
+}
+
+#[test]
+fn a_call_leads_to_the_closest_inherited_method() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file(
+        "Base.java",
+        "class Base {\n void save() {}\n void load() {}\n}",
+    );
+    index.update_file(
+        "Page.java",
+        "class Page extends Base<Row> {\n void save() {}\n}",
+    );
+    index.update_file(
+        "SubPage.java",
+        "class SubPage extends app.Page {\n void go() { load(); }\n}",
+    );
+    index.update_file(
+        "Use.java",
+        "class Use { SubPage page;\n void a() { page.save(); }\n void b() { page.load(); }\n}",
+    );
+
+    assert_eq!(definitions_in(&index, "Use.java", 2), ["Page.java:2"]);
+    assert_eq!(definitions_in(&index, "Use.java", 3), ["Base.java:3"]);
+    assert_eq!(definitions_in(&index, "SubPage.java", 2), ["Base.java:3"]);
+}
+
+#[test]
+fn usages_include_calls_through_an_interface_in_every_language() {
+    for (ending, interface, class, other_class, caller) in [
+        (
+            "java",
+            "interface Store {\n void save();\n}",
+            "class Disk implements Store {\n public void save() {}\n}",
+            "class Cloud implements Store {\n public void save() {}\n}",
+            "class Use { Store store;\n void a() { store.save(); }\n}",
+        ),
+        (
+            "cs",
+            "interface Store {\n void save();\n}",
+            "class Disk : Base, Store {\n public void save() {}\n}",
+            "record Cloud(int X) : Store {\n public void save() {}\n}",
+            "class Use { Store store;\n void a() { store.save(); }\n}",
+        ),
+        (
+            "ts",
+            "abstract class Store {\n save() {}\n}",
+            "class Disk extends Store {\n save() {}\n}",
+            "class Cloud extends Store {\n save() {}\n}",
+            "class Use { store: Store;\n a() { this.store.save(); }\n}",
+        ),
+        (
+            "rs",
+            "trait Store {\n fn save(&self);\n}",
+            "impl Store for Disk {\n fn save(&self) {}\n}",
+            "impl<T> stores::Store for Cloud<T> {\n fn save(&self) {}\n}",
+            "fn a(store: &dyn Store) {\n store.save();\n}",
+        ),
+    ] {
+        let mut index = Index::new(Languages::load().unwrap());
+        for (name, source) in [
+            ("store", interface),
+            ("disk", class),
+            ("cloud", other_class),
+            ("use", caller),
+        ] {
+            index.update_file(&format!("{name}.{ending}"), source);
+        }
+        let usages = |name: &str| {
+            let path = format!("{name}.{ending}");
+            shown(index.find_callers(&path, &index.files()[&path].methods[0]))
+        };
+
+        let through_interface = [format!("use.{ending}:2")];
+        assert_eq!(usages("disk"), through_interface, "{ending}");
+        assert_eq!(usages("cloud"), through_interface, "{ending}");
+        assert_eq!(usages("store"), through_interface, "{ending}");
+    }
+}
+
+#[test]
+fn a_call_on_one_class_is_no_usage_of_its_sibling() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("Store.java", "interface Store {\n void save();\n}");
+    index.update_file(
+        "Disk.java",
+        "class Disk implements Store {\n public void save() {}\n}",
+    );
+    index.update_file(
+        "Cloud.java",
+        "class Cloud implements Store {\n public void save() {}\n}",
+    );
+    index.update_file(
+        "Use.java",
+        "class Use { Disk disk;\n void a() { disk.save(); }\n}",
+    );
+    let usages = |path: &str| shown(index.find_callers(path, &index.files()[path].methods[0]));
+
+    assert_eq!(usages("Cloud.java"), [""; 0]);
+    assert_eq!(usages("Disk.java"), ["Use.java:2"]);
+    assert_eq!(usages("Store.java"), ["Use.java:2"]);
+}
+
+#[test]
+fn types_that_inherit_from_each_other_do_not_go_round_forever() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file(
+        "Loop.java",
+        "class A extends B { void go() {\n save(); }\n}\nclass B extends A {}",
+    );
+
+    assert_eq!(definitions_in(&index, "Loop.java", 2), [""; 0]);
+}
+
+#[test]
+fn takes_over_moved_folders_new_and_deleted_files() {
+    let folder = TempDir::new().unwrap();
+    let root = folder.path();
+    let is_created = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["init", "--quiet"])
+        .status()
+        .unwrap()
+        .success();
+    assert!(is_created);
+    fs::create_dir(root.join("old")).unwrap();
+    fs::write(root.join("old/Viewer.java"), VIEWER).unwrap();
+    fs::write(root.join("old.java"), "class Old {}").unwrap();
+    fs::write(root.join("Gone.java"), "class Gone {}").unwrap();
+    let mut index = Index::of_repository(root, Languages::load().unwrap()).unwrap();
+
+    fs::rename(root.join("old"), root.join("moved")).unwrap();
+    fs::remove_file(root.join("Gone.java")).unwrap();
+    fs::write(root.join("New.java"), "class New {}").unwrap();
+    let changed: BTreeSet<String> = ["old", "moved", "Gone.java", "New.java", "notes.txt"]
+        .map(str::to_owned)
+        .into();
+    index.take_over(IndexUpdate::read(root, &changed, &index.languages()));
+
+    assert_eq!(
+        index.files().keys().collect::<Vec<_>>(),
+        ["New.java", "moved/Viewer.java", "old.java"]
     );
 }
 

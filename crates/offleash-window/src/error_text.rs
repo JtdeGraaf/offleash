@@ -1,0 +1,133 @@
+use offleash_core::comments::CommentError;
+use offleash_core::database::DatabaseError;
+use offleash_core::git::GitError;
+use offleash_core::settings::SettingsError;
+use offleash_core::window::WindowError;
+use rust_i18n::t;
+
+/// How the user reads an error, in their language. The messages in the core are for AI tools and the terminal.
+pub trait ErrorText {
+    fn text(&self) -> String;
+}
+
+impl ErrorText for GitError {
+    fn text(&self) -> String {
+        match self {
+            Self::NotStarted(reason) => t!("error.git_not_started", reason = reason),
+            Self::Failed(reason) => t!("error.git_failed", reason = reason),
+            Self::NotUtf8 => t!("error.git_not_utf8"),
+            Self::NotAWorktree(folder) => {
+                t!("error.not_a_worktree", folder = folder.display())
+            }
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for SettingsError {
+    fn text(&self) -> String {
+        match self {
+            Self::NoDataFolder => t!("error.no_data_folder"),
+            Self::File(path, reason) => {
+                t!(
+                    "error.settings_file",
+                    path = path.display(),
+                    reason = reason
+                )
+            }
+            Self::Invalid(path, reason) => {
+                t!(
+                    "error.settings_invalid",
+                    path = path.display(),
+                    reason = reason
+                )
+            }
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for DatabaseError {
+    fn text(&self) -> String {
+        match self {
+            Self::Folder(reason) => t!("error.data_folder", reason = reason),
+            Self::Sqlite(reason) => t!("error.database", reason = reason),
+            Self::TooNew => t!("error.database_too_new"),
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for CommentError {
+    fn text(&self) -> String {
+        match self {
+            Self::Database(error) => error.text(),
+            Self::NotFound(id) => t!("error.comment_not_found", id = id).to_string(),
+        }
+    }
+}
+
+impl ErrorText for WindowError {
+    fn text(&self) -> String {
+        match self {
+            Self::Database(error) => error.text(),
+            Self::Lock(reason) => t!("error.window_lock", reason = reason).to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    const TEXTS: &str = include_str!("../locales/text.yml");
+
+    #[test]
+    fn every_text_in_the_code_is_in_the_text_file_and_the_other_way_round() {
+        let mut used = BTreeSet::new();
+        read_used_keys(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut used,
+        );
+
+        assert_eq!(used, written_keys());
+    }
+
+    fn read_used_keys(folder: &Path, used: &mut BTreeSet<String>) {
+        // In two parts, so this test doesn't find itself.
+        let start = concat!("t", "!(");
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                read_used_keys(&path, used);
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            let keys = source.match_indices(start).filter_map(|(position, _)| {
+                // `format!` ends the same way.
+                let is_own_word = !source[..position].ends_with(char::is_alphanumeric);
+                let rest = source[position + start.len()..].trim_start();
+                let key = rest.strip_prefix('"')?.split('"').next()?;
+                is_own_word.then(|| key.to_owned())
+            });
+            used.extend(keys);
+        }
+    }
+
+    /// Sections start at the margin, keys two spaces in, and languages four.
+    fn written_keys() -> BTreeSet<String> {
+        let mut section = "";
+        let mut keys = BTreeSet::new();
+        for line in TEXTS.lines().skip(1) {
+            let name = line.trim().trim_end_matches(':');
+            match line.len() - line.trim_start().len() {
+                0 => section = name,
+                2 => _ = keys.insert(format!("{section}.{name}")),
+                _ => {}
+            }
+        }
+        keys
+    }
+}

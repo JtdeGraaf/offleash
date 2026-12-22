@@ -93,7 +93,7 @@ pub fn find_worktree(folder: &Path, settings: &Settings) -> Result<Worktree, Git
     let found = known
         .into_iter()
         .find(|worktree| is_same_folder(&worktree.path, &root));
-    found.ok_or_else(|| GitError::Failed(format!("{} is not a worktree", root.display())))
+    found.ok_or(GitError::NotAWorktree(root))
 }
 
 fn is_same_folder(one: &Path, other: &Path) -> bool {

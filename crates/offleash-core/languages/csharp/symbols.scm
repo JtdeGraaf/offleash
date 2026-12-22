@@ -33,3 +33,19 @@
   (variable_declarator
     name: (identifier) @variable.name
     (object_creation_expression type: (_) @variable.type)))
+
+(class_declaration
+  name: (identifier) @child.name
+  (base_list [(identifier) (generic_name) (qualified_name)] @child.parent))
+(interface_declaration
+  name: (identifier) @child.name
+  (base_list [(identifier) (generic_name) (qualified_name)] @child.parent))
+(struct_declaration
+  name: (identifier) @child.name
+  (base_list [(identifier) (generic_name) (qualified_name)] @child.parent))
+(record_declaration
+  name: (identifier) @child.name
+  (base_list [(identifier) (generic_name) (qualified_name)] @child.parent))
+(record_declaration
+  name: (identifier) @child.name
+  (base_list (primary_constructor_base_type type: (_) @child.parent)))

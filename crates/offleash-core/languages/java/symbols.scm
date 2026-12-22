@@ -33,3 +33,11 @@
 ; An imported name stands for its own type, so a call on `List` doesn't lead into this repository.
 (import_declaration
   (scoped_identifier name: (identifier) @variable.name @variable.type))
+
+(class_declaration name: (identifier) @child.name (superclass (_) @child.parent))
+(class_declaration name: (identifier) @child.name (super_interfaces (type_list (_) @child.parent)))
+(record_declaration name: (identifier) @child.name (super_interfaces (type_list (_) @child.parent)))
+(enum_declaration name: (identifier) @child.name (super_interfaces (type_list (_) @child.parent)))
+(interface_declaration
+  name: (identifier) @child.name
+  (extends_interfaces (type_list (_) @child.parent)))

@@ -14,7 +14,9 @@ crates/
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two. `review.rs`
-reads the changes and the index in the background, takes over new edits and follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. `side_panel.rs` lists
+reads the changes and the index in the background, takes over new edits and follows links, its folder `review/` has the live data, moving through the code and
+drawing. `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments, and `comments/line.rs` keeps
+each one at its line. `side_panel.rs` lists
 the changes and all files, and only tells the review what was chosen. `history.rs` remembers places to go back to. GPUI Kit's
 `Diff` draws all code, also unchanged code.
 
@@ -67,6 +69,12 @@ a repository and works out where a call leads:
 3. A call on a variable leads to the type of that variable. A type from a library leads nowhere.
 4. Anything else gives every method with that name, as a list to choose from.
 
+A type without the method itself passes the call on to the closest type it extends or implements. Usages of a method
+include calls through those types, and through types that override it.
+
+While a worktree is open, the index reads every file that changed on disk again, not only the changed files on screen:
+a merge also moves code the links lead to.
+
 `cargo run --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
 
 ## Reading worktrees
@@ -81,6 +89,13 @@ An agent may be working in any worktree the app watches, so:
 - After a change here, run `cargo run --release --example watch_trial -- inbox`. No command may fail.
 - Stop watching a folder as soon as it is gone.
 - Comments, plans and the index live in the app's own data folder.
+
+## Errors and texts
+
+- An error in the core has an English message for AI tools and the terminal. The window never shows that one:
+  `error_text.rs` gives every error its text from the text file.
+- A test fails when a text is used but not written, or written but not used.
+- Typed text and closed comments are never lost in one click. The reader gets a warning or an undo.
 
 ## Tests
 

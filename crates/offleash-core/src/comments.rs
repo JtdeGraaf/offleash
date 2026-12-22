@@ -174,6 +174,12 @@ impl CommentStore {
         Ok(())
     }
 
+    pub fn undo_close(&self, id: i64) -> Result<(), CommentError> {
+        self.0
+            .execute("UPDATE comments SET closed_at = NULL WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn move_to_line(&self, id: i64, line: usize) -> Result<(), CommentError> {
         self.0.execute(
             "UPDATE comments SET line = ?2 WHERE id = ?1",

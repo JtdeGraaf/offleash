@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use offleash_core::settings::SettingsFile;
-use offleash_core::watch::{WatchEvent, WorktreeWatch, watch_worktree};
+use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 use tempfile::TempDir;
 
 use repository::{commit, run_git, worktree_with_one_commit};
@@ -23,8 +23,28 @@ fn a_burst_of_edits_is_reported_once() {
         fs::write(worktree.path().join("notes.txt"), text).unwrap();
     }
 
-    assert_eq!(events.recv_timeout(LONG_ENOUGH), Ok(WatchEvent::Edited));
+    assert_eq!(edited_paths(&events), ["notes.txt"]);
     assert!(events.recv_timeout(SILENCE).is_err());
+}
+
+#[test]
+fn a_merge_reports_what_it_brought_in_and_a_moved_folder() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::create_dir(folder.join("old")).unwrap();
+    fs::write(folder.join("old/page.txt"), "page").unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "--create", "other"]);
+    fs::write(folder.join("new.txt"), "new").unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "main"]);
+    let (_watch, events) = watch(folder);
+
+    run_git(folder, &["merge", "--quiet", "other"]);
+    assert_eq!(edited_paths(&events), ["new.txt"]);
+
+    fs::rename(folder.join("old"), folder.join("moved")).unwrap();
+    assert_eq!(edited_paths(&events), ["moved", "old"]);
 }
 
 #[test]
@@ -59,6 +79,13 @@ fn git_can_remove_a_watched_worktree_and_watching_stops() {
     assert_eq!(events.recv_timeout(LONG_ENOUGH), Ok(WatchEvent::Gone));
     assert!(events.recv_timeout(LONG_ENOUGH).is_err());
     assert!(!path.exists());
+}
+
+fn edited_paths(events: &Receiver<WatchEvent>) -> Vec<String> {
+    match events.recv_timeout(LONG_ENOUGH) {
+        Ok(WatchEvent::Edited(EditedPaths::Known(paths))) => paths.into_iter().collect(),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn watch(folder: &Path) -> (WorktreeWatch, Receiver<WatchEvent>) {

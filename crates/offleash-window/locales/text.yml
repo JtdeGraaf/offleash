@@ -47,6 +47,12 @@ comment:
     en: "Handled: %{answer}"
   close:
     en: Close
+  discard:
+    en: Discard text
+  closed:
+    en: Comment closed
+  undo:
+    en: Undo
   reopen:
     en: Reopen
   not_saved:
@@ -76,7 +82,7 @@ window:
   waiting:
     en: "An AI tool wants to show %{title}. Your comment is not saved yet."
   show:
-    en: Show it
+    en: Discard my comment and show it
 review:
   loading:
     en: Reading the changes…
@@ -96,6 +102,8 @@ review:
     en: "Your choice was not saved: %{reason}"
   reviewed:
     en: Reviewed
+  not_saved_yet:
+    en: Your comment is not saved yet. Save it, or cancel it first. Closing the window again discards it.
   not_marked:
     en: "The file could not be marked: %{reason}"
   go_back:
@@ -108,17 +116,38 @@ review:
     en: This worktree was deleted. You still see its last changes.
   not_watched:
     en: "New edits will not show up: %{reason}"
-  git_not_started:
-    en: "Git could not be started: %{reason}"
-  git_failed:
-    en: "Git could not read the changes: %{reason}"
   no_usages:
-    en: No direct usages found. Calls through a base class or interface are not followed yet.
+    en: No usages found in this repository. A framework can still call it.
   places:
     en: "%{count} places"
   close:
     en: Close
   file_not_read:
     en: "%{path} could not be read: %{reason}"
-  not_understood:
+error:
+  git_not_started:
+    en: "Git could not be started: %{reason}"
+  git_failed:
+    en: "Git says: %{reason}"
+  git_not_utf8:
+    en: Git answered with text that could not be read.
+  not_a_worktree:
+    en: "%{folder} is not a git worktree."
+  no_data_folder:
+    en: This PC has no folder for app data.
+  settings_file:
+    en: "%{path} could not be read or written: %{reason}"
+  settings_invalid:
+    en: "%{path} has a mistake in it: %{reason}"
+  data_folder:
+    en: "The data folder could not be made: %{reason}"
+  database:
+    en: "The saved data could not be read or written: %{reason}"
+  database_too_new:
+    en: Your data was saved by a newer version of Offleash.
+  comment_not_found:
+    en: "Comment %{id} is not open any more."
+  window_lock:
+    en: "Could not find out whether Offleash is open: %{reason}"
+  changes_not_understood:
     en: "Git's list of changes could not be read, line %{line}: %{reason}"

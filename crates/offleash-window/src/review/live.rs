@@ -1,0 +1,302 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use async_channel::{Receiver, unbounded};
+use globset::GlobSet;
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffState};
+use gpui_kit::{App, Context, Entity};
+use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
+use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::database::DatabaseError;
+use offleash_core::git::{GitError, find_worktree_root};
+use offleash_core::index::{Index, IndexUpdate};
+use offleash_core::language::Languages;
+use offleash_core::reviewed::{ReviewState, ReviewedFiles};
+use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
+use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
+use rust_i18n::t;
+use thiserror::Error;
+
+use crate::error_text::ErrorText;
+use crate::side_panel::{ListedChange, SidePanel};
+
+/// The changes on screen, and everything known about them.
+pub(super) struct LiveChanges {
+    pub(super) root: PathBuf,
+    pub(super) index: Index,
+    pub(super) changes: Changes,
+    /// Every changed file as the diff shows it, by path.
+    pub(super) files: HashMap<String, DiffFile>,
+    pub(super) diff: Entity<DiffState>,
+    pub(super) side_panel: Entity<SidePanel>,
+    pub(super) reviewed: ReviewedFiles,
+    /// The files that need no more attention, for the marks above them.
+    pub(super) reviewed_paths: Rc<HashSet<String>>,
+    pub(super) latest_edit: Option<DiffLinePosition>,
+    pub(super) settings: Settings,
+}
+
+/// Everything read when a worktree opens.
+pub(super) struct FirstLook {
+    pub(super) source: Source,
+    pub(super) index: Index,
+    pub(super) changes: Changes,
+    pub(super) files: HashMap<String, DiffFile>,
+    pub(super) settings: Settings,
+    pub(super) comments: CommentStore,
+    pub(super) worktree: WorktreeKey,
+    pub(super) reviewed: ReviewedFiles,
+    /// Null with the reason when new edits can't be noticed.
+    pub(super) watch: Result<(WorktreeWatch, Receiver<WatchEvent>), String>,
+}
+
+/// Where the changes come from.
+#[derive(Clone)]
+pub(super) struct Source {
+    pub(super) root: PathBuf,
+    base: String,
+    generated_files: GlobSet,
+    languages: Arc<Languages>,
+}
+
+/// What a worktree looks like after an edit.
+pub(super) struct LatestLook {
+    changes: Vec<FileChange>,
+    code: Code,
+}
+
+enum Code {
+    Changed(IndexUpdate),
+    All(Index),
+}
+
+/// A worktree that is being watched. Watching stops when this is dropped.
+pub(super) struct Watched {
+    pub(super) source: Source,
+    pub(super) events: Receiver<WatchEvent>,
+    pub(super) _watch: WorktreeWatch,
+}
+
+#[derive(Debug, Error)]
+pub(super) enum ReviewError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Comments(#[from] DatabaseError),
+    #[error(transparent)]
+    NotUnderstood(#[from] DiffParseError),
+}
+
+impl ErrorText for ReviewError {
+    fn text(&self) -> String {
+        match self {
+            Self::Git(error) => error.text(),
+            Self::Settings(error) => error.text(),
+            Self::Comments(error) => error.text(),
+            Self::NotUnderstood(error) => t!(
+                "error.changes_not_understood",
+                line = error.line(),
+                reason = error.message()
+            )
+            .to_string(),
+        }
+    }
+}
+
+impl Source {
+    /// Files outside the changes count too: a merge brings in code that links lead to.
+    pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<LatestLook, ReviewError> {
+        let changes = read_changes(&self.root, &self.base, &self.generated_files)?;
+        let code = match edited {
+            EditedPaths::Known(paths) => {
+                Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
+            }
+            EditedPaths::Unknown => {
+                Code::All(Index::of_repository(&self.root, self.languages.clone())?)
+            }
+        };
+        Ok(LatestLook { changes, code })
+    }
+}
+
+impl LiveChanges {
+    /// Folds what doesn't need attention, and unfolds what does again.
+    pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
+        let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
+        self.diff.update(cx, |diff, cx| {
+            diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
+        });
+    }
+
+    pub(super) fn scroll_to_top(&self, cx: &mut App) {
+        self.diff.update(cx, |diff, cx| {
+            if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
+                diff.scroll_to_file(&first, cx);
+            }
+        });
+    }
+
+    pub(super) fn list_changes(&mut self, cx: &mut App) {
+        let listed: Vec<ListedChange> = self
+            .changes
+            .files()
+            .iter()
+            .map(|change| {
+                let file = &self.files[&change.path];
+                ListedChange {
+                    path: change.path.clone().into(),
+                    added: file.additions(),
+                    removed: file.deletions(),
+                    state: self.reviewed.state_of(change),
+                    is_generated: change.is_generated,
+                }
+            })
+            .collect();
+        let reviewed_paths = listed
+            .iter()
+            .filter(|change| change.state == ReviewState::Reviewed)
+            .map(|change| change.path.to_string());
+        self.reviewed_paths = Rc::new(reviewed_paths.collect());
+        self.side_panel
+            .update(cx, |panel, cx| panel.show_changes(listed, cx));
+    }
+
+    pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {
+        match latest.code {
+            Code::Changed(update) => self.index.take_over(update),
+            Code::All(index) => self.index = index,
+        }
+        let edits = self.changes.update(latest.changes, SystemTime::now());
+        for edit in &edits {
+            self.files.remove(&edit.path);
+        }
+        for change in self.changes.files() {
+            if !self.files.contains_key(&change.path) {
+                self.files
+                    .insert(change.path.clone(), read_diff_file(change)?);
+            }
+        }
+        Ok(edits)
+    }
+}
+
+pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
+    let data_folder = find_data_folder()?;
+    let settings = SettingsFile::in_folder(&data_folder).read()?;
+    let root = find_worktree_root(folder)?;
+    // Watching starts before reading, so no edit falls in between.
+    let (sender, events) = unbounded();
+    let watch = watch_worktree(root.clone(), &settings.watch, move |event| {
+        // Nobody listens any more once the review is closed.
+        let _ = sender.try_send(event);
+    })
+    .map(|watch| (watch, events))
+    .map_err(|error| error.to_string());
+
+    let changes = Changes::new(read_changes(&root, base, &settings.generated_files)?);
+    let files = changes
+        .files()
+        .iter()
+        .map(|change| Ok((change.path.clone(), read_diff_file(change)?)))
+        .collect::<Result<_, DiffParseError>>()?;
+    let languages = Languages::load().expect("the built-in language files are valid");
+    let index = Index::of_repository(&root, languages)?;
+    let source = Source {
+        languages: index.languages(),
+        generated_files: settings.generated_files.clone(),
+        base: base.to_owned(),
+        root: root.clone(),
+    };
+    let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
+    Ok(FirstLook {
+        source,
+        index,
+        changes,
+        files,
+        comments: CommentStore::open(&data_folder)?,
+        reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
+        worktree,
+        settings,
+        watch,
+    })
+}
+
+fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
+    let file = DiffFile::parse(&change.patch)?.into_iter().next();
+    Ok(file.expect("a patch that can be read has a file in it"))
+}
+
+pub(super) fn in_order(changes: &Changes, files: &HashMap<String, DiffFile>) -> Vec<DiffFile> {
+    changes
+        .files()
+        .iter()
+        .map(|change| files[&change.path].clone())
+        .collect()
+}
+
+pub(super) fn diff_mode(side_by_side: bool) -> DiffMode {
+    if side_by_side {
+        DiffMode::Split
+    } else {
+        DiffMode::Unified
+    }
+}
+
+/// Shows some code above the line as well, as far as the diff has it.
+pub(super) fn jump_to_line(
+    diff: &mut DiffState,
+    line: &DiffLinePosition,
+    lines_above: usize,
+    cx: &mut Context<DiffState>,
+) {
+    let first_line = line.line().saturating_sub(lines_above).max(1);
+    let top = (first_line..=line.line())
+        .map(|number| DiffLinePosition::new(line.path().clone(), line.side(), number))
+        .find(|position| diff.has_line(position));
+    if let Some(top) = top {
+        diff.scroll_to_line(top, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_every_kind_of_change_git_writes() {
+        for (path, patch) in [
+            (
+                "empty.txt",
+                "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\n",
+            ),
+            (
+                "logo.png",
+                "diff --git a/logo.png b/logo.png\nnew file mode 100644\n\
+                 Binary files /dev/null and b/logo.png differ\n",
+            ),
+            (
+                "a new file.txt",
+                "diff --git a/a new file.txt b/a new file.txt\nnew file mode 100644\n\
+                 --- /dev/null\n+++ b/a new file.txt\n@@ -0,0 +1,1 @@\n+one\n",
+            ),
+            (
+                "new name.txt",
+                "diff --git a/old.txt b/new name.txt\nsimilarity index 100%\n\
+                 rename from old.txt\nrename to new name.txt\n",
+            ),
+        ] {
+            let change = FileChange {
+                path: path.to_owned(),
+                patch: patch.to_owned(),
+                changed_at: None,
+                is_generated: false,
+            };
+            assert_eq!(read_diff_file(&change).unwrap().path().as_str(), path);
+        }
+    }
+}

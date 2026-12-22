@@ -14,6 +14,7 @@ use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_all_wo
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use rust_i18n::t;
 
+use crate::error_text::ErrorText as _;
 use crate::time::text_for_age;
 
 /// All worktrees of the known repositories, grouped by ticket.
@@ -60,7 +61,7 @@ impl Inbox {
                     .ok()
                     .map(|found| Duration::from_secs(found.settings.inbox_refresh_seconds));
                 let shown = inbox.update(cx, |inbox, cx| {
-                    inbox.found = Some(found.map_err(|error| error.to_string().into()));
+                    inbox.found = Some(found.map_err(|error| error.text().into()));
                     cx.notify();
                 });
                 let (Ok(()), Some(wait)) = (shown, wait) else {
@@ -282,7 +283,7 @@ fn find_worktrees() -> Result<Found, SettingsError> {
 }
 
 fn save_repositories(folders: &[PathBuf]) -> Result<(), SharedString> {
-    let as_text = |error: SettingsError| SharedString::from(error.to_string());
+    let as_text = |error: SettingsError| SharedString::from(error.text());
     let file = SettingsFile::find().map_err(as_text)?;
     for folder in folders {
         let root = find_worktree_root(folder).map_err(|error| not_read(folder, &error))?;
@@ -293,6 +294,10 @@ fn save_repositories(folders: &[PathBuf]) -> Result<(), SharedString> {
 
 fn not_read(repository: &Path, reason: &GitError) -> SharedString {
     let path = repository.display();
-    let text = t!("inbox.repository_not_read", path = path, reason = reason);
+    let text = t!(
+        "inbox.repository_not_read",
+        path = path,
+        reason = reason.text()
+    );
     text.to_string().into()
 }

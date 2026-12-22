@@ -1,20 +1,30 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::git::read_git;
 use crate::settings::WatchSettings;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
     /// Files changed, and the edits paused.
-    Edited,
+    Edited(EditedPaths),
     /// The worktree was deleted. Nothing follows after this.
     Gone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditedPaths {
+    /// From the root, with slashes. A folder stands for everything in it.
+    Known(BTreeSet<String>),
+    /// Too much happened at once to know.
+    Unknown,
 }
 
 type SharedWatcher = Arc<Mutex<Option<RecommendedWatcher>>>;
@@ -64,9 +74,9 @@ struct Watching {
 impl Watching {
     fn run(mut self, watcher: &SharedWatcher, report: impl Fn(WatchEvent)) {
         loop {
-            let is_edited = match self.events.recv_timeout(self.gone_check) {
-                Ok(event) => self.is_edit(&event) && self.wait_for_pause(&event),
-                Err(RecvTimeoutError::Timeout) => false,
+            let edited = match self.events.recv_timeout(self.gone_check) {
+                Ok(event) if self.is_edit(&event) => self.wait_for_pause(event),
+                Ok(_) | Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             if self.is_gone() {
@@ -75,18 +85,19 @@ impl Watching {
                 report(WatchEvent::Gone);
                 return;
             }
-            if is_edited {
+            if let Some(paths) = edited {
                 self.ignored = read_ignored_folders(&self.root);
-                report(WatchEvent::Edited);
+                report(WatchEvent::Edited(paths));
             }
         }
     }
 
-    /// False when the watch was stopped in the meantime.
-    fn wait_for_pause(&self, first: &notify::Result<Event>) -> bool {
+    /// Null when the watch was stopped in the meantime.
+    fn wait_for_pause(&self, first: notify::Result<Event>) -> Option<EditedPaths> {
         let start = Instant::now();
         let mut last_edit = start;
-        let mut only_deletes = is_delete(first);
+        let mut only_deletes = is_delete(&first);
+        let mut edits = vec![first];
         loop {
             let pause_ends = last_edit + self.quiet;
             // Reading a worktree while it is being deleted would get in the way of the delete.
@@ -97,18 +108,41 @@ impl Watching {
             };
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return true;
+                return Some(self.paths_in(&edits));
             }
             match self.events.recv_timeout(left) {
                 Ok(event) if self.is_edit(&event) => {
                     only_deletes &= is_delete(&event);
                     last_edit = Instant::now();
+                    edits.push(event);
                 }
                 Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => return true,
-                Err(RecvTimeoutError::Disconnected) => return false,
+                Err(RecvTimeoutError::Timeout) => return Some(self.paths_in(&edits)),
+                Err(RecvTimeoutError::Disconnected) => return None,
             }
         }
+    }
+
+    fn paths_in(&self, edits: &[notify::Result<Event>]) -> EditedPaths {
+        let mut paths = BTreeSet::new();
+        for edit in edits {
+            let Ok(event) = edit else {
+                return EditedPaths::Unknown;
+            };
+            // Windows also reports every folder an edited file is in. Only a new or moved one matters.
+            let is_moved = matches!(
+                event.kind,
+                EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+            );
+            let edited = event
+                .paths
+                .iter()
+                .filter(|path| self.is_watched(path) && (is_moved || !path.is_dir()))
+                .filter_map(|path| path.strip_prefix(&self.root).ok())
+                .map(|path| path.to_string_lossy().replace('\\', "/"));
+            paths.extend(edited.filter(|path| !path.is_empty()));
+        }
+        EditedPaths::Known(paths)
     }
 
     fn is_edit(&self, event: &notify::Result<Event>) -> bool {

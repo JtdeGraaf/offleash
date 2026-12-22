@@ -16,6 +16,8 @@ pub enum GitError {
     Failed(String),
     #[error("git returned text that is not UTF-8")]
     NotUtf8,
+    #[error("{} is not a git worktree", .0.display())]
+    NotAWorktree(PathBuf),
 }
 
 /// Runs a git command that only reads `folder` and returns what it prints.

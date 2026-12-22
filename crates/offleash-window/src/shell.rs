@@ -13,6 +13,7 @@ use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
 use rust_i18n::t;
 
+use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{Opened, Review, ReviewClosed};
 
@@ -24,6 +25,8 @@ pub struct Shell {
     notice: Option<SharedString>,
     /// Asked for while a comment was being written.
     waiting: Option<Opened>,
+    /// About closing the window with a comment that is not saved.
+    has_warned: bool,
     _listening: Option<Task<()>>,
     _lock: WindowLock,
 }
@@ -47,10 +50,17 @@ impl Shell {
             review: None,
             notice: None,
             waiting: None,
+            has_warned: false,
             _listening: None,
             _lock: lock,
         };
         shell.show_inbox(cx);
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            closing
+                .update(cx, |shell, cx| shell.can_close(cx))
+                .unwrap_or(true)
+        });
         match shell.listen(window, cx) {
             Ok(listening) => shell._listening = Some(listening),
             Err(reason) => {
@@ -65,9 +75,8 @@ impl Shell {
     fn listen(&self, window: &Window, cx: &mut Context<Self>) -> Result<Task<()>, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()
-            .map_err(|error| error.to_string())?;
-        let requests =
-            WindowRequests::open(&self.data_folder).map_err(|error| error.to_string())?;
+            .map_err(|error| error.text())?;
+        let requests = WindowRequests::open(&self.data_folder).map_err(|error| error.text())?;
         let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
         Ok(cx.spawn_in(window, async move |shell, cx| {
             let mut known_version = None;
@@ -89,6 +98,24 @@ impl Shell {
         }))
     }
 
+    /// The first try with a comment that isn't saved only warns. The second one closes.
+    fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(review) = self
+            .review
+            .as_ref()
+            .filter(|review| review.read(cx).is_writing(cx))
+        else {
+            self.has_warned = false;
+            return true;
+        };
+        if self.has_warned {
+            return true;
+        }
+        self.has_warned = true;
+        review.update(cx, |review, cx| review.ask_to_save(cx));
+        false
+    }
+
     /// False when the window is gone.
     async fn answer(
         request: WindowRequest,
@@ -108,7 +135,7 @@ impl Shell {
             match found {
                 Some(Ok(worktree)) => shell.open_asked(Opened::asked(&worktree, request), cx),
                 Some(Err(error)) => {
-                    let text = t!("window.not_shown", reason = error).to_string();
+                    let text = t!("window.not_shown", reason = error.text()).to_string();
                     shell.notice = Some(text.into());
                     cx.notify();
                 }

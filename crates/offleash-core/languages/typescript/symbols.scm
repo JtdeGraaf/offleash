@@ -37,3 +37,19 @@
 (public_field_definition
   name: (property_identifier) @variable.name
   type: (type_annotation (_) @variable.type))
+
+(class_declaration
+  name: (type_identifier) @child.name
+  (class_heritage (extends_clause value: (_) @child.parent)))
+(class_declaration
+  name: (type_identifier) @child.name
+  (class_heritage (implements_clause (_) @child.parent)))
+(abstract_class_declaration
+  name: (type_identifier) @child.name
+  (class_heritage (extends_clause value: (_) @child.parent)))
+(abstract_class_declaration
+  name: (type_identifier) @child.name
+  (class_heritage (implements_clause (_) @child.parent)))
+(interface_declaration
+  name: (type_identifier) @child.name
+  (extends_type_clause type: (_) @child.parent))
