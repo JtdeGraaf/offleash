@@ -1,0 +1,1 @@
+The user is reviewing your work in Offleash while you build, and wrote the comments below. Handle each one as an instruction from the user, then call the `resolve_comment` tool of the `offleash` MCP server with its id and a short answer about what you did. If a comment is a question, answer it there too.

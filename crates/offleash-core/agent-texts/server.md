@@ -1,0 +1,1 @@
+Offleash shows the user the code you change in a worktree, and lets them comment on lines. Use `get_comments` to read their open comments and `resolve_comment` after you handled one. Always pass the folder you are working in.

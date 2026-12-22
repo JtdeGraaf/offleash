@@ -39,6 +39,11 @@ pub struct Settings {
     pub inbox_refresh_seconds: u64,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
+    /// Where AI tools connect, on this PC only.
+    pub mcp_port: u16,
+    pub comment_refresh_milliseconds: u64,
+    /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
+    pub longest_hook_text: usize,
     pub watch: WatchSettings,
 }
 
@@ -52,19 +57,22 @@ pub struct WatchSettings {
     pub gone_check_milliseconds: u64,
 }
 
+/// `OFFLEASH_DATA` points to another data folder, for trying things out.
+pub fn find_data_folder() -> Result<PathBuf, SettingsError> {
+    match env::var_os(FOLDER_VARIABLE) {
+        Some(folder) => Ok(PathBuf::from(folder)),
+        None => dirs::data_dir()
+            .map(|folder| folder.join(FOLDER_NAME))
+            .ok_or(SettingsError::NoDataFolder),
+    }
+}
+
 /// The settings file in the app's own data folder.
 pub struct SettingsFile(PathBuf);
 
 impl SettingsFile {
-    /// `OFFLEASH_DATA` points to another data folder, for trying things out.
     pub fn find() -> Result<Self, SettingsError> {
-        let folder = match env::var_os(FOLDER_VARIABLE) {
-            Some(folder) => PathBuf::from(folder),
-            None => dirs::data_dir()
-                .ok_or(SettingsError::NoDataFolder)?
-                .join(FOLDER_NAME),
-        };
-        Ok(Self::in_folder(&folder))
+        Ok(Self::in_folder(&find_data_folder()?))
     }
 
     pub fn in_folder(folder: &Path) -> Self {
