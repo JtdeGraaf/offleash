@@ -36,7 +36,8 @@ Offleash passes comments on. It never starts, prompts or chats with an AI.
 
 Build with `--features driver` and set `GPUI_KIT_DRIVER=stdin`. The window then takes commands such as `click`,
 `scroll` and `screenshot`, one per line. Set `OFFLEASH_DATA` to a test folder to
-keep your own settings out of it. Never ship a build with this feature: any program of the same user could
+keep your own settings out of it. With this
+feature every frame draws everything again, so timings come out slower than in the real program. Never ship a build with this feature: any program of the same user could
 control it.
 
 ## Data files

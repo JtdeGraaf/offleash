@@ -19,10 +19,10 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, actions, div, px, transparent_black,
+    AnyElement, AnyView, App, AppContext as _, Context, CursorStyle, Entity, EventEmitter,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    NavigationDirection, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Task, Window, actions, div, px, transparent_black,
 };
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
@@ -738,7 +738,11 @@ impl Review {
         }
         let files = resizable_panel()
             .size(px(live.settings.side_panel_width as f32))
-            .child(live.side_panel.clone());
+            // Drawn again only when it changes, not on every scroll through the code.
+            .child(
+                AnyView::from(live.side_panel.clone())
+                    .cached(StyleRefinement::default().size_full()),
+            );
         h_resizable("files-and-code")
             .child(files)
             .child(resizable_panel().child(changes))
