@@ -6,7 +6,7 @@ use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live::{LiveChanges, diff_mode, jump_to_line, read_diff_file};
+use crate::review::live::{LiveChanges, jump_to_line, new_diff, read_diff_file};
 use crate::review::{Content, Review};
 use crate::side_panel::ListedPart;
 
@@ -87,8 +87,6 @@ impl ReviewPart {
                 .into(),
             depth: self.step.as_ref().map_or(0, |step| step.depth),
             is_step: self.step.is_some(),
-            lacks_test: self.step.as_ref().is_some_and(|step| !step.has_test),
-            callers_outside: self.step.as_ref().map_or(0, |step| step.callers_outside),
             state,
         }
     }
@@ -163,10 +161,10 @@ impl Review {
         };
         if !live.shows_part(number) {
             let files = live.parts[number].files.clone();
-            let mode = diff_mode(live.settings.side_by_side);
+            let settings = live.settings.clone();
             live.shown_part = Some(ShownPart {
                 number,
-                diff: cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
+                diff: cx.new(|cx| new_diff(files, &settings, cx)),
             });
         }
         live.list_changes(cx);

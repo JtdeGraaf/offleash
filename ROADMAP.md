@@ -68,7 +68,9 @@ Worked out from the index.
 
 - [x] Steps that follow the calls, with tests beside the code they cover, and nothing left out.
 - [x] Review step by step, with a reviewed mark for each. A step comes back when it changed.
-- [x] Marks for callers that didn't change and for code without a test.
+- [x] Callers that didn't change and code without a test, in small text above a step. Jan found them too loud in the
+      list.
+- [x] Unfold the code above and below a change. In a step this stops at a change that belongs to another step.
 - [ ] Jan judges it on a real ticket: does it review easier than the list of files?
 - [ ] Follow a call from the frontend to its endpoint, and from code to the database scripts.
 - [ ] Follow a call that goes through code that didn't change.
@@ -79,6 +81,8 @@ Including while an agent is building.
 
 - [x] An agent reads comments and marks them as handled, through MCP.
 - [x] New comments reach Claude Code while it works, through a hook.
+- [x] All comments with their answers in one list, also closed ones and ones whose code is no longer a change. The
+      inbox shows which worktrees have answers.
 - [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.

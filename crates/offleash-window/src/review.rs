@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide, DiffState};
+use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
 };
@@ -26,7 +26,7 @@ use crate::inbox::worktree_name;
 use crate::peek::Peek;
 use crate::review::live::{
     FirstLook, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order, jump_to_line,
-    look_first,
+    look_first, new_diff,
 };
 use crate::review::navigation::Spot;
 use crate::side_panel::{PanelEvent, SidePanel};
@@ -153,7 +153,12 @@ impl Review {
         });
 
         let comments = cx.new(|_| Comments::default());
-        cx.observe(&comments, |review: &mut Self, _, cx| {
+        cx.observe(&comments, |review: &mut Self, comments, cx| {
+            if let Content::Changes(live) = &review.content {
+                let history = comments.read(cx).history();
+                live.side_panel
+                    .update(cx, |panel, cx| panel.show_comments(history, cx));
+            }
             review.has_tried_to_leave &= review.is_writing(cx);
             cx.notify();
         })
@@ -223,8 +228,7 @@ impl Review {
         self.comments.update(cx, |comments, cx| {
             comments.connect(saved_in, files, refresh_time, cx);
         });
-        let mode = diff_mode(look.settings.side_by_side);
-        let diff = cx.new(|cx| DiffState::new(shown, cx).with_mode(mode));
+        let diff = cx.new(|cx| new_diff(shown, &look.settings, cx));
         cx.subscribe(&diff, |review, _, event, cx| {
             if matches!(event, DiffEvent::Scrolled) {
                 review.pause_following(cx);
@@ -236,6 +240,12 @@ impl Review {
             PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
             PanelEvent::FileChosen(path) => review.open_file(path, cx),
             PanelEvent::ReviewToggled(path) => review.toggle_reviewed(path, cx),
+            PanelEvent::CommentChosen(id) => review.show_comment(*id, cx),
+            PanelEvent::CommentChanged(id, change) => {
+                review
+                    .comments
+                    .update(cx, |comments, cx| comments.change(*id, *change, cx));
+            }
             PanelEvent::PartChosen(number) => review.show_part(*number, cx),
             PanelEvent::PartReviewToggled(number) => review.toggle_part_reviewed(*number, cx),
         })
@@ -260,6 +270,9 @@ impl Review {
         live.list_changes(cx);
         // Folding moves the view.
         live.scroll_to_top(cx);
+        let history = self.comments.read(cx).history();
+        live.side_panel
+            .update(cx, |panel, cx| panel.show_comments(history, cx));
         self.content = Content::Changes(Box::new(live));
         match look.watch {
             Ok((watch, events)) => Some(Watched {

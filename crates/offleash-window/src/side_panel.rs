@@ -10,16 +10,22 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, rems, uniform_list,
+    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, rems, uniform_list,
 };
+use offleash_core::comments::Comment;
 use offleash_core::files::{TreeRow, list_files, search_files, show_tree};
 use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
+use crate::comments::{CommentChange, show_answer, text_for_status};
+
 /// Deeper steps don't move further to the right, or their names would not fit.
 const DEEPEST_INDENT: usize = 6;
 const INDENT_REMS: f32 = 0.75;
+/// How many things can be done with a comment, to give each button its own number.
+const CHANGES: usize = 3;
 
 /// The steps to review, the changed files, and all files of the repository.
 pub struct SidePanel {
@@ -29,6 +35,7 @@ pub struct SidePanel {
     parts: Vec<ListedPart>,
     shown_part: Option<usize>,
     changes: Vec<ListedChange>,
+    comments: Vec<Comment>,
     /// Empty until the reader asks for them.
     files: Vec<String>,
     open_folders: HashSet<String>,
@@ -41,9 +48,10 @@ enum View {
     Flow,
     Changes,
     AllFiles,
+    Comments,
 }
 
-const VIEWS: [View; 3] = [View::Flow, View::Changes, View::AllFiles];
+const VIEWS: [View; 4] = [View::Flow, View::Changes, View::AllFiles, View::Comments];
 
 #[derive(Debug, Clone)]
 pub struct ListedChange {
@@ -62,12 +70,12 @@ pub struct ListedPart {
     pub place: SharedString,
     pub depth: usize,
     pub is_step: bool,
-    pub lacks_test: bool,
-    pub callers_outside: usize,
     pub state: ReviewState,
 }
 
 pub enum PanelEvent {
+    CommentChosen(i64),
+    CommentChanged(i64, CommentChange),
     PartChosen(usize),
     PartReviewToggled(usize),
     ChangeChosen(SharedString),
@@ -97,6 +105,7 @@ impl SidePanel {
             parts: Vec::new(),
             shown_part: None,
             changes: Vec::new(),
+            comments: Vec::new(),
             files: Vec::new(),
             open_folders: HashSet::new(),
             search: None,
@@ -119,6 +128,11 @@ impl SidePanel {
     ) {
         self.parts = parts;
         self.shown_part = shown_part;
+        cx.notify();
+    }
+
+    pub fn show_comments(&mut self, comments: Vec<Comment>, cx: &mut Context<Self>) {
+        self.comments = comments;
         cx.notify();
     }
 
@@ -191,6 +205,38 @@ impl SidePanel {
         )
         .size_full()
         .into_any_element()
+    }
+
+    fn show_comment_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
+        let search = search.to_lowercase();
+        // The latest first, and what the user closed last.
+        let (closed, open): (Vec<&Comment>, Vec<&Comment>) = self
+            .comments
+            .iter()
+            .rev()
+            .filter(|comment| {
+                let answer = comment.answer.as_deref().unwrap_or_default();
+                let text = format!("{} {} {answer}", comment.place.path, comment.text);
+                text.to_lowercase().contains(&search)
+            })
+            .partition(|comment| comment.is_closed);
+        if open.is_empty() && closed.is_empty() {
+            return show_quiet_text(t!("panel.no_comments").to_string(), cx);
+        }
+        let heading = (!closed.is_empty())
+            .then(|| show_quiet_text(t!("panel.closed_comments").to_string(), cx));
+        div()
+            .id("comments")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .size_full()
+            .p_1()
+            .overflow_y_scroll()
+            .children(open.into_iter().map(|comment| show_comment(comment, cx)))
+            .children(heading)
+            .children(closed.into_iter().map(|comment| show_comment(comment, cx)))
+            .into_any_element()
     }
 
     fn show_change_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
@@ -267,6 +313,8 @@ impl Render for SidePanel {
             reviewed = reviewed_parts,
             count = self.parts.len()
         );
+        let open_comments = self.comments.iter().filter(|one| !one.is_closed).count();
+        let comments = t!("panel.comments", count = open_comments);
         let tabs = TabBar::new("views")
             .small()
             .selected_index(
@@ -278,6 +326,7 @@ impl Render for SidePanel {
             .child(Tab::new().label(flow.to_string()))
             .child(Tab::new().label(changes.to_string()))
             .child(Tab::new().label(t!("panel.all_files").to_string()))
+            .child(Tab::new().label(comments.to_string()))
             .on_click(cx.listener(|panel, index: &usize, _, cx| {
                 panel.choose_view(VIEWS[*index], cx);
             }));
@@ -285,6 +334,7 @@ impl Render for SidePanel {
             View::Flow => self.show_flow(&searched, cx),
             View::Changes => self.show_change_list(&searched, cx),
             View::AllFiles => self.show_all_files(&searched, cx),
+            View::Comments => self.show_comment_list(&searched, cx),
         };
         div()
             .flex()
@@ -338,16 +388,10 @@ fn show_part(
     let mark = |text: String| div().flex_none().text_color(warning).child(text);
     let changed_again = (part.state == ReviewState::ChangedSince)
         .then(|| mark(t!("panel.changed_since").to_string()));
-    let no_test = part
-        .lacks_test
-        .then(|| mark(t!("flow.no_test").to_string()));
-    let outside = (part.callers_outside > 0)
-        .then(|| mark(t!("flow.outside", count = part.callers_outside).to_string()));
     let text = div()
         .flex()
         .flex_col()
         .w_full()
-        .pl(rems(part.depth.min(DEEPEST_INDENT) as f32 * INDENT_REMS))
         .child(
             div()
                 .w_full()
@@ -368,9 +412,7 @@ fn show_part(
                         .text_color(quiet)
                         .child(part.place.clone()),
                 )
-                .children(changed_again)
-                .children(no_test)
-                .children(outside),
+                .children(changed_again),
         );
     let checkbox = Checkbox::new(("part reviewed", number))
         .small()
@@ -397,7 +439,71 @@ fn show_part(
         .rounded(cx.theme().radius)
         .when(is_shown, |row| row.bg(cx.theme().list_active))
         .child(checkbox)
+        .children(show_depth(part.depth.min(DEEPEST_INDENT), cx))
         .child(row)
+        .into_any_element()
+}
+
+fn show_comment(comment: &Comment, cx: &Context<SidePanel>) -> AnyElement {
+    let id = comment.id;
+    let number = id as usize;
+    let quiet = cx.theme().muted_foreground;
+    let (_, file) = comment
+        .place
+        .path
+        .rsplit_once('/')
+        .unwrap_or(("", &comment.place.path));
+    let place = Button::new(("comment place", number))
+        .link()
+        .small()
+        .label(format!("{file}:{}", comment.place.line))
+        .tooltip(comment.place.path.clone())
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::CommentChosen(id))));
+    let button = |change: CommentChange, text: String| {
+        Button::new(("comment change", number * CHANGES + change as usize))
+            .ghost()
+            .small()
+            .label(text)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(PanelEvent::CommentChanged(id, change));
+            }))
+    };
+    let buttons = if comment.is_closed {
+        vec![button(
+            CommentChange::UndoClose,
+            t!("comment.undo").to_string(),
+        )]
+    } else {
+        let reopen = (comment.handled_at.is_some())
+            .then(|| button(CommentChange::Reopen, t!("comment.reopen").to_string()));
+        let close = button(CommentChange::Close, t!("comment.close").to_string());
+        reopen.into_iter().chain([close]).collect()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .p_2()
+        .rounded(cx.theme().radius_lg)
+        .bg(cx.theme().muted)
+        .when(comment.is_closed, |card| card.text_color(quiet))
+        .child(div().flex().child(place))
+        .child(comment.text.clone())
+        .children(comment.answer.clone().map(|answer| show_answer(answer, cx)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(quiet)
+                        .child(text_for_status(comment)),
+                )
+                .children(buttons),
+        )
         .into_any_element()
 }
 
@@ -519,16 +625,16 @@ fn show_file(row: &TreeRow, is_changed: bool, cx: &Context<SidePanel>) -> AnyEle
         .w_full()
         .items_center()
         .gap_1()
-        .pl(rems(row.depth as f32))
         .text_color(color)
         .child(div().w_4().flex_none().children(arrow))
         .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
     let is_folder = row.is_open.is_some();
     let chosen_path = path.clone();
-    Button::new(path.clone())
+    let button = Button::new(path.clone())
         .ghost()
         .small()
-        .w_full()
+        .flex_1()
+        .min_w_0()
         .overflow_hidden()
         .accessibility_label(path)
         .child(text)
@@ -538,8 +644,27 @@ fn show_file(row: &TreeRow, is_changed: bool, cx: &Context<SidePanel>) -> AnyEle
             } else {
                 cx.emit(PanelEvent::FileChosen(chosen_path.clone()));
             }
-        }))
+        }));
+    div()
+        .flex()
+        .w_full()
+        .children(show_depth(row.depth, cx))
+        .child(button)
         .into_any_element()
+}
+
+/// One vertical line for each level above a row, so rows of the same level are easy to tell apart.
+fn show_depth(depth: usize, cx: &Context<SidePanel>) -> impl Iterator<Item = Div> {
+    let color = cx.theme().input;
+    (0..depth).map(move |_| {
+        div()
+            .flex_none()
+            .w(rems(INDENT_REMS))
+            .self_stretch()
+            .ml(rems(INDENT_REMS / 2.))
+            .border_l_1()
+            .border_color(color)
+    })
 }
 
 fn show_heading(cx: &Context<SidePanel>) -> AnyElement {
@@ -605,8 +730,6 @@ mod tests {
             place: "".into(),
             depth: 0,
             is_step,
-            lacks_test: false,
-            callers_outside: 0,
             state: ReviewState::ToReview,
         }
     }

@@ -145,6 +145,32 @@ impl Review {
         self.return_to(Spot::File(place), cx);
     }
 
+    /// Goes to the code of a comment, also when it is not among the changes any more.
+    pub(super) fn show_comment(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(position) = self.comments.read(cx).find_line(id) else {
+            return;
+        };
+        let place = Place {
+            path: position.path().to_string(),
+            line: position.line(),
+        };
+        let is_removed_line = matches!(&self.content, Content::Changes(live)
+            if position.side() == DiffSide::Original && live.diff.read(cx).has_line(&position));
+        if !is_removed_line {
+            self.go_to(&place, cx);
+            return;
+        }
+        self.remember_spot(cx);
+        self.show_all_changes(cx);
+        if let Content::Changes(live) = &self.content {
+            live.diff
+                .update(cx, |diff, cx| diff.scroll_to_line(position, cx));
+        }
+        self.peek = None;
+        self.pause_following(cx);
+        cx.notify();
+    }
+
     pub(super) fn remember_spot(&mut self, cx: &App) {
         if let Some(spot) = self.current_spot(cx) {
             self.history.leave(spot);

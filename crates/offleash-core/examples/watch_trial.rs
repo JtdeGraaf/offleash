@@ -55,7 +55,7 @@ fn main() {
             let generated_files = settings.generated_files.clone();
             move |event| match event {
                 WatchEvent::Edited(_) => {
-                    let _ = read_changes(&root, "main", &generated_files);
+                    let _ = read_changes(&root, "main", 3, &generated_files);
                     reads.fetch_add(1, Ordering::Relaxed);
                 }
                 WatchEvent::Gone => {

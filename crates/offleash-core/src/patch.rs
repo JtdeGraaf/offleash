@@ -2,9 +2,6 @@
 
 use std::fmt::Write as _;
 
-/// Unchanged lines shown around a change, as git does.
-const CONTEXT_LINES: usize = 3;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineKind {
     Same,
@@ -92,29 +89,16 @@ impl<'a> Patch<'a> {
         for hunk in &self.hunks {
             // Another change in between can't be left out quietly: the line numbers would be wrong.
             let pieces = hunk.split(|line| line.kind != LineKind::Same && !is_kept(line));
-            for piece in pieces {
-                write_hunks(piece, &mut patch);
+            for piece in pieces.filter(|piece| has_change(piece)) {
+                write_hunk(piece, &mut patch);
             }
         }
         (patch.len() > self.header.len()).then_some(patch)
     }
 }
 
-/// Writes the changes in connected lines, without the unchanged lines far from any change.
-fn write_hunks(lines: &[PatchLine], patch: &mut String) {
-    let changed: Vec<usize> = (0..lines.len())
-        .filter(|&index| lines[index].kind != LineKind::Same)
-        .collect();
-    let mut changed = changed.into_iter().peekable();
-    while let Some(first) = changed.next() {
-        let mut last = first;
-        while let Some(next) = changed.next_if(|next| next - last <= 2 * CONTEXT_LINES) {
-            last = next;
-        }
-        let start = first.saturating_sub(CONTEXT_LINES);
-        let end = (last + CONTEXT_LINES + 1).min(lines.len());
-        write_hunk(&lines[start..end], patch);
-    }
+fn has_change(lines: &[PatchLine]) -> bool {
+    lines.iter().any(|line| line.kind != LineKind::Same)
 }
 
 fn write_hunk(lines: &[PatchLine], patch: &mut String) {
@@ -175,19 +159,6 @@ mod tests {
         assert_eq!(
             Patch::read(&patch).with_only(|line| line.new > 1).unwrap(),
             format!("{HEADER}@@ -0,0 +2,2 @@\n+two\n+three\n\\ No newline at end of file\n")
-        );
-    }
-
-    #[test]
-    fn leaves_out_unchanged_lines_far_from_a_change() {
-        let same: String = (2..=10).map(|line| format!(" {line}\n")).collect();
-        let patch = format!("{HEADER}@@ -1,11 +1,11 @@\n-a\n+b\n{same}-c\n+d\n");
-
-        assert_eq!(
-            Patch::read(&patch).with_only(|_| true).unwrap(),
-            format!(
-                "{HEADER}@@ -1,4 +1,4 @@\n-a\n+b\n 2\n 3\n 4\n@@ -8,4 +8,4 @@\n 8\n 9\n 10\n-c\n+d\n"
-            )
         );
     }
 }

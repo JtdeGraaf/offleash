@@ -1,7 +1,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffLineRange, DiffSpanHighlight, DiffState,
+    Diff, DiffDecoration, DiffHunkSeparator, DiffLineRange, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -94,6 +94,8 @@ impl Review {
         });
         Diff::new(state)
             .size_full()
+            // Git's own `@@` lines say nothing now the code around a change can be unfolded.
+            .hunk_separator(DiffHunkSeparator::Simple)
             .span_highlights(link)
             .when(self.link.is_some(), |diff| {
                 diff.text_cursor(CursorStyle::PointingHand)
@@ -276,7 +278,7 @@ impl Review {
         let no_test = lacks_test.then(|| {
             div()
                 .flex_none()
-                .text_color(cx.theme().warning)
+                .text_color(quiet)
                 .child(t!("flow.no_test").to_string())
         });
         let all = Button::new("all-changes")

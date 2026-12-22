@@ -86,7 +86,9 @@ a merge also moves code the links lead to.
    interface continues in the classes that implement it.
 3. A test goes with the first step it calls. What makes a file or function a test is in the language's data files.
 4. Imports, fields and the like go with the first step in their file.
-5. Everything else is "Not in the flow". A test checks that every changed line is shown exactly once.
+5. A step can be unfolded up to the next change of another step. Showing that one too would make the line numbers
+   wrong.
+6. Everything else is "Not in the flow". A test checks that every changed line is shown exactly once.
 
 A wrong warning is worse than none. Only calls that surely go to a method count as callers, and "no test" shows only
 when not even a possible test call exists.

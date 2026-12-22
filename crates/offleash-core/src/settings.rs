@@ -40,6 +40,11 @@ pub struct Settings {
     pub inbox_refresh_seconds: u64,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
+    /// Unchanged lines shown above and below a change.
+    pub lines_around_change: usize,
+    /// How much further the code can be unfolded.
+    pub hidden_lines_around_change: usize,
+    pub lines_to_unfold: usize,
     /// How soon the window notices what an AI tool did.
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.

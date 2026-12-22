@@ -1,7 +1,7 @@
 mod line;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
@@ -12,12 +12,13 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
     Window, div,
 };
-use offleash_core::comments::{Comment, CommentError, CommentStore, WorktreeKey};
+use offleash_core::comments::{Comment, CommentStore, WorktreeKey};
 use offleash_core::git::read_git;
 use rust_i18n::t;
 
 use crate::comments::line::CommentedLine;
 use crate::error_text::ErrorText as _;
+use crate::time::text_for_age;
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
@@ -28,6 +29,8 @@ pub struct Comments {
     /// Null until the review is loaded.
     saved_in: Option<SavedIn>,
     saved: Vec<SavedComment>,
+    /// Every comment ever written here.
+    history: Vec<Comment>,
     /// Closed on this screen, so it can still be undone.
     closed: Vec<i64>,
     draft: Option<Draft>,
@@ -55,6 +58,14 @@ struct Draft {
     /// The next cancel throws the text away.
     has_warned: bool,
     _enter: Subscription,
+}
+
+/// What the user can do with a comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentChange {
+    Close,
+    UndoClose,
+    Reopen,
 }
 
 impl Comments {
@@ -97,6 +108,20 @@ impl Comments {
             .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
     }
 
+    pub fn history(&self) -> Vec<Comment> {
+        self.history.clone()
+    }
+
+    /// Where the code of a comment is now.
+    pub fn find_line(&self, id: i64) -> Option<DiffLinePosition> {
+        let shown = self.saved.iter().find(|saved| saved.comment.id == id);
+        if let Some(shown) = shown {
+            return Some(shown.line.position.clone());
+        }
+        let closed = self.history.iter().find(|comment| comment.id == id)?;
+        Some(CommentedLine::from(&closed.place).position)
+    }
+
     /// Why comments could not be read or saved the last time.
     pub fn problem(&self) -> Option<&SharedString> {
         self.problem.as_ref()
@@ -109,9 +134,15 @@ impl Comments {
         else {
             return;
         };
-        match store.read(worktree) {
-            Ok(comments) => {
+        match store.read_all(worktree) {
+            Ok(history) => {
                 self.problem = None;
+                let comments: Vec<Comment> = history
+                    .iter()
+                    .filter(|comment| !comment.is_closed)
+                    .cloned()
+                    .collect();
+                self.history = history;
                 let shown = std::mem::take(&mut self.saved);
                 // Closed ones are not in the database's answer, but stay to undo it.
                 let closed = shown
@@ -262,15 +293,22 @@ impl Comments {
         }
     }
 
-    fn change(
-        &mut self,
-        change: impl FnOnce(&CommentStore) -> Result<(), CommentError>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn change(&mut self, id: i64, change: CommentChange, cx: &mut Context<Self>) {
+        match change {
+            CommentChange::Close => self.closed.push(id),
+            CommentChange::UndoClose | CommentChange::Reopen => {
+                self.closed.retain(|closed| *closed != id);
+            }
+        }
         let Some(saved_in) = &self.saved_in else {
             return;
         };
-        match change(&saved_in.store) {
+        let result = match change {
+            CommentChange::Close => saved_in.store.close(id),
+            CommentChange::UndoClose => saved_in.store.undo_close(id),
+            CommentChange::Reopen => saved_in.store.reopen(id),
+        };
+        match result {
             Ok(()) => self.read_again(cx),
             Err(error) => {
                 self.problem = Some(
@@ -291,16 +329,6 @@ impl Comments {
             _ => self.draft = None,
         }
         cx.notify();
-    }
-
-    fn close(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.closed.push(id);
-        self.change(|store| store.close(id), cx);
-    }
-
-    fn undo_close(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.closed.retain(|closed| *closed != id);
-        self.change(|store| store.undo_close(id), cx);
     }
 
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
@@ -359,13 +387,37 @@ impl Comments {
     }
 }
 
+/// What happened to a comment, and how long ago.
+pub fn text_for_status(comment: &Comment) -> SharedString {
+    let now = SystemTime::now();
+    let age = |moment| text_for_age(Some(moment), now);
+    let text = match (comment.handled_at, comment.sent_at) {
+        (Some(handled_at), _) => t!("comment.handled", age = age(handled_at)),
+        (None, Some(sent_at)) => t!("comment.seen", age = age(sent_at)),
+        (None, None) => t!("comment.not_seen"),
+    };
+    text.to_string().into()
+}
+
+/// What an agent did about a comment, set apart from what the user wrote.
+pub fn show_answer(answer: String, cx: &App) -> impl IntoElement {
+    div()
+        .pl_2()
+        .border_l_2()
+        .border_color(cx.theme().success)
+        .child(answer)
+}
+
 fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
     let id = comment.id;
-    let undo = Button::new(("undo-close", id as usize))
-        .ghost()
-        .small()
-        .label(t!("comment.undo").to_string())
-        .on_click(cx.listener(move |comments, _, _, cx| comments.undo_close(id, cx)));
+    let undo =
+        Button::new(("undo-close", id as usize))
+            .ghost()
+            .small()
+            .label(t!("comment.undo").to_string())
+            .on_click(cx.listener(move |comments, _, _, cx| {
+                comments.change(id, CommentChange::UndoClose, cx)
+            }));
     div()
         .flex()
         .items_center()
@@ -379,17 +431,12 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
 fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
     let id = comment.id;
     let number = id as usize;
-    let status = match &comment.answer {
-        Some(answer) => t!("comment.handled", answer = answer),
-        None if comment.is_sent => t!("comment.seen"),
-        None => t!("comment.not_seen"),
-    };
     let close = Button::new(("close-comment", number))
         .ghost()
         .small()
         .label(t!("comment.close").to_string())
         .on_click(cx.listener(move |comments, _, _, cx| {
-            comments.close(id, cx);
+            comments.change(id, CommentChange::Close, cx);
         }));
     let reopen = comment.answer.as_ref().map(|_| {
         Button::new(("reopen-comment", number))
@@ -397,7 +444,7 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
             .small()
             .label(t!("comment.reopen").to_string())
             .on_click(cx.listener(move |comments, _, _, cx| {
-                comments.change(|store| store.reopen(id), cx);
+                comments.change(id, CommentChange::Reopen, cx);
             }))
     });
     div()
@@ -405,6 +452,7 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
         .flex_col()
         .gap_1()
         .child(comment.text.clone())
+        .children(comment.answer.clone().map(|answer| show_answer(answer, cx)))
         .child(
             div()
                 .flex()
@@ -415,7 +463,7 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .text_color(cx.theme().muted_foreground)
-                        .child(status.to_string()),
+                        .child(text_for_status(comment)),
                 )
                 .children(reopen)
                 .child(close),

@@ -114,6 +114,7 @@ impl Changes {
 pub fn read_changes(
     root: &Path,
     base: &str,
+    lines_around_change: usize,
     generated_files: &GlobSet,
 ) -> Result<Vec<FileChange>, GitError> {
     let patch = run_git(
@@ -125,6 +126,7 @@ pub fn read_changes(
             "diff",
             // The user's own git settings must not change how the patch is written.
             "--no-color",
+            &format!("--unified={lines_around_change}"),
             "--no-ext-diff",
             "--no-textconv",
             "--src-prefix=a/",

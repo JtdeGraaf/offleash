@@ -238,7 +238,7 @@ fn moment(second: u64) -> SystemTime {
 fn read(folder: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    read_changes(folder, base, &settings.generated_files)
+    read_changes(folder, base, 3, &settings.generated_files)
 }
 
 #[test]

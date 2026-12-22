@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use thiserror::Error;
@@ -45,14 +46,25 @@ pub struct Comment {
     pub commit: String,
     pub place: CommentPlace,
     pub text: String,
-    /// An agent has seen it.
-    pub is_sent: bool,
+    pub written_at: SystemTime,
+    /// When an agent saw it.
+    pub sent_at: Option<SystemTime>,
+    pub handled_at: Option<SystemTime>,
     /// What an agent says it did about it. Null while the comment is open.
     pub answer: Option<String>,
+    /// The user is finished with it.
+    pub is_closed: bool,
+}
+
+/// The comments on one worktree the user is not finished with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommentCounts {
+    pub waiting: usize,
+    pub answered: usize,
 }
 
 /// A worktree as comments know it: the same for every way to write its path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorktreeKey(String);
 
 impl WorktreeKey {
@@ -106,6 +118,30 @@ impl CommentStore {
     /// Everything the user has not closed, oldest first.
     pub fn read(&self, worktree: &WorktreeKey) -> Result<Vec<Comment>, CommentError> {
         self.select(worktree, "closed_at IS NULL")
+    }
+
+    /// Everything, also what the user closed, oldest first.
+    pub fn read_all(&self, worktree: &WorktreeKey) -> Result<Vec<Comment>, CommentError> {
+        self.select(worktree, "TRUE")
+    }
+
+    pub fn count_by_worktree(&self) -> Result<HashMap<WorktreeKey, CommentCounts>, CommentError> {
+        let counts = self
+            .0
+            .prepare(
+                "SELECT worktree, sum(handled_at IS NULL), sum(handled_at IS NOT NULL)
+                 FROM comments WHERE closed_at IS NULL GROUP BY worktree",
+            )?
+            .query_map([], |row| {
+                let count = |column| row.get::<_, i64>(column).map(|count| count as usize);
+                let counts = CommentCounts {
+                    waiting: count(1)?,
+                    answered: count(2)?,
+                };
+                Ok((WorktreeKey(row.get(0)?), counts))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(counts)
     }
 
     /// What an agent still has to do.
@@ -209,7 +245,8 @@ fn select(
 ) -> rusqlite::Result<Vec<Comment>> {
     connection
         .prepare(&format!(
-            "SELECT id, path, side, line, code, text, sent_at IS NOT NULL, answer, commit_id
+            "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
+                    answer, commit_id, closed_at IS NOT NULL
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -232,9 +269,12 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
             code: row.get(4)?,
         },
         text: row.get(5)?,
-        is_sent: row.get(6)?,
-        answer: row.get(7)?,
-        commit: row.get(8)?,
+        written_at: as_time(row.get(6)?),
+        sent_at: row.get::<_, Option<i64>>(7)?.map(as_time),
+        handled_at: row.get::<_, Option<i64>>(8)?.map(as_time),
+        answer: row.get(9)?,
+        commit: row.get(10)?,
+        is_closed: row.get(11)?,
     })
 }
 
@@ -243,6 +283,10 @@ pub(crate) fn side_name(side: Side) -> &'static str {
         Side::Old => "old",
         Side::New => "new",
     }
+}
+
+fn as_time(seconds: i64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unsigned_abs())
 }
 
 fn seconds_now() -> i64 {

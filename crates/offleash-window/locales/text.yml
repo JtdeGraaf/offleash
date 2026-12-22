@@ -15,6 +15,10 @@ inbox:
     en: Add repository
   choose_repository:
     en: Choose a repository
+  answered:
+    en: "answered comments: %{count}"
+  waiting:
+    en: "open comments: %{count}"
   show_older:
     en: "Show %{count} without recent changes"
   hide_older:
@@ -42,9 +46,9 @@ comment:
   not_seen:
     en: Not seen by an agent yet
   seen:
-    en: Seen by the agent
+    en: "Seen %{age}, no answer yet"
   handled:
-    en: "Handled: %{answer}"
+    en: "Handled %{age}"
   close:
     en: Close
   discard:
@@ -66,8 +70,6 @@ flow:
     en: "Callers: %{count}"
   callers_outside:
     en: "Callers: %{count}, of which %{outside} not in these changes"
-  outside:
-    en: "outside callers: %{count}"
   no_test:
     en: no test
   rest:
@@ -85,6 +87,12 @@ panel:
     en: "Flow %{reviewed}/%{count}"
   changes:
     en: "Changes %{reviewed}/%{count}"
+  comments:
+    en: "Comments %{count}"
+  no_comments:
+    en: No comments yet. Point at a line and click the plus button.
+  closed_comments:
+    en: Closed
   all_files:
     en: All files
   search:

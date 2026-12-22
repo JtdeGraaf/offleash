@@ -19,19 +19,11 @@ fn a_comment_is_still_there_after_opening_the_store_again() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     add(&open(&data), &key, "Why?");
 
-    let comments = open(&data).read(&key).unwrap();
+    let comment = open(&data).read(&key).unwrap().remove(0);
 
-    assert_eq!(
-        comments,
-        [Comment {
-            id: 1,
-            commit: "abc123".to_owned(),
-            place: place(),
-            text: "Why?".to_owned(),
-            is_sent: false,
-            answer: None,
-        }]
-    );
+    assert_eq!((comment.id, comment.commit.as_str()), (1, "abc123"));
+    assert_eq!((comment.place, comment.text.as_str()), (place(), "Why?"));
+    assert_eq!((comment.sent_at, comment.answer), (None, None));
 }
 
 #[test]
@@ -106,6 +98,27 @@ fn closing_a_comment_can_be_undone() {
 }
 
 #[test]
+fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    for text in ["closed", "answered", "waiting"] {
+        add(&store, &key, text);
+    }
+    store.resolve(&key, 1, "Done").unwrap();
+    store.close(1).unwrap();
+    store.resolve(&key, 2, "Also done").unwrap();
+
+    let history = store.read_all(&key).unwrap();
+
+    assert_eq!(texts(&history), ["closed", "answered", "waiting"]);
+    assert_eq!(history[0].answer.as_deref(), Some("Done"));
+    assert!(history[0].is_closed && history[0].handled_at.is_some());
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.waiting, counts.answered), (1, 1));
+}
+
+#[test]
 fn the_version_changes_when_someone_else_saves() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let key = WorktreeKey::find(worktree.path()).unwrap();
@@ -155,7 +168,7 @@ fn a_hook_leaves_comments_for_the_main_conversation() {
         answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap(),
         None
     );
-    assert!(!store.read(&key).unwrap()[0].is_sent);
+    assert_eq!(store.read(&key).unwrap()[0].sent_at, None);
 }
 
 #[test]

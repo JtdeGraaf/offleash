@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -9,9 +10,10 @@ use gpui_kit::{
     ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Window, div, relative,
 };
+use offleash_core::comments::{CommentCounts, CommentStore, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_all_worktrees};
-use offleash_core::settings::{Settings, SettingsError, SettingsFile};
+use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -33,6 +35,7 @@ impl EventEmitter<WorktreeOpened> for Inbox {}
 struct Found {
     settings: Settings,
     entries: Vec<Entry>,
+    comments: HashMap<PathBuf, CommentCounts>,
     /// Repositories that could not be read, with the reason.
     problems: Vec<SharedString>,
 }
@@ -113,7 +116,7 @@ impl Inbox {
         let entries = active
             .into_iter()
             .chain(shown_older)
-            .map(|entry| self.show_entry(entry, now, cx));
+            .map(|entry| show_entry(entry, found, now, cx));
         let list = div()
             .id("worktrees")
             .flex()
@@ -143,27 +146,6 @@ impl Inbox {
                 cx.notify();
             }));
         list.child(div().flex().pt_2().child(toggle))
-            .into_any_element()
-    }
-
-    fn show_entry(&self, entry: &Entry, now: SystemTime, cx: &Context<Self>) -> AnyElement {
-        let ticket = match &entry.ticket {
-            Some(Ticket::Key(key)) => key.clone(),
-            Some(Ticket::Issue { number, .. }) => format!("#{number}"),
-            None => String::new(),
-        };
-        let rows = entry
-            .worktrees
-            .iter()
-            .map(|worktree| show_worktree(worktree, now, cx));
-        div()
-            .flex()
-            .flex_none()
-            .py_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().w_24().flex_none().pt_1().child(Label::new(ticket)))
-            .child(div().flex().flex_col().flex_1().min_w_0().children(rows))
             .into_any_element()
     }
 }
@@ -208,7 +190,33 @@ impl Render for Inbox {
     }
 }
 
-fn show_worktree(worktree: &Worktree, now: SystemTime, cx: &Context<Inbox>) -> AnyElement {
+fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>) -> AnyElement {
+    let ticket = match &entry.ticket {
+        Some(Ticket::Key(key)) => key.clone(),
+        Some(Ticket::Issue { number, .. }) => format!("#{number}"),
+        None => String::new(),
+    };
+    let rows = entry
+        .worktrees
+        .iter()
+        .map(|worktree| show_worktree(worktree, found.comments.get(&worktree.path), now, cx));
+    div()
+        .flex()
+        .flex_none()
+        .py_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(div().w_24().flex_none().pt_1().child(Label::new(ticket)))
+        .child(div().flex().flex_col().flex_1().min_w_0().children(rows))
+        .into_any_element()
+}
+
+fn show_worktree(
+    worktree: &Worktree,
+    comments: Option<&CommentCounts>,
+    now: SystemTime,
+    cx: &Context<Inbox>,
+) -> AnyElement {
     let opened = worktree.clone();
     let quiet = cx.theme().muted_foreground;
     let row = div()
@@ -222,6 +230,22 @@ fn show_worktree(worktree: &Worktree, now: SystemTime, cx: &Context<Inbox>) -> A
                 .truncate()
                 .child(worktree_name(worktree)),
         )
+        .children(comments.map(|counts| {
+            let is_answered = counts.answered > 0;
+            let text = if is_answered {
+                t!("inbox.answered", count = counts.answered)
+            } else {
+                t!("inbox.waiting", count = counts.waiting)
+            };
+            div()
+                .flex_none()
+                .text_color(if is_answered {
+                    cx.theme().success
+                } else {
+                    quiet
+                })
+                .child(text.to_string())
+        }))
         .child(
             div()
                 .w(relative(0.2))
@@ -272,7 +296,20 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
 fn find_worktrees() -> Result<Found, SettingsError> {
     let settings = SettingsFile::find()?.read()?;
     let (worktrees, problems) = read_all_worktrees(&settings);
+    // Comments that can't be read are told about when the worktree is opened.
+    let counts = CommentStore::open(&find_data_folder()?)
+        .ok()
+        .and_then(|store| store.count_by_worktree().ok())
+        .unwrap_or_default();
+    let comments = worktrees
+        .iter()
+        .filter_map(|worktree| {
+            let key = WorktreeKey::find(&worktree.path)?;
+            Some((worktree.path.clone(), *counts.get(&key)?))
+        })
+        .collect();
     Ok(Found {
+        comments,
         settings,
         entries: group_by_ticket(worktrees),
         problems: problems

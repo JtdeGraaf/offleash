@@ -66,6 +66,7 @@ pub(super) struct FirstLook {
 pub(super) struct Source {
     pub(super) root: PathBuf,
     base: String,
+    lines_around_change: usize,
     generated_files: GlobSet,
     languages: Arc<Languages>,
 }
@@ -119,7 +120,12 @@ impl ErrorText for ReviewError {
 impl Source {
     /// Files outside the changes count too: a merge brings in code that links lead to.
     pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<LatestLook, ReviewError> {
-        let changes = read_changes(&self.root, &self.base, &self.generated_files)?;
+        let changes = read_changes(
+            &self.root,
+            &self.base,
+            self.lines_around_change,
+            &self.generated_files,
+        )?;
         let code = match edited {
             EditedPaths::Known(paths) => {
                 Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
@@ -217,7 +223,12 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
     .map(|watch| (watch, events))
     .map_err(|error| error.to_string());
 
-    let changes = Changes::new(read_changes(&root, base, &settings.generated_files)?);
+    let changes = Changes::new(read_changes(
+        &root,
+        base,
+        settings.hidden_lines_around_change,
+        &settings.generated_files,
+    )?);
     let files = changes
         .files()
         .iter()
@@ -229,6 +240,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
     let source = Source {
         languages: index.languages(),
         generated_files: settings.generated_files.clone(),
+        lines_around_change: settings.hidden_lines_around_change,
         base: base.to_owned(),
         root: root.clone(),
     };
@@ -258,6 +270,18 @@ pub(super) fn in_order(changes: &Changes, files: &HashMap<String, DiffFile>) -> 
         .iter()
         .map(|change| files[&change.path].clone())
         .collect()
+}
+
+/// A new diff, set up the way the user likes to read.
+pub(super) fn new_diff(
+    files: Vec<DiffFile>,
+    settings: &Settings,
+    cx: &mut Context<DiffState>,
+) -> DiffState {
+    DiffState::new(files, cx)
+        .with_mode(diff_mode(settings.side_by_side))
+        .with_context_lines(Some(settings.lines_around_change))
+        .with_expansion_lines(settings.lines_to_unfold)
 }
 
 pub(super) fn diff_mode(side_by_side: bool) -> DiffMode {
