@@ -5048,6 +5048,7 @@ dependencies = [
  "dirs 6.0.0",
  "include_dir",
  "memory-stats",
+ "notify",
  "rayon",
  "regex",
  "serde",

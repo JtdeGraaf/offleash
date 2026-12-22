@@ -37,6 +37,17 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
+    pub watch: WatchSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WatchSettings {
+    /// How long there must be no edits before they are shown.
+    pub quiet_milliseconds: u64,
+    /// Edits that keep coming are shown after this long anyway.
+    pub longest_wait_milliseconds: u64,
+    pub gone_check_milliseconds: u64,
 }
 
 /// The settings file in the app's own data folder.

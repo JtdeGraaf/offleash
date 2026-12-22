@@ -1,0 +1,188 @@
+mod repository;
+
+use std::fs;
+use std::time::{Duration, SystemTime};
+
+use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
+
+use repository::{commit, run_git, worktree_with_one_commit};
+
+#[test]
+fn read_changes_covers_commits_and_edits_since_the_branch_started() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["branch", "base"]);
+    fs::write(folder.join("notes.txt"), "second").unwrap();
+    commit(folder);
+    fs::write(folder.join("notes.txt"), "third").unwrap();
+
+    let changes = read_changes(folder, "base").unwrap();
+
+    assert_eq!(changed_lines(&changes), ["-first", "+third"]);
+}
+
+#[test]
+fn read_changes_leaves_out_what_happened_on_the_base_later() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["switch", "--quiet", "--create", "base"]);
+    fs::write(folder.join("notes.txt"), "on the base").unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "-"]);
+
+    assert_eq!(read_changes(folder, "base").unwrap(), []);
+}
+
+#[test]
+fn read_changes_ignores_the_users_diff_settings() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["config", "diff.noprefix", "true"]);
+    run_git(folder, &["config", "color.diff", "always"]);
+    fs::write(folder.join("notes.txt"), "second").unwrap();
+
+    let changes = read_changes(folder, "HEAD").unwrap();
+
+    assert!(
+        changes[0]
+            .patch
+            .starts_with("diff --git a/notes.txt b/notes.txt\n")
+    );
+    assert_eq!(changed_lines(&changes), ["-first", "+second"]);
+}
+
+#[test]
+fn read_changes_shows_text_in_an_old_encoding() {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("notes.txt"), b"caf\xe9").unwrap();
+
+    let changes = read_changes(worktree.path(), "HEAD").unwrap();
+
+    assert_eq!(changed_lines(&changes), ["-first", "+caf\u{fffd}"]);
+}
+
+fn changed_lines(changes: &[FileChange]) -> Vec<&str> {
+    changes
+        .iter()
+        .flat_map(|file| file.patch.lines())
+        .filter(|line| line.starts_with(['-', '+']))
+        .filter(|line| !line.starts_with("---") && !line.starts_with("+++"))
+        .collect()
+}
+
+#[test]
+fn read_changes_has_new_files_that_were_never_added() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join(".gitignore"), "*.log\n").unwrap();
+    fs::write(folder.join("a new file.txt"), "one\ntwo").unwrap();
+    fs::write(folder.join("debug.log"), "noise").unwrap();
+    fs::write(folder.join("logo.png"), [1, 0, 2]).unwrap();
+    fs::write(folder.join("empty.txt"), "").unwrap();
+
+    let changes = read_changes(folder, "HEAD").unwrap();
+
+    let paths: Vec<&str> = changes.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [".gitignore", "a new file.txt", "empty.txt", "logo.png"]
+    );
+    assert_eq!(changed_lines(&changes), ["+*.log", "+one", "+two"]);
+}
+
+#[test]
+fn read_changes_knows_the_path_of_every_kind_of_change() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("old name.txt"), "a\nb\nc\n").unwrap();
+    fs::write(folder.join("gone.txt"), "gone\n").unwrap();
+    fs::write(folder.join("a logo.png"), [1, 0, 2]).unwrap();
+    fs::write(folder.join("caf\u{e9}.txt"), "one\n").unwrap();
+    commit(folder);
+    run_git(folder, &["mv", "old name.txt", "new name.txt"]);
+    fs::remove_file(folder.join("gone.txt")).unwrap();
+    fs::write(folder.join("a logo.png"), [1, 0, 3]).unwrap();
+    fs::write(folder.join("caf\u{e9}.txt"), "diff --git a/x b/x\n").unwrap();
+
+    let mut paths: Vec<String> = read_changes(folder, "HEAD")
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    paths.sort();
+
+    assert_eq!(
+        paths,
+        ["a logo.png", "caf\u{e9}.txt", "gone.txt", "new name.txt"]
+    );
+}
+
+#[test]
+fn an_update_tells_which_line_changed_and_puts_that_file_on_top() {
+    let mut changes = Changes::new(vec![
+        change("first.txt", "@@ -1,2 +1,3 @@\n one\n+two\n three\n", 1),
+        change("second.txt", "@@ -1 +1 @@\n-a\n+b\n", 2),
+    ]);
+
+    let edits = changes.update(
+        vec![
+            change(
+                "first.txt",
+                "@@ -1,2 +1,4 @@\n one\n+two\n+more\n three\n",
+                3,
+            ),
+            change("second.txt", "@@ -1 +1 @@\n-a\n+b\n", 2),
+        ],
+        moment(4),
+    );
+
+    assert_eq!(edits, [edit("first.txt", Some(3))]);
+    let order: Vec<&str> = changes
+        .files()
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(order, ["first.txt", "second.txt"]);
+}
+
+#[test]
+fn an_update_covers_deleted_and_restored_files() {
+    let mut changes = Changes::new(vec![change("restored.txt", "@@ -1 +1 @@\n-a\n+b\n", 2)]);
+    let mut deleted = change("deleted.txt", "@@ -1 +0,0 @@\n-a\n", 0);
+    deleted.changed_at = None;
+
+    let edits = changes.update(vec![deleted], moment(4));
+
+    assert_eq!(
+        edits,
+        [edit("deleted.txt", Some(1)), edit("restored.txt", None)]
+    );
+    assert_eq!(changes.files()[0].changed_at, Some(moment(4)));
+}
+
+#[test]
+fn an_update_without_a_difference_has_no_edits() {
+    let same = || vec![change("first.txt", "@@ -1 +1 @@\n-a\n+b\n", 1)];
+    let mut changes = Changes::new(same());
+
+    assert_eq!(changes.update(same(), moment(4)), []);
+}
+
+fn change(path: &str, patch: &str, second: u64) -> FileChange {
+    FileChange {
+        path: path.to_owned(),
+        patch: patch.to_owned(),
+        changed_at: Some(moment(second)),
+    }
+}
+
+fn edit(path: &str, line: Option<usize>) -> Edit {
+    Edit {
+        path: path.to_owned(),
+        line,
+    }
+}
+
+fn moment(second: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(second)
+}

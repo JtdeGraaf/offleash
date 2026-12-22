@@ -4,5 +4,10 @@
   "ticketPattern": "[A-Z][A-Z0-9]+-[0-9]+",
   "issuePattern": "(?:^|/)#?([0-9]+)(?:-|$)",
   "activeDays": 7,
-  "inboxRefreshSeconds": 30
+  "inboxRefreshSeconds": 30,
+  "watch": {
+    "quietMilliseconds": 300,
+    "longestWaitMilliseconds": 1000,
+    "goneCheckMilliseconds": 500
+  }
 }

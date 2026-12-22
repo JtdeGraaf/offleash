@@ -25,30 +25,7 @@ pub fn find_worktree_root(folder: &Path) -> Result<PathBuf, GitError> {
     Ok(PathBuf::from(root.trim_end()))
 }
 
-/// Everything in the worktree that changed since it left `base`, committed or not, as a git patch.
-/// Files that were never added to git are not in it.
-pub fn read_changes(folder: &Path, base: &str) -> Result<String, GitError> {
-    let patch = run_git(
-        folder,
-        &[
-            "diff",
-            // The user's own git settings must not change how the patch is written.
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--merge-base",
-            "--end-of-options",
-            base,
-            "--",
-        ],
-    )?;
-    // One file in an old encoding should not hide all other changes.
-    Ok(String::from_utf8_lossy(&patch).into_owned())
-}
-
-fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {
+pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {
     let output = Command::new("git")
         // Without this, even `git status` can lock the worktree and break an agent's commit.
         .arg("--no-optional-locks")

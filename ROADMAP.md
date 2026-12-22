@@ -14,7 +14,7 @@ Prove the two least proven parts before building features: the light index and t
 - [x] One GPUI screen: a large diff with code colours, Ctrl+click and one comment box, on GPUI Kit's own `Diff`.
 - [ ] Follow calls through a base class or interface: usages of an overriding method are missed now.
 - [ ] Try tree-sitter's PL/SQL support on real packages, once there are any to test with.
-- [ ] Check that `notify` stops cleanly when a watched folder is deleted.
+- [x] Check that `notify` stops cleanly when a watched folder is deleted.
 - [ ] Measure on Windows:
 
 | Measure | Target | Result |
@@ -24,7 +24,7 @@ Prove the two least proven parts before building features: the light index and t
 | Update after saving a file | Under 1 second | 72 ms for the busiest file in Spring, without the wait for a pause in the edits |
 | Ctrl+click on 50 sampled calls | At least 45 land right or show the right method in a short list | Java 48, C# 48, TypeScript 49; TSX 24 of 25; Rust 48 of 49, on this small repository only |
 | Scrolling a 10,000-line diff | No visible stutter | At most 12.4 ms between two draws, on a 14,800-line diff |
-| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | |
+| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | 0 of 100 commits and 0 of 25 deletes failed, by a script: `cargo run --release --example watch_trial` |
 
 Measured on 2026-12-22 with `cargo run --release --example index_trial`, on a PC with 16 threads and files that were
 likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in

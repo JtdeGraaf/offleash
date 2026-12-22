@@ -1,3 +1,5 @@
+#![allow(dead_code)] // Each test file uses some of these.
+
 //! Real repositories to test with.
 
 use std::fs;
