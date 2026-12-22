@@ -141,6 +141,36 @@ fn finds_the_callers_of_a_method() {
 }
 
 #[test]
+fn a_call_links_to_its_method_and_a_method_to_its_callers() {
+    let index = viewer_index();
+
+    // `    viewers.save();` and `  void save();`
+    assert_eq!(index.find_link("ViewerService.java", 5, 12), Some(12..16));
+    assert_eq!(
+        shown(index.follow_link("ViewerService.java", 5, 15)),
+        ["ViewerRepository.java:2"]
+    );
+    assert_eq!(index.find_link("ViewerRepository.java", 2, 7), Some(7..11));
+    assert_eq!(
+        shown(index.follow_link("ViewerRepository.java", 2, 7)),
+        ["ViewerService.java:5", "ViewerService.java:9"]
+    );
+}
+
+#[test]
+fn there_is_no_link_beside_a_name_or_on_a_call_into_a_library() {
+    let index = viewer_index();
+
+    assert_eq!(index.find_link("ViewerService.java", 5, 11), None);
+    assert_eq!(index.find_link("ViewerService.java", 5, 16), None);
+    assert_eq!(index.find_link("ViewerService.java", 6, 11), None);
+    assert_eq!(
+        shown(index.follow_link("ViewerService.java", 6, 11)),
+        [""; 0]
+    );
+}
+
+#[test]
 fn an_updated_file_replaces_what_was_known_about_it() {
     let mut index = viewer_index();
 

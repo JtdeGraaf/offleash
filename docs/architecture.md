@@ -7,7 +7,7 @@ crates/
 ```
 
 - **`offleash-window` depends on `offleash-core`, never the other way round.** The core has to keep running in the
-  system tray without a window, and has to survive a switch to Tauri.
+  system tray without a window, and stays testable without one.
 - **The window only shows and forwards.** Rules, git, parsing, storage and MCP belong in the core.
 - **`gpui-kit` is the only window dependency.** It brings the matching GPUI with it, so don't add `gpui` separately.
 

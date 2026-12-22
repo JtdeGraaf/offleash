@@ -38,6 +38,8 @@ pub struct Method {
     pub owner: Option<String>,
     /// The line with the name, which annotations can push below `first_line`.
     pub line: usize,
+    /// Where the name starts, in bytes from 0.
+    pub column: usize,
     pub first_line: usize,
     pub last_line: usize,
 }
@@ -118,6 +120,7 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
                 name: text_of(name).to_owned(),
                 owner: None,
                 line: line_of(name),
+                column: name.start_position().column,
                 first_line: line_of(node),
                 last_line: node.end_position().row + 1,
             };

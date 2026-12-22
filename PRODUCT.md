@@ -30,7 +30,7 @@ IDE, or fills the screen for a review. Three views: inbox, live view and review 
 
 ## Capabilities and Constraints
 
-- Rust with GPUI Kit. Tauri is the fallback.
+- Rust with GPUI Kit.
 - Under 300 MB of memory with the window open, and no visible stutter in a 10,000-line diff.
 - Languages: Java, TypeScript/TSX, C# and Rust, plus SQL and PL/SQL scripts.
 - Watched worktrees are read only.

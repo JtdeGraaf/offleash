@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-22 · GPUI, without a fallback
+
+The window is built with GPUI Kit. Tauri with React is no longer an option to compare with, so a part that falls short
+of its target gets fixed in GPUI. Replaces "Rust with GPUI, Tauri as the fallback".
+**Why:** Jan: "skip React and go GPUI". GPUI Kit's `Diff` already has code colours, clickable text and room for
+comments between lines.
+
 ## 2026-12-22 · Everything that can be data is data
 
 Colours, fonts, text, settings, limits and what the app knows about a language live in data files. Code reads them and

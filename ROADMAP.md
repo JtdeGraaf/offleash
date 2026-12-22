@@ -27,12 +27,12 @@ Prove the two least proven parts before building features: the light index and t
 | Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | |
 
 Measured on 2026-12-22 with `cargo run --release --example index_trial`, on a PC with 16 threads and files that were
-likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in the repository. A call into a library
-counts as right when it leads nowhere. Calls on the result of another call, like `builder().build()`, are the main
-misses.
+likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in
+the repository. A call into a library counts as right when it leads nowhere. Calls on the result of another call, like
+`builder().build()`, are the main misses.
 
-If only the GPUI screen fails, build the same screen in Tauri and compare. If the index fails, rethink the
-click-through first.
+If the index fails, rethink the click-through first. The window stays GPUI, see
+[docs/decisions.md](docs/decisions.md).
 
 ## 1. Inbox, live diffs and click-through
 

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 
 use rayon::prelude::*;
@@ -86,6 +87,33 @@ impl Index {
 
     pub fn files(&self) -> &BTreeMap<String, Symbols> {
         &self.files
+    }
+
+    /// The columns of the name at a position, when there is somewhere to go from it.
+    pub fn find_link(&self, path: &str, line: usize, column: usize) -> Option<Range<usize>> {
+        match self.name_at(path, line, column)? {
+            Name::Called(call) if self.find_definitions(path, call).is_empty() => None,
+            name => Some(name.columns()),
+        }
+    }
+
+    /// Where the name at a position leads: from a call to its method, from a method to its callers.
+    pub fn follow_link(&self, path: &str, line: usize, column: usize) -> Vec<Place> {
+        match self.name_at(path, line, column) {
+            Some(Name::Called(call)) => self.find_definitions(path, call),
+            Some(Name::Declared(method)) => self.find_callers(path, method),
+            None => Vec::new(),
+        }
+    }
+
+    fn name_at(&self, path: &str, line: usize, column: usize) -> Option<Name<'_>> {
+        let symbols = self.files.get(path)?;
+        let calls = symbols.calls.iter().filter(|call| call.line == line);
+        let methods = symbols.methods.iter().filter(|method| method.line == line);
+        calls
+            .map(Name::Called)
+            .chain(methods.map(Name::Declared))
+            .find(|name| name.columns().contains(&column))
     }
 
     /// Where the called method may be. More than one place means the name alone can't decide.
@@ -309,6 +337,21 @@ impl Index {
             remember(&mut self.called_in, &call.name, path);
         }
         self.files.insert(path.to_owned(), symbols);
+    }
+}
+
+enum Name<'a> {
+    Called(&'a Call),
+    Declared(&'a Method),
+}
+
+impl Name<'_> {
+    fn columns(&self) -> Range<usize> {
+        let (start, name) = match self {
+            Name::Called(call) => (call.column, &call.name),
+            Name::Declared(method) => (method.column, &method.name),
+        };
+        start..start + name.len()
     }
 }
 
