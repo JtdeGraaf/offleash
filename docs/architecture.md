@@ -11,7 +11,17 @@ crates/
 - **The window only shows and forwards.** Rules, git, parsing, storage and MCP belong in the core.
 - **`gpui-kit` is the only window dependency.** It brings the matching GPUI with it, so don't add `gpui` separately.
 
-The window doesn't use the core yet; that dependency arrives with the first real screen.
+## The review screen
+
+`offleash <folder> <base branch or commit>` opens it. `review.rs` reads the changes and the index in the background and
+follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. GPUI Kit's
+`Diff` draws all code, also unchanged code.
+
+## Using the window from a script
+
+Build with `--features driver` and set `GPUI_KIT_DRIVER=stdin`. The window then takes commands such as `click`,
+`scroll` and `screenshot`, one per line. Never ship a build with this feature: any program of the same user could
+control it.
 
 ## Data files
 
