@@ -37,6 +37,8 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
+    /// Shown above an edit when the live view jumps to it.
+    pub lines_above_edit: usize,
     pub watch: WatchSettings,
 }
 

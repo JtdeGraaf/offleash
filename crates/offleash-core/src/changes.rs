@@ -195,7 +195,7 @@ fn as_new_file_patch(path: &str, content: &[u8]) -> String {
     patch
 }
 
-/// The line in the new code where two patches of one file start to differ.
+/// The first added or removed line, in the new code, from where two patches of one file differ.
 fn first_difference(old: &str, new: &str) -> Option<usize> {
     let new_lines = lines_with_numbers(new);
     let same = lines_with_numbers(old)
@@ -203,10 +203,12 @@ fn first_difference(old: &str, new: &str) -> Option<usize> {
         .zip(&new_lines)
         .take_while(|((_, old_text), (_, new_text))| old_text == new_text)
         .count();
-    // Lines that are only gone leave the last line as the closest one.
-    new_lines
-        .get(same)
-        .or(new_lines.last())
+    let is_changed = |(_, text): &&(usize, &str)| !text.starts_with(' ');
+    new_lines[same..]
+        .iter()
+        .find(is_changed)
+        // When a change was undone, the last one left is the closest.
+        .or_else(|| new_lines.iter().rfind(is_changed))
         .map(|(line, _)| *line)
 }
 

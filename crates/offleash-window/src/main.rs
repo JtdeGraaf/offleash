@@ -5,7 +5,9 @@ mod comments;
 mod inbox;
 mod peek;
 mod review;
+mod shell;
 mod theme;
+mod time;
 
 use std::env;
 use std::path::PathBuf;
@@ -16,8 +18,8 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use crate::inbox::Inbox;
-use crate::review::Review;
+use crate::review::Opened;
+use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -25,9 +27,9 @@ const USAGE: &str = "usage: offleash [<worktree folder> <base branch or commit>]
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let reviewed = match arguments.as_slice() {
+    let opened = match arguments.as_slice() {
         [] => None,
-        [folder, base] => Some((PathBuf::from(folder), base.clone())),
+        [folder, base] => Some(Opened::from_folder(PathBuf::from(folder), base.clone())),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);
@@ -45,13 +47,8 @@ fn main() {
             }),
             ..Default::default()
         };
-        match reviewed {
-            None => open_window(options, cx, |_, cx| cx.new(|_| Inbox)).detach_and_log_err(cx),
-            Some((folder, base)) => open_window(options, cx, |_, cx| {
-                cx.new(|cx| Review::open(folder, base, cx))
-            })
-            .detach_and_log_err(cx),
-        }
+        open_window(options, cx, |_, cx| cx.new(|cx| Shell::new(opened, cx)))
+            .detach_and_log_err(cx);
     });
 }
 

@@ -5067,6 +5067,7 @@ dependencies = [
 name = "offleash-window"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "offleash-core",
  "rust-i18n",

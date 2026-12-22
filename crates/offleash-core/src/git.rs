@@ -4,6 +4,10 @@ use std::process::Command;
 
 use thiserror::Error;
 
+/// Without this Windows opens a console for every git command, because the app has none itself.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("git could not be started: {0}")]
@@ -26,7 +30,10 @@ pub fn find_worktree_root(folder: &Path) -> Result<PathBuf, GitError> {
 }
 
 pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = Command::new("git")
+    let mut git = Command::new("git");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut git, CREATE_NO_WINDOW);
+    let output = git
         // Without this, even `git status` can lock the worktree and break an agent's commit.
         .arg("--no-optional-locks")
         .arg("-C")

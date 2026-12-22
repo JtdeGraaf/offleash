@@ -3,8 +3,35 @@ app:
   name:
     en: Offleash
 inbox:
+  title:
+    en: Inbox
+  loading:
+    en: Looking for worktrees…
   empty:
     en: No worktrees yet
+  empty_hint:
+    en: Add a repository to see its worktrees, wherever they are on this PC.
+  add_repository:
+    en: Add repository
+  choose_repository:
+    en: Choose a repository
+  show_older:
+    en: "Show %{count} without recent changes"
+  hide_older:
+    en: Hide the ones without recent changes
+  repository_not_read:
+    en: "%{path} could not be read: %{reason}"
+time:
+  unknown:
+    en: unknown
+  now:
+    en: just now
+  minutes:
+    en: "%{count} min ago"
+  hours:
+    en: "%{count} h ago"
+  days:
+    en: "%{count} d ago"
 comment:
   placeholder:
     en: Write a comment
@@ -16,7 +43,17 @@ review:
   loading:
     en: Reading the changes…
   empty:
-    en: "No changes since %{base}"
+    en: "No changes since %{base} yet"
+  since:
+    en: "since %{base}"
+  back:
+    en: Inbox
+  follow:
+    en: Follow
+  gone:
+    en: This worktree was deleted. You still see its last changes.
+  not_watched:
+    en: "New edits will not show up: %{reason}"
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:

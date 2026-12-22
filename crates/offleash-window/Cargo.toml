@@ -13,6 +13,7 @@ path = "src/main.rs"
 driver = ["gpui-kit/driver", "gpui-kit/driver-in-release"]
 
 [dependencies]
+async-channel = "2.5.0"
 gpui-kit.workspace = true
 offleash-core = { path = "../offleash-core" }
 rust-i18n.workspace = true

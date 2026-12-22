@@ -35,8 +35,7 @@ gave 33 right.
 The window was measured in a release build at 1920x1080, scrolled by a script through the whole diff at up to 3,000
 pixels per step. It timed how often the window was drawn, not what reached the screen.
 
-The review screen still misses: files never added to git, comments that survive closing the window, and back and
-forward after a jump.
+The review screen still misses comments that survive closing it, and back and forward after a jump.
 
 If the index fails, rethink the click-through first. The window stays GPUI, see
 [docs/decisions.md](docs/decisions.md).
@@ -44,6 +43,14 @@ If the index fails, rethink the click-through first. The window stays GPUI, see
 ## 1. Inbox, live diffs and click-through
 
 For local worktrees.
+
+- [x] Inbox with all worktrees of the added repositories, grouped by ticket, with older ones hidden.
+- [x] Live view: the newest change on top, new files included, following each edit until you take over.
+- [x] Comments move along with their code while it is edited.
+- [ ] Keep comments after closing a worktree or the window.
+- [ ] Remove a repository from the inbox. For now, edit the settings file.
+- [ ] Back and forward after a jump.
+- [ ] Closing the window leaves the app in the system tray.
 
 ## 2. Pull requests
 

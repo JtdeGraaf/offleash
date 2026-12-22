@@ -13,14 +13,15 @@ crates/
 
 ## The review screen
 
-`offleash <folder> <base branch or commit>` opens it. `review.rs` reads the changes and the index in the background and
-follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. GPUI Kit's
+The inbox opens it, or `offleash <folder> <base branch or commit>`. `shell.rs` switches between the two. `review.rs`
+reads the changes and the index in the background, takes over new edits and follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. GPUI Kit's
 `Diff` draws all code, also unchanged code.
 
 ## Using the window from a script
 
 Build with `--features driver` and set `GPUI_KIT_DRIVER=stdin`. The window then takes commands such as `click`,
-`scroll` and `screenshot`, one per line. Never ship a build with this feature: any program of the same user could
+`scroll` and `screenshot`, one per line. Set `OFFLEASH_DATA` to a test folder to
+keep your own settings out of it. Never ship a build with this feature: any program of the same user could
 control it.
 
 ## Data files
@@ -32,7 +33,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
 | Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and tree-sitter queries that find methods, calls and variables. Test file patterns follow with the missing tests mark |
-| Settings and limits (planned) | A settings file with defaults, such as how long a worktree stays "active" |
+| Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win, from `%APPDATA%\Offleash\settings.json` |
 
 A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never
 name a language.
@@ -59,6 +60,9 @@ An agent may be working in any worktree the app watches, so:
 - Every git command goes through `read_git` in `crates/offleash-core/src/git.rs`, which adds `--no-optional-locks`.
   Only pass it commands that read. Pull request fetches write to the clone and will need their own function.
 - Read a file and close it at once.
+- `watch.rs` waits for a short pause in the edits before anything is read. While files are only being deleted it keeps
+  waiting, because a git command running in a folder stops Windows from deleting it.
+- After a change here, run `cargo run --release --example watch_trial -- inbox`. No command may fail.
 - Stop watching a folder as soon as it is gone.
 - Comments, plans and the index live in the app's own data folder.
 

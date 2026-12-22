@@ -146,6 +146,27 @@ fn an_update_tells_which_line_changed_and_puts_that_file_on_top() {
 }
 
 #[test]
+fn an_update_skips_the_unchanged_lines_around_an_edit() {
+    let mut changes = Changes::default();
+
+    let edits = changes.update(
+        vec![change(
+            "first.txt",
+            "@@ -7,3 +7,3 @@
+ one
+-two
++more
+ three
+",
+            3,
+        )],
+        moment(4),
+    );
+
+    assert_eq!(edits, [edit("first.txt", Some(8))]);
+}
+
+#[test]
 fn an_update_covers_deleted_and_restored_files() {
     let mut changes = Changes::new(vec![change("restored.txt", "@@ -1 +1 @@\n-a\n+b\n", 2)]);
     let mut deleted = change("deleted.txt", "@@ -1 +0,0 @@\n-a\n", 0);
