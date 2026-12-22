@@ -49,6 +49,7 @@ For local worktrees.
 - [x] Keep comments after closing a worktree or the window.
 - [ ] Remove a repository from the inbox. For now, edit the settings file.
 - [x] Back and forward after a jump, also with Alt+Left, Alt+Right and the mouse.
+- [x] Old and new code side by side, or below each other.
 - [x] A list of changed files, and an explorer with all files of the repository. Both can be searched.
 - [x] Generated files come last and folded, by the patterns in the settings.
 - [x] Mark files as reviewed. A file comes back when its change is different.

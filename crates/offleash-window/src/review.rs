@@ -10,8 +10,8 @@ use globset::GlobSet;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffParseError,
-    DiffSide, DiffSpanHighlight, DiffState, DiffTextPosition,
+    Diff, DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffMode,
+    DiffParseError, DiffSide, DiffSpanHighlight, DiffState, DiffTextPosition,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -289,7 +289,8 @@ impl Review {
         self.comments.update(cx, |comments, cx| {
             comments.connect(saved_in, files, refresh_time, cx);
         });
-        let diff = cx.new(|cx| DiffState::new(shown, cx));
+        let mode = diff_mode(look.settings.side_by_side);
+        let diff = cx.new(|cx| DiffState::new(shown, cx).with_mode(mode));
         cx.subscribe(&diff, |review, _, event, cx| {
             if matches!(event, DiffEvent::Scrolled) {
                 review.pause_following(cx);
@@ -423,6 +424,21 @@ impl Review {
             live.diff.update(cx, |diff, cx| {
                 jump_to_line(diff, &latest_edit, live.settings.lines_above_edit, cx);
             });
+        }
+        cx.notify();
+    }
+
+    fn set_side_by_side(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &mut self.content else {
+            return;
+        };
+        live.settings.side_by_side = is_on;
+        live.diff
+            .update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
+        let saved = SettingsFile::find().and_then(|file| file.set_side_by_side(is_on));
+        if let Err(error) = saved {
+            let text = t!("review.not_remembered", reason = error).to_string();
+            self.notice = Some(text.into());
         }
         cx.notify();
     }
@@ -672,6 +688,18 @@ impl Review {
             .label(t!("review.follow").to_string())
             .checked(self.is_following)
             .on_click(cx.listener(|review, is_on, _, cx| review.set_following(*is_on, cx)));
+        let side_by_side = match &self.content {
+            Content::Message(_) => None,
+            Content::Changes(live) => Some(
+                Switch::new("side-by-side")
+                    .small()
+                    .label(t!("review.side_by_side").to_string())
+                    .checked(live.settings.side_by_side)
+                    .on_click(cx.listener(|review, is_on, _, cx| {
+                        review.set_side_by_side(*is_on, cx);
+                    })),
+            ),
+        };
         let since = t!("review.since", base = self.base).to_string();
         let go_back = Button::new("go-back")
             .ghost()
@@ -719,6 +747,7 @@ impl Review {
                     .text_color(cx.theme().muted_foreground)
                     .child(since),
             )
+            .children(side_by_side)
             .child(follow)
     }
 
@@ -922,6 +951,14 @@ fn show_message(text: SharedString) -> AnyElement {
         .justify_center()
         .child(Label::new(text))
         .into_any_element()
+}
+
+fn diff_mode(side_by_side: bool) -> DiffMode {
+    if side_by_side {
+        DiffMode::Split
+    } else {
+        DiffMode::Unified
+    }
 }
 
 /// Shows some code above the line as well, as far as the diff has it.

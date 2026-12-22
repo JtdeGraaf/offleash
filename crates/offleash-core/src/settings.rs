@@ -44,6 +44,8 @@ pub struct Settings {
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
     pub longest_hook_text: usize,
+    /// Whether the old and new code are next to each other instead of below each other.
+    pub side_by_side: bool,
     /// In a narrower window the file list is hidden at first.
     pub side_panel_from_width: u32,
     pub side_panel_width: u32,
@@ -97,11 +99,19 @@ impl SettingsFile {
         if !repositories.iter().any(|known| known == repository) {
             repositories.push(repository.to_owned());
         }
-        let mut own_values = self.read_own_values()?;
         let listed = serde_json::to_value(&repositories).map_err(|error| self.invalid(error))?;
-        own_values.insert("repositories".to_owned(), listed);
-        self.write(&own_values)?;
+        self.save("repositories", listed)?;
         self.read()
+    }
+
+    pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save("sideBySide", Value::Bool(is_on))
+    }
+
+    fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {
+        let mut own_values = self.read_own_values()?;
+        own_values.insert(name.to_owned(), value);
+        self.write(&own_values)
     }
 
     fn read_own_values(&self) -> Result<Map<String, Value>, SettingsError> {

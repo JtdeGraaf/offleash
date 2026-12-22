@@ -90,6 +90,10 @@ review:
     en: Inbox
   follow:
     en: Follow
+  side_by_side:
+    en: Side by side
+  not_remembered:
+    en: "Your choice was not saved: %{reason}"
   reviewed:
     en: Reviewed
   not_marked:

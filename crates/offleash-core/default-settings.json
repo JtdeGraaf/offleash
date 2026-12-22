@@ -8,6 +8,7 @@
   "linesAboveEdit": 4,
   "refreshMilliseconds": 500,
   "longestHookText": 8000,
+  "sideBySide": false,
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 320,
   "generatedFiles": [

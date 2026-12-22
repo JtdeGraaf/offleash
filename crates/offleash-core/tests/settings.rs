@@ -39,6 +39,24 @@ fn adding_a_repository_keeps_the_users_own_settings() {
 }
 
 #[test]
+fn remembers_side_by_side_next_to_the_users_own_settings() {
+    let folder = TempDir::new().unwrap();
+    fs::write(
+        folder.path().join("settings.json"),
+        r#"{ "activeDays": 30 }"#,
+    )
+    .unwrap();
+    let settings_file = SettingsFile::in_folder(folder.path());
+    assert!(!settings_file.read().unwrap().side_by_side);
+
+    settings_file.set_side_by_side(true).unwrap();
+
+    let settings = settings_file.read().unwrap();
+    assert!(settings.side_by_side);
+    assert_eq!(settings.active_days, 30);
+}
+
+#[test]
 fn a_mistake_in_the_file_is_an_error_and_never_overwritten() {
     for mistake in [r#"{ "activeDay": 30 }"#, r#"{ "ticketPattern": "(" }"#, "{"] {
         let folder = TempDir::new().unwrap();
