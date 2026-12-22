@@ -1,5 +1,5 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use thiserror::Error;
@@ -17,6 +17,12 @@ pub enum GitError {
 /// Runs a git command that only reads `folder` and returns what it prints.
 pub fn read_git(folder: &Path, arguments: &[&str]) -> Result<String, GitError> {
     String::from_utf8(run_git(folder, arguments)?).map_err(|_| GitError::NotUtf8)
+}
+
+/// The top folder of the worktree that `folder` is in. Paths from git count from there.
+pub fn find_worktree_root(folder: &Path) -> Result<PathBuf, GitError> {
+    let root = read_git(folder, &["rev-parse", "--show-toplevel"])?;
+    Ok(PathBuf::from(root.trim_end()))
 }
 
 /// Everything in the worktree that changed since it left `base`, committed or not, as a git patch.

@@ -14,5 +14,13 @@ review:
     en: "Git could not be started: %{reason}"
   git_failed:
     en: "Git could not read the changes: %{reason}"
+  no_usages:
+    en: No direct usages found. Calls through a base class or interface are not followed yet.
+  places:
+    en: "%{count} places"
+  close:
+    en: Close
+  file_not_read:
+    en: "%{path} could not be read: %{reason}"
   not_understood:
     en: "Git's list of changes could not be read, line %{line}: %{reason}"

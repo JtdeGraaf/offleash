@@ -13,6 +13,7 @@ Prove the two least proven parts before building features: the light index and t
 - [ ] Keep the index on disk: Spring alone takes 272 MB in memory, nearly the whole budget with the window.
 - [ ] One GPUI screen: a large diff with code colours, Ctrl+click and one comment box. Try GPUI Kit's own `Diff`
       component first.
+- [ ] Follow calls through a base class or interface: usages of an overriding method are missed now.
 - [ ] Try tree-sitter's PL/SQL support on real packages, once there are any to test with.
 - [ ] Check that `notify` stops cleanly when a watched folder is deleted.
 - [ ] Measure on Windows:

@@ -1,0 +1,83 @@
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString};
+use offleash_core::index::Place;
+use rust_i18n::t;
+
+use crate::review::Review;
+
+/// What is shown under the changes after following a link.
+pub enum Peek {
+    Message(SharedString),
+    Choice(Vec<Place>),
+    /// A file, or the part of it, that is not among the changes.
+    File(Entity<DiffState>),
+}
+
+impl Peek {
+    pub fn at(root: &Path, place: &Place, cx: &mut Context<Review>) -> Self {
+        let source = match fs::read(root.join(&place.path)) {
+            Ok(content) => String::from_utf8_lossy(&content).into_owned(),
+            Err(error) => {
+                let text = t!("review.file_not_read", path = place.path, reason = error);
+                return Self::Message(text.to_string().into());
+            }
+        };
+        let files = DiffFile::parse(&as_unchanged_patch(&place.path, &source))
+            .expect("a patch without changes is valid");
+        let position = position_of(place);
+        Self::File(cx.new(|cx| {
+            let mut state = DiffState::new(files, cx);
+            state.scroll_to_line(position, cx);
+            state
+        }))
+    }
+}
+
+pub fn position_of(place: &Place) -> DiffLinePosition {
+    DiffLinePosition::new(place.path.clone(), DiffSide::Modified, place.line)
+}
+
+/// GPUI Kit's diff only takes patches, so unchanged code is a patch in which nothing changes.
+fn as_unchanged_patch(path: &str, source: &str) -> String {
+    let count = source.split_inclusive('\n').count();
+    let mut patch = format!("--- a/{path}\n+++ b/{path}\n@@ -1,{count} +1,{count} @@\n");
+    for line in source.split_inclusive('\n') {
+        write!(patch, " {line}").expect("writing to a string never fails");
+    }
+    if !source.ends_with('\n') {
+        patch.push_str("\n\\ No newline at end of file\n");
+    }
+    patch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_code_keeps_every_line() {
+        assert_eq!(
+            lines_shown("a folder/Page.java", "class Page {\r\n\n-- x\n}\n"),
+            ["1 class Page {", "2 ", "3 -- x", "4 }"]
+        );
+    }
+
+    #[test]
+    fn unchanged_code_may_end_without_a_new_line() {
+        assert_eq!(lines_shown("a.rs", "one\ntwo"), ["1 one", "2 two"]);
+    }
+
+    fn lines_shown(path: &str, source: &str) -> Vec<String> {
+        let files = DiffFile::parse(&as_unchanged_patch(path, source)).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path().as_str(), path);
+        files[0]
+            .source_lines()
+            .map(|(position, text)| format!("{} {text}", position.line()))
+            .collect()
+    }
+}

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use offleash_core::git::{GitError, read_changes, read_git};
+use offleash_core::git::{GitError, find_worktree_root, read_changes, read_git};
 use tempfile::TempDir;
 
 #[test]
@@ -41,6 +41,20 @@ fn read_git_fails_outside_a_repository() {
     let result = read_git(folder.path(), &["status"]);
 
     assert!(matches!(result, Err(GitError::Failed(_))));
+}
+
+#[test]
+fn finds_the_top_folder_of_a_worktree() {
+    let worktree = worktree_with_one_commit();
+    let inner = worktree.path().join("inner");
+    fs::create_dir(&inner).unwrap();
+
+    let root = find_worktree_root(&inner).unwrap();
+
+    assert_eq!(
+        root.canonicalize().unwrap(),
+        worktree.path().canonicalize().unwrap()
+    );
 }
 
 #[test]
