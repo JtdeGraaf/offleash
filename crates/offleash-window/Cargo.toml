@@ -8,10 +8,16 @@ publish.workspace = true
 name = "offleash"
 path = "src/main.rs"
 
+[features]
+# Lets a script click, scroll and take screenshots in the real window.
+driver = ["gpui-kit/driver", "gpui-kit/driver-in-release"]
+
 [dependencies]
 gpui-kit.workspace = true
+offleash-core = { path = "../offleash-core" }
 rust-i18n.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

@@ -2,7 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod inbox;
+mod review;
 mod theme;
+
+use std::env;
+use std::path::PathBuf;
 
 use gpui_kit::{
     AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, assets, init,
@@ -11,10 +15,23 @@ use gpui_kit::{
 use rust_i18n::t;
 
 use crate::inbox::Inbox;
+use crate::review::Review;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+const USAGE: &str = "usage: offleash [<worktree folder> <base branch or commit>]";
+
 fn main() {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let reviewed = match arguments.as_slice() {
+        [] => None,
+        [folder, base] => Some((PathBuf::from(folder), base.clone())),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
         theme::apply(cx);
@@ -26,7 +43,13 @@ fn main() {
             }),
             ..Default::default()
         };
-        open_window(options, cx, |_, cx| cx.new(|_| Inbox)).detach_and_log_err(cx);
+        match reviewed {
+            None => open_window(options, cx, |_, cx| cx.new(|_| Inbox)).detach_and_log_err(cx),
+            Some((folder, base)) => open_window(options, cx, |_, cx| {
+                cx.new(|cx| Review::open(folder, base, cx))
+            })
+            .detach_and_log_err(cx),
+        }
     });
 }
 

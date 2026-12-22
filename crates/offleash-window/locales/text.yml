@@ -5,3 +5,14 @@ app:
 inbox:
   empty:
     en: No worktrees yet
+review:
+  loading:
+    en: Reading the changes…
+  empty:
+    en: "No changes since %{base}"
+  git_not_started:
+    en: "Git could not be started: %{reason}"
+  git_failed:
+    en: "Git could not read the changes: %{reason}"
+  not_understood:
+    en: "Git's list of changes could not be read, line %{line}: %{reason}"

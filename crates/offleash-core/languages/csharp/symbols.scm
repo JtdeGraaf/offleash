@@ -15,8 +15,10 @@
     expression: (_) @call.receiver
     name: [(identifier) @call.name (generic_name (identifier) @call.name)]))
 (invocation_expression
-  function: (member_binding_expression
-    name: [(identifier) @call.name (generic_name (identifier) @call.name)]) @call.receiver)
+  function: (conditional_access_expression
+    condition: (_) @call.receiver
+    (member_binding_expression
+      name: [(identifier) @call.name (generic_name (identifier) @call.name)])))
 
 (object_creation_expression type: (identifier) @call.name) @call.new
 (object_creation_expression type: (generic_name (identifier) @call.name)) @call.new

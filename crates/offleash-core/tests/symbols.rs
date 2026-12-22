@@ -97,7 +97,7 @@ fn reads_csharp() {
         [
             "Land: board.Clear 2",
             "Land: Find 2",
-            "Land: ?.Install 2",
+            "Land: feature.Install 2",
             "Land: new Release 2"
         ]
     );

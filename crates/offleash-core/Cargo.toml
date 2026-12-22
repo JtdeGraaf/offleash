@@ -12,7 +12,8 @@ serde_json.workspace = true
 streaming-iterator = "0.1.9"
 thiserror.workspace = true
 tree-sitter = "0.27.3"
-tree-sitter-c-sharp = "0.25.0"
+# The version GPUI Kit uses. Two versions share one name in the program, so luck would decide which one runs.
+tree-sitter-c-sharp = "0.23.5"
 tree-sitter-java = "0.23.5"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
