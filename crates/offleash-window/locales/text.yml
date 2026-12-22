@@ -39,6 +39,23 @@ comment:
     en: Save
   cancel:
     en: Cancel
+  not_seen:
+    en: Not seen by an agent yet
+  seen:
+    en: Seen by the agent
+  handled:
+    en: "Handled: %{answer}"
+  close:
+    en: Close
+  reopen:
+    en: Reopen
+  not_saved:
+    en: "Your comment was not saved: %{reason}"
+  not_read:
+    en: "The comments could not be read: %{reason}"
+agent:
+  not_connected:
+    en: "AI tools can't connect: %{reason}"
 review:
   loading:
     en: Reading the changes…

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod comments;
+mod hook;
 mod inbox;
 mod peek;
 mod review;
@@ -23,12 +24,13 @@ use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
-const USAGE: &str = "usage: offleash [<worktree folder> <base branch or commit>]";
+const USAGE: &str = "usage: offleash [<worktree folder> <base branch or commit> | hook]";
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let opened = match arguments.as_slice() {
         [] => None,
+        [command] if command == "hook" => hook::run(),
         [folder, base] => Some(Opened::from_folder(PathBuf::from(folder), base.clone())),
         _ => {
             eprintln!("{USAGE}");

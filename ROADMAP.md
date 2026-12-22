@@ -47,7 +47,7 @@ For local worktrees.
 - [x] Inbox with all worktrees of the added repositories, grouped by ticket, with older ones hidden.
 - [x] Live view: the newest change on top, new files included, following each edit until you take over.
 - [x] Comments move along with their code while it is edited.
-- [ ] Keep comments after closing a worktree or the window.
+- [x] Keep comments after closing a worktree or the window.
 - [ ] Remove a repository from the inbox. For now, edit the settings file.
 - [ ] Back and forward after a jump.
 - [ ] Closing the window leaves the app in the system tray.
@@ -64,6 +64,12 @@ review easier.
 ## 4. MCP control and comments
 
 Including while an agent is building.
+
+- [x] An agent reads comments and marks them as handled, through MCP.
+- [x] New comments reach Claude Code while it works, through a hook.
+- [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
+- [ ] Keep a comment at its place when the agent changes that very line. Now it moves to the top of the file.
+- [ ] `open_review`, `submit_plan`, `submit_walkthrough` and `find_usages`.
 
 ## 5. Several repos in one review
 

@@ -26,3 +26,31 @@ The first build compiles GPUI and takes a while.
 - [Architecture](docs/architecture.md)
 - [Decisions](docs/decisions.md)
 - [Roadmap](ROADMAP.md)
+
+## Connect Claude Code
+
+Build the app first with `cargo build --release`. Then add the MCP server, so Claude can read your comments and mark
+them as handled:
+
+```
+claude mcp add --scope user --transport http offleash http://127.0.0.1:47615/mcp
+```
+
+To hand new comments to Claude while it is still working, add these hooks to `~/.claude/settings.json`, next to any
+hooks that are already there. Use the full path to the program:
+
+```json
+{
+  "hooks": {
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "C:/path/to/offleash.exe", "args": ["hook"], "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "C:/path/to/offleash.exe", "args": ["hook"], "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+The first hook runs after every step Claude takes, the second when it is about to stop. Claude does not wake up for a
+comment you write after that: ask it to read your Offleash comments.

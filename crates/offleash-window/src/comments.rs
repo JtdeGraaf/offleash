@@ -1,27 +1,49 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
+use gpui_kit::component::diff::{
+    Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffSide, DiffState,
+};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Window,
-    div,
+    IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
+    Window, div,
 };
+use offleash_core::comments::{
+    Comment, CommentError, CommentPlace, CommentStore, Side, WorktreeKey,
+};
+use offleash_core::git::read_git;
 use rust_i18n::t;
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
 
-/// The comments on a review. They are gone when the window closes; storing them comes later.
+/// The comments on the worktree of a review.
 #[derive(Default)]
 pub struct Comments {
-    saved: Vec<Comment>,
+    /// Null until the review is loaded.
+    saved_in: Option<SavedIn>,
+    saved: Vec<SavedComment>,
     draft: Option<Draft>,
+    /// The changes as they are now, to find the lines in.
+    files: Vec<DiffFile>,
+    problem: Option<SharedString>,
+    refreshing: Option<Task<()>>,
 }
 
-struct Comment {
+/// Where the comments of this worktree are kept.
+pub struct SavedIn {
+    pub store: CommentStore,
+    pub worktree: WorktreeKey,
+    pub root: PathBuf,
+}
+
+struct SavedComment {
+    comment: Comment,
     line: CommentedLine,
-    text: SharedString,
 }
 
 struct CommentedLine {
@@ -38,6 +60,64 @@ struct Draft {
 }
 
 impl Comments {
+    /// Reads the comments, and again whenever an agent changed something.
+    pub fn connect(
+        &mut self,
+        saved_in: SavedIn,
+        files: Vec<DiffFile>,
+        refresh_time: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let mut known_version = saved_in.store.version().ok();
+        self.saved_in = Some(saved_in);
+        self.files = files;
+        self.read_again(cx);
+        self.refreshing = Some(cx.spawn(async move |comments, cx| {
+            loop {
+                cx.background_executor().timer(refresh_time).await;
+                let updated = comments.update(cx, |comments, cx| {
+                    let version = comments
+                        .saved_in
+                        .as_ref()
+                        .and_then(|saved_in| saved_in.store.version().ok());
+                    if version != known_version {
+                        known_version = version;
+                        comments.read_again(cx);
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Why comments could not be read or saved the last time.
+    pub fn problem(&self) -> Option<&SharedString> {
+        self.problem.as_ref()
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let Some(SavedIn {
+            store, worktree, ..
+        }) = &self.saved_in
+        else {
+            return;
+        };
+        match store.read(worktree) {
+            Ok(comments) => {
+                self.problem = None;
+                self.saved = comments.into_iter().map(SavedComment::from).collect();
+                self.find_lines();
+            }
+            Err(error) => {
+                let text = t!("comment.not_read", reason = error).to_string();
+                self.problem = Some(text.into());
+            }
+        }
+        cx.notify();
+    }
+
     /// Shows the comments between the lines, with a button on each line to add one.
     pub fn show_in(
         comments: &Entity<Self>,
@@ -74,11 +154,26 @@ impl Comments {
     }
 
     /// Keeps comments with their code after edits above it.
-    pub fn follow_code(&mut self, files: &[DiffFile]) {
-        let drafts = self.draft.iter_mut().map(|draft| &mut draft.line);
-        let saved = self.saved.iter_mut().map(|comment| &mut comment.line);
-        for line in saved.chain(drafts) {
-            line.follow_code(files);
+    pub fn follow_code(&mut self, files: Vec<DiffFile>) {
+        self.files = files;
+        if let Some(draft) = &mut self.draft {
+            draft.line.follow_code(&self.files);
+        }
+        self.find_lines();
+    }
+
+    fn find_lines(&mut self) {
+        for saved in &mut self.saved {
+            let line_before = saved.line.position.line();
+            saved.line.follow_code(&self.files);
+            let line = saved.line.position.line();
+            if line == line_before {
+                continue;
+            }
+            // An agent has to hear the line as it is now. If this fails, it still has the code.
+            if let Some(saved_in) = &self.saved_in {
+                let _ = saved_in.store.move_to_line(saved.comment.id, line);
+            }
         }
     }
 
@@ -109,20 +204,49 @@ impl Comments {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.draft.take() else {
+        let (Some(draft), Some(saved_in)) = (&self.draft, &self.saved_in) else {
             return;
         };
         let text = draft.input.read(cx).value().trim().to_owned();
         if text.is_empty() {
-            self.draft = Some(draft);
             return;
         }
 
-        self.saved.push(Comment {
-            line: draft.line,
-            text: text.into(),
-        });
-        cx.notify();
+        // A new repository has no commit yet.
+        let commit = read_git(&saved_in.root, &["rev-parse", "--verify", "HEAD"])
+            .map(|commit| commit.trim_end().to_owned())
+            .unwrap_or_default();
+        let place = draft.line.place();
+        match saved_in
+            .store
+            .add(&saved_in.worktree, &commit, &place, &text)
+        {
+            Ok(()) => {
+                self.draft = None;
+                self.read_again(cx);
+            }
+            Err(error) => {
+                self.problem = Some(t!("comment.not_saved", reason = error).to_string().into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn change(
+        &mut self,
+        change: impl FnOnce(&CommentStore) -> Result<(), CommentError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(saved_in) = &self.saved_in else {
+            return;
+        };
+        match change(&saved_in.store) {
+            Ok(()) => self.read_again(cx),
+            Err(error) => {
+                self.problem = Some(t!("comment.not_saved", reason = error).to_string().into());
+                cx.notify();
+            }
+        }
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -133,8 +257,7 @@ impl Comments {
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
         let content = match (id, &self.draft) {
             (ElementId::NamedInteger(_, number), _) => {
-                let comment = &self.saved[*number as usize];
-                div().child(comment.text.clone()).into_any_element()
+                show_saved(&self.saved[*number as usize].comment, cx)
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
             (_, None) => return div().into_any_element(),
@@ -177,7 +300,84 @@ impl Comments {
     }
 }
 
+fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
+    let id = comment.id;
+    let number = id as usize;
+    let status = match &comment.answer {
+        Some(answer) => t!("comment.handled", answer = answer),
+        None if comment.is_sent => t!("comment.seen"),
+        None => t!("comment.not_seen"),
+    };
+    let close = Button::new(("close-comment", number))
+        .ghost()
+        .small()
+        .label(t!("comment.close").to_string())
+        .on_click(cx.listener(move |comments, _, _, cx| {
+            comments.change(|store| store.close(id), cx);
+        }));
+    let reopen = comment.answer.as_ref().map(|_| {
+        Button::new(("reopen-comment", number))
+            .ghost()
+            .small()
+            .label(t!("comment.reopen").to_string())
+            .on_click(cx.listener(move |comments, _, _, cx| {
+                comments.change(|store| store.reopen(id), cx);
+            }))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(comment.text.clone())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(status.to_string()),
+                )
+                .children(reopen)
+                .child(close),
+        )
+        .into_any_element()
+}
+
+impl From<Comment> for SavedComment {
+    fn from(comment: Comment) -> Self {
+        let place = &comment.place;
+        let side = match place.side {
+            Side::Old => DiffSide::Original,
+            Side::New => DiffSide::Modified,
+        };
+        Self {
+            line: CommentedLine {
+                position: DiffLinePosition::new(place.path.clone(), side, place.line),
+                code: place.code.clone().into(),
+                is_lost: false,
+            },
+            comment,
+        }
+    }
+}
+
 impl CommentedLine {
+    fn place(&self) -> CommentPlace {
+        CommentPlace {
+            path: self.position.path().to_string(),
+            side: match self.position.side() {
+                DiffSide::Original => Side::Old,
+                DiffSide::Modified => Side::New,
+            },
+            line: self.position.line(),
+            code: self.code.to_string(),
+        }
+    }
+
     fn at(position: DiffLinePosition, files: &[DiffFile]) -> Self {
         let code = files
             .iter()
@@ -218,8 +418,6 @@ impl CommentedLine {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::diff::DiffSide;
-
     use super::*;
 
     #[test]

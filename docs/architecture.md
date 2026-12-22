@@ -17,6 +17,18 @@ The inbox opens it, or `offleash <folder> <base branch or commit>`. `shell.rs` s
 reads the changes and the index in the background, takes over new edits and follows links, `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments. GPUI Kit's
 `Diff` draws all code, also unchanged code.
 
+## Comments and AI tools
+
+Offleash passes comments on. It never starts, prompts or chats with an AI.
+
+- `comments.rs` in the core keeps comments in `offleash.db`, in the app's own data folder. The window, the MCP server
+  and the hook each open it themselves. The window notices what the others save by asking SQLite for its data version.
+- `mcp.rs` serves `get_comments` and `resolve_comment` on `127.0.0.1` while the app is open. It refuses requests from
+  websites and has no sessions, so AI tools stay connected when the app restarts.
+- `offleash hook` answers a Claude Code hook with the comments Claude has not seen yet, without opening a window. It
+  works while the app is closed. Every comment is handed over once, and never to a subagent.
+- What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
+
 ## Using the window from a script
 
 Build with `--features driver` and set `GPUI_KIT_DRIVER=stdin`. The window then takes commands such as `click`,

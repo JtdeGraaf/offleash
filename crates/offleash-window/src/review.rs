@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_channel::{Receiver, unbounded};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -21,16 +21,17 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, transparent_black,
 };
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
+use offleash_core::comments::{CommentError, CommentStore, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::Worktree;
 use offleash_core::index::{Index, Place};
 use offleash_core::language::Languages;
-use offleash_core::settings::{SettingsError, SettingsFile};
+use offleash_core::settings::{SettingsError, SettingsFile, find_data_folder};
 use offleash_core::watch::{WatchEvent, WorktreeWatch, watch_worktree};
 use rust_i18n::t;
 use thiserror::Error;
 
-use crate::comments::Comments;
+use crate::comments::{Comments, SavedIn};
 use crate::inbox::worktree_name;
 use crate::peek::{Peek, position_of};
 
@@ -82,6 +83,8 @@ struct FirstLook {
     changes: Changes,
     files: HashMap<String, DiffFile>,
     lines_above_edit: usize,
+    comments: CommentStore,
+    comment_refresh: Duration,
     /// Null with the reason when new edits can't be noticed.
     watch: Result<(WorktreeWatch, Receiver<WatchEvent>), String>,
 }
@@ -92,6 +95,8 @@ enum ReviewError {
     Git(#[from] GitError),
     #[error(transparent)]
     Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Comments(#[from] CommentError),
     #[error(transparent)]
     NotUnderstood(#[from] DiffParseError),
 }
@@ -183,6 +188,17 @@ impl Review {
             }
         };
         let shown = in_order(&look.changes, &look.files);
+        if let Some(worktree) = WorktreeKey::find(&look.root) {
+            let saved_in = SavedIn {
+                store: look.comments,
+                worktree,
+                root: look.root.clone(),
+            };
+            let files = shown.clone();
+            self.comments.update(cx, |comments, cx| {
+                comments.connect(saved_in, files, look.comment_refresh, cx);
+            });
+        }
         let diff = cx.new(|cx| DiffState::new(shown, cx));
         cx.subscribe(&diff, |review, _, event, cx| {
             if matches!(event, DiffEvent::Scrolled) {
@@ -239,7 +255,7 @@ impl Review {
         });
         let shown = in_order(&live.changes, &live.files);
         self.comments
-            .update(cx, |comments, _| comments.follow_code(&shown));
+            .update(cx, |comments, _| comments.follow_code(shown.clone()));
         let latest_edit = live.latest_edit.clone().filter(|_| self.is_following);
         let lines_above = live.lines_above_edit;
         live.diff.update(cx, |diff, cx| {
@@ -466,7 +482,8 @@ impl Review {
 
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notice = self.notice.iter().map(|notice| {
+        let problem = self.comments.read(cx).problem();
+        let notices = self.notice.iter().chain(problem).map(|notice| {
             let text = Label::new(notice.clone()).text_color(cx.theme().warning);
             div().flex_none().px_3().py_1().child(text)
         });
@@ -479,7 +496,7 @@ impl Render for Review {
             .flex_col()
             .size_full()
             .child(self.show_bar(cx))
-            .children(notice)
+            .children(notices)
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -514,6 +531,7 @@ impl ReviewError {
             }
             Self::Git(error) => t!("review.git_failed", reason = error).to_string(),
             Self::Settings(error) => error.to_string(),
+            Self::Comments(error) => t!("comment.not_read", reason = error).to_string(),
             Self::NotUnderstood(error) => t!(
                 "review.not_understood",
                 line = error.line(),
@@ -576,6 +594,8 @@ fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
         changes,
         files,
         lines_above_edit: settings.lines_above_edit,
+        comments: CommentStore::open(&find_data_folder()?)?,
+        comment_refresh: Duration::from_millis(settings.comment_refresh_milliseconds),
         watch,
     })
 }
