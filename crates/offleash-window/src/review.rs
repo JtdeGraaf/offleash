@@ -344,6 +344,13 @@ impl Review {
             }
         };
         self.notice = None;
+        // The line with the link may be another one now.
+        if let Some(peek) = &mut self.peek
+            && let Some(line) = &peek.under
+            && edits.iter().any(|edit| *line.path() == edit.path)
+        {
+            peek.under = None;
+        }
         let updated = Updated {
             edited: edits.iter().map(|edit| edit.path.clone()).collect(),
             index: live.index.clone(),

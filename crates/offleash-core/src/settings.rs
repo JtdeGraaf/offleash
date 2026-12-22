@@ -54,6 +54,8 @@ pub struct Settings {
     /// In a narrower window the file list is hidden at first.
     pub side_panel_from_width: u32,
     pub side_panel_width: u32,
+    /// Of the code that opens under a line.
+    pub opened_code_height: u32,
     /// How many changed lines of each settings file the start page of a review shows.
     pub settings_lines_on_overview: usize,
     /// Files nobody writes by hand. They come last and folded.

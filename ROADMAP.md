@@ -71,7 +71,8 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] Review group by group. A file comes back when it changed.
 - [x] Small repeated edits, comments, translations and generated files apart, with one tick for each kind.
 - [x] Unfold the code above and below a change.
-- [ ] Open called code right under the line, instead of in the panel below.
+- [x] Open called code right under the line.
+- [ ] Links on constants. They only follow functions and classes now.
 - [ ] Jan judges it on a real ticket: does it review easier than the list of files?
 - [ ] Follow a call from the frontend to its endpoint, and from code to the database scripts.
 

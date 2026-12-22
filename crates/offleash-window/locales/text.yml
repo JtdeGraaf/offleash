@@ -178,6 +178,8 @@ review:
     en: "New edits will not show up: %{reason}"
   no_usages:
     en: No usages found in this repository. A framework can still call it.
+  go_to_change:
+    en: Go to this change
   places:
     en: "%{count} places"
   close:

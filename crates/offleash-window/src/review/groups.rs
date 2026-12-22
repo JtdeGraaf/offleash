@@ -2,10 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffSide, DiffState};
-use gpui_kit::{AppContext as _, Context, Entity, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
 use offleash_core::groups::{Group, GroupKind};
 use rust_i18n::t;
 
+use crate::peek::Peek;
 use crate::review::live::{LiveChanges, new_diff, scroll_to_top};
 use crate::review::{Content, Review};
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
@@ -57,6 +58,14 @@ impl LiveChanges {
             Page::Overview | Page::AllChanges => None,
         };
         [&self.diff].into_iter().chain(group)
+    }
+
+    /// Whether the peek opens under its line, or below the changes because the line is not on this page.
+    pub(super) fn has_room_under(&self, peek: &Peek, cx: &App) -> bool {
+        match (&peek.under, self.shown_diff()) {
+            (Some(line), Some(diff)) => diff.read(cx).has_line(line),
+            _ => false,
+        }
     }
 
     pub(super) fn group_of(&self, path: &str) -> Option<usize> {

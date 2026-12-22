@@ -1,7 +1,8 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffHunkSeparator, DiffLineRange, DiffSpanHighlight, DiffState,
+    Diff, DiffDecoration, DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffSide,
+    DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -10,22 +11,29 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, CursorStyle, Entity, InteractiveElement as _, IntoElement,
-    KeyBinding, MouseButton, NavigationDirection, ParentElement as _, Render, SharedString,
+    KeyBinding, MouseButton, NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
     transparent_black,
 };
 use offleash_core::index::Place;
 use rust_i18n::t;
 
-use crate::comments::Comments;
-use crate::peek::Peek;
+use crate::comments::{Comments, OpenedUnder};
+use crate::peek::{Peek, PeekContent, position_of};
 use crate::review::groups::Page;
-use crate::review::live::LiveChanges;
+use crate::review::live::{LiveChanges, jump_to_line};
 use crate::review::{Content, Review};
 
 actions!(review, [GoBack, GoForward, NextGroup, PreviousGroup]);
 
 const KEY_CONTEXT: &str = "Review";
+
+/// Which code a link is in.
+#[derive(Clone, Copy)]
+enum LinkIn {
+    Changes,
+    Peek,
+}
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -86,7 +94,7 @@ impl Render for Review {
 }
 
 impl Review {
-    fn show_code(&self, state: &Entity<DiffState>, cx: &Context<Self>) -> Diff {
+    fn show_code(&self, state: &Entity<DiffState>, link_in: LinkIn, cx: &Context<Self>) -> Diff {
         let review = cx.entity();
         let clicked_review = review.clone();
         let link = self.link.iter().map(|(line, columns)| {
@@ -107,26 +115,65 @@ impl Review {
                 let position = position.filter(|_| modifiers.secondary(cx));
                 review.update(cx, |review, cx| review.point_at(position, cx));
             })
-            .on_text_click(move |position, click, _, cx| {
+            .on_text_click(move |position, click, window, cx| {
                 if !click.modifiers().secondary(cx) {
                     return false;
                 }
-                clicked_review.update(cx, |review, cx| review.follow_link(position, cx));
+                let room = window.viewport_size().height - click.position().y;
+                clicked_review.update(cx, |review, cx| match link_in {
+                    LinkIn::Changes => {
+                        review.follow_link(position, Some(position.position().clone()), cx);
+                        review.make_room(position.position(), room, cx);
+                    }
+                    LinkIn::Peek => {
+                        let under = review.peek.as_ref().and_then(|peek| peek.under.clone());
+                        review.follow_link(position, under, cx);
+                    }
+                });
                 true
             })
     }
 
-    fn show_peek(&self, peek: &Peek, cx: &Context<Self>) -> AnyElement {
-        let (title, body) = match peek {
-            Peek::Message(text) => (text.clone(), div().into_any_element()),
-            Peek::Choice(places) => (
-                t!("review.places", count = places.len()).to_string().into(),
-                show_choice(places, cx).into_any_element(),
+    /// Moves a line up when what opened under it would fall off the screen.
+    fn make_room(&self, line: &DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
+        let (Some(peek), Content::Changes(live)) = (&self.peek, &self.content) else {
+            return;
+        };
+        let needed = px(live.settings.opened_code_height as f32);
+        if room > needed || !live.has_room_under(peek, cx) {
+            return;
+        }
+        if let Some(diff) = live.shown_diff() {
+            let lines_above = live.settings.lines_above_edit;
+            diff.update(cx, |diff, cx| jump_to_line(diff, line, lines_above, cx));
+        }
+    }
+
+    fn show_peek(&self, peek: &Peek, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
+        let is_under_line = live.has_room_under(peek, cx);
+        let (title, body) = match &peek.content {
+            PeekContent::Message(text) => (
+                div().child(text.clone()).into_any_element(),
+                div().into_any_element(),
             ),
-            Peek::File(state) => {
+            PeekContent::Choice(places) => (
+                div()
+                    .child(t!("review.places", count = places.len()).to_string())
+                    .into_any_element(),
+                show_choice(places, peek.under.clone(), cx).into_any_element(),
+            ),
+            PeekContent::File(state) => {
                 let path = state.read(cx).files()[0].path().clone();
-                let code = self.show_code(state, cx).header_visible(false);
-                (path, code.into_any_element())
+                let is_changed = live.files.contains_key(path.as_str());
+                let title = if is_changed {
+                    self.show_way_to_change(state, path, cx)
+                } else {
+                    div().child(path).into_any_element()
+                };
+                let code = self
+                    .show_code(state, LinkIn::Peek, cx)
+                    .header_visible(false);
+                (title, code.into_any_element())
             }
         };
         let close = Button::new("close-peek")
@@ -138,23 +185,58 @@ impl Review {
                 review.peek = None;
                 cx.notify();
             }));
+        let height = px(live.settings.opened_code_height as f32);
+        let has_body = !matches!(peek.content, PeekContent::Message(_));
 
         div()
             .flex()
             .flex_col()
-            .size_full()
+            .w_full()
+            .when(!is_under_line, |panel| panel.h_full())
+            .when(is_under_line, |card| {
+                card.border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(cx.theme().radius)
+                    .overflow_hidden()
+                    .when(has_body, |card| card.h(height))
+            })
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_between()
                     .px_3()
                     .py_1()
                     .bg(cx.theme().sidebar)
-                    .child(Label::new(title))
+                    .child(title)
                     .child(close),
             )
-            .child(div().flex_1().min_h_0().child(body))
+            .children(has_body.then(|| div().flex_1().min_h_0().child(body)))
+            .into_any_element()
+    }
+
+    /// The path of opened code that changed too, as a link to that change.
+    fn show_way_to_change(
+        &self,
+        state: &Entity<DiffState>,
+        path: SharedString,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let state = state.clone();
+        Button::new("go-to-change")
+            .link()
+            .small()
+            .label(path.clone())
+            .tooltip(t!("review.go_to_change").to_string())
+            .on_click(cx.listener(move |review, _, _, cx| {
+                let top = state.read(cx).top_visible_line(DiffSide::Modified);
+                let place = Place {
+                    path: path.to_string(),
+                    line: top.map_or(1, |top| top.line()),
+                };
+                review.show_line(position_of(&place), cx);
+            }))
             .into_any_element()
     }
 
@@ -342,11 +424,22 @@ impl Review {
             .children(self.show_group_bar(live, cx))
             .child(div().flex_1().min_h_0().child(page));
         let panels = v_resizable("review").child(resizable_panel().child(page));
-        match &self.peek {
+        let below = self
+            .peek
+            .as_ref()
+            .filter(|peek| !live.has_room_under(peek, cx));
+        match below {
             Some(peek) => panels
-                .child(resizable_panel().child(self.show_peek(peek, cx)))
+                .child(resizable_panel().child(self.show_peek(peek, live, cx)))
                 .into_any_element(),
             None => panels.into_any_element(),
+        }
+    }
+
+    fn show_opened(&self, cx: &Context<Self>) -> AnyElement {
+        match (&self.peek, &self.content) {
+            (Some(peek), Content::Changes(live)) => self.show_peek(peek, live, cx),
+            _ => div().into_any_element(),
         }
     }
 
@@ -367,8 +460,18 @@ impl Review {
         let reviewed = live.reviewed_paths.clone();
         let review = cx.entity();
         let commented = review.clone();
+        let shown = review.clone();
+        let opened = self
+            .peek
+            .as_ref()
+            .filter(|peek| live.has_room_under(peek, cx))
+            .and_then(|peek| peek.under.clone())
+            .map(|line| OpenedUnder {
+                line,
+                show: Box::new(move |cx| shown.update(cx, |review, cx| review.show_opened(cx))),
+            });
         let diff = self
-            .show_code(state, cx)
+            .show_code(state, LinkIn::Changes, cx)
             .decorations(latest_edit)
             .render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
@@ -391,6 +494,7 @@ impl Review {
                 diff,
                 state,
                 move |position, cx| commented.read(cx).as_new_line(position),
+                opened,
                 cx,
             ))
             .into_any_element()
@@ -407,14 +511,20 @@ fn show_message(text: SharedString) -> AnyElement {
         .into_any_element()
 }
 
-fn show_choice(places: &[Place], cx: &Context<Review>) -> impl IntoElement {
+fn show_choice(
+    places: &[Place],
+    under: Option<DiffLinePosition>,
+    cx: &Context<Review>,
+) -> impl IntoElement {
     let buttons = places.iter().enumerate().map(|(number, place)| {
-        let chosen = place.clone();
+        let (chosen, under) = (place.clone(), under.clone());
         Button::new(number)
             .ghost()
             .small()
             .label(format!("{}:{}", place.path, place.line))
-            .on_click(cx.listener(move |review, _, _, cx| review.go_to(&chosen, cx)))
+            .on_click(
+                cx.listener(move |review, _, _, cx| review.open_code(&chosen, under.clone(), cx)),
+            )
     });
     div()
         .id("places")

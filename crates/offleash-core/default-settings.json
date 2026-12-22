@@ -14,6 +14,7 @@
   "sideBySide": false,
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 380,
+  "openedCodeHeight": 340,
   "settingsLinesOnOverview": 12,
   "generatedFiles": [
     "Cargo.lock",

@@ -20,9 +20,9 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
-- A link keeps the reader at their place: code outside the page opens in a panel below it. Comments and AI tools go to
-  the group of the file.
-- `peek.rs` shows code that isn't among the changes. `comments.rs` holds the comments, and `comments/line.rs` keeps
+- A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
+  there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
+- `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
   `history.rs` remembers places to go back to. GPUI Kit's `Diff` draws all code, also unchanged code.
 

@@ -68,6 +68,14 @@ pub enum CommentChange {
     Reopen,
 }
 
+const OPENED_CODE: &str = "opened code";
+
+/// Something else to show between the lines, above the comments of the same line.
+pub struct OpenedUnder {
+    pub line: DiffLinePosition,
+    pub show: Box<dyn Fn(&mut App) -> AnyElement>,
+}
+
 impl Comments {
     /// Reads the comments, and again whenever an agent changed something.
     pub fn connect(
@@ -176,12 +184,17 @@ impl Comments {
         diff: Diff,
         state: &Entity<DiffState>,
         as_new_line: impl Fn(DiffLinePosition, &App) -> DiffLinePosition + 'static,
+        opened: Option<OpenedUnder>,
         cx: &App,
     ) -> Diff {
         let state = state.clone();
         let started = comments.clone();
         let shown = comments.clone();
-        diff.annotations(comments.read(cx).places())
+        let place = opened
+            .iter()
+            .map(|opened| DiffAnnotation::line(OPENED_CODE, opened.line.clone()));
+        let places = place.chain(comments.read(cx).places());
+        diff.annotations(places)
             .on_add_annotation(move |range, window, cx| {
                 let position =
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
@@ -189,8 +202,11 @@ impl Comments {
                 let line = CommentedLine::at(position, state.read(cx).files());
                 started.update(cx, |comments, cx| comments.start(line, window, cx));
             })
-            .render_annotation(move |annotation, _, cx| {
-                shown.update(cx, |comments, cx| comments.show(annotation.id(), cx))
+            .render_annotation(move |annotation, _, cx| match &opened {
+                Some(opened) if *annotation.id() == OPENED_CODE.into() => (opened.show)(cx),
+                _ => shown.update(cx, |comments, cx| {
+                    comments.show(annotation.id(), cx).into_any_element()
+                }),
             })
     }
 

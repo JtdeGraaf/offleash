@@ -9,15 +9,21 @@ use rust_i18n::t;
 
 use crate::review::Review;
 
-/// What is shown under the changes after following a link.
-pub enum Peek {
+/// What a link leads to, shown while the reader keeps their place.
+pub struct Peek {
+    pub content: PeekContent,
+    /// The line with the link. Null for code that opens below the changes.
+    pub under: Option<DiffLinePosition>,
+}
+
+pub enum PeekContent {
     Message(SharedString),
     Choice(Vec<Place>),
     /// A whole file.
     File(Entity<DiffState>),
 }
 
-impl Peek {
+impl PeekContent {
     pub fn at(root: &Path, place: &Place, cx: &mut Context<Review>) -> Self {
         let source = match fs::read(root.join(&place.path)) {
             Ok(content) if content.is_empty() || content.contains(&0) => {
