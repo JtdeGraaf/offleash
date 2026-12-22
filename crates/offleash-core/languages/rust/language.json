@@ -1,6 +1,8 @@
 {
   "grammar": "rust",
+  "family": "rust",
   "fileExtensions": ["rs"],
   "queries": ["rust/symbols.scm"],
+  "typesStartUppercase": false,
   "ownObjectWords": ["self", "Self"]
 }

@@ -1,6 +1,8 @@
 {
   "grammar": "typescript",
+  "family": "javascript",
   "fileExtensions": ["ts", "mts", "cts"],
   "queries": ["typescript/symbols.scm"],
+  "typesStartUppercase": false,
   "ownObjectWords": ["this"]
 }

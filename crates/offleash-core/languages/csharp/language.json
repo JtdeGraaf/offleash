@@ -1,6 +1,8 @@
 {
   "grammar": "csharp",
+  "family": "csharp",
   "fileExtensions": ["cs"],
   "queries": ["csharp/symbols.scm"],
+  "typesStartUppercase": true,
   "ownObjectWords": ["this"]
 }

@@ -1,6 +1,8 @@
 {
   "grammar": "tsx",
+  "family": "javascript",
   "fileExtensions": ["tsx", "jsx", "js", "mjs"],
   "queries": ["typescript/symbols.scm", "tsx/components.scm"],
+  "typesStartUppercase": false,
   "ownObjectWords": ["this"]
 }

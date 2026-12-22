@@ -29,3 +29,7 @@
 (formal_parameter type: (_) @variable.type name: (identifier) @variable.name)
 ((enhanced_for_statement type: (_) @variable.type name: (identifier) @variable.name)
   (#not-eq? @variable.type "var"))
+
+; An imported name stands for its own type, so a call on `List` doesn't lead into this repository.
+(import_declaration
+  (scoped_identifier name: (identifier) @variable.name @variable.type))

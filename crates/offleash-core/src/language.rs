@@ -24,9 +24,13 @@ pub enum LanguageError {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Description {
     grammar: String,
+    /// Languages in one family can call each other directly.
+    family: String,
     file_extensions: Vec<String>,
     /// Paths from the `languages` folder, so languages can share a query.
     queries: Vec<String>,
+    /// Whether a capitalised name that isn't declared here can be taken for a library type.
+    types_start_uppercase: bool,
     /// Words for the object a method runs on, such as `this`.
     own_object_words: Vec<String>,
 }
@@ -34,6 +38,8 @@ struct Description {
 pub struct Language {
     pub(crate) grammar: tree_sitter::Language,
     pub(crate) query: Query,
+    pub(crate) family: String,
+    pub(crate) types_start_uppercase: bool,
     pub(crate) own_object_words: Vec<String>,
     file_extensions: Vec<String>,
 }
@@ -78,6 +84,8 @@ impl Language {
         Ok(Self {
             grammar,
             query,
+            family: description.family,
+            types_start_uppercase: description.types_start_uppercase,
             own_object_words: description.own_object_words,
             file_extensions: description.file_extensions,
         })
