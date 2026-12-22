@@ -22,6 +22,7 @@ The first build compiles GPUI and takes a while.
 ## Documents
 
 - [The idea and tech stack](docs/idea.md)
+- [Product](PRODUCT.md) and [design](DESIGN.md)
 - [Architecture](docs/architecture.md)
 - [Decisions](docs/decisions.md)
 - [Roadmap](ROADMAP.md)

@@ -3,6 +3,26 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-22 · Everything that can be data is data
+
+Colours, fonts, text, settings, limits and what the app knows about a language live in data files. Code reads them and
+never repeats a value. Details: [architecture.md](architecture.md#data-files).
+**Why:** Jan: "if something can be data driven it must be data driven". Changing the look or adding a language
+shouldn't mean changing the program's logic.
+
+## 2026-12-22 · The standard dark review tool, without a twist
+
+Offleash looks like a calm dark code review tool, with IntelliJ and Rider as the bar for finish. See
+[DESIGN.md](../DESIGN.md).
+**Why:** Jan compared seven styles, including three small twists on the standard, and chose the plain standard.
+
+## 2026-12-22 · Java, TypeScript, C# and Rust
+
+Click-through and flow order support Java, TypeScript/TSX, C# and Rust, next to SQL and PL/SQL scripts. The
+feasibility test uses huusplat (Java, TypeScript, SQL), slop-overflow (C#), Offleash itself (Rust) and the Spring
+Framework source for indexing speed.
+**Why:** Jan works in all of these, and one ticket can cross several.
+
 ## 2026-12-22 · Exact versions for GPUI Kit and Rust
 
 `gpui-kit` is pinned to `=1.1.0` and Rust to the version in `rust-toolchain.toml`. Dependabot skips `gpui-kit`.

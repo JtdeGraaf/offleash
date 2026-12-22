@@ -8,13 +8,16 @@ Kit for the window.
 1. [docs/idea.md](docs/idea.md): what the app is and why.
 2. [docs/architecture.md](docs/architecture.md): layout and rules. **Follow it.**
 3. [docs/decisions.md](docs/decisions.md): settled choices. Don't reopen them; propose a new entry instead.
-4. [ROADMAP.md](ROADMAP.md) and the GitHub issue you were given.
+4. [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md) before any work on the window.
+5. [ROADMAP.md](ROADMAP.md) and the GitHub issue you were given.
 
 ## Rules
 
 Jt's **`house-style`** skill from the `JtdeGraaf/agents` marketplace always applies. On top of that:
 
 - **No AI in the program.** No model, prompts, AI keys or calls to an AI service.
+- **Data-driven wherever possible.** Colours, fonts, text, settings, limits and language knowledge live in data files,
+  never in code. If a value could move to a data file, move it. See `docs/architecture.md`.
 - **Never disturb a watched worktree.** No writes, no git locks, no files kept open. Run git through `read_git`.
 - **Rules live in `offleash-core`.** The window only shows and forwards input.
 - **Don't guess GPUI Kit's API.** It is newer than your training data. Look it up in the pinned version's source or on

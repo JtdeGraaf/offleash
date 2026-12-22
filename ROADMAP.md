@@ -6,10 +6,13 @@ The order comes from [docs/idea.md](docs/idea.md).
 
 Prove the two least proven parts before building features: the light index and the GPUI window.
 
-- [ ] Index one large Java repo with tree-sitter.
+- [ ] Index huusplat (Java, TypeScript/TSX, SQL), slop-overflow (C#) and Offleash itself (Rust) with tree-sitter, with
+      each language described in data files.
+- [ ] Follow one call in huusplat from the frontend, through the endpoint, to the database script.
+- [ ] Index the Spring Framework source to measure speed; huusplat is too small for that.
 - [ ] One GPUI screen: a large diff with code colours, Ctrl+click and one comment box. Try GPUI Kit's own `Diff`
       component first.
-- [ ] Try tree-sitter's PL/SQL support on the real packages.
+- [ ] Try tree-sitter's PL/SQL support on real packages, once there are any to test with.
 - [ ] Check that `notify` stops cleanly when a watched folder is deleted.
 - [ ] Measure on Windows:
 

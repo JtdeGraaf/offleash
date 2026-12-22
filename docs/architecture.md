@@ -13,6 +13,23 @@ crates/
 
 The window doesn't use the core yet; that dependency arrives with the first real screen.
 
+## Data files
+
+If something can be data, it is data. Code holds the rules and reads the values.
+
+| What | Where |
+| --- | --- |
+| Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
+| Text the user reads | `crates/offleash-window/locales/*.yml` |
+| Languages (planned) | One folder per language in `offleash-core`: file extensions, test file patterns and tree-sitter queries that find methods and calls |
+| Settings and limits (planned) | A settings file with defaults, such as how long a worktree stays "active" |
+
+A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never
+name a language.
+
+Data files are built into the program. Each one has a test that fails on a mistake in the file, because GPUI Kit
+silently skips theme settings it doesn't know.
+
 ## Reading worktrees
 
 An agent may be working in any worktree the app watches, so:
