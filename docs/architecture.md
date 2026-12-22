@@ -21,7 +21,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
-| Languages (planned) | One folder per language in `offleash-core`: file extensions, test file patterns and tree-sitter queries that find methods and calls |
+| Languages | One folder per language in `crates/offleash-core/languages`: file extensions and tree-sitter queries that find methods and calls. Test file patterns follow with the missing tests mark |
 | Settings and limits (planned) | A settings file with defaults, such as how long a worktree stays "active" |
 
 A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never

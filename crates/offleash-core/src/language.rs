@@ -1,0 +1,97 @@
+use std::path::Path;
+
+use include_dir::{Dir, include_dir};
+use serde::Deserialize;
+use thiserror::Error;
+use tree_sitter::{Query, QueryError};
+
+static LANGUAGE_FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages");
+const DESCRIPTION_FILE: &str = "language.json";
+
+#[derive(Debug, Error)]
+pub enum LanguageError {
+    #[error("language file {0} is missing or not UTF-8")]
+    MissingFile(String),
+    #[error("{0} is not a valid language description: {1}")]
+    InvalidDescription(String, #[source] serde_json::Error),
+    #[error("{0} asks for the unknown grammar {1}")]
+    UnknownGrammar(String, String),
+    #[error("the queries of {0} are not valid: {1}")]
+    InvalidQuery(String, #[source] QueryError),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Description {
+    grammar: String,
+    file_extensions: Vec<String>,
+    /// Paths from the `languages` folder, so languages can share a query.
+    queries: Vec<String>,
+}
+
+pub struct Language {
+    pub(crate) grammar: tree_sitter::Language,
+    pub(crate) query: Query,
+    file_extensions: Vec<String>,
+}
+
+/// Every language described in the `languages` folder.
+pub struct Languages(Vec<Language>);
+
+impl Languages {
+    pub fn load() -> Result<Self, LanguageError> {
+        LANGUAGE_FILES
+            .dirs()
+            .map(|folder| Language::load(&folder.path().join(DESCRIPTION_FILE)))
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    pub fn for_file(&self, path: &Path) -> Option<&Language> {
+        let extension = path.extension()?.to_str()?;
+        self.0
+            .iter()
+            .find(|language| language.file_extensions.iter().any(|own| own == extension))
+    }
+}
+
+impl Language {
+    fn load(description_path: &Path) -> Result<Self, LanguageError> {
+        let shown_path = description_path.display().to_string();
+        let description: Description = serde_json::from_str(read_file(description_path)?)
+            .map_err(|error| LanguageError::InvalidDescription(shown_path.clone(), error))?;
+        let grammar = find_grammar(&description.grammar).ok_or_else(|| {
+            LanguageError::UnknownGrammar(shown_path.clone(), description.grammar.clone())
+        })?;
+        let query_text = description
+            .queries
+            .iter()
+            .map(|path| read_file(Path::new(path)))
+            .collect::<Result<Vec<_>, _>>()?
+            .join("\n");
+        let query = Query::new(&grammar, &query_text)
+            .map_err(|error| LanguageError::InvalidQuery(shown_path, error))?;
+
+        Ok(Self {
+            grammar,
+            query,
+            file_extensions: description.file_extensions,
+        })
+    }
+}
+
+fn read_file(path: &Path) -> Result<&'static str, LanguageError> {
+    LANGUAGE_FILES
+        .get_file(path)
+        .and_then(|file| file.contents_utf8())
+        .ok_or_else(|| LanguageError::MissingFile(path.display().to_string()))
+}
+
+/// Parsers are compiled in, so this is the one place that names them.
+fn find_grammar(name: &str) -> Option<tree_sitter::Language> {
+    let grammar = match name {
+        "java" => tree_sitter_java::LANGUAGE,
+        _ => return None,
+    };
+    Some(grammar.into())
+}
