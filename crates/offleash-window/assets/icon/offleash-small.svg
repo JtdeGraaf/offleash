@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Offleash, for 24 pixels and less</title>
+  <rect width="256" height="256" rx="48" fill="#f2c14e"/>
+  <g fill="none" stroke-linecap="round">
+    <g transform="translate(142 140) rotate(0) scale(0.92) translate(-128 -140)">
+      <path d="M80 126 L36 104 M72 162 H24 M80 194 L40 222 M176 126 L220 104 M184 162 H232 M176 194 L216 222" stroke="#1c1d1f" stroke-width="22"/>
+      <path d="M106 58 L84 18 M150 58 L172 18" stroke="#1c1d1f" stroke-width="20"/>
+      <path d="M80 98 C80 32 176 32 176 98Z" fill="#1c1d1f"/>
+      <ellipse cx="128" cy="164" rx="64" ry="72" fill="#1c1d1f"/>
+      <path d="M86 98 H170" stroke="#d8443c" stroke-width="32"/>
+    </g>
+    <path d="M103 101 C62 96 66 62 30 40" stroke="#d8443c" stroke-width="26"/>
+  </g>
+</svg>

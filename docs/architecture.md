@@ -109,7 +109,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | What | Where |
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
-| The icon | `crates/offleash-window/assets/icon`. The `.ico` is the `.svg` in all sizes Windows asks for, so make it again after a change |
+| The icon | `crates/offleash-window/assets/icon`. The `.ico` has `offleash-small.svg` up to 24 pixels and `offleash.svg` above that, so make it again after a change |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
 | Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits, how constructors are called and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
 | Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win one by one, also inside a group, from `%APPDATA%\Offleash\settings.json` |
