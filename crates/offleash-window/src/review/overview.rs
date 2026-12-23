@@ -10,15 +10,15 @@ use gpui_kit::{
 use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
-use crate::review::Review;
 use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
+use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
 /// Longer lines are hard to follow from the name to the counts.
 const WIDEST_REMS: f32 = 60.;
 
-impl Review {
+impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
@@ -79,8 +79,8 @@ impl Review {
                 .primary()
                 .small()
                 .label(t!("overview.next_in_stack", name = name).to_string())
-                .on_click(cx.listener(move |review, _, _, cx| {
-                    review.choose_branch(Some(chosen.clone()), None, cx);
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
         });
         let progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
@@ -132,7 +132,7 @@ impl Review {
     }
 }
 
-fn show_section(title: String, cx: &Context<Review>) -> gpui_kit::Div {
+fn show_section(title: String, cx: &Context<LoadedReview>) -> gpui_kit::Div {
     div().flex().flex_col().w_full().child(
         div()
             .pb_1()
@@ -144,7 +144,7 @@ fn show_section(title: String, cx: &Context<Review>) -> gpui_kit::Div {
     )
 }
 
-fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyElement {
+fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
     let is_reviewed = group.is_reviewed();
     let title_color = if is_reviewed {
@@ -230,7 +230,7 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
         .into_any_element()
 }
 
-fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<Review>) -> impl IntoElement {
+fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<LoadedReview>) -> impl IntoElement {
     let path = change.path.clone();
     let open = Button::new(SharedString::from(format!("easy to miss {path}")))
         .link()

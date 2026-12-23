@@ -9,17 +9,14 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, CursorStyle, Entity, Focusable as _,
+    AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
     NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, assets, div,
-    px, transparent_black,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
+    transparent_black,
 };
 use offleash_core::index::Place;
 use rust_i18n::t;
@@ -28,11 +25,11 @@ use crate::comments::{Comments, OpenedUnder};
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::loaded::LoadedReview;
 use crate::review::moved::show_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
 use crate::review::stepping::Step;
-use crate::review::{Content, Review};
 
 actions!(
     review,
@@ -53,7 +50,7 @@ actions!(
     ]
 );
 
-const KEY_CONTEXT: &str = "Review";
+pub(super) const KEY_CONTEXT: &str = "Review";
 /// What Windows takes for a double click, unless the user chose another time.
 const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(500);
 
@@ -82,18 +79,11 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-impl Render for Review {
+impl Render for LoadedReview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Without focus somewhere, the keys for back and forward would do nothing.
-        if window.focused(cx).is_none() {
-            self.focus.focus(window, cx);
-        }
         self.update_search(cx);
-        self.make_pickers(window, cx);
-        if std::mem::take(&mut self.wants_focus_on_code)
-            && let Content::Changes(live) = &self.content
-        {
-            match live.shown_diff() {
+        if std::mem::take(&mut self.wants_focus_on_code) {
+            match self.live.shown_diff() {
                 Some(diff) => diff.focus_handle(cx).focus(window, cx),
                 None => self.focus.focus(window, cx),
             }
@@ -102,93 +92,79 @@ impl Render for Review {
             self.comments
                 .update(cx, |comments, cx| comments.show_loose_draft(cx))
         });
-        let problem = self.comments.read(cx).problem();
-        let unsaved = self
-            .has_tried_to_leave(cx)
+        let comments = self.comments.read(cx);
+        let unsaved = comments
+            .has_tried_to_leave()
             .then(|| SharedString::from(t!("review.not_saved_yet").to_string()));
-        let notices = self
-            .notice
-            .iter()
-            .chain(problem)
-            .chain(&unsaved)
-            .map(|notice| {
-                let text = Label::new(notice.clone()).text_color(cx.theme().warning);
-                div().flex_none().px_3().py_1().child(text)
-            });
-        let body = match &self.content {
-            Content::Message(text) => show_message(text.clone()),
-            Content::Changes(live) => self.show_live(live, window, cx),
-        };
+        let notices = self.notice.iter().chain(comments.problem()).chain(&unsaved);
+        let notices: Vec<Div> = notices.map(|notice| show_notice(notice, cx)).collect();
         div()
             .flex()
             .flex_col()
             .size_full()
-            .track_focus(&self.focus)
-            .key_context(KEY_CONTEXT)
-            .on_action(cx.listener(|review, _: &FindInCode, window, cx| {
-                review.open_search(window, cx);
-            }))
-            .on_action(cx.listener(|review, _: &NextHit, window, cx| {
-                review.go_to_hit(Step::Next, window, cx);
-            }))
-            .on_action(cx.listener(|review, _: &PreviousHit, window, cx| {
-                review.go_to_hit(Step::Previous, window, cx);
-            }))
-            .on_action(cx.listener(|review, _: &CloseOpened, window, cx| {
-                if review.is_typing_search(window, cx) {
-                    review.close_search(cx);
-                    return;
-                }
-                // Escape is for the comment first.
-                if review.comments.read(cx).draft_line().is_some() || review.peek.is_none() {
-                    cx.propagate();
-                } else {
-                    review.close_opened(cx);
-                }
-            }))
-            .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
-            .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
-            .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
-            .on_action(
-                cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)),
-            )
-            .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
-            .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
-                review.comment_on_change(window, cx);
-            }))
-            .on_action(cx.listener(|review, _: &OpenInEditor, _, cx| {
-                // The code of a branch in git is not in a file.
-                if review.is_live() {
-                    review.open_in_editor(None, cx);
-                }
-            }))
-            .on_action(cx.listener(|review, _: &NextChange, window, cx| {
-                review.step(Step::Next, window, cx);
-            }))
-            .on_action(cx.listener(|review, _: &PreviousChange, window, cx| {
-                review.step(Step::Previous, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|review, _, _, cx| review.go_back(cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|review, _, _, cx| review.go_forward(cx)),
-            )
-            .child(self.show_bar(window, cx))
             .children(notices)
             .children(loose_draft.flatten())
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().child(self.show_panels(window, cx)))
     }
 }
 
-impl Review {
+impl LoadedReview {
+    /// What the keys do. They also work while the focus is in the bar above the changes.
+    pub(super) fn with_keys(page: Div, cx: &Context<Self>) -> Div {
+        page.on_action(cx.listener(|review, _: &FindInCode, window, cx| {
+            review.open_search(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &NextHit, window, cx| {
+            review.go_to_hit(Step::Next, window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &PreviousHit, window, cx| {
+            review.go_to_hit(Step::Previous, window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &CloseOpened, window, cx| {
+            if review.is_typing_search(window, cx) {
+                review.close_search(cx);
+                return;
+            }
+            // Escape is for the comment first.
+            if review.comments.read(cx).draft_line().is_some() || review.peek.is_none() {
+                cx.propagate();
+            } else {
+                review.close_opened(cx);
+            }
+        }))
+        .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
+        .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
+        .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
+        .on_action(cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)))
+        .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
+        .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
+            review.comment_on_change(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &OpenInEditor, _, cx| {
+            // The code of a branch in git is not in a file.
+            if review.is_live() {
+                review.open_in_editor(None, cx);
+            }
+        }))
+        .on_action(cx.listener(|review, _: &NextChange, window, cx| {
+            review.step(Step::Next, window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &PreviousChange, window, cx| {
+            review.step(Step::Previous, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Back),
+            cx.listener(|review, _, _, cx| review.go_back(cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Forward),
+            cx.listener(|review, _, _, cx| review.go_forward(cx)),
+        )
+    }
+
     /// Whether text is being written for a line that is gone, or that is not on this page while the reader leaves.
     fn has_loose_draft(&self, cx: &App) -> bool {
-        let Content::Changes(live) = &self.content else {
-            return false;
-        };
+        let live = &self.live;
         let comments = self.comments.read(cx);
         let Some(line) = comments.draft_line() else {
             return false;
@@ -280,10 +256,8 @@ impl Review {
         room: Pixels,
         cx: &mut Context<Self>,
     ) {
-        if let Content::Changes(live) = &self.content {
-            let needed = px(live.settings.opened_code_height as f32);
-            self.make_room(line, room, needed, cx);
-        }
+        let needed = px(self.live.settings.opened_code_height as f32);
+        self.make_room(line, room, needed, cx);
     }
 
     /// Moves a line up when what opened under it would fall off the screen.
@@ -294,9 +268,10 @@ impl Review {
         needed: Pixels,
         cx: &mut Context<Self>,
     ) {
-        let (Some(peek), Content::Changes(live)) = (&self.peek, &self.content) else {
+        let Some(peek) = &self.peek else {
             return;
         };
+        let live = &self.live;
         if room > needed || !live.has_room_under(peek, cx) {
             return;
         }
@@ -424,151 +399,13 @@ impl Review {
             .into_any_element()
     }
 
-    fn show_bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let follow = Button::new("follow")
-            .ghost()
-            .small()
-            .icon(assets::IconName::Radio)
-            .when(self.has_wide_window(window), |button| {
-                button.label(t!("review.follow").to_string())
-            })
-            .accessibility_label(t!("review.follow").to_string())
-            .selected(self.is_following)
-            .tooltip(t!("review.follow_hint").to_string())
-            .on_click(cx.listener(|review, _, _, cx| {
-                review.set_following(!review.is_following, cx);
-            }));
-        let side_by_side = match &self.content {
-            Content::Message(_) => None,
-            Content::Changes(live) => {
-                let is_on = live.settings.side_by_side;
-                Some(
-                    Button::new("side-by-side")
-                        .ghost()
-                        .small()
-                        .icon(assets::IconName::Columns2)
-                        .selected(is_on)
-                        .tooltip(t!("review.side_by_side").to_string())
-                        .accessibility_label(t!("review.side_by_side").to_string())
-                        .on_click(cx.listener(move |review, _, _, cx| {
-                            review.set_side_by_side(!is_on, cx);
-                        })),
-                )
-            }
-        };
-        let go_back = Button::new("go-back")
-            .ghost()
-            .small()
-            .icon(IconName::ChevronLeft)
-            .tooltip(t!("review.go_back").to_string())
-            .accessibility_label(t!("review.go_back").to_string())
-            .disabled(!self.history.has_back())
-            .on_click(cx.listener(|review, _, _, cx| review.go_back(cx)));
-        let go_forward = Button::new("go-forward")
-            .ghost()
-            .small()
-            .icon(IconName::ChevronRight)
-            .tooltip(t!("review.go_forward").to_string())
-            .accessibility_label(t!("review.go_forward").to_string())
-            .disabled(!self.history.has_forward())
-            .on_click(cx.listener(|review, _, _, cx| review.go_forward(cx)));
-        let previous_change = Button::new("previous-change")
-            .ghost()
-            .small()
-            .icon(IconName::ChevronUp)
-            .tooltip(t!("review.previous_change").to_string())
-            .accessibility_label(t!("review.previous_change").to_string())
-            .on_click(cx.listener(|review, _, window, cx| {
-                review.step(Step::Previous, window, cx);
-            }));
-        let next_change = Button::new("next-change")
-            .ghost()
-            .small()
-            .icon(IconName::ChevronDown)
-            .tooltip(t!("review.next_change").to_string())
-            .accessibility_label(t!("review.next_change").to_string())
-            .on_click(cx.listener(|review, _, window, cx| {
-                review.step(Step::Next, window, cx);
-            }));
-        let held = self.comments.read(cx).count_held();
-        let send = (held > 0).then(|| {
-            Button::new("send-comments")
-                .primary()
-                .small()
-                .label(t!("review.send_comments", count = held).to_string())
-                .on_click(cx.listener(|review, _, _, cx| {
-                    review
-                        .comments
-                        .update(cx, |comments, cx| comments.send_held(cx));
-                }))
-        });
-        let files = Button::new("toggle-files")
-            .ghost()
-            .small()
-            .icon(IconName::PanelLeft)
-            .tooltip(t!("panel.toggle").to_string())
-            .accessibility_label(t!("panel.toggle").to_string())
-            .on_click(cx.listener(|review, _, window, cx| {
-                review.shows_files = Some(!review.is_showing_files(window));
-                cx.notify();
-            }));
-        // Where you are is on the left, and how to look at it on the right.
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .text_sm()
-            .bg(cx.theme().sidebar)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .child(files)
-                    .child(go_back)
-                    .child(go_forward),
-            )
-            .child(self.show_comparison(window, cx))
-            .children(self.show_pull_request(cx))
-            .children(send)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .child(previous_change)
-                    .child(next_change)
-                    .children(side_by_side),
-            )
-            .children(self.is_live().then_some(follow))
-            .children(self.version.branch().map(|_| {
-                div()
-                    .id("not-live")
-                    .flex_none()
-                    .text_color(cx.theme().muted_foreground)
-                    .tooltip(|window, cx| {
-                        Tooltip::new(t!("review.not_live_reason").to_string()).build(window, cx)
-                    })
-                    .child(t!("review.not_live").to_string())
-            }))
+    pub(super) fn is_showing_files(&self, window: &Window) -> bool {
+        self.shows_files
+            .unwrap_or_else(|| self.live.has_room(window))
     }
 
-    fn is_showing_files(&self, window: &Window) -> bool {
-        let Content::Changes(live) = &self.content else {
-            return false;
-        };
-        self.shows_files.unwrap_or_else(|| live.has_room(window))
-    }
-
-    pub(super) fn has_wide_window(&self, window: &Window) -> bool {
-        match &self.content {
-            Content::Changes(live) => live.has_room(window),
-            Content::Message(_) => true,
-        }
-    }
-
-    fn show_live(&self, live: &LiveChanges, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn show_panels(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let live = &self.live;
         let changes = self.show_changes(live, cx);
         if !self.is_showing_files(window) {
             return changes;
@@ -656,9 +493,11 @@ impl Review {
 
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let page = match live.shown_diff() {
-            _ if live.changes.files().is_empty() => {
-                show_message(t!("review.empty", base = self.base).to_string().into())
-            }
+            _ if live.changes.files().is_empty() => show_message(
+                t!("review.empty", base = live.source.base)
+                    .to_string()
+                    .into(),
+            ),
             None => self.show_start(live, cx),
             Some(state) => self.show_changed_code(live, state, cx),
         };
@@ -685,9 +524,9 @@ impl Review {
     }
 
     fn show_opened(&self, cx: &Context<Self>) -> AnyElement {
-        match (&self.peek, &self.content) {
-            (Some(peek), Content::Changes(live)) => self.show_peek(peek, live, cx),
-            _ => div().into_any_element(),
+        match &self.peek {
+            Some(peek) => self.show_peek(peek, &self.live, cx),
+            None => div().into_any_element(),
         }
     }
 
@@ -822,7 +661,7 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
 fn show_since_review_choice(
     path: SharedString,
     is_since_review: bool,
-    review: &Entity<Review>,
+    review: &Entity<LoadedReview>,
 ) -> Button {
     let review = review.clone();
     let text = if is_since_review {
@@ -841,7 +680,13 @@ fn show_since_review_choice(
         })
 }
 
-fn show_message(text: SharedString) -> AnyElement {
+/// Something the reader has to know, above the code.
+pub(super) fn show_notice(text: &SharedString, cx: &App) -> Div {
+    let text = Label::new(text.clone()).text_color(cx.theme().warning);
+    div().flex_none().px_3().py_1().child(text)
+}
+
+pub(super) fn show_message(text: SharedString) -> AnyElement {
     div()
         .flex()
         .size_full()
@@ -856,7 +701,7 @@ fn show_choice(
     way: WayToOpen,
     under: Option<DiffLinePosition>,
     height: Pixels,
-    cx: &Context<Review>,
+    cx: &Context<LoadedReview>,
 ) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
     let buttons = places.iter().enumerate().map(|(number, found)| {

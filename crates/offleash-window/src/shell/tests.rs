@@ -132,7 +132,7 @@ fn a_comment_that_is_being_written_keeps_its_branch(cx: &mut TestAppContext) {
 
     switch_to_new_branch(&worktree, "second");
     program.wait_until("the notice", |program| {
-        program.on_screen(|review, _| review.has_notice())
+        program.on_screen(Review::has_notice)
     });
     assert_eq!(program.tabs(), ["first"]);
 

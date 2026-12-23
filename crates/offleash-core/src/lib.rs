@@ -14,6 +14,7 @@ pub mod groups;
 pub mod inbox;
 pub mod index;
 pub mod language;
+pub mod look;
 pub mod mcp;
 pub mod moved;
 pub mod origin;

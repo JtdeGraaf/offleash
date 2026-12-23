@@ -367,3 +367,28 @@ fn group_the_rest(
         })
         .collect()
 }
+
+/// The place of each group in the order to read them, from 1. Only code and arranged groups have one.
+pub fn number_groups(groups: &[Group]) -> Vec<Option<usize>> {
+    let mut count = 0;
+    groups
+        .iter()
+        .map(|group| {
+            let has_order = matches!(group.kind, GroupKind::Code | GroupKind::Arranged);
+            count += usize::from(has_order);
+            has_order.then_some(count)
+        })
+        .collect()
+}
+
+/// From `start` to the end and then from the first. Nobody has to read generated files.
+pub fn find_next_to_review(
+    groups: &[Group],
+    start: usize,
+    is_reviewed: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let count = groups.len();
+    (0..count)
+        .map(|distance| (start + distance) % count)
+        .find(|&number| groups[number].kind != GroupKind::Generated && !is_reviewed(number))
+}

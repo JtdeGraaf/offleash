@@ -12,8 +12,8 @@ use gpui_kit::{App, Entity, SharedString};
 use offleash_core::moved::{MovedCode, MovedPiece};
 use rust_i18n::t;
 
-use crate::review::Review;
 use crate::review::live::LiveChanges;
+use crate::review::loaded::LoadedReview;
 
 /// One side of moved code: the lines that were removed, or the ones that were added.
 struct MovedSide<'a> {
@@ -106,7 +106,11 @@ impl LiveChanges {
 }
 
 /// Puts a button beside every start of moved code.
-pub(super) fn show_ways_to_moved(diff: Diff, live: &LiveChanges, review: Entity<Review>) -> Diff {
+pub(super) fn show_ways_to_moved(
+    diff: Diff,
+    live: &LiveChanges,
+    review: Entity<LoadedReview>,
+) -> Diff {
     let mut other_places = HashMap::new();
     let markers: Vec<DiffGutterMarker> = live
         .moved_on_page()

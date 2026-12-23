@@ -9,9 +9,10 @@ use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
+use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::{jump_to_line, scroll_to_top};
-use crate::review::{Content, Review, ShownPlace};
+use crate::review::loaded::{LoadedEvent, LoadedReview};
 
 /// A place in the code to come back to.
 pub(super) struct Spot {
@@ -39,14 +40,11 @@ enum PageSpot {
     Group(Vec<String>, Option<DiffLinePosition>),
 }
 
-impl Review {
+impl LoadedReview {
     /// Goes to a line, or to the changes in a file.
-    pub fn show_place(&mut self, place: Option<ShownPlace>, cx: &mut Context<Self>) {
-        let (Some(place), Content::Changes(live)) = (place, &self.content) else {
-            return;
-        };
+    pub(super) fn show_place(&mut self, place: ShownPlace, cx: &mut Context<Self>) {
         self.is_following = false;
-        if place.line.is_none() && live.files.contains_key(&place.path) {
+        if place.line.is_none() && self.live.files.contains_key(&place.path) {
             self.show_file_in_group(&place.path, cx);
             return;
         }
@@ -59,9 +57,7 @@ impl Review {
 
     /// The same line on the new side, when it is an unchanged line on the old side.
     pub(super) fn as_new_line(&self, position: DiffLinePosition) -> DiffLinePosition {
-        let Content::Changes(live) = &self.content else {
-            return position;
-        };
+        let live = &self.live;
         if position.side() == DiffSide::Modified {
             return position;
         }
@@ -108,9 +104,7 @@ impl Review {
         let Some(MadeRoom { line, top_before }) = self.made_room.take() else {
             return;
         };
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(diff) = live.shown_diff() else {
             return;
         };
@@ -128,9 +122,7 @@ impl Review {
 
     /// Opens the line the reader is at in their own editor. Without a path that is in the file at the top.
     pub(super) fn open_in_editor(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
             return;
         };
@@ -145,7 +137,7 @@ impl Review {
         let Some((path, line)) = place.or_else(|| Some((path?.to_owned(), 1))) else {
             return;
         };
-        let file = live.root.join(path);
+        let file = live.source.root.join(path);
         if let Err(error) = open_in_editor(&live.settings.editor, &file, line) {
             let text = t!("review.not_opened", reason = error.text()).to_string();
             self.notice = Some(text.into());
@@ -154,13 +146,12 @@ impl Review {
     }
 
     fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {
-        match &self.content {
-            // The index knows the code as it is now, not the removed lines.
-            Content::Changes(live) if line.side() == DiffSide::Modified => {
-                live.index.find_links(line.path(), line.line()).collect()
-            }
-            _ => Vec::new(),
+        // The index knows the code as it is now, not the removed lines.
+        if line.side() == DiffSide::Original {
+            return Vec::new();
         }
+        let links = self.live.index.find_links(line.path(), line.line());
+        links.collect()
     }
 
     pub(super) fn find_link(
@@ -186,9 +177,7 @@ impl Review {
         under: Option<DiffLinePosition>,
         cx: &mut Context<Self>,
     ) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let line = position.position();
         let places = live
             .index
@@ -226,9 +215,7 @@ impl Review {
         cx: &mut Context<Self>,
     ) {
         self.remember_spot(cx);
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let content = PeekContent::at(&live.source, place, live.settings.lines_above_edit, cx);
         self.open_peek(Peek { content, under });
         self.pause_following(cx);
@@ -239,9 +226,7 @@ impl Review {
     /// changes opens below them.
     pub(super) fn show_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
         self.remember_spot(cx);
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let group = live.group_of(position.path());
         let shows_all = matches!(live.page, Page::AllChanges);
         if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {
@@ -249,16 +234,13 @@ impl Review {
                 self.open_group(number, cx);
                 // What is new since a review doesn't have the old lines of the base.
                 if position.side() == DiffSide::Original
-                    && let Content::Changes(live) = &self.content
-                    && live.since_review_on_page(position.path()).is_some()
+                    && self.live.since_review_on_page(position.path()).is_some()
                 {
                     self.show_whole_change(position.path(), true, cx);
                 }
             }
-            if let Content::Changes(live) = &self.content
-                && let Some(diff) = live.shown_diff()
-            {
-                let lines_above = live.settings.lines_above_edit;
+            if let Some(diff) = self.live.shown_diff() {
+                let lines_above = self.live.settings.lines_above_edit;
                 diff.update(cx, |diff, cx| {
                     diff.set_file_collapsed(position.path(), false, cx);
                     jump_to_line(diff, &position, lines_above, cx);
@@ -284,12 +266,10 @@ impl Review {
     pub(super) fn show_change(&mut self, path: &str, cx: &mut Context<Self>) {
         self.remember_spot(cx);
         self.show_all_changes(cx);
-        if let Content::Changes(live) = &self.content {
-            live.diff.update(cx, |diff, cx| {
-                diff.set_file_collapsed(path, false, cx);
-                diff.scroll_to_file(path, cx);
-            });
-        }
+        self.live.diff.update(cx, |diff, cx| {
+            diff.set_file_collapsed(path, false, cx);
+            diff.scroll_to_file(path, cx);
+        });
         self.close_peek();
         self.pause_following(cx);
         cx.notify();
@@ -321,9 +301,10 @@ impl Review {
         };
         let branch = comment.branch.clone();
         if comments.is_writing(cx) {
-            self.ask_to_save(cx);
+            self.comments
+                .update(cx, |comments, cx| comments.ask_to_save(cx));
         } else {
-            self.choose_branch(branch, Some(place), cx);
+            cx.emit(LoadedEvent::BranchChosen(branch, Some(place)));
         }
     }
 
@@ -334,9 +315,7 @@ impl Review {
     }
 
     fn current_spot(&self, cx: &App) -> Option<Spot> {
-        let Content::Changes(live) = &self.content else {
-            return None;
-        };
+        let live = &self.live;
         let top = |diff: &Entity<DiffState>| diff.read(cx).top_visible_line(DiffSide::Modified);
         let page = match &live.page {
             Page::Overview => PageSpot::Overview,
@@ -389,9 +368,7 @@ impl Review {
                 top
             }
             PageSpot::Group(paths, top) => {
-                let Content::Changes(live) = &self.content else {
-                    return;
-                };
+                let live = &self.live;
                 // An edit can have taken them all away.
                 match live.find_group(&paths) {
                     Some(number) => self.open_group(number, cx),
@@ -400,9 +377,7 @@ impl Review {
                 top
             }
         };
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         if let Some(diff) = live.shown_diff() {
             match top {
                 Some(line) => diff.update(cx, |diff, cx| diff.scroll_to_line(line, cx)),

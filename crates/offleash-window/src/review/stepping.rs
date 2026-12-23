@@ -7,7 +7,7 @@ use offleash_core::comments::Side;
 
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
-use crate::review::{Content, Review};
+use crate::review::loaded::LoadedReview;
 
 /// The change the reader stepped to.
 pub(super) struct CurrentChange {
@@ -112,23 +112,19 @@ impl LiveChanges {
     }
 }
 
-impl Review {
+impl LoadedReview {
     /// After the last change of a group comes the first of the next group.
     pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(line) = self.find_stop(step, cx) {
             self.stop_at(line, window, cx);
             return;
         }
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(number) = live.group_to_step_to(step) else {
             return;
         };
         self.show_group(number, cx);
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let stops = live
             .shown_diff()
             .map(|diff| live.stops(diff.read(cx)))
@@ -144,9 +140,7 @@ impl Review {
 
     /// Null when there is no change left on this page.
     fn find_stop(&self, step: Step, cx: &App) -> Option<DiffLinePosition> {
-        let Content::Changes(live) = &self.content else {
-            return None;
-        };
+        let live = &self.live;
         let diff = live.shown_diff()?.read(cx);
         let stops = live.stops(diff);
         let current = self.shown_change(diff);
@@ -168,9 +162,7 @@ impl Review {
 
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_following(cx);
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(diff) = live.shown_diff() else {
             return;
         };
@@ -190,9 +182,7 @@ impl Review {
 
     /// Starts a comment on the change the reader stepped to.
     pub(super) fn comment_on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
             return;
         };
@@ -207,9 +197,7 @@ impl Review {
     }
 
     fn remember_top(&mut self, cx: &App) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let top = live
             .shown_diff()
             .and_then(|diff| diff.read(cx).top_visible_line(DiffSide::Modified));

@@ -15,8 +15,8 @@ use rust_i18n::t;
 
 use crate::peek::PeekContent;
 use crate::review::live::jump_to_line;
+use crate::review::loaded::LoadedReview;
 use crate::review::stepping::{Step, TopOfScreen};
-use crate::review::{Content, Review};
 
 const FIELD_WIDTH_REMS: f32 = 20.;
 
@@ -49,12 +49,10 @@ struct SearchedCode {
     version: usize,
 }
 
-impl Review {
+impl LoadedReview {
     /// Opens the search, or goes back to it. The start page has no code, so from there it searches all changes.
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let opened_code = self.opened_code().cloned();
         let is_in_opened_code = opened_code
             .as_ref()
@@ -125,9 +123,7 @@ impl Review {
     }
 
     fn code_to_search(&self, is_in_opened_code: bool) -> Option<&Entity<DiffState>> {
-        let Content::Changes(live) = &self.content else {
-            return None;
-        };
+        let live = &self.live;
         self.opened_code()
             .filter(|_| is_in_opened_code)
             .or_else(|| live.shown_diff())
@@ -135,9 +131,10 @@ impl Review {
 
     /// Searches again when the text or the code is different now.
     pub(super) fn update_search(&mut self, cx: &App) {
-        let (Some(search), Content::Changes(live)) = (&self.search, &self.content) else {
+        let Some(search) = &self.search else {
             return;
         };
+        let live = &self.live;
         let code = self.code_to_search(search.is_in_opened_code).cloned();
         let text = search.input.read(cx).value();
         let searched = code.as_ref().map(|code| SearchedCode {
@@ -173,9 +170,10 @@ impl Review {
             return;
         }
         self.update_search(cx);
-        let (Some(search), Content::Changes(live)) = (&self.search, &self.content) else {
+        let Some(search) = &self.search else {
             return;
         };
+        let live = &self.live;
         let Some(code) = self.code_to_search(search.is_in_opened_code).cloned() else {
             return;
         };

@@ -1,34 +1,30 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::thread;
 use std::time::SystemTime;
 
 use async_channel::{Receiver, unbounded};
-use globset::GlobSet;
 use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Window, px};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
-use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
-use offleash_core::comments::{CommentStore, WorktreeKey};
-use offleash_core::companions::{MissingFile, PastChanges};
-use offleash_core::database::DatabaseError;
-use offleash_core::git::{GitError, find_worktree_root};
-use offleash_core::groups::{Group, Grouping, group_changes};
-use offleash_core::inbox::{Worktree, find_worktree, read_branch};
-use offleash_core::index::{Index, IndexUpdate};
-use offleash_core::language::Languages;
-use offleash_core::moved::{MovedCode, find_moved_code};
-use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, save_progress};
-use offleash_core::settings::{
-    FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
+use offleash_core::changes::{Changes, Edit, FileChange};
+use offleash_core::comments::WorktreeKey;
+use offleash_core::companions::MissingFile;
+use offleash_core::groups::Group;
+use offleash_core::inbox::Worktree;
+use offleash_core::index::Index;
+use offleash_core::look::{
+    Comparison, FirstLook, LatestCode, LatestLook, LookError, ReadChanges, ReadReview, Source,
+    look_first,
 };
-use offleash_core::version::Version;
-use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
+use offleash_core::moved::MovedCode;
+use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, save_progress};
+use offleash_core::settings::Settings;
+use offleash_core::watch::WatchEvent;
 use rust_i18n::t;
 use thiserror::Error;
 
@@ -39,7 +35,6 @@ use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 
 /// The changes on screen, and everything known about them.
 pub(super) struct LiveChanges {
-    pub(super) root: PathBuf,
     pub(super) source: Source,
     /// Shared with the work in the background.
     pub(super) index: Arc<Index>,
@@ -84,85 +79,19 @@ pub(super) struct SinceReview {
 
 /// What there is to show when a review opens.
 pub(super) enum Opening {
-    Look(Box<FirstLook>),
+    Read(
+        Box<ReadReview>,
+        HashMap<String, DiffFile>,
+        Receiver<WatchEvent>,
+    ),
     /// Another branch is checked out by now. This is what the worktree is.
     Moved(Worktree),
-}
-
-/// Everything read when a worktree opens.
-pub(super) struct FirstLook {
-    pub(super) source: Source,
-    pub(super) index: Index,
-    pub(super) changes: Changes,
-    pub(super) files: HashMap<String, DiffFile>,
-    pub(super) settings: Settings,
-    pub(super) grouped: GroupedChanges,
-    pub(super) arrangements: Arrangements,
-    pub(super) arranged: Vec<ArrangedGroup>,
-    pub(super) comments: CommentStore,
-    pub(super) worktree: WorktreeKey,
-    pub(super) reviewed: ReviewedFiles,
-    /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
-    pub(super) watch: Option<Result<(WorktreeWatch, Receiver<WatchEvent>), String>>,
-}
-
-/// Where the changes come from.
-#[derive(Clone)]
-pub struct Source {
-    data_folder: Arc<Path>,
-    pub root: PathBuf,
-    pub version: Version,
-    /// Null when a commit is checked out.
-    branch: Option<String>,
-    base: String,
-    lines_around_change: usize,
-    generated_files: GlobSet,
-    file_kinds: FileKinds,
-    languages: Arc<Languages>,
-    past: Arc<PastChanges>,
-    history: HistorySettings,
-    moved_code: MovedCodeSettings,
-}
-
-pub(super) struct GroupedChanges {
-    pub(super) grouping: Grouping,
-    pub(super) missing: Vec<MissingFile>,
-    pub(super) moved: Vec<MovedCode>,
-}
-
-/// What there is to show after an edit.
-pub(super) enum Latest {
-    Look(LatestLook),
-    /// Another branch is checked out, or the base is gone. This is what the worktree is now.
-    Moved(Worktree),
-}
-
-/// What a worktree looks like after an edit.
-pub(super) struct LatestLook {
-    changes: Vec<FileChange>,
-    code: Code,
-}
-
-enum Code {
-    Changed(IndexUpdate),
-    All(Index),
-}
-
-/// A worktree that is being watched. Watching stops when this is dropped.
-pub(super) struct Watched {
-    pub(super) source: Source,
-    pub(super) events: Receiver<WatchEvent>,
-    pub(super) _watch: WorktreeWatch,
 }
 
 #[derive(Debug, Error)]
 pub(super) enum ReviewError {
     #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Settings(#[from] SettingsError),
-    #[error(transparent)]
-    Comments(#[from] DatabaseError),
+    Look(#[from] LookError),
     #[error(transparent)]
     NotUnderstood(#[from] DiffParseError),
 }
@@ -170,9 +99,7 @@ pub(super) enum ReviewError {
 impl ErrorText for ReviewError {
     fn text(&self) -> String {
         match self {
-            Self::Git(error) => error.text(),
-            Self::Settings(error) => error.text(),
-            Self::Comments(error) => error.text(),
+            Self::Look(error) => error.text(),
             Self::NotUnderstood(error) => t!(
                 "error.changes_not_understood",
                 line = error.line(),
@@ -183,57 +110,41 @@ impl ErrorText for ReviewError {
     }
 }
 
-impl Source {
-    /// Files outside the changes count too: a merge brings in code that links lead to.
-    pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<Latest, ReviewError> {
-        if read_branch(&self.root) != self.branch {
-            return self.find_again();
-        }
-        let changes = match read_changes(
-            &self.root,
-            &self.version,
-            &self.base,
-            self.lines_around_change,
-            &self.generated_files,
-        ) {
-            Err(GitError::NotFound(_)) => return self.find_again(),
-            changes => changes?,
-        };
-        let code = match edited {
-            EditedPaths::Known(paths) => {
-                Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
-            }
-            EditedPaths::Unknown => Code::All(Index::of_repository(
-                &self.root,
-                &self.version,
-                self.languages.clone(),
-            )?),
-        };
-        Ok(Latest::Look(LatestLook { changes, code }))
-    }
-
-    fn find_again(&self) -> Result<Latest, ReviewError> {
-        let settings = SettingsFile::in_folder(&self.data_folder).read()?;
-        Ok(Latest::Moved(find_worktree(&self.root, &settings)?))
-    }
-
-    pub(super) fn group(
-        &self,
-        index: &Index,
-        changes: &[FileChange],
-        arranged: &[ArrangedGroup],
-    ) -> GroupedChanges {
-        GroupedChanges {
-            grouping: group_changes(index, changes, &self.file_kinds, arranged),
-            missing: self
-                .past
-                .find_missing(&self.root, &self.version, changes, &self.history),
-            moved: find_moved_code(changes, &self.moved_code),
-        }
-    }
-}
-
 impl LiveChanges {
+    pub(super) fn new(
+        read: ReadChanges,
+        files: HashMap<String, DiffFile>,
+        diff: Entity<DiffState>,
+        side_panel: Entity<SidePanel>,
+    ) -> Self {
+        Self {
+            source: read.source,
+            index: Arc::new(read.index),
+            changes: read.changes,
+            files,
+            diff,
+            groups: read.grouped.grouping.groups,
+            listed_groups: Rc::new([]),
+            arrangements: read.arrangements,
+            worktree: read.worktree,
+            arranged: read.arranged,
+            shows_own_groups: false,
+            easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
+            missing: read.grouped.missing,
+            moved: read.grouped.moved,
+            easy_to_miss: Vec::new(),
+            page: Page::Overview,
+            side_panel,
+            reviewed: read.reviewed,
+            reviewed_paths: Rc::default(),
+            since_review: HashMap::new(),
+            shown_whole: HashSet::new(),
+            latest_edit: None,
+            code_version: Cell::default(),
+            settings: read.settings,
+        }
+    }
+
     /// For the side panel and long names.
     pub(super) fn has_room(&self, window: &Window) -> bool {
         window.viewport_size().width >= px(self.settings.side_panel_from_width as f32)
@@ -300,6 +211,18 @@ impl LiveChanges {
             .files()
             .iter()
             .find(|change| change.path == path)
+    }
+
+    /// The line of the newest edit. One in a generated file is nothing to jump to.
+    pub(super) fn find_edit_to_jump_to(&self, edits: &[Edit]) -> Option<DiffLinePosition> {
+        edits.iter().find_map(|edit| {
+            let change = self.find_change(&edit.path);
+            if change.is_some_and(|change| change.is_generated) {
+                return None;
+            }
+            let path = edit.path.clone();
+            Some(DiffLinePosition::new(path, DiffSide::Modified, edit.line?))
+        })
     }
 
     pub(super) fn find_since_review(&mut self) {
@@ -379,8 +302,8 @@ impl LiveChanges {
             files.insert(change.path.clone(), file);
         }
         match latest.code {
-            Code::Changed(update) => Arc::make_mut(&mut self.index).take_over(update),
-            Code::All(index) => self.index = Arc::new(index),
+            LatestCode::Changed(update) => Arc::make_mut(&mut self.index).take_over(update),
+            LatestCode::All(index) => self.index = Arc::new(index),
         }
         self.files = files;
         let edits = self.changes.update(latest.changes, SystemTime::now());
@@ -389,87 +312,29 @@ impl LiveChanges {
     }
 }
 
-pub(super) fn look_first(
+pub(super) fn read_first(
     data_folder: Arc<Path>,
-    folder: &Path,
-    version: Version,
-    branch: Option<String>,
-    base: &str,
+    comparison: &Comparison,
 ) -> Result<Opening, ReviewError> {
-    let settings = SettingsFile::in_folder(&data_folder).read()?;
-    let root = find_worktree_root(folder)?;
-    if version == Version::Worktree && read_branch(&root) != branch {
-        return Ok(Opening::Moved(find_worktree(&root, &settings)?));
+    let (sender, events) = unbounded();
+    let first_look = look_first(data_folder, comparison, move |event| {
+        // Nobody listens any more once the review is closed.
+        let _ = sender.try_send(event);
+    })?;
+    match first_look {
+        FirstLook::Moved(worktree) => Ok(Opening::Moved(worktree)),
+        FirstLook::Read(read) => {
+            let files = read_diff_files(read.changes.changes.files())?;
+            Ok(Opening::Read(read, files, events))
+        }
     }
-    // Watching starts before reading, so no edit falls in between.
-    let watch = (version == Version::Worktree).then(|| {
-        let (sender, events) = unbounded();
-        watch_worktree(root.clone(), base, &settings.watch, move |event| {
-            // Nobody listens any more once the review is closed.
-            let _ = sender.try_send(event);
-        })
-        .map(|watch| (watch, events))
-        .map_err(|error| error.to_string())
-    });
+}
 
-    let changes = Changes::new(read_changes(
-        &root,
-        &version,
-        base,
-        settings.hidden_lines_around_change,
-        &settings.generated_files,
-    )?);
-    let files = changes
-        .files()
-        .iter()
+fn read_diff_files(changes: &[FileChange]) -> Result<HashMap<String, DiffFile>, DiffParseError> {
+    let files = changes.iter();
+    files
         .map(|change| Ok((change.path.clone(), read_diff_file(change)?)))
-        .collect::<Result<_, DiffParseError>>()?;
-    let languages = Languages::load().expect("the built-in language files are valid");
-    let (index, past) = thread::scope(|scope| {
-        let past = scope.spawn(|| PastChanges::read(&root, &version, base, &settings));
-        let index = Index::of_repository(&root, &version, languages);
-        (
-            index,
-            past.join().expect("reading the history never panics"),
-        )
-    });
-    let (index, past) = (index?, past?);
-    let source = Source {
-        data_folder: data_folder.clone(),
-        languages: index.languages(),
-        generated_files: settings.generated_files.clone(),
-        file_kinds: settings.file_kinds.clone(),
-        lines_around_change: settings.hidden_lines_around_change,
-        branch: branch.clone(),
-        base: base.to_owned(),
-        root: root.clone(),
-        version: version.clone(),
-        past: Arc::new(past),
-        history: settings.history.clone(),
-        moved_code: settings.moved_code.clone(),
-    };
-    let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
-    let arrangements = Arrangements::open(&data_folder)?;
-    // An AI tool arranges the changes in the worktree, not those of another branch.
-    let arranged = match &version {
-        Version::Worktree => arrangements.read(&worktree)?,
-        Version::Branch { .. } => Vec::new(),
-    };
-    let grouped = source.group(&index, changes.files(), &arranged);
-    Ok(Opening::Look(Box::new(FirstLook {
-        source,
-        index,
-        changes,
-        files,
-        grouped,
-        arrangements,
-        arranged,
-        comments: CommentStore::open(&data_folder)?,
-        reviewed: ReviewedFiles::open(&data_folder, worktree.clone(), branch.as_deref(), base)?,
-        worktree,
-        settings,
-        watch,
-    })))
+        .collect()
 }
 
 pub(super) fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {

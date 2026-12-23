@@ -4,12 +4,13 @@ use std::rc::Rc;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
 use offleash_core::changes::FileChange;
-use offleash_core::groups::{Group, GroupKind};
+use offleash_core::groups::{Group, GroupKind, find_next_to_review, number_groups};
+use offleash_core::look::GroupedChanges;
 use rust_i18n::t;
 
 use crate::peek::Peek;
-use crate::review::live::{GroupedChanges, LiveChanges, SinceReview, new_diff, scroll_to_top};
-use crate::review::{Content, Review};
+use crate::review::live::{LiveChanges, SinceReview, new_diff, scroll_to_top};
+use crate::review::loaded::LoadedReview;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 
 /// What the main part of the review shows.
@@ -82,7 +83,7 @@ impl LiveChanges {
             .iter()
             .map(|change| (change.path.as_str(), change))
             .collect();
-        let numbers = number_code_groups(&self.groups);
+        let numbers = number_groups(&self.groups);
         self.groups
             .iter()
             .zip(&numbers)
@@ -216,11 +217,9 @@ impl LiveChanges {
     }
 }
 
-impl Review {
+impl LoadedReview {
     pub(super) fn show_whole_change(&mut self, path: &str, is_whole: bool, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &mut self.content else {
-            return;
-        };
+        let live = &mut self.live;
         if is_whole {
             live.shown_whole.insert(path.to_owned());
         } else {
@@ -246,9 +245,7 @@ impl Review {
 
     /// Without a place to come back to, for going back itself.
     pub(super) fn open_group(&mut self, number: usize, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         if matches!(&live.page, Page::Group(shown) if shown.number == number) {
             self.close_peek();
             cx.notify();
@@ -269,20 +266,17 @@ impl Review {
             }),
             cx,
         );
-        if let Content::Changes(live) = &self.content {
-            for change in paths.iter().filter_map(|path| live.find_change(path)) {
-                live.fold(change, cx);
-            }
-            // Folding moves the view.
-            scroll_to_top(&diff, cx);
+        let live = &self.live;
+        for change in paths.iter().filter_map(|path| live.find_change(path)) {
+            live.fold(change, cx);
         }
+        // Folding moves the view.
+        scroll_to_top(&diff, cx);
         self.wants_focus_on_code = true;
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &mut self.content else {
-            return;
-        };
+        let live = &mut self.live;
         live.page = page;
         live.list_changes(cx);
         self.close_peek();
@@ -295,16 +289,12 @@ impl Review {
     }
 
     pub(super) fn show_file_in_group(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Some(number) = live.group_of(path) else {
             return;
         };
         self.show_group(number, cx);
-        if let Content::Changes(live) = &self.content
-            && let Some(diff) = live.shown_diff()
-        {
+        if let Some(diff) = self.live.shown_diff() {
             diff.update(cx, |diff, cx| {
                 diff.set_file_collapsed(path, false, cx);
                 diff.scroll_to_file(path, cx);
@@ -313,9 +303,7 @@ impl Review {
     }
 
     pub(super) fn show_next_group(&mut self, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let next = match &live.page {
             Page::Group(shown) => shown.number + 1,
             Page::Overview | Page::AllChanges => 0,
@@ -327,9 +315,7 @@ impl Review {
 
     /// Before the first group comes the overview.
     pub(super) fn show_previous_group(&mut self, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         match &live.page {
             Page::Overview => {}
             Page::Group(shown) if shown.number > 0 => self.show_group(shown.number - 1, cx),
@@ -338,9 +324,7 @@ impl Review {
     }
 
     pub(super) fn toggle_group_reviewed(&mut self, number: usize, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let (Some(group), Some(listed)) = (live.groups.get(number), live.listed_groups.get(number))
         else {
             return;
@@ -352,9 +336,7 @@ impl Review {
 
     /// Marks the group on screen and goes to the next one that still needs a look, or else to the overview.
     pub(super) fn finish_group(&mut self, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let Page::Group(shown) = &live.page else {
             return;
         };
@@ -365,38 +347,13 @@ impl Review {
     }
 
     pub(super) fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
-        match find_next_to_review(&live.listed_groups, start) {
+        let live = &self.live;
+        let is_reviewed = |number: usize| live.listed_groups[number].is_reviewed();
+        match find_next_to_review(&live.groups, start, is_reviewed) {
             Some(next) => self.show_group(next, cx),
             None => self.show_overview(cx),
         }
     }
-}
-
-/// From `start` to the end and then from the first. Nobody has to read generated files.
-fn find_next_to_review(groups: &[ListedGroup], start: usize) -> Option<usize> {
-    let count = groups.len();
-    (0..count)
-        .map(|distance| (start + distance) % count)
-        .find(|&number| {
-            let group = &groups[number];
-            group.kind != GroupKind::Generated && !group.is_reviewed()
-        })
-}
-
-/// Counts from 1. Only code and arranged groups have an order to read it in, so the rest has no number.
-fn number_code_groups(groups: &[Group]) -> Vec<Option<usize>> {
-    let mut count = 0;
-    groups
-        .iter()
-        .map(|group| {
-            let has_order = matches!(group.kind, GroupKind::Code | GroupKind::Arranged);
-            count += usize::from(has_order);
-            has_order.then_some(count)
-        })
-        .collect()
 }
 
 fn title_of(group: &Group) -> String {
@@ -415,44 +372,5 @@ fn title_of(group: &Group) -> String {
         GroupKind::RepeatedEdit => t!("group.repeated_edit").to_string(),
         GroupKind::NoCode => t!("group.no_code").to_string(),
         GroupKind::Generated => t!("group.generated").to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use offleash_core::reviewed::ReviewState;
-
-    use super::*;
-
-    #[test]
-    fn finishing_goes_on_to_what_still_needs_a_look() {
-        let groups = [
-            listed(GroupKind::Settings, ReviewState::ToReview),
-            listed(GroupKind::Code, ReviewState::Reviewed),
-            listed(GroupKind::Code, ReviewState::ChangedSince),
-            listed(GroupKind::Generated, ReviewState::ToReview),
-        ];
-
-        assert_eq!(find_next_to_review(&groups, 1), Some(2));
-        assert_eq!(find_next_to_review(&groups, 3), Some(0));
-        assert_eq!(find_next_to_review(&groups[3..], 0), None);
-        assert_eq!(find_next_to_review(&[], 0), None);
-    }
-
-    fn listed(kind: GroupKind, state: ReviewState) -> ListedGroup {
-        ListedGroup {
-            kind,
-            number: None,
-            title: "".into(),
-            folder: "".into(),
-            note: None,
-            files: vec![ListedChange {
-                path: "a".into(),
-                added: 1,
-                removed: 0,
-                state,
-                is_generated: false,
-            }],
-        }
     }
 }

@@ -21,7 +21,7 @@ use crate::error_text::ErrorText as _;
 use crate::peek::{Peek, PeekContent, ShownCommits};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
-use crate::review::{Content, Review};
+use crate::review::loaded::LoadedReview;
 use crate::time::text_for_age;
 
 /// The message and the list of commits go below each other when they can't both have this.
@@ -69,15 +69,13 @@ impl LiveChanges {
     }
 }
 
-impl Review {
+impl LoadedReview {
     /// Shows under a line which commits it comes from, or hides it again. Several lines are selected to copy or to
     /// comment on.
     pub(super) fn toggle_origin(&mut self, lines: &DiffLineRange, cx: &mut Context<Self>) {
         let is_one_line = lines.start() == lines.end() && lines.side() == lines.end_side();
         let clicked = DiffLinePosition::new(lines.path().clone(), lines.side(), lines.start());
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let found = live.find_in_git(&clicked);
         // An unchanged line has room under it on its new side.
         let line = match &found {
@@ -101,8 +99,8 @@ impl Review {
             self.show_origin(PeekContent::Message(text.into()), line, cx);
             return;
         };
-        let (root, base) = (live.root.clone(), self.base.clone());
-        let version = self.version.clone();
+        let (root, base) = (live.source.root.clone(), live.source.base.clone());
+        let version = live.source.version.clone();
         let most_commits = live.settings.history.most_line_commits;
         self.finding_origin = Some(cx.spawn(async move |review, cx| {
             let origin = cx
@@ -130,9 +128,7 @@ impl Review {
         line: DiffLinePosition,
         cx: &mut Context<Self>,
     ) {
-        let Content::Changes(live) = &self.content else {
-            return;
-        };
+        let live = &self.live;
         let needed = px(live.settings.opened_commit_height as f32);
         self.open_peek(Peek {
             content,
@@ -164,7 +160,7 @@ impl Review {
 }
 
 /// The opened commit, and beside it all commits of the line to choose from.
-pub(super) fn show_commits(shown: &ShownCommits, cx: &Context<Review>) -> AnyElement {
+pub(super) fn show_commits(shown: &ShownCommits, cx: &Context<LoadedReview>) -> AnyElement {
     let commits = &shown.history.commits;
     let list = (commits.len() > 1).then(|| show_commit_list(shown, cx));
     div()
@@ -202,7 +198,7 @@ fn show_commit(commit: &Commit, cx: &App) -> impl IntoElement {
         .children(explanation)
 }
 
-fn show_commit_list(shown: &ShownCommits, cx: &Context<Review>) -> impl IntoElement {
+fn show_commit_list(shown: &ShownCommits, cx: &Context<LoadedReview>) -> impl IntoElement {
     let theme = cx.theme();
     let quiet = theme.muted_foreground;
     let (active, hovered) = (theme.accent, theme.list_hover);
@@ -247,7 +243,10 @@ fn age_of(commit: &Commit) -> SharedString {
 }
 
 /// Files that usually change together with one in the group on screen, but are the same as before.
-pub(super) fn show_missing(live: &LiveChanges, cx: &Context<Review>) -> Option<impl IntoElement> {
+pub(super) fn show_missing(
+    live: &LiveChanges,
+    cx: &Context<LoadedReview>,
+) -> Option<impl IntoElement> {
     let missing = live.missing_on_page();
     if missing.is_empty() {
         return None;

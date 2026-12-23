@@ -5,11 +5,12 @@ use std::rc::Rc;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString};
 use offleash_core::index::Place;
+use offleash_core::look::Source;
 use offleash_core::origin::LineHistory;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
-use crate::review::{Review, Source, jump_to_line};
+use crate::review::{LoadedReview, jump_to_line};
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
 pub struct Peek {
@@ -50,7 +51,7 @@ pub struct ShownCommits {
 
 impl PeekContent {
     /// Shows the file as it is now, with the same code in sight. Links would lead to the wrong place otherwise.
-    pub fn refresh(&mut self, source: &Source, cx: &mut Context<Review>) {
+    pub fn refresh(&mut self, source: &Source, cx: &mut Context<LoadedReview>) {
         let Self::File(state) = self else {
             return;
         };
@@ -98,7 +99,7 @@ impl PeekContent {
         source: &Source,
         place: &Place,
         lines_above: usize,
-        cx: &mut Context<Review>,
+        cx: &mut Context<LoadedReview>,
     ) -> Self {
         let text = match source.version.read_file(&source.root, &place.path) {
             Ok(content) if content.is_empty() || content.contains(&0) => {

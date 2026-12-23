@@ -1,10 +1,54 @@
 use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::changes::FileChange;
-use offleash_core::groups::{Group, GroupKind, Grouping, group_changes};
+use offleash_core::groups::{
+    Group, GroupKind, Grouping, find_next_to_review, group_changes, number_groups,
+};
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
+
+#[test]
+fn finishing_goes_on_to_what_still_needs_a_look() {
+    let kinds = [
+        GroupKind::Settings,
+        GroupKind::Code,
+        GroupKind::Code,
+        GroupKind::Generated,
+    ];
+    let groups = kinds.map(group_of_kind);
+    let is_reviewed = |number| number == 1;
+
+    assert_eq!(find_next_to_review(&groups, 1, is_reviewed), Some(2));
+    assert_eq!(find_next_to_review(&groups, 3, is_reviewed), Some(0));
+    assert_eq!(find_next_to_review(&groups[3..], 0, |_| false), None);
+    assert_eq!(find_next_to_review(&[], 0, |_| false), None);
+}
+
+#[test]
+fn only_groups_with_an_order_get_a_number() {
+    let kinds = [
+        GroupKind::Code,
+        GroupKind::Settings,
+        GroupKind::Arranged,
+        GroupKind::Generated,
+    ];
+
+    let numbers = number_groups(&kinds.map(group_of_kind));
+
+    assert_eq!(numbers, [Some(1), None, Some(2), None]);
+}
+
+fn group_of_kind(kind: GroupKind) -> Group {
+    Group {
+        kind,
+        names: Vec::new(),
+        note: None,
+        unnamed_files: 0,
+        folder: String::new(),
+        paths: vec!["a".to_owned()],
+    }
+}
 
 #[test]
 fn screens_come_before_what_they_use_and_tests_go_with_their_code() {

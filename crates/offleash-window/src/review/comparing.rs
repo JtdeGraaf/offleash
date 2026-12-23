@@ -8,13 +8,13 @@ use gpui_kit::{
     Styled as _, Window, div, rems,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
+use offleash_core::look::LookError;
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live::ReviewError;
-use crate::review::{Content, Opened, Review, ShownPlace};
+use crate::review::{Opened, Review, ShownPlace};
 
 const PICKER_WIDTH_REMS: f32 = 16.;
 const LIST_WIDTH_REMS: f32 = 26.;
@@ -73,14 +73,14 @@ pub struct ComparisonChosen(pub Opened);
 impl Review {
     pub(super) fn read_branches(&self, cx: &Context<Self>) {
         let settings = SettingsFile::in_folder(&self.data_folder);
-        let (folder, version) = (self.folder.clone(), self.version.clone());
-        let own = self.branch.clone();
+        let (folder, version) = (self.about.folder.clone(), self.about.version.clone());
+        let own = self.about.branch.clone();
         cx.spawn(async move |review, cx| {
             let branches = cx
                 .background_spawn(async move {
                     let settings = settings.read()?;
                     let own = own.as_deref();
-                    Ok::<_, ReviewError>(Branches::read(&folder, &version, own, &settings)?)
+                    Ok::<_, LookError>(Branches::read(&folder, &version, own, &settings)?)
                 })
                 .await;
             let _ = review.update(cx, |review, cx| {
@@ -111,16 +111,20 @@ impl Review {
         };
         // The highest comes first.
         self.next_in_stack = branches.above.last().cloned();
+        if let Some(loaded) = self.loaded() {
+            let next = self.next_in_stack.clone();
+            loaded.update(cx, |loaded, _| loaded.next_in_stack = next);
+        }
         let others = names(&branches.others);
         let below = names(&branches.below);
         let mut stack = names(&branches.above);
-        stack.extend(self.branch.iter().map(SharedString::from));
+        stack.extend(self.about.branch.iter().map(SharedString::from));
         stack.extend(below.iter().cloned());
         let in_stack = t!("review.stack").to_string();
         let other = t!("review.other_branches").to_string();
 
         let mut bases = below;
-        let base = SharedString::from(&self.base);
+        let base = SharedString::from(&self.about.base);
         if !bases.contains(&base) && !others.contains(&base) {
             // Such as a commit another program asked for.
             bases.insert(0, base);
@@ -177,8 +181,8 @@ impl Review {
         cx: &mut Context<Self>,
     ) {
         let shown = match picked {
-            Picked::Branch => self.branch.as_ref(),
-            Picked::Base => Some(&self.base),
+            Picked::Branch => self.about.branch.as_ref(),
+            Picked::Base => Some(&self.about.base),
         };
         if let Some(name) = shown {
             picker.update(cx, |picker, cx| {
@@ -188,11 +192,11 @@ impl Review {
     }
 
     fn choose_base(&self, base: &SharedString, cx: &mut Context<Self>) {
-        if self.base != base.as_ref() {
+        if self.about.base != base.as_ref() {
             cx.emit(ComparisonChosen(Opened {
                 base: base.to_string(),
                 place: None,
-                ..self.opened()
+                ..self.about.clone()
             }));
         }
     }
@@ -205,18 +209,18 @@ impl Review {
         cx: &mut Context<Self>,
     ) {
         // One in git is read again, because it doesn't show new commits by itself.
-        if name.is_some() && name == self.branch && self.version == Version::Worktree {
+        if name.is_some() && name == self.about.branch && self.about.version == Version::Worktree {
             return;
         }
         let settings = SettingsFile::in_folder(&self.data_folder);
-        let folder = self.folder.clone();
-        let opened = self.opened();
+        let folder = self.about.folder.clone();
+        let opened = self.about.clone();
         self.choosing = Some(cx.spawn(async move |review, cx| {
             let found = cx
                 .background_spawn(async move {
                     let settings = settings.read()?;
                     let place = find_branch(&folder, name.as_deref(), &settings)?;
-                    Ok::<_, ReviewError>((place, name))
+                    Ok::<_, LookError>((place, name))
                 })
                 .await;
             let _ = review.update(cx, |review, cx| match found {
@@ -246,7 +250,7 @@ impl Review {
         }));
     }
 
-    pub(super) fn show_comparison(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn show_comparison(&self, has_room: bool, cx: &Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
         let bar = div()
             .flex()
@@ -255,25 +259,25 @@ impl Review {
             .items_center()
             .gap_1()
             // Without enough room the branches need it more. The tab has the repository too.
-            .children(self.has_wide_window(window).then(|| {
+            .children(has_room.then(|| {
                 div()
                     .flex_none()
                     .text_color(quiet)
-                    .child(self.repository.clone())
+                    .child(self.about.repository.clone())
             }));
         let compared_with = t!("review.compared_with").to_string();
         let Some(pickers) = &self.pickers else {
             return bar
-                .child(div().truncate().child(self.name.clone()))
+                .child(div().truncate().child(self.about.name.clone()))
                 .child(div().flex_none().text_color(quiet).child(compared_with))
-                .child(div().truncate().child(self.base.clone()));
+                .child(div().truncate().child(self.about.base.clone()));
         };
         let picker = |state: &Entity<SelectState<BranchList>>, label: String| {
             let select = Select::new(state)
                 .small()
                 .appearance(false)
                 .menu_width(rems(LIST_WIDTH_REMS))
-                .placeholder(self.name.clone())
+                .placeholder(self.about.name.clone())
                 .search_placeholder(t!("review.search_branches").to_string())
                 .accessibility_label(label);
             div()
@@ -290,10 +294,5 @@ impl Review {
                     .child(compared_with.clone()),
             )
             .child(picker(&pickers.base, compared_with))
-    }
-
-    /// Only the code in a worktree changes while someone looks at it.
-    pub(super) fn is_live(&self) -> bool {
-        self.version == Version::Worktree && matches!(self.content, Content::Changes(_))
     }
 }

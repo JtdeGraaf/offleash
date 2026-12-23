@@ -1,0 +1,201 @@
+//! The bar above a review. Where you are is on the left, and how to look at it on the right.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, assets, div,
+};
+use rust_i18n::t;
+
+use crate::review::loaded::LoadedReview;
+use crate::review::stepping::Step;
+use crate::review::view::{KEY_CONTEXT, show_message, show_notice};
+use crate::review::{Content, Review};
+
+impl Render for Review {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Without focus somewhere, the keys for back and forward would do nothing.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        self.make_pickers(window, cx);
+        let page = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT);
+        let notice = self.notice.iter().map(|notice| show_notice(notice, cx));
+        let notice: Vec<_> = notice.collect();
+        let (page, body) = match &self.content {
+            Content::Message(text) => (page, show_message(text.clone())),
+            Content::Changes(loaded) => {
+                let page = loaded.update(cx, |_, cx| LoadedReview::with_keys(page, cx));
+                (page, loaded.clone().into_any_element())
+            }
+        };
+        page.child(self.show_bar(window, cx))
+            .children(notice)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+impl Review {
+    fn show_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let loaded = self.loaded().cloned();
+        let has_room = loaded
+            .as_ref()
+            .is_none_or(|loaded| loaded.read(cx).live.has_room(window));
+        let ways = loaded.as_ref().map(|loaded| {
+            loaded.update(cx, |loaded, cx| {
+                loaded.show_ways(window, cx).into_any_element()
+            })
+        });
+        let tools =
+            loaded.map(|loaded| loaded.update(cx, |loaded, cx| loaded.show_tools(has_room, cx)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .text_sm()
+            .bg(cx.theme().sidebar)
+            .children(ways)
+            .child(self.show_comparison(has_room, cx).into_any_element())
+            .children(
+                self.show_pull_request(cx)
+                    .map(IntoElement::into_any_element),
+            )
+            .children(tools.into_iter().flatten())
+            .children(self.about.version.branch().map(|_| {
+                div()
+                    .id("not-live")
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground)
+                    .tooltip(|window, cx| {
+                        Tooltip::new(t!("review.not_live_reason").to_string()).build(window, cx)
+                    })
+                    .child(t!("review.not_live").to_string())
+            }))
+    }
+}
+
+impl LoadedReview {
+    /// The files, and the way back and forward.
+    fn show_ways(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let is_showing_files = self.is_showing_files(window);
+        let files = show_icon("toggle-files", IconName::PanelLeft, t!("panel.toggle")).on_click(
+            cx.listener(move |review, _, _, cx| {
+                review.shows_files = Some(!is_showing_files);
+                cx.notify();
+            }),
+        );
+        let go_back = show_icon("go-back", IconName::ChevronLeft, t!("review.go_back"))
+            .disabled(!self.history.has_back())
+            .on_click(cx.listener(|review, _, _, cx| review.go_back(cx)));
+        let go_forward = show_icon(
+            "go-forward",
+            IconName::ChevronRight,
+            t!("review.go_forward"),
+        )
+        .disabled(!self.history.has_forward())
+        .on_click(cx.listener(|review, _, _, cx| review.go_forward(cx)));
+        div()
+            .flex()
+            .flex_none()
+            .child(files)
+            .child(go_back)
+            .child(go_forward)
+    }
+
+    fn show_tools(&self, has_room: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+        let previous_change = show_icon(
+            "previous-change",
+            IconName::ChevronUp,
+            t!("review.previous_change"),
+        )
+        .on_click(cx.listener(|review, _, window, cx| {
+            review.step(Step::Previous, window, cx);
+        }));
+        let next_change = show_icon(
+            "next-change",
+            IconName::ChevronDown,
+            t!("review.next_change"),
+        )
+        .on_click(cx.listener(|review, _, window, cx| {
+            review.step(Step::Next, window, cx);
+        }));
+        let is_split = self.live.settings.side_by_side;
+        let text = t!("review.side_by_side").to_string();
+        let side_by_side = Button::new("side-by-side")
+            .ghost()
+            .small()
+            .icon(assets::IconName::Columns2)
+            .selected(is_split)
+            .tooltip(text.clone())
+            .accessibility_label(text)
+            .on_click(cx.listener(move |review, _, _, cx| {
+                review.set_side_by_side(!is_split, cx);
+            }));
+        let how_to_look = div()
+            .flex()
+            .flex_none()
+            .child(previous_change)
+            .child(next_change)
+            .child(side_by_side);
+        let send = self.show_send(cx).map(IntoElement::into_any_element);
+        let follow = self.is_live().then(|| self.show_follow(has_room, cx));
+        send.into_iter()
+            .chain([how_to_look.into_any_element()])
+            .chain(follow.map(IntoElement::into_any_element))
+            .collect()
+    }
+
+    /// Null when no comment is waiting.
+    fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
+        let held = self.comments.read(cx).count_held();
+        (held > 0).then(|| {
+            Button::new("send-comments")
+                .primary()
+                .small()
+                .label(t!("review.send_comments", count = held).to_string())
+                .on_click(cx.listener(|review, _, _, cx| {
+                    review
+                        .comments
+                        .update(cx, |comments, cx| comments.send_held(cx));
+                }))
+        })
+    }
+
+    fn show_follow(&self, has_room: bool, cx: &Context<Self>) -> Button {
+        let text = t!("review.follow").to_string();
+        Button::new("follow")
+            .ghost()
+            .small()
+            .icon(assets::IconName::Radio)
+            .when(has_room, |button| button.label(text.clone()))
+            .accessibility_label(text)
+            .selected(self.is_following)
+            .tooltip(t!("review.follow_hint").to_string())
+            .on_click(cx.listener(|review, _, _, cx| {
+                review.set_following(!review.is_following, cx);
+            }))
+    }
+}
+
+fn show_icon(id: &'static str, icon: IconName, text: impl ToString) -> Button {
+    let text = text.to_string();
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(icon)
+        .tooltip(text.clone())
+        .accessibility_label(text)
+}
