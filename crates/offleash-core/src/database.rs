@@ -1,6 +1,7 @@
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
@@ -25,6 +26,7 @@ const STEPS: [&str; 11] = [
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
+const PAUSE_BETWEEN_TRIES: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -74,7 +76,7 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseErro
     if is_newest(&connection)? {
         return Ok(Database(connection));
     }
-    connection.pragma_update(None, "journal_mode", "wal")?;
+    let_others_read_while_writing(&connection)?;
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -87,6 +89,20 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseErro
     }
     transaction.commit()?;
     Ok(Database(connection))
+}
+
+/// SQLite doesn't wait for this one by itself when another program opens the same new database.
+fn let_others_read_while_writing(connection: &Connection) -> Result<(), DatabaseError> {
+    let end = Instant::now() + LONGEST_WAIT;
+    loop {
+        let switched = connection
+            .pragma_update(None, "journal_mode", "wal")
+            .map_err(DatabaseError::from);
+        match switched {
+            Err(error) if error.is_busy() && Instant::now() < end => sleep(PAUSE_BETWEEN_TRIES),
+            switched => return switched,
+        }
+    }
 }
 
 /// A newer Offleash can have changed the database while this one was open.
@@ -110,6 +126,8 @@ pub(crate) fn read_version(connection: &Connection) -> Result<i64, DatabaseError
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use sha2::{Digest as _, Sha256};
     use tempfile::TempDir;
 
@@ -212,6 +230,21 @@ mod tests {
             let database = open_database(folder.path()).unwrap();
 
             assert_eq!(read_tables(&database), new_tables, "from version {version}");
+        }
+    }
+
+    #[test]
+    fn many_can_open_a_new_database_at_once() {
+        for _ in 0..20 {
+            let folder = TempDir::new().unwrap();
+            thread::scope(|scope| {
+                let opening: Vec<_> = (0..8)
+                    .map(|_| scope.spawn(|| open_database(folder.path()).map(|_| ())))
+                    .collect();
+                for opened in opening {
+                    opened.join().unwrap().unwrap();
+                }
+            });
         }
     }
 
