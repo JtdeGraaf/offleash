@@ -48,7 +48,6 @@ use crate::review::live::{
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
-use crate::shell::OpenedFrom;
 use crate::side_panel::{PanelEvent, SidePanel};
 
 pub use crate::review::comparing::ComparisonChosen;
@@ -126,6 +125,13 @@ pub struct Opened {
     version: Version,
     base: String,
     pub place: Option<ShownPlace>,
+}
+
+/// The worktree a review is about. With another branch checked out it is about something else.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OpenedFrom {
+    pub folder: PathBuf,
+    pub branch: Option<String>,
 }
 
 /// A file to go to, and a line in it.

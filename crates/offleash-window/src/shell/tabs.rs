@@ -1,15 +1,6 @@
 //! Which reviews are open, and which one is on screen.
 
-use std::path::PathBuf;
-
-use crate::review::Step;
-
-/// The worktree a review is about. With another branch checked out it is about something else.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct OpenedFrom {
-    pub folder: PathBuf,
-    pub branch: Option<String>,
-}
+use crate::review::{OpenedFrom, Step};
 
 pub struct OpenReview<Review> {
     pub from: OpenedFrom,
@@ -105,6 +96,8 @@ impl<Review> Tabs<Review> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]

@@ -20,10 +20,8 @@ use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
-use crate::review::{ComparisonChosen, Opened, Review, Step, WorktreeMoved};
+use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
 use crate::shell::tabs::Tabs;
-
-pub use crate::shell::tabs::OpenedFrom;
 
 actions!(shell, [NextTab, PreviousTab, CloseTab]);
 
