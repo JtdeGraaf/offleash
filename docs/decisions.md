@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · Architecture rules are checks that fail the build
+
+Module circles, slow work on the thread that draws, limits in code, unused settings, long functions and changed database
+steps all fail a test or the linter. The list is in [architecture.md](architecture.md#rules-that-are-checked).
+**Why:** Jan asked for rules that make violations less likely to happen again. Most code here is written by agents, and
+a written rule alone was broken more than once.
+
 ## 2026-12-23 · One window, with a tab for each review
 
 Not a window for each AI session. A review an agent opens never takes the place of what Jan is reading.

@@ -10,13 +10,39 @@ crates/
   system tray without a window, and stays testable without one.
 - **The window only shows and forwards.** Rules, git, parsing, storage and MCP belong in the core.
 - **`gpui-kit` is the only window dependency.** It brings the matching GPUI with it, so don't add `gpui` separately.
+- **Nothing slow runs on the thread that draws the window.** Git, the database and files are read through
+  `background.rs`. `screen_thread.rs` in the core stops a debug build, and so every test, that does it anyway.
+
+## Rules that are checked
+
+A rule that a program can check is a check that fails the build, not only a sentence here.
+
+| Rule | Checked by |
+| --- | --- |
+| Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
+| The core has no window library | `tests/architecture.rs` |
+| Only `database.rs` opens the database, and only `program.rs` starts programs | `tests/architecture.rs` |
+| The window reads no files, and has no colours in code | `tests/architecture.rs` |
+| Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
+| Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
+| Every setting is used | `tests/architecture.rs` |
+| Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
+| A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
+| A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
+| A query of a language only uses names the code reads | `Languages::load`, which every test of the index runs |
+| Every text is written and used | A test in `error_text.rs` |
+
+When a check stands in the way, change the code. Change the check only together with the rule, in
+[decisions.md](decisions.md).
 
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.
 
-- `review.rs` reads the changes and the index in the background and takes over new edits. In `review/`, `live.rs` has
-  the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
+- `review.rs` is the tab around a review: it opens one, and shows what went wrong. `review/loaded.rs` is a review that
+  has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
+  to read again, is in `look.rs` in the core.
+- In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
   page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
@@ -33,7 +59,8 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
 
 Offleash passes comments on. It never starts an AI or chats with one. It wakes only the session that opened the review.
 
-- `database.rs` opens `offleash.db` in the app's own data folder. The window, the MCP helper and the hook are separate
+- `database.rs` opens `offleash.db` in the app's own data folder. A change to its tables is a new step in `database/`,
+  with a line in the tests of `database.rs` for what the user would miss. The window, the MCP helper and the hook are separate
   programs that each open it. The window notices what the others save by asking SQLite for its data version.
 - `offleash mcp` is the MCP server. An AI tool starts one for each session and talks to it over standard input and
   output, so there is no port, and it works while the window is closed.
@@ -74,7 +101,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
-| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
+| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits, how constructors are called and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
 | Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win one by one, also inside a group, from `%APPDATA%\Offleash\settings.json` |
 
 A new language needs its parser crate added and registered, plus its data folder. The index and the groups must never
@@ -108,7 +135,7 @@ changed file is in exactly one group.
 
 1. `groups/changed_file.rs` tells what kind of file each one is, by the patterns in the settings.
 2. `groups/quiet.rs` takes out files with nothing to follow: only comments, imports or layout, or the same small edit in
-   at least four files. Outside tests only a true rename counts as such: the new name exists and the old one is gone.
+   several files. Outside tests only a true rename counts as such: the new name exists and the old one is gone.
 3. `groups/mentions.rs` finds which files use each other, by the names they declare and by calls that surely go there.
 4. `groups/cluster.rs` keeps files together that are never read apart, such as a test and its code, and joins them while
    they are alike and the group stays small enough. Its limits are in the settings, under `grouping`.
@@ -131,7 +158,7 @@ files, not groups, because an edit can change the groups. Groups are worked out 
 
 - `version.rs` is the code to look at: the files in a worktree, or a branch as git has it. Everything that reads code
   goes through it. A branch that has a worktree always opens there, because only a worktree shows edits live.
-- `branches.rs` finds what a branch is stacked on: the closest branch with a part of its work since the main branch.
+- `stacks.rs` finds what a branch is stacked on: the closest branch with a part of its work since the main branch.
   That is what it is compared with, unless the reader picks another one (`review/comparing.rs`).
 - Reviewed marks belong to one comparison, because the same file has another change in each. The very same change stays
   reviewed when the branch gets another base. Comments are kept with the worktree they were written in, and name the
@@ -173,6 +200,9 @@ An agent may be working in any worktree the app watches, so:
 - Typed text and closed comments are never lost in one click. The reader gets a warning or an undo.
 
 ## Tests
+
+`shell/tests.rs` opens the whole window without a screen: it clicks, types and looks at what is shown, with real
+repositories and a real database. A change to what the window does gets a test there.
 
 Core tests run the real `git` on temporary repositories. Fake only what is outside this PC, like the Bitbucket and
 GitHub APIs.
