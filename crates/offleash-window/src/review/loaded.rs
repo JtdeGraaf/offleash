@@ -96,6 +96,7 @@ impl LoadedReview {
         let ReadReview {
             changes: read,
             comments,
+            discussions,
             arrangements,
             reviewed,
             watch,
@@ -105,6 +106,7 @@ impl LoadedReview {
         let shown = in_order(&read.changes, &files);
         let saved_in = SavedIn {
             store: comments,
+            discussions,
             worktree: read.worktree.clone(),
             root: source.root.clone(),
             code: ShownCode {
@@ -181,8 +183,12 @@ impl LoadedReview {
         cx.observe(&comments, |review: &mut Self, comments, cx| {
             let shown = comments.read(cx);
             let (history, session) = (shown.history(), shown.session());
+            let discussions = shown.discussions().to_vec();
             let side_panel = &review.live.side_panel;
-            side_panel.update(cx, |panel, cx| panel.show_comments(history, session, cx));
+            side_panel.update(cx, |panel, cx| {
+                panel.show_comments(history, session, cx);
+                panel.show_discussions(discussions, cx);
+            });
             let has_draft = comments.read(cx).draft_line().is_some();
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;
@@ -210,6 +216,7 @@ impl LoadedReview {
                     .comments
                     .update(cx, |comments, cx| comments.change(*id, *change, cx));
             }
+            PanelEvent::DiscussionChosen(link) => review.show_discussion(link, cx),
             PanelEvent::OverviewChosen => review.show_overview(cx),
             PanelEvent::GroupChosen(number) => review.show_group(*number, cx),
             PanelEvent::GroupFileChosen(path) => review.show_file_in_group(path, cx),

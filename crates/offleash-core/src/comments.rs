@@ -491,11 +491,7 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
         id: row.get(0)?,
         place: CommentPlace {
             path: row.get(1)?,
-            side: if side == side_name(Side::Old) {
-                Side::Old
-            } else {
-                Side::New
-            },
+            side: side_from(&side),
             line: line as usize,
             lines_above: lines_above as usize,
             code: row.get(4)?,
@@ -519,6 +515,14 @@ pub(crate) fn side_name(side: Side) -> &'static str {
     match side {
         Side::Old => "old",
         Side::New => "new",
+    }
+}
+
+pub(crate) fn side_from(name: &str) -> Side {
+    if name == side_name(Side::Old) {
+        Side::Old
+    } else {
+        Side::New
     }
 }
 

@@ -127,6 +127,14 @@ impl LoadedReview {
                 .label(text.to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
         });
+        let discussions = self.comments.read(cx).discussions().len();
+        let discussions = (discussions > 0).then(|| {
+            Button::new("list-discussions")
+                .link()
+                .small()
+                .label(t!("overview.discussions", count = discussions).to_string())
+                .on_click(cx.listener(|review, _, window, cx| review.list_comments(window, cx)))
+        });
         let progress = div()
             .flex()
             .items_center()
@@ -134,7 +142,8 @@ impl LoadedReview {
             .children((reviewed < count).then_some(start))
             .child(div().text_color(color).child(progress))
             .children(next)
-            .children(choice);
+            .children(choice)
+            .children(discussions);
         div()
             .flex()
             .flex_col()

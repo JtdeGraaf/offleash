@@ -3,12 +3,14 @@ use std::path::PathBuf;
 use offleash_core::comments::{
     Comment, CommentError, CommentPlace, CommentStore, NewComment, WorktreeKey,
 };
+use offleash_core::discussions::{Discussion, Discussions};
 use offleash_core::git::read_git;
 use offleash_core::version::Version;
 
 /// Where the comments of a worktree are kept.
 pub struct SavedIn {
     pub store: CommentStore,
+    pub discussions: Discussions,
     pub worktree: WorktreeKey,
     pub root: PathBuf,
     pub code: ShownCode,
@@ -21,6 +23,8 @@ pub(super) struct ReadComments {
     pub history: Vec<Comment>,
     /// The page of someone else's pull request. Null for the user's own work.
     pub pull_request: Option<String>,
+    /// What others said on the pull request before.
+    pub discussions: Vec<Discussion>,
 }
 
 /// The code that is on screen.
@@ -43,9 +47,11 @@ impl ShownCode {
 
 impl SavedIn {
     pub(super) fn read(&self) -> Result<ReadComments, CommentError> {
+        let branch = self.code.branch.as_deref();
         Ok(ReadComments {
             history: self.store.read_all(&self.worktree)?,
             pull_request: self.store.pull_request_of(&self.worktree)?,
+            discussions: self.discussions.read(&self.worktree, branch)?,
         })
     }
 

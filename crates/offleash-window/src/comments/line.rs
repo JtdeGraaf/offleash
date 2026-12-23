@@ -128,14 +128,18 @@ impl CommentedLine {
             .collect()
     }
 
+    /// Null when the line is not among the changes.
+    pub(super) fn shown_position(&self) -> Option<&DiffLinePosition> {
+        (!self.is_lost).then_some(&self.position)
+    }
+
     /// A comment without a place on the page is at the top of its file.
     pub(super) fn annotation(
         &self,
         id: ElementId,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> DiffAnnotation {
-        let place = (!self.is_lost).then(|| place_on_page(&self.position));
-        match place.flatten() {
+        match self.shown_position().and_then(place_on_page) {
             Some(place) => DiffAnnotation::line(id, place),
             None => DiffAnnotation::file(id, self.position.path().clone()),
         }

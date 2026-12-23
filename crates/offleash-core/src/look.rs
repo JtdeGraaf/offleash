@@ -11,6 +11,7 @@ use crate::changes::{Changes, FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
 use crate::companions::{MissingFile, PastChanges};
 use crate::database::DatabaseError;
+use crate::discussions::Discussions;
 use crate::git::{GitError, find_worktree_root};
 use crate::groups::{Grouping, group_changes};
 use crate::inbox::{Worktree, find_worktree, read_branch};
@@ -53,6 +54,7 @@ pub enum FirstLook {
 pub struct ReadReview {
     pub changes: ReadChanges,
     pub comments: CommentStore,
+    pub discussions: Discussions,
     pub arrangements: Arrangements,
     pub reviewed: ReviewedStore,
     /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
@@ -179,6 +181,7 @@ pub fn look_first(
     Ok(FirstLook::Read(Box::new(ReadReview {
         changes,
         comments: CommentStore::open(&data_folder)?,
+        discussions: Discussions::open(&data_folder)?,
         arrangements,
         reviewed,
         watch,

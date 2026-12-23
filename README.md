@@ -63,6 +63,11 @@ it doubts. Reply "post it anyway" and finish the review again to have it posted.
 changes. That it doesn't change the code is an instruction to Claude; that it gets no comment before you finish is not:
 Offleash keeps them. The cross next to the text makes it your own work, and only you can do that.
 
+What others already said on it comes along as notes, also on your own pull request. A small mark beside the line
+number is all you see of them in the code. Point at it to see who said what, and click it to read the whole discussion.
+The Comments list has them all, also the resolved ones and those about the pull request as a whole. They never go to
+Claude as work, and are as old as the last time Claude fetched them.
+
 ## Several sessions at once
 
 Every review has its own tab, with the name the AI session gave itself. The last session that opens a worktree gets its

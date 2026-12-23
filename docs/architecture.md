@@ -87,6 +87,10 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   such a review through `open_review`; only the window can end it. The comments come with other instructions,
   `pull-request-comments.md`. The skill in `skills/offleash-pr` sets up the worktree and posts. Offleash itself posts
   nothing.
+- `discussions.rs` has what others said on the pull request before. An AI tool puts it in a file, and
+  `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
+  become work for an agent. In the window, `comments/discussions.rs` finds its lines, and `review/marks.rs` draws the marks
+  beside the code. A line has room for one mark, so a discussion goes before moved code.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind
   it. The inbox compares it with the last edit.
 - The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them

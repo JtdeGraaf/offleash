@@ -14,5 +14,5 @@ if [ -f "$program" ]; then
 fi
 cp target/release/offleash.exe "$program"
 mkdir -p "$HOME/.claude/skills/offleash-pr"
-cp skills/offleash-pr/SKILL.md "$HOME/.claude/skills/offleash-pr/SKILL.md"
+cp skills/offleash-pr/* "$HOME/.claude/skills/offleash-pr/"
 echo "Installed $program. Restart Offleash to use it."

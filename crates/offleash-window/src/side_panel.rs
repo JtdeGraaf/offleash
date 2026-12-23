@@ -24,13 +24,18 @@ use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
-use crate::comments::{CommentChange, show_comment_status, show_conversation};
+use crate::comments::{
+    CommentChange, ShownDiscussion, show_author, show_comment_status, show_conversation,
+    show_messages,
+};
 
 const INDENT_REMS: f32 = 0.75;
 /// For text in a button, whose own line height cuts off letters such as g.
 pub const LINE_HEIGHT: f32 = 1.4;
 /// How many things can be done with a comment, to give each button its own number.
 const CHANGES: usize = 2;
+/// How much of a discussion the list shows.
+const LINES_OF_DISCUSSION: usize = 3;
 
 /// The groups to review, the changed files, and all files of the repository.
 pub struct SidePanel {
@@ -44,6 +49,8 @@ pub struct SidePanel {
     page: ListedPage,
     changes: Vec<ListedChange>,
     comments: Vec<Comment>,
+    /// What others said on the pull request before.
+    discussions: Vec<ShownDiscussion>,
     /// What the session that gets the comments does. Null when that is not known.
     session: Option<SessionStatus>,
     /// Empty until the reader asks for them.
@@ -138,6 +145,8 @@ impl ListedGroup {
 pub enum PanelEvent {
     CommentChosen(i64),
     CommentChanged(i64, CommentChange),
+    /// The link of the discussion.
+    DiscussionChosen(String),
     OverviewChosen,
     GroupChosen(usize),
     GroupFileChosen(SharedString),
@@ -174,6 +183,7 @@ impl SidePanel {
             page: ListedPage::Overview,
             changes: Vec::new(),
             comments: Vec::new(),
+            discussions: Vec::new(),
             session: None,
             files: Vec::new(),
             open_folders: HashSet::new(),
@@ -208,6 +218,11 @@ impl SidePanel {
     ) {
         self.comments = comments;
         self.session = session;
+        cx.notify();
+    }
+
+    pub fn show_discussions(&mut self, discussions: Vec<ShownDiscussion>, cx: &mut Context<Self>) {
+        self.discussions = discussions;
         cx.notify();
     }
 
@@ -326,13 +341,30 @@ impl SidePanel {
                     .any(|text| text.to_lowercase().contains(&search))
             })
             .partition(|comment| comment.is_closed);
-        if open.is_empty() && closed.is_empty() {
+        // Resolved ones last.
+        let (resolved, discussed): (Vec<_>, Vec<_>) = self
+            .discussions
+            .iter()
+            .enumerate()
+            .filter(|(_, shown)| {
+                let messages = shown.discussion.messages.iter();
+                messages
+                    .flat_map(|message| [message.author.as_str(), &message.text])
+                    .chain(shown.path())
+                    .any(|text| text.to_lowercase().contains(&search))
+            })
+            .partition(|(_, shown)| shown.discussion.is_resolved);
+        let discussed: Vec<_> = discussed.into_iter().chain(resolved).collect();
+        if open.is_empty() && closed.is_empty() && discussed.is_empty() {
             return show_quiet_text(t!("panel.no_comments").to_string(), cx);
         }
         let branch = self.branch.as_deref();
         let show = |comment: &Comment| show_comment(comment, branch, self.session, cx);
         let heading = (!closed.is_empty())
             .then(|| show_quiet_text(t!("panel.closed_comments").to_string(), cx));
+        let discussions_heading = (!discussed.is_empty())
+            .then(|| show_quiet_text(t!("discussion.on_pull_request").to_string(), cx));
+        let discussed = discussed.into_iter();
         div()
             .id("comments")
             .flex()
@@ -342,6 +374,8 @@ impl SidePanel {
             .p_1()
             .overflow_y_scroll()
             .children(open.into_iter().map(show))
+            .children(discussions_heading)
+            .children(discussed.map(|(number, shown)| show_discussion(number, shown, cx)))
             .children(heading)
             .children(closed.into_iter().map(show))
             .into_any_element()
@@ -659,6 +693,62 @@ fn show_comment(
                 .child(show_comment_status(comment, session, cx))
                 .children(buttons),
         )
+        .into_any_element()
+}
+
+/// Only its start, because it opens at its code. One about the whole pull request opens here.
+fn show_discussion(number: usize, shown: &ShownDiscussion, cx: &Context<SidePanel>) -> AnyElement {
+    let discussion = &shown.discussion;
+    let quiet = cx.theme().muted_foreground;
+    let path = shown.path();
+    let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
+    let place = match (file, shown.position()) {
+        (None, _) if shown.is_open => t!("discussion.close").to_string(),
+        (None, _) => t!("discussion.open").to_string(),
+        (Some(file), None) => file.to_owned(),
+        (Some(file), Some(position)) => format!("{file}:{}", position.line()),
+    };
+    let link = discussion.link().to_owned();
+    let place = Button::new(("discussion place", number))
+        .link()
+        .small()
+        .label(place)
+        .when_some(path.map(str::to_owned), |button, path| button.tooltip(path))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.emit(PanelEvent::DiscussionChosen(link.clone()));
+        }));
+    let content = if path.is_none() && shown.is_open {
+        show_messages(discussion, cx)
+    } else {
+        let first = &discussion.messages[0];
+        let start = div()
+            .w_full()
+            .line_clamp(LINES_OF_DISCUSSION)
+            .child(first.text.clone());
+        vec![show_author(first, cx).child(start)]
+    };
+    let mut state = Vec::new();
+    let replies = discussion.messages.len() - 1;
+    if replies > 0 {
+        state.push(t!("discussion.replies", count = replies).to_string());
+    }
+    if discussion.is_resolved {
+        state.push(t!("discussion.resolved").to_string());
+    }
+    let state = (!state.is_empty()).then(|| div().text_color(quiet).child(state.join(" · ")));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .p_2()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(cx.theme().border)
+        .when(discussion.is_resolved, |card| card.text_color(quiet))
+        .child(div().flex().child(place))
+        .children(content)
+        .children(state)
         .into_any_element()
 }
 

@@ -7,6 +7,7 @@ pub mod changes;
 pub mod comments;
 pub mod companions;
 pub mod database;
+pub mod discussions;
 pub mod editor;
 pub mod files;
 pub mod git;

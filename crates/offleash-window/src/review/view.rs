@@ -27,7 +27,8 @@ use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::moved::show_ways_to_moved;
+use crate::review::marks::{mark_discussions, show_marks};
+use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
 use crate::review::stepping::Step;
@@ -625,7 +626,12 @@ impl LoadedReview {
                     .children(edit)
                     .child(checkbox)
             });
-        let diff = show_ways_to_moved(diff, live, cx.entity());
+        let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
+        let review = cx.entity();
+        let marks = discussed
+            .into_iter()
+            .chain(mark_ways_to_moved(live, &review));
+        let diff = show_marks(diff, marks);
         div()
             .size_full()
             // Any way of moving through the code means the reader takes over.

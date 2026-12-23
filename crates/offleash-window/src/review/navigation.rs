@@ -376,6 +376,25 @@ impl LoadedReview {
         }
     }
 
+    /// Opens it at its code. One about the whole pull request opens in the list.
+    pub(super) fn show_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
+        let shown = self.comments.read(cx).discussions().iter();
+        let Some(chosen) = shown.clone().find(|one| one.discussion.link() == link) else {
+            return;
+        };
+        let (position, path) = (chosen.position().cloned(), chosen.path().map(str::to_owned));
+        if path.is_none() || !chosen.is_open {
+            let links = [link.to_owned()];
+            self.comments
+                .update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
+        }
+        if let Some(position) = position {
+            self.show_line(position, cx);
+        } else if let Some(path) = path {
+            self.show_place(ShownPlace { path, line: None }, cx);
+        }
+    }
+
     pub(super) fn remember_spot(&mut self, cx: &App) {
         if let Some(spot) = self.current_spot(cx) {
             self.history.leave(spot);

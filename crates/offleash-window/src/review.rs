@@ -5,6 +5,7 @@ mod groups;
 mod links;
 mod live;
 mod loaded;
+mod marks;
 mod moved;
 mod navigation;
 mod overview;
@@ -261,7 +262,7 @@ impl Review {
         }
     }
 
-    fn comments<'a>(&self, cx: &'a App) -> Option<&'a Comments> {
+    pub fn comments<'a>(&self, cx: &'a App) -> Option<&'a Comments> {
         Some(self.loaded()?.read(cx).comments().read(cx))
     }
 

@@ -15,6 +15,7 @@ use crate::agent::{describe, describe_groups, describe_worktrees, read_comments}
 use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
+use crate::discussions::{Discussions, read_discussions};
 use crate::git::find_commit;
 use crate::groups::group_changes;
 use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
@@ -139,6 +140,18 @@ impl From<NewGroup> for ArrangedGroup {
                 .collect(),
         }
     }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SetPullRequestComments {
+    /// The absolute path of the worktree with the code of the pull request.
+    folder: PathBuf,
+    /// The absolute path of a file with one JSON object for each discussion:
+    /// {"file", "side": "old" or "new", "line", "first_line", "code", "is_resolved", "messages": [{"author", "text",
+    /// "link", "written_at"}]}. Leave out `line` when that line is gone, and `file` too when it is about the pull
+    /// request as a whole. `code` is the text of the line, and `written_at` is in seconds since 1970.
+    file: PathBuf,
 }
 
 /// The changes of a worktree since its base.
@@ -294,6 +307,28 @@ impl OffleashTools {
             "Groups saved: {}. Changed files that are not in them: {}.",
             groups.len(),
             worktree.changes.len() - grouped
+        ))
+    }
+
+    #[tool(
+        description = "Puts the comments that are already on a pull request into its review as notes, for the user to read. They are never work for you. The file takes the place of all earlier notes, and an empty one removes them."
+    )]
+    fn set_pull_request_comments(
+        &self,
+        Parameters(asked): Parameters<SetPullRequestComments>,
+    ) -> Result<String, String> {
+        let SetPullRequestComments { folder, file } = asked;
+        let worktree = find_key(&folder)?;
+        let discussions = read_discussions(&file).map_err(as_text)?;
+        Discussions::open(&self.data_folder)
+            .and_then(|mut saved| {
+                saved.save(&worktree, read_branch(&folder).as_deref(), &discussions)
+            })
+            .map_err(as_text)?;
+        let resolved = discussions.iter().filter(|one| one.is_resolved).count();
+        Ok(format!(
+            "Discussions in the review: {}. Resolved ones among them: {resolved}.",
+            discussions.len()
         ))
     }
 }

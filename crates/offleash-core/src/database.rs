@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 14] = [
+const STEPS: [&str; 15] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -26,6 +26,7 @@ const STEPS: [&str; 14] = [
     include_str!("../database/12-pull-request-reviews.sql"),
     include_str!("../database/13-open-tabs.sql"),
     include_str!("../database/14-needs-user.sql"),
+    include_str!("../database/15-discussions.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -153,6 +154,7 @@ mod tests {
         "b2b829fad8325b4d",
         "87ab544d2ece823d",
         "b83c29a5111709ab",
+        "362cb8370469ab86",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -163,7 +165,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 8] = [
+    const SAVED: [Saved; 9] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -217,6 +219,14 @@ mod tests {
                      VALUES (0, 'shop', 'login', 1, 'main', 1)",
             read: "SELECT worktree || branch || base FROM open_tabs",
             expected: "shoploginmain",
+        },
+        Saved {
+            version: 15,
+            insert: "INSERT INTO discussions (id, worktree, is_resolved) VALUES (1, 'shop', 0);
+                     INSERT INTO discussion_messages (discussion, position, author, text, link, written_at)
+                     VALUES (1, 0, 'jan', 'Why?', 'https://a/1', 1)",
+            read: "SELECT worktree || author || text FROM discussions JOIN discussion_messages ON discussion = id",
+            expected: "shopjanWhy?",
         },
     ];
 

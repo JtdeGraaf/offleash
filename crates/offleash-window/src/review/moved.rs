@@ -3,17 +3,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffSide,
-};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
+use gpui_kit::component::{ActiveTheme as _, IconName};
 use gpui_kit::{App, Entity, SharedString};
 use offleash_core::moved::{MovedCode, MovedPiece};
 use rust_i18n::t;
 
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
+use crate::review::marks::Mark;
 
 /// One side of moved code: the lines that were removed, or the ones that were added.
 struct MovedSide<'a> {
@@ -105,39 +103,24 @@ impl LiveChanges {
     }
 }
 
-/// Puts a button beside every start of moved code.
-pub(super) fn show_ways_to_moved(
-    diff: Diff,
-    live: &LiveChanges,
-    review: Entity<LoadedReview>,
-) -> Diff {
-    let mut other_places = HashMap::new();
-    let markers: Vec<DiffGutterMarker> = live
-        .moved_on_page()
-        .enumerate()
-        .map(|(number, moved)| {
-            other_places.insert(moved.start(), moved.other().start());
-            DiffGutterMarker::new(("moved", number), moved.start()).with_label(moved.text())
-        })
-        .collect();
-    let other_places = Rc::new(other_places);
-    diff.gutter_markers(markers)
-        .render_gutter_marker(move |marker, _, _| {
-            let icon = match marker.position().side() {
-                DiffSide::Original => IconName::ArrowRight,
-                DiffSide::Modified => IconName::ArrowLeft,
-            };
-            let review = review.clone();
-            let other_place = other_places[marker.position()].clone();
-            Button::new(marker.id().clone())
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(marker.label().clone())
-                .accessibility_label(marker.label().clone())
-                .on_click(move |_, _, cx| {
-                    let place = other_place.clone();
-                    review.update(cx, |review, cx| review.show_line(place, cx));
-                })
-        })
+/// A mark beside every start of moved code.
+pub(super) fn mark_ways_to_moved<'a>(
+    live: &'a LiveChanges,
+    review: &'a Entity<LoadedReview>,
+) -> impl Iterator<Item = Mark> + 'a {
+    live.moved_on_page().map(|moved| {
+        let (review, other_place) = (review.clone(), moved.other().start());
+        Mark {
+            position: moved.start(),
+            text: moved.text().into(),
+            icon: match moved.side {
+                DiffSide::Original => IconName::ArrowRight.into(),
+                DiffSide::Modified => IconName::ArrowLeft.into(),
+            },
+            open: Rc::new(move |cx| {
+                let place = other_place.clone();
+                review.update(cx, |review, cx| review.show_line(place, cx));
+            }),
+        }
+    })
 }

@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, init, point, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
-use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::comments::{CommentPlace, CommentStore, Side, WorktreeKey};
+use offleash_core::discussions::{About, Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
@@ -560,6 +561,38 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn what_is_on_the_pull_request_opens_beside_its_line_and_in_the_list(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.save_discussions(&worktree);
+    program.open(&worktree);
+    program.press("f7");
+    let mark = "mark notes.txt Modified 1";
+    let is_open = |window: &mut Window| window.try_find(("close-discussion", 0usize)).is_some();
+    program.wait_for("the mark", |window, _| window.try_find(mark).is_some());
+    program.cx.update(|window, _| assert!(!is_open(window)));
+
+    program.click(mark);
+    program.wait_for("the discussion", |window, _| is_open(window));
+    program.click(mark);
+    program.wait_for("only the code", |window, _| !is_open(window));
+
+    let place = |number: usize| ("discussion place", number);
+    program.press("alt-left");
+    program.click("list-discussions");
+    program.wait_for("the list", |window, _| window.try_find(place(1)).is_some());
+    program.cx.update(|window, cx| window.click(place(0), cx));
+    program.wait_for("the discussion at its code", |window, _| is_open(window));
+    program.cx.update(|window, cx| window.click(place(1), cx));
+    let is_whole_open = program.on_screen(|review, cx| {
+        let shown = review.comments(cx).unwrap().discussions();
+        shown.iter().map(|one| one.is_open).collect::<Vec<_>>()
+    });
+    assert_eq!(is_whole_open, [true, true]);
+    assert_eq!(program.count_held(&worktree), None);
+}
+
+#[gpui_kit::test]
 fn a_base_that_does_not_exist_leaves_a_tab_that_can_be_closed(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -672,6 +705,37 @@ impl<'a> Program<'a> {
             window.click(id, cx);
         });
         self.cx.run_until_parked();
+    }
+
+    /// One on the first line, and one about the whole pull request.
+    fn save_discussions(&self, worktree: &TempDir) {
+        let discussion = |about, link: &str| Discussion {
+            about,
+            is_resolved: false,
+            messages: vec![Message {
+                author: "kim".to_owned(),
+                text: "Why?".to_owned(),
+                link: link.to_owned(),
+                written_at: SystemTime::now(),
+            }],
+        };
+        let line = About::Lines(CommentPlace {
+            path: "notes.txt".to_owned(),
+            side: Side::New,
+            line: 1,
+            lines_above: 0,
+            code: "on first".to_owned(),
+        });
+        run_slow_work(|| {
+            let mut discussions = Discussions::open(self.data.path()).unwrap();
+            let saved = [
+                discussion(line, "https://a/1"),
+                discussion(About::PullRequest, "https://a/2"),
+            ];
+            discussions
+                .save(&key_of(worktree), Some("first"), &saved)
+                .unwrap();
+        });
     }
 
     fn start_pull_request_review(&self, worktree: &TempDir) {

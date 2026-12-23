@@ -198,6 +198,19 @@ group:
     en: "Usually changes along, but not this time:"
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
+discussion:
+  on_pull_request:
+    en: On the pull request
+  no_line:
+    en: its line is not among the changes
+  resolved:
+    en: resolved
+  replies:
+    en: "replies: %{count}"
+  open:
+    en: Read it all
+  close:
+    en: Hide
 moved:
   from:
     en: "Moved from %{path}:%{line}"
@@ -243,6 +256,8 @@ overview:
     en: "Not sent yet: %{count}"
   waiting:
     en: "Waiting for an agent: %{count}"
+  discussions:
+    en: "On the pull request: %{count}"
   easy_to_miss:
     en: Easy to miss
   code:

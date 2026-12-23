@@ -1,3 +1,4 @@
+mod discussions;
 mod line;
 mod saved_in;
 
@@ -17,6 +18,10 @@ use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
+pub use crate::comments::discussions::{
+    DiscussionMark, ShownDiscussion, show_author, show_messages,
+};
+use crate::comments::discussions::{find_marks, show_discussion};
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::follow_line;
 use crate::comments::saved_in::ReadComments;
@@ -26,6 +31,7 @@ use crate::time::text_for_age;
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
+const DISCUSSION_ID: &str = "discussion";
 
 /// The comments on the worktree of a review.
 pub struct Comments {
@@ -34,6 +40,8 @@ pub struct Comments {
     saved: Vec<SavedComment>,
     /// Every comment ever written here.
     history: Vec<Comment>,
+    /// What others said on the pull request before.
+    discussions: Vec<ShownDiscussion>,
     /// The page of someone else's pull request. Null for the user's own work.
     pull_request: Option<SharedString>,
     /// What the session that gets the comments does. Null when that is not known.
@@ -123,6 +131,7 @@ impl Comments {
             store: BackgroundStore::new(saved_in, cx),
             saved: Vec::new(),
             history: Vec::new(),
+            discussions: Vec::new(),
             pull_request: None,
             session: None,
             has_tried_to_end_pull_request: false,
@@ -176,6 +185,30 @@ impl Comments {
         self.history.clone()
     }
 
+    pub fn discussions(&self) -> &[ShownDiscussion] {
+        &self.discussions
+    }
+
+    /// The places of discussions on this page, for a small mark beside the line.
+    pub fn mark_discussions(
+        &self,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
+    ) -> Vec<DiscussionMark> {
+        find_marks(&self.discussions, place_on_page)
+    }
+
+    /// Opens the discussions of one line, or closes them when all are open.
+    pub fn toggle_discussions(&mut self, links: &[String], cx: &mut Context<Self>) {
+        let is_chosen =
+            |one: &ShownDiscussion| links.iter().any(|link| link == one.discussion.link());
+        let mut chosen = self.discussions.iter().filter(|one| is_chosen(one));
+        let is_open = !chosen.all(|one| one.is_open);
+        for one in self.discussions.iter_mut().filter(|one| is_chosen(one)) {
+            one.is_open = is_open;
+        }
+        cx.notify();
+    }
+
     pub fn session(&self) -> Option<SessionStatus> {
         self.session
     }
@@ -223,6 +256,10 @@ impl Comments {
         };
         self.history = read.history;
         self.pull_request = read.pull_request.map(SharedString::from);
+        let discussions = read.discussions.into_iter();
+        self.discussions = discussions
+            .map(|one| ShownDiscussion::update(&self.discussions, one, &self.files))
+            .collect();
         self.has_tried_to_end_pull_request = false;
         self.problem = None;
         let shown = std::mem::take(&mut self.saved);
@@ -315,7 +352,13 @@ impl Comments {
             .draft
             .iter()
             .map(|draft| draft.line.annotation(DRAFT_ID.into(), &place_on_page));
-        saved.chain(draft).collect()
+        let discussions = self.discussions.iter().enumerate();
+        let discussions = discussions
+            .filter(|(_, one)| one.is_open)
+            .filter_map(|(number, one)| {
+                one.annotation((DISCUSSION_ID, number).into(), &place_on_page)
+            });
+        discussions.chain(saved).chain(draft).collect()
     }
 
     /// Keeps comments with their code after edits above it.
@@ -326,6 +369,9 @@ impl Comments {
         }
         for saved in &mut self.saved {
             saved.line.follow_code(&before, &self.files);
+        }
+        for discussion in &mut self.discussions {
+            discussion.follow_code(&before, &self.files);
         }
         self.save_lines(cx);
     }
@@ -596,7 +642,23 @@ impl Comments {
     }
 
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
+        let card = div()
+            .mx_4()
+            .my_2()
+            .p_3()
+            .rounded(cx.theme().radius_lg)
+            .font_family(cx.theme().font_family.clone())
+            .text_size(cx.theme().font_size);
         let content = match (id, &self.draft) {
+            (ElementId::NamedInteger(name, number), _) if *name == DISCUSSION_ID => {
+                let content = self.show_open_discussion(*number as usize, cx);
+                // Not filled, so it looks different from the user's own comments.
+                return card
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(content)
+                    .into_any_element();
+            }
             (ElementId::NamedInteger(_, number), _) => {
                 let comment = &self.saved[*number as usize].comment;
                 if self.closed.contains(&comment.id) {
@@ -608,16 +670,17 @@ impl Comments {
             (_, Some(draft)) => self.show_draft(draft, cx),
             (_, None) => return div().into_any_element(),
         };
-        div()
-            .mx_4()
-            .my_2()
-            .p_3()
-            .rounded(cx.theme().radius_lg)
-            .bg(cx.theme().muted)
-            .font_family(cx.theme().font_family.clone())
-            .text_size(cx.theme().font_size)
-            .child(content)
-            .into_any_element()
+        card.bg(cx.theme().muted).child(content).into_any_element()
+    }
+
+    fn show_open_discussion(&self, number: usize, cx: &Context<Self>) -> Div {
+        let shown = &self.discussions[number];
+        let links = [shown.discussion.link().to_owned()];
+        let comments = cx.entity();
+        let close = move |cx: &mut App| {
+            comments.update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
+        };
+        show_discussion(shown, number, close, cx)
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
@@ -850,6 +913,7 @@ mod tests {
     use gpui_kit::component::diff::DiffSide;
     use gpui_kit::{Empty, TestAppContext, VisualTestContext, init};
     use offleash_core::comments::{CommentPlace, CommentStore, NewComment, WorktreeKey};
+    use offleash_core::discussions::Discussions;
     use offleash_core::version::Version;
     use tempfile::TempDir;
 
@@ -1062,6 +1126,7 @@ mod tests {
     fn saved_in(data: &TempDir) -> SavedIn {
         SavedIn {
             store: CommentStore::open(data.path()).unwrap(),
+            discussions: Discussions::open(data.path()).unwrap(),
             worktree: WorktreeKey::find(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap(),
             root: PathBuf::new(),
             code: ShownCode {

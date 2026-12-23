@@ -65,6 +65,7 @@ Bitbucket first, then GitHub. Read only.
 
 - [x] Show the status of a branch's pull request on GitHub, through the GitHub CLI.
 - [x] Review someone else's pull request from its link. Claude sets it up, and checks and posts the comments afterwards.
+- [x] Show what others said on the pull request as notes beside the code. An AI tool fetches them.
 
 ## 3. Review in groups
 

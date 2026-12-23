@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::discussions::Discussions;
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -143,6 +144,33 @@ fn an_ai_tool_gets_comments_on_someone_elses_pull_request_after_the_review() {
     assert!(
         comments.ends_with("The user says: Keep this\n\n"),
         "{comments}"
+    );
+}
+
+#[test]
+fn an_ai_tool_adds_what_is_on_the_pull_request_as_notes_and_not_as_work() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let file = data.path().join("discussions.json");
+    let message =
+        json!({ "author": "kim", "text": "Why?", "link": "https://a/1", "written_at": 1 });
+    let written = json!({ "is_resolved": true, "messages": [message] });
+    fs::write(&file, written.to_string()).unwrap();
+    let mut tool = AiTool::start(data.path());
+
+    let added = json!({ "folder": folder, "file": file });
+    assert_eq!(
+        tool.call("set_pull_request_comments", &added),
+        "Discussions in the review: 1. Resolved ones among them: 1."
+    );
+
+    let key = WorktreeKey::find(folder).unwrap();
+    let discussions = Discussions::open(data.path()).unwrap();
+    let saved = discussions.read(&key, Some("main")).unwrap();
+    assert_eq!(saved[0].messages[0].text, "Why?");
+    assert_eq!(
+        tool.call("get_comments", &json!({ "folder": folder })),
+        "There are no open comments."
     );
 }
 
