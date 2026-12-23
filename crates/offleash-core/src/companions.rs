@@ -34,10 +34,7 @@ impl PastChanges {
         settings: &Settings,
     ) -> Result<Self, GitError> {
         // A repository without a commit has no past.
-        let Ok(start) = read_git(
-            root,
-            &["merge-base", "--end-of-options", base, version.tip()],
-        ) else {
+        let Ok(Some(start)) = version.find_start(root, base) else {
             return Ok(Self::default());
         };
         let log = read_git(
@@ -51,7 +48,7 @@ impl PastChanges {
                 "--name-only",
                 "-z",
                 &format!("--max-count={}", settings.history.commits),
-                start.trim_end(),
+                &start,
             ],
         )?;
         let is_telling = |path: &&str| {

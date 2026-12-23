@@ -16,6 +16,7 @@ impl ErrorText for GitError {
             Self::NotStarted(reason) => t!("error.git_not_started", reason = reason),
             Self::Failed(reason) => t!("error.git_failed", reason = reason),
             Self::NotUtf8 => t!("error.git_not_utf8"),
+            Self::NotFound(name) => t!("error.branch_not_found", name = name),
             Self::NotAWorktree(folder) => {
                 t!("error.not_a_worktree", folder = folder.display())
             }

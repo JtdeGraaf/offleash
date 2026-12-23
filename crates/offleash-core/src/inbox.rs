@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::branches::{find_base, list_branches};
+use crate::branches::Stacks;
 use crate::git::{GitError, find_worktree_root, read_git};
 use crate::settings::Settings;
 
@@ -53,49 +53,107 @@ impl Worktree {
 
 /// Every worktree of a repository that still exists, wherever it is on disk.
 pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
+    read_details(repository, list_worktrees(repository)?, settings)
+}
+
+/// A worktree as git lists it.
+struct ListedWorktree {
+    path: PathBuf,
+    /// The name of the repository's folder.
+    repository: String,
+    branch: Option<String>,
+    /// Zeros when there is none yet.
+    commit: String,
+}
+
+fn list_worktrees(repository: &Path) -> Result<Vec<ListedWorktree>, GitError> {
     let listing = read_git(repository, &["worktree", "list", "--porcelain", "-z"])?;
-    let main = find_main_branch(repository, &settings.base_branches);
-    let branches = list_branches(repository, &[])?;
-    let blocks: Vec<&str> = listing.split("\0\0").collect();
-    let name = blocks
-        .first()
-        .and_then(|block| value_of(block, "worktree "))
+    let name = value_of(&listing, "worktree ")
         .and_then(|path| Path::new(path).file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-
-    let worktrees = blocks
-        .into_par_iter()
-        .filter_map(|block| {
-            let path = PathBuf::from(value_of(block, "worktree ")?);
-            let has_files = !block.split('\0').any(|line| line == "bare");
-            if !has_files || !path.is_dir() {
-                return None;
-            }
-            let branch = value_of(block, "branch refs/heads/").map(str::to_owned);
-            Some(Worktree {
-                ticket: branch
-                    .as_deref()
-                    .and_then(|branch| find_ticket(branch, &name, settings)),
-                last_change: read_last_change(&path).ok(),
-                repository: name.clone(),
-                base: find_base(&path, "HEAD", &main, &branches),
-                branch,
-                path,
-            })
+    let worktrees = listing.split("\0\0").filter_map(|block| {
+        let path = PathBuf::from(value_of(block, "worktree ")?);
+        // The folder of a bare repository has none.
+        let commit = value_of(block, "HEAD ")?.to_owned();
+        path.is_dir().then(|| ListedWorktree {
+            path,
+            repository: name.clone(),
+            branch: value_of(block, "branch refs/heads/").map(str::to_owned),
+            commit,
         })
+    });
+    Ok(worktrees.collect())
+}
+
+fn read_details(
+    repository: &Path,
+    listed: Vec<ListedWorktree>,
+    settings: &Settings,
+) -> Result<Vec<Worktree>, GitError> {
+    let not_on_a_branch: Vec<&str> = listed
+        .iter()
+        .filter(|worktree| worktree.branch.is_none())
+        .map(|worktree| worktree.commit.as_str())
         .collect();
-    Ok(worktrees)
+    let stacks = Stacks::read(repository, &not_on_a_branch, settings)?;
+    let worktrees = listed.into_par_iter().map(|worktree| {
+        let ListedWorktree {
+            path,
+            repository,
+            branch,
+            commit,
+        } = worktree;
+        let name = branch.as_deref();
+        let committed_at = match name {
+            Some(name) => stacks.changed_at(name),
+            None => read_commit_time(&path),
+        };
+        Worktree {
+            ticket: name.and_then(|name| find_ticket(name, &repository, settings)),
+            last_change: read_last_change(&path, committed_at).ok(),
+            base: stacks.find_base(&path, &commit, name),
+            repository,
+            branch,
+            path,
+        }
+    });
+    Ok(worktrees.collect())
 }
 
 /// The worktree that `folder` is in, also when its repository is not in the inbox.
 pub fn find_worktree(folder: &Path, settings: &Settings) -> Result<Worktree, GitError> {
     let root = find_worktree_root(folder)?;
-    let known = read_worktrees(&root, settings)?;
-    let found = known
-        .into_iter()
-        .find(|worktree| is_same_folder(&worktree.path, &root));
+    let found = find_listed(&root, settings, |worktree| {
+        is_same_folder(&worktree.path, &root)
+    })?;
     found.ok_or(GitError::NotAWorktree(root))
+}
+
+/// The worktree of the same repository that has this branch.
+pub(crate) fn find_checked_out(
+    folder: &Path,
+    branch: &str,
+    settings: &Settings,
+) -> Result<Option<Worktree>, GitError> {
+    find_listed(folder, settings, |worktree| {
+        worktree.branch.as_deref() == Some(branch)
+    })
+}
+
+/// Only reads the details of the one it finds. There can be a hundred others.
+fn find_listed(
+    folder: &Path,
+    settings: &Settings,
+    is_wanted: impl Fn(&ListedWorktree) -> bool,
+) -> Result<Option<Worktree>, GitError> {
+    let mut listed = list_worktrees(folder)?;
+    listed.retain(is_wanted);
+    listed.truncate(1);
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    Ok(read_details(folder, listed, settings)?.pop())
 }
 
 fn is_same_folder(one: &Path, other: &Path) -> bool {
@@ -181,14 +239,17 @@ pub fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
         .unwrap_or_else(|| "HEAD".to_owned())
 }
 
-fn read_last_change(worktree: &Path) -> Result<SystemTime, GitError> {
-    // A new repository has no commit yet.
-    let commit_time = read_git(worktree, &["log", "-1", "--format=%ct"])
-        .ok()
-        .and_then(|seconds| seconds.trim_end().parse().ok())
-        .map_or(SystemTime::UNIX_EPOCH, |seconds| {
-            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-        });
+fn read_commit_time(worktree: &Path) -> Option<SystemTime> {
+    let seconds = read_git(worktree, &["log", "-1", "--format=%ct"]).ok()?;
+    let seconds = seconds.trim_end().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+}
+
+/// `committed_at` is null in a new repository, which has no commit yet.
+fn read_last_change(
+    worktree: &Path,
+    committed_at: Option<SystemTime>,
+) -> Result<SystemTime, GitError> {
     let status = read_git(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
     let last_edit = status
         .split_terminator('\0')
@@ -196,5 +257,7 @@ fn read_last_change(worktree: &Path) -> Result<SystemTime, GitError> {
         .filter_map(|line| line.get(3..))
         .filter_map(|path| fs::metadata(worktree.join(path)).ok()?.modified().ok())
         .max();
-    Ok(last_edit.map_or(commit_time, |edit| edit.max(commit_time)))
+    Ok(last_edit
+        .max(committed_at)
+        .unwrap_or(SystemTime::UNIX_EPOCH))
 }

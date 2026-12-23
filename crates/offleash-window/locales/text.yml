@@ -272,6 +272,8 @@ error:
     en: "Git says: %{reason}"
   git_not_utf8:
     en: Git answered with text that could not be read.
+  branch_not_found:
+    en: "There is no branch or commit %{name} any more."
   not_a_worktree:
     en: "%{folder} is not a git worktree."
   no_data_folder:

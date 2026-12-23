@@ -5,6 +5,7 @@ use std::path::Path;
 
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
 use offleash_core::changes::read_changes;
+use offleash_core::inbox::find_worktree;
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
 use offleash_core::settings::{Settings, SettingsFile};
@@ -131,6 +132,122 @@ fn a_branch_with_a_worktree_is_opened_there() {
         fs::canonicalize(path).unwrap()
     );
     assert_eq!(worktree.base, "step-1");
+}
+
+#[test]
+fn a_branch_is_not_compared_with_its_own_pushed_version() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    add_step(folder, 1);
+    run_git(
+        folder,
+        &["update-ref", "refs/remotes/origin/step-1", "step-1"],
+    );
+    fs::write(folder.join("More.java"), "class More {}").unwrap();
+    commit(folder);
+
+    assert_eq!(base_of(folder), "main");
+    run_git(folder, &["switch", "--quiet", "main"]);
+    run_git(folder, &["branch", "-f", "step-1", "main"]);
+    let place = find_branch(folder, Some("origin/step-1"), &default_settings()).unwrap();
+    assert!(matches!(place, BranchPlace::Git { base, .. } if base == "main"));
+}
+
+#[test]
+fn a_branch_that_was_merged_in_is_not_what_it_is_stacked_on() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    add_step(folder, 1);
+    run_git(folder, &["switch", "--quiet", "main"]);
+    add_step(folder, 2);
+
+    merge(folder, "step-1");
+
+    assert_eq!(base_of(folder), "main");
+}
+
+#[test]
+fn a_branch_stays_stacked_after_merging_new_work_from_below() {
+    let repository = stack_of_three();
+    let folder = repository.path();
+    run_git(folder, &["switch", "--quiet", "step-2"]);
+    fs::write(folder.join("More.java"), "class More {}").unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "step-3"]);
+
+    merge(folder, "step-2");
+
+    assert_eq!(base_of(folder), "step-2");
+}
+
+#[test]
+fn a_new_branch_is_stacked_before_its_first_commit() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    add_step(folder, 1);
+    run_git(folder, &["switch", "--quiet", "--create", "step-2"]);
+    assert_eq!(base_of(folder), "step-1");
+
+    run_git(folder, &["switch", "--quiet", "step-1"]);
+    assert_eq!(base_of(folder), "main");
+}
+
+#[test]
+fn a_tag_with_the_name_of_a_branch_changes_nothing() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    run_git(folder, &["tag", "step-1"]);
+    add_step(folder, 1);
+    add_step(folder, 2);
+
+    assert_eq!(base_of(folder), "step-1");
+    assert_eq!(
+        changed_paths(folder, &Version::Worktree, "step-1"),
+        ["Step2.java"]
+    );
+    let version = Version::of_branch(folder, "step-1").unwrap();
+    assert_eq!(changed_paths(folder, &version, "main"), ["Step1.java"]);
+}
+
+#[test]
+fn everything_is_new_in_a_branch_without_a_shared_past() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    run_git(folder, &["switch", "--quiet", "--orphan", "pictures"]);
+    fs::write(folder.join("one.svg"), "<svg/>").unwrap();
+    commit(folder);
+
+    assert_eq!(
+        changed_paths(folder, &Version::Worktree, "main"),
+        ["one.svg"]
+    );
+}
+
+fn base_of(folder: &Path) -> String {
+    find_worktree(folder, &default_settings()).unwrap().base
+}
+
+fn changed_paths(folder: &Path, version: &Version, base: &str) -> Vec<String> {
+    let generated = default_settings().generated_files;
+    let changes = read_changes(folder, version, base, 3, &generated).unwrap();
+    changes.into_iter().map(|change| change.path).collect()
+}
+
+fn merge(folder: &Path, branch: &str) {
+    run_git(
+        folder,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "merge",
+            "--quiet",
+            "--no-edit",
+            "--no-ff",
+            branch,
+        ],
+    );
 }
 
 /// `step-3` on `step-2` on `step-1` on `main`, with the last one checked out.

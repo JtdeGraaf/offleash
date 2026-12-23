@@ -9,7 +9,7 @@ use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
-use crate::git::{GitError, read_git, run_git};
+use crate::git::{GitError, read_git, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine};
 use crate::version::Version;
 
@@ -188,6 +188,11 @@ pub fn read_changes(
     lines_around_change: usize,
     generated_files: &GlobSet,
 ) -> Result<Vec<FileChange>, GitError> {
+    let start = match version.find_start(root, base)? {
+        Some(start) => start,
+        // Everything in it is new, as if it started from nothing.
+        None => find_empty_tree(root)?,
+    };
     let around = format!("--unified={lines_around_change}");
     let mut arguments = vec![
         // Paths are written as they are, also with accents in them.
@@ -201,9 +206,7 @@ pub fn read_changes(
         "--no-textconv",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-        "--merge-base",
-        "--end-of-options",
-        base,
+        &start,
     ];
     if let Version::Branch { commit, .. } = version {
         arguments.push(commit);
@@ -245,6 +248,15 @@ pub fn read_changes(
         })
     }));
     Ok(files)
+}
+
+fn find_empty_tree(root: &Path) -> Result<String, GitError> {
+    let id = run_git_with_input(
+        root,
+        &["hash-object", "-t", "tree", "--stdin"],
+        String::new(),
+    )?;
+    Ok(String::from_utf8_lossy(&id).trim_end().to_owned())
 }
 
 fn sort_latest_first(files: &mut [FileChange]) {

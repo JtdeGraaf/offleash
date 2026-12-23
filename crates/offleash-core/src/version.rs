@@ -7,7 +7,7 @@ use std::{fs, io};
 use rayon::prelude::*;
 
 use crate::files::list_files;
-use crate::git::{GitError, read_git, run_git, run_git_with_input};
+use crate::git::{GitError, find_commit, read_git, run_git, run_git_with_input};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Version {
@@ -19,15 +19,21 @@ pub enum Version {
 
 impl Version {
     pub fn of_branch(root: &Path, name: &str) -> Result<Self, GitError> {
-        let commit = format!("{name}^{{commit}}");
-        let commit = read_git(
-            root,
-            &["rev-parse", "--verify", "--end-of-options", &commit],
-        )?;
         Ok(Self::Branch {
             name: name.to_owned(),
-            commit: commit.trim_end().to_owned(),
+            commit: find_commit(root, name)?,
         })
+    }
+
+    /// The last commit it has in common with `base`. Null when they have nothing in common.
+    pub(crate) fn find_start(&self, root: &Path, base: &str) -> Result<Option<String>, GitError> {
+        let base = find_commit(root, base)?;
+        match read_git(root, &["merge-base", &base, self.tip()]) {
+            Ok(commit) => Ok(Some(commit.trim_end().to_owned())),
+            // Git says nothing when there is no such commit.
+            Err(GitError::Failed(reason)) if reason.is_empty() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Null for the files on disk.
@@ -91,6 +97,11 @@ impl Version {
             };
             return Ok(paths.into_par_iter().filter_map(read).collect());
         };
+        // Git reads one name for each line.
+        let paths: Vec<String> = paths
+            .into_iter()
+            .filter(|path| !path.contains('\n'))
+            .collect();
         let asked: String = paths
             .iter()
             .map(|path| format!("{commit}:{path}\n"))
@@ -108,7 +119,8 @@ fn read_batch(mut answer: &[u8], paths: Vec<String>) -> Option<Vec<(String, Vec<
         let end = answer.iter().position(|&byte| byte == b'\n')?;
         let heading = String::from_utf8_lossy(&answer[..end]);
         answer = &answer[end + 1..];
-        if heading.ends_with(" missing") {
+        // Newer versions of git say so for a repository inside this one.
+        if heading.ends_with(" missing") || heading.ends_with(" submodule") {
             continue;
         }
         let mut parts = heading.rsplit(' ');

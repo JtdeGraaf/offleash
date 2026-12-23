@@ -68,11 +68,10 @@ pub fn find_line_origin(
     let start;
     let path = match side {
         Side::Old => {
-            start = read_git(
-                root,
-                &["merge-base", "--end-of-options", base, version.tip()],
-            )?;
-            arguments.push(start.trim_end());
+            start = version
+                .find_start(root, base)?
+                .ok_or_else(|| GitError::NotFound(base.to_owned()))?;
+            arguments.push(&start);
             change.old_path()
         }
         Side::New if *version == Version::Worktree && !is_tracked(root, &change.path)? => {
