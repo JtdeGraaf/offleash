@@ -139,13 +139,13 @@ impl Shell {
                 // A database that is busy for a moment gets another try.
                 let version = requests.version().ok();
                 if version != known_version
-                    && let Ok(request) = requests.take()
+                    && let Ok(asked) = requests.take()
                 {
                     known_version = version;
-                    if let Some(request) = request
-                        && !Self::answer(request, settings.clone(), &shell, cx).await
-                    {
-                        return;
+                    for request in asked {
+                        if !Self::answer(request, settings.clone(), &shell, cx).await {
+                            return;
+                        }
                     }
                 }
                 cx.background_executor().timer(refresh_time).await;

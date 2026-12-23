@@ -16,22 +16,31 @@ fn only_one_program_has_the_window() {
 }
 
 #[test]
-fn the_window_gets_the_latest_request_once() {
+fn the_window_gets_every_request_once_and_in_order() {
     let data = TempDir::new().unwrap();
     let window = WindowRequests::open(data.path()).unwrap();
     let tool = WindowRequests::open(data.path()).unwrap();
     let before = window.version().unwrap();
-    let latest = WindowRequest {
+    let first = WindowRequest {
         worktree: Some(PathBuf::from("C:/work")),
         base: Some("main".to_owned()),
         path: Some("src/Page.java".to_owned()),
         line: Some(12),
     };
 
-    tool.ask(&WindowRequest::default()).unwrap();
-    tool.ask(&latest).unwrap();
+    let second = WindowRequest {
+        worktree: Some(PathBuf::from("C:/other")),
+        ..Default::default()
+    };
+
+    for request in [&first, &second, &WindowRequest::default()] {
+        tool.ask(request).unwrap();
+    }
 
     assert_ne!(window.version().unwrap(), before);
-    assert_eq!(window.take().unwrap(), Some(latest));
-    assert_eq!(window.take().unwrap(), None);
+    assert_eq!(
+        window.take().unwrap(),
+        [first, second, WindowRequest::default()]
+    );
+    assert_eq!(window.take().unwrap(), []);
 }

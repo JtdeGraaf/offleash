@@ -11,7 +11,7 @@ use rmcp::transport::stdio;
 use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::agent::{describe, describe_groups, describe_worktrees};
+use crate::agent::{describe, describe_groups, describe_worktrees, read_comments};
 use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
@@ -151,9 +151,8 @@ impl OffleashTools {
         Parameters(GetComments { folder }): Parameters<GetComments>,
     ) -> Result<String, String> {
         let worktree = find_key(&folder)?;
-        let mut store = CommentStore::open(&self.data_folder).map_err(as_text)?;
-        store.take_unsent(&worktree, <[_]>::len).map_err(as_text)?;
-        let comments = store.read_open(&worktree).map_err(as_text)?;
+        let comments = read_comments(&self.data_folder, &worktree, current_session().as_deref())
+            .map_err(as_text)?;
         if comments.is_empty() {
             return Ok("There are no open comments.".to_owned());
         }

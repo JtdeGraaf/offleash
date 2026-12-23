@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::Path;
+use std::process;
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -76,7 +77,8 @@ struct SavedSession {
     status: Option<String>,
     status_at: Option<i64>,
     process: Option<u32>,
-    is_listening: bool,
+    /// The program that waits to wake it, and since when.
+    waiter: Option<(u32, i64)>,
 }
 
 impl SavedSession {
@@ -85,11 +87,14 @@ impl SavedSession {
             .process
             .zip(self.status_at)
             .is_some_and(|(process, since)| !running.has(process, since));
+        let is_waiting = self
+            .waiter
+            .is_some_and(|(process, since)| running.has(process, since));
         let status = self.status.as_deref().map(|status| match status {
             "closed" => SessionStatus::Closed,
             _ if is_gone => SessionStatus::Closed,
             "working" => SessionStatus::Working,
-            _ if self.is_listening => SessionStatus::Waiting,
+            _ if is_waiting => SessionStatus::Waiting,
             _ => SessionStatus::Stopped,
         });
         LinkedSession {
@@ -176,22 +181,27 @@ impl Sessions {
         let saved: Vec<(WorktreeKey, SavedSession)> = self
             .0
             .prepare(
-                "SELECT worktree, id, name, status, status_at, process, is_listening
+                "SELECT worktree, id, name, status, status_at, process, waiting_process,
+                        waiting_since
                  FROM review_sessions JOIN sessions ON id = session",
             )?
             .query_map([], |row| {
+                let waiting_process: Option<u32> = row.get(6)?;
                 let session = SavedSession {
                     id: row.get(1)?,
                     name: row.get(2)?,
                     status: row.get(3)?,
                     status_at: row.get(4)?,
                     process: row.get(5)?,
-                    is_listening: row.get(6)?,
+                    waiter: waiting_process.zip(row.get(7)?),
                 };
                 Ok((WorktreeKey::from_saved(row.get(0)?), session))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let processes = saved.iter().filter_map(|(_, session)| session.process);
+        let processes = saved.iter().flat_map(|(_, session)| {
+            let waiter = session.waiter.map(|(process, _)| process);
+            session.process.into_iter().chain(waiter)
+        });
         let running = RunningPrograms::among(processes);
         let linked = saved
             .into_iter()
@@ -211,7 +221,7 @@ impl Sessions {
         self.0.execute(
             "UPDATE sessions
              SET status = ?2, status_at = ?3, process = ?4,
-                 is_listening = CASE WHEN process IS ?4 THEN is_listening ELSE 0 END
+                 waiting_process = CASE WHEN process IS ?4 THEN waiting_process END
              WHERE id = ?1 AND (status IS NOT ?2 OR process IS NOT ?4)",
             params![session, activity.saved(), seconds_now(), process],
         )?;
@@ -232,12 +242,13 @@ impl Sessions {
         Ok(worktrees)
     }
 
-    /// Takes over from an earlier waiter of the same session. Returns the number of the new one.
+    /// This program takes over from an earlier waiter of the same session. Returns the number of the new one.
     pub(crate) fn start_waiting(&self, session: &str) -> Result<i64, DatabaseError> {
         check_version(&self.0)?;
         let waiter = self.0.query_row(
-            "UPDATE sessions SET waiter = waiter + 1, is_listening = 1 WHERE id = ?1 RETURNING waiter",
-            [session],
+            "UPDATE sessions SET waiter = waiter + 1, waiting_process = ?2, waiting_since = ?3
+             WHERE id = ?1 RETURNING waiter",
+            params![session, process::id(), seconds_now()],
             |row| row.get(0),
         )?;
         Ok(waiter)
@@ -246,22 +257,19 @@ impl Sessions {
     /// The comments woke it up, so it works on them.
     pub(crate) fn stop_waiting(&self, session: &str) -> Result<(), DatabaseError> {
         self.0.execute(
-            "UPDATE sessions SET status = ?2, status_at = ?3, is_listening = 0 WHERE id = ?1",
+            "UPDATE sessions SET status = ?2, status_at = ?3, waiting_process = NULL WHERE id = ?1",
             params![session, Activity::Working.saved(), seconds_now()],
         )?;
         Ok(())
     }
 
-    pub(crate) fn is_latest_waiter(
-        &self,
-        session: &str,
-        waiter: i64,
-    ) -> Result<bool, DatabaseError> {
-        let latest: i64 = self.0.query_row(
-            "SELECT waiter FROM sessions WHERE id = ?1",
-            [session],
+    /// False when a later waiter took over, or when the session was closed.
+    pub(crate) fn still_needs(&self, session: &str, waiter: i64) -> Result<bool, DatabaseError> {
+        let is_needed = self.0.query_row(
+            "SELECT waiter = ?2 AND status IS NOT ?3 FROM sessions WHERE id = ?1",
+            params![session, waiter, Activity::Closed.saved()],
             |row| row.get(0),
         )?;
-        Ok(latest == waiter)
+        Ok(is_needed)
     }
 }

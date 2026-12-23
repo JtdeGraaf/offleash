@@ -8,6 +8,9 @@ use thiserror::Error;
 
 use crate::database::{DatabaseError, check_version, open_database, read_version};
 
+/// The comments no agent has seen yet.
+const UNSENT: &str = "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL AND NOT is_held";
+
 #[derive(Debug, Error)]
 pub enum CommentError {
     #[error(transparent)]
@@ -209,6 +212,10 @@ impl CommentStore {
         )
     }
 
+    pub(crate) fn has_unsent(&self, worktree: &WorktreeKey) -> Result<bool, CommentError> {
+        Ok(!self.select(worktree, UNSENT)?.is_empty())
+    }
+
     /// Open comments no agent has seen yet, which count as seen from now on. `take` says how many of them.
     pub fn take_unsent(
         &mut self,
@@ -219,11 +226,7 @@ impl CommentStore {
         let transaction = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut comments = select(
-            &transaction,
-            worktree,
-            "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL AND NOT is_held",
-        )?;
+        let mut comments = select(&transaction, worktree, UNSENT)?;
         comments.truncate(take(&comments));
         for comment in &comments {
             transaction.execute(

@@ -7,9 +7,11 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
-use offleash_core::sessions::{LinkedSession, Sessions};
+use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use serde_json::{Value, json};
@@ -83,12 +85,12 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
     let requests = WindowRequests::open(data.path()).unwrap();
     assert_eq!(
         requests.take().unwrap(),
-        Some(WindowRequest {
+        [WindowRequest {
             worktree: Some(listed_path.into()),
             base: None,
             path: Some("src/Page.java".to_owned()),
             line: Some(3),
-        })
+        }]
     );
     let sessions = Sessions::open(data.path()).unwrap();
     let linked = sessions.session_of(&WorktreeKey::find(&path).unwrap());
@@ -164,7 +166,7 @@ fn a_folder_without_git_can_not_be_shown() {
 
     assert!(answer.starts_with("git failed: "), "{answer}");
     let requests = WindowRequests::open(data.path()).unwrap();
-    assert_eq!(requests.take().unwrap(), None);
+    assert_eq!(requests.take().unwrap(), []);
 }
 
 #[test]
@@ -204,9 +206,16 @@ fn waiting_ends_when_the_session_is_gone() {
     sessions.link(SESSION, None, &key).unwrap();
     let mut waiting = start_with_input(data.path(), "wait", &stop(worktree.path()));
 
+    run_hook(data.path(), &stop(worktree.path()));
+    let status = || sessions.session_of(&key).unwrap().unwrap().status.unwrap();
+    while status() != SessionStatus::Waiting {
+        thread::sleep(Duration::from_millis(20));
+    }
+
     drop(waiting.stdout.take());
 
     assert_eq!(waiting.wait().unwrap().code(), Some(1));
+    assert_eq!(status(), SessionStatus::Stopped);
 }
 
 fn stop(folder: &Path) -> String {

@@ -4,10 +4,11 @@ use std::io;
 use std::path::Path;
 use std::process::{self, Command};
 
-use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
+use offleash_core::agent::{HookError, Waited, answer_hook, read_comments, wait_for_comments};
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -296,6 +297,100 @@ fn a_comment_stays_new_when_the_session_is_gone() {
 
     assert!(matches!(waited, Err(HookError::SessionGone(_))));
     assert!(is_new(&data, worktree.path()));
+}
+
+#[test]
+fn comments_arrive_when_the_status_can_not_be_saved() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    open_review(&data, "a", worktree.path(), worktree.path());
+    let stop = stop("a", worktree.path());
+    database(&data)
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE UPDATE OF status ON sessions WHEN NEW.status = 'working'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .unwrap();
+
+    comment(&data, worktree.path(), "First");
+    let answer = answer_hook(&stop, data.path(), LONG_ENOUGH, None);
+    assert!(answer.unwrap().unwrap().contains("The user says: First"));
+
+    comment(&data, worktree.path(), "Second");
+    let waited = wait_for_comments(
+        &stop,
+        data.path(),
+        LONG_ENOUGH,
+        || panic!("the comment was not seen"),
+        |_| Ok(()),
+    );
+    assert_eq!(waited.unwrap(), Waited::HandedOver);
+}
+
+#[test]
+fn a_busy_database_does_not_end_the_wait() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    open_review(&data, "a", worktree.path(), worktree.path());
+    comment(&data, worktree.path(), "Why?");
+    let other_program = database(&data);
+    other_program.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let waited = wait_for_comments(
+        &stop("a", worktree.path()),
+        data.path(),
+        LONG_ENOUGH,
+        || {
+            other_program.execute_batch("COMMIT").unwrap();
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+
+    assert_eq!(waited.unwrap(), Waited::HandedOver);
+}
+
+#[test]
+fn a_closed_session_leaves_comments_for_the_next_one() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    open_review(&data, "a", folder, folder);
+
+    let waited = wait_for_comments(
+        &stop("a", folder),
+        data.path(),
+        LONG_ENOUGH,
+        || {
+            let end = json!({ "session_id": "a", "cwd": folder, "hook_event_name": "SessionEnd" });
+            answer_hook(&end.to_string(), data.path(), LONG_ENOUGH, None).unwrap();
+            comment(&data, folder, "Too late");
+            Ok(())
+        },
+        |_| panic!("the session is closed"),
+    );
+
+    assert_eq!(waited.unwrap(), Waited::NotNeeded);
+    assert!(is_new(&data, folder));
+    assert_eq!(status(&data, folder), SessionStatus::Closed);
+}
+
+#[test]
+fn only_the_session_that_opened_the_review_makes_a_comment_seen_by_reading_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    open_review(&data, "opener", worktree.path(), worktree.path());
+    comment(&data, worktree.path(), "Why?");
+    let count_read_by = |session| {
+        let comments = read_comments(data.path(), &key, session).unwrap();
+        comments.len()
+    };
+
+    assert_eq!((count_read_by(Some("other")), count_read_by(None)), (1, 1));
+    assert!(is_new(&data, worktree.path()));
+    assert_eq!(count_read_by(Some("opener")), 1);
+    assert!(!is_new(&data, worktree.path()));
+}
+
+fn database(data: &TempDir) -> Connection {
+    Connection::open(data.path().join("offleash.db")).unwrap()
 }
 
 fn stop(session: &str, folder: &Path) -> String {

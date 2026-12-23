@@ -128,8 +128,9 @@ pub fn answer_hook(
         Ok(())
     })?;
     if answer.is_some() {
-        // Comments keep a session going that was about to stop.
-        sessions.record(&input.session_id, Activity::Working, process)?;
+        // Comments keep a session going that was about to stop. They are taken by now, so they go out even when this
+        // can't be saved.
+        let _ = sessions.record(&input.session_id, Activity::Working, process);
     }
     Ok(answer)
 }
@@ -152,7 +153,7 @@ fn worktrees_for(
 #[derive(Debug, PartialEq, Eq)]
 pub enum Waited {
     HandedOver,
-    /// The session opened no review, or a later wait of the same session took over.
+    /// The session opened no review or was closed, or a later wait of the same session took over.
     NotNeeded,
 }
 
@@ -170,19 +171,26 @@ pub fn wait_for_comments(
     if sessions.worktrees_of(&session)?.is_empty() {
         return Ok(Waited::NotNeeded);
     }
-    let waiter = sessions.start_waiting(&session)?;
+    let mut pause = || pause().map_err(HookError::SessionGone);
+    let waiter = loop {
+        match sessions.start_waiting(&session) {
+            Err(error) if error.is_busy() => pause()?,
+            started => break started?,
+        }
+    };
     let mut store = CommentStore::open(data_folder)?;
     let mut known_version = None;
     loop {
         let version = store.version()?;
         if known_version != Some(version) {
             let worktrees = sessions.worktrees_of(&session)?;
-            if worktrees.is_empty() || !sessions.is_latest_waiter(&session, waiter)? {
+            if worktrees.is_empty() || !sessions.still_needs(&session, waiter)? {
                 return Ok(Waited::NotNeeded);
             }
             match hand_over_new(&mut store, &worktrees, longest_text, &mut hand_over) {
                 Ok(true) => {
-                    sessions.stop_waiting(&session)?;
+                    // The comments are taken, so the session has to wake up even when this can't be saved.
+                    let _ = sessions.stop_waiting(&session);
                     return Ok(Waited::HandedOver);
                 }
                 Ok(false) => known_version = Some(version),
@@ -191,8 +199,23 @@ pub fn wait_for_comments(
                 Err(error) => return Err(error),
             }
         }
-        pause().map_err(HookError::SessionGone)?;
+        pause()?;
     }
+}
+
+/// Every open comment on a worktree, for an AI tool that asks. When a session opened the review, only that one makes
+/// them count as seen, so it still hears about the others.
+pub fn read_comments(
+    data_folder: &Path,
+    worktree: &WorktreeKey,
+    session: Option<&str>,
+) -> Result<Vec<Comment>, CommentError> {
+    let mut store = CommentStore::open(data_folder)?;
+    let opener = Sessions::open(data_folder)?.session_of(worktree)?;
+    if opener.is_none_or(|opener| Some(opener.id.as_str()) == session) {
+        store.take_unsent(worktree, <[_]>::len)?;
+    }
+    store.read_open(worktree)
 }
 
 /// Hands over what the user said about the first of `worktrees` with new comments. The others follow the next time.
@@ -204,13 +227,23 @@ fn hand_over_new(
     mut hand_over: impl FnMut(&str) -> io::Result<()>,
 ) -> Result<bool, HookError> {
     for worktree in worktrees {
+        if !store.has_unsent(worktree)? {
+            continue;
+        }
+        // Before the comments are taken, because nobody else can write until that is done.
+        let branch = read_branch(worktree.folder());
+        let describe = |comments: &[Comment]| describe_new(comments, worktree, branch.as_deref());
         let mut handed_over = Ok(());
         let taken = store.take_unsent(worktree, |comments| {
             if comments.is_empty() {
                 return 0;
             }
-            let count = count_that_fit(comments, worktree, longest_text);
-            handed_over = hand_over(&describe_new(&comments[..count], worktree));
+            // One very long comment still has to arrive some time.
+            let count = (1..=comments.len())
+                .take_while(|&count| describe(&comments[..count]).len() <= longest_text)
+                .count()
+                .max(1);
+            handed_over = hand_over(&describe(&comments[..count]));
             if handed_over.is_ok() { count } else { 0 }
         })?;
         handed_over.map_err(HookError::SessionGone)?;
@@ -221,13 +254,11 @@ fn hand_over_new(
     Ok(false)
 }
 
-fn describe_new(comments: &[Comment], worktree: &WorktreeKey) -> String {
-    let folder = worktree.folder();
-    let branch = read_branch(folder);
+fn describe_new(comments: &[Comment], worktree: &WorktreeKey, branch: Option<&str>) -> String {
     format!(
         "{NEW_COMMENTS}\nThe comments are about the worktree {}.\n\n{}",
-        folder.display(),
-        describe(comments, branch.as_deref())
+        worktree.folder().display(),
+        describe(comments, branch)
     )
 }
 
@@ -334,12 +365,4 @@ pub fn describe_groups(groups: &[Group]) -> String {
         }
     }
     text
-}
-
-fn count_that_fit(comments: &[Comment], worktree: &WorktreeKey, longest_text: usize) -> usize {
-    let fitting = (1..=comments.len())
-        .take_while(|&count| describe_new(&comments[..count], worktree).len() <= longest_text)
-        .count();
-    // One very long comment still has to arrive some time.
-    fitting.max(1)
 }
