@@ -67,7 +67,7 @@ pub(super) struct LiveChanges {
     /// The files since their review that the reader wants to see whole.
     pub(super) shown_whole: HashSet<String>,
     pub(super) latest_edit: Option<DiffLinePosition>,
-    /// Higher after every change of the code on screen.
+    /// Higher after every change of what is on the pages.
     pub(super) code_version: Cell<usize>,
     pub(super) settings: Settings,
 }
@@ -222,7 +222,7 @@ impl LiveChanges {
         cx: &mut App,
     ) {
         let before = diff.read(cx).files().to_vec();
-        self.code_version.set(self.code_version.get() + 1);
+        self.count_change();
         let top = diff.read(cx).top_visible_line(DiffSide::Modified);
         let top = top.and_then(|top| follow_line(&top, &before, &files));
         diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
@@ -240,6 +240,11 @@ impl LiveChanges {
                 diff.scroll_to_line(top, cx);
             }
         });
+    }
+
+    /// Something else is on the pages now.
+    pub(super) fn count_change(&self) {
+        self.code_version.set(self.code_version.get() + 1);
     }
 
     fn fold_in(&self, diff: &Entity<DiffState>, change: &FileChange, cx: &mut App) {
@@ -325,6 +330,7 @@ impl LiveChanges {
     }
 
     pub(super) fn find_since_review(&mut self) {
+        self.count_change();
         let lines_around = self.settings.hidden_lines_around_change;
         let hides_spaces = self.settings.hide_spaces;
         self.since_review = self

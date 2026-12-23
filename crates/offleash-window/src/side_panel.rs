@@ -97,11 +97,23 @@ impl ListedChange {
 }
 
 impl ListedGroup {
+    /// Nobody has to read generated files, so they don't count.
+    fn to_review(&self) -> impl Iterator<Item = &ListedChange> {
+        self.files.iter().filter(|file| !file.is_generated)
+    }
+
+    pub fn count(&self) -> usize {
+        self.to_review().count()
+    }
+
     pub fn reviewed(&self) -> usize {
-        self.files.iter().filter(|file| file.is_reviewed()).count()
+        self.to_review().filter(|file| file.is_reviewed()).count()
     }
 
     pub fn is_reviewed(&self) -> bool {
+        if self.count() > 0 {
+            return self.reviewed() == self.count();
+        }
         // Just after an edit a group can be empty for a moment.
         !self.files.is_empty() && self.files.iter().all(ListedChange::is_reviewed)
     }
@@ -189,8 +201,15 @@ impl SidePanel {
         cx.notify();
     }
 
-    fn choose_view(&mut self, view: View, cx: &mut Context<Self>) {
+    fn choose_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == view {
+            return;
+        }
         self.view = view;
+        // What was searched in one list would hide most of the other.
+        if let Some(search) = &self.search {
+            search.update(cx, |search, cx| search.set_value("", window, cx));
+        }
         if view == View::AllFiles {
             self.read_files(cx);
         }
@@ -376,10 +395,11 @@ impl Render for SidePanel {
             reviewed = reviewed,
             count = to_review().count()
         );
+        let groups = || self.groups.iter().filter(|group| group.count() > 0);
         let review = t!(
             "panel.review",
-            reviewed = self.groups.iter().filter(|one| one.is_reviewed()).count(),
-            count = self.groups.len()
+            reviewed = groups().filter(|group| group.is_reviewed()).count(),
+            count = groups().count()
         );
         let open_comments = self.comments.iter().filter(|one| !one.is_closed).count();
         let answered = self
@@ -403,8 +423,8 @@ impl Render for SidePanel {
             .child(Tab::new().label(changes.to_string()))
             .child(Tab::new().label(t!("panel.all_files").to_string()))
             .child(Tab::new().label(comments.to_string()))
-            .on_click(cx.listener(|panel, index: &usize, _, cx| {
-                panel.choose_view(VIEWS[*index], cx);
+            .on_click(cx.listener(|panel, index: &usize, window, cx| {
+                panel.choose_view(VIEWS[*index], window, cx);
             }));
         let list = match self.view {
             View::Review => self.show_group_list(&searched, cx),
@@ -506,7 +526,10 @@ fn show_group(
                 .child(group.title.clone()),
         )
         .children(changed_again)
-        .child(small(format!("{}/{}", group.reviewed(), group.files.len())));
+        .child(small(match group.count() {
+            0 => group.files.len().to_string(),
+            count => format!("{}/{count}", group.reviewed()),
+        }));
     let checkbox = Checkbox::new(("group reviewed", number))
         .small()
         .checked(is_reviewed)
@@ -855,6 +878,20 @@ mod tests {
 
         one.files[1].state = ReviewState::Reviewed;
         assert!(one.is_reviewed());
+    }
+
+    #[test]
+    fn generated_files_do_not_count_unless_there_is_nothing_else() {
+        let mut mixed = group("Page", &["a", "b"]);
+        mixed.files[0].state = ReviewState::Reviewed;
+        mixed.files[1].is_generated = true;
+        assert_eq!((mixed.reviewed(), mixed.count()), (1, 1));
+        assert!(mixed.is_reviewed());
+
+        mixed.files.remove(0);
+        assert_eq!((mixed.count(), mixed.is_reviewed()), (0, false));
+        mixed.files[0].state = ReviewState::Reviewed;
+        assert!(mixed.is_reviewed());
     }
 
     fn group(title: &'static str, paths: &[&'static str]) -> ListedGroup {

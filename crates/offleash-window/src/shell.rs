@@ -354,12 +354,9 @@ impl Shell {
             self.ask_to_save(index, cx);
             return;
         }
-        let was_shown = self.tabs.shown() == Some(index);
         self.tabs.close(index);
-        if was_shown {
-            self.show(self.tabs.shown(), cx);
-        }
-        cx.notify();
+        // Also when it was another one: the focus was on its button.
+        self.show(self.tabs.shown(), cx);
     }
 }
 
@@ -383,9 +380,22 @@ impl Render for Shell {
             let text = Label::new(notice.clone()).text_color(cx.theme().warning);
             div().flex_none().px_3().py_1().child(text)
         });
+        let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
+        let shown = shown.map(|open| open.review.clone());
         let page = div()
             .flex()
             .flex_col()
+            .size_full()
+            .child(self.show_tabs(cx));
+        let page = page.children(notice).child(match &shown {
+            Some(review) => div().flex_1().min_h_0().child(review.clone()),
+            None => div().flex_1().min_h_0().child(self.inbox.clone()),
+        });
+        let page = match &shown {
+            Some(review) => review.update(cx, |review, cx| review.with_keys(page, cx)),
+            None => page,
+        };
+        div()
             .size_full()
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
@@ -402,12 +412,6 @@ impl Render for Shell {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.show_tabs(cx))
-            .children(notice);
-        let view = div().flex_1().min_h_0();
-        page.child(match self.tabs.shown() {
-            Some(shown) => view.child(self.tabs.reviews()[shown].review.clone()),
-            None => view.child(self.inbox.clone()),
-        })
+            .child(page)
     }
 }

@@ -98,7 +98,8 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+C | Comment on the change you stepped to |
 | F4 | Open the line in your editor |
-| Ctrl+F, then Enter or F3 | Search in the code |
+| Enter, Ctrl+Enter in a comment | Send it now, or hold it until you send them all |
+| Ctrl+F, then Enter or F3 | Search all changes, or the code you opened |
 | Click on an underlined name | Show the code it leads to under the line |
 | Ctrl+click on an underlined name | Go to that code |
 | Click on a line number | Show the commits that changed the line |

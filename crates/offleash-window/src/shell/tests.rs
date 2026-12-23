@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, VisualTestContext, init, px, size};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, init, point, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
@@ -407,11 +407,104 @@ fn escape_closes_the_search_and_gives_the_keys_back(cx: &mut TestAppContext) {
         window.try_find("close-search").is_none()
     });
 
-    // The search left the start page, so this comes back to it.
-    program.press("alt-left");
+    program.press("f7");
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn a_search_goes_through_all_groups(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("Page.java"), "class Page {}").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("ctrl-f");
+    program.cx.update(|window, cx| window.input("on first", cx));
+    program.press("enter");
+    let first = program.shown_paths();
+    // The field still has the focus.
+    program.press("ctrl-a");
+    program
+        .cx
+        .update(|window, cx| window.input("class Page", cx));
+    program.press("enter");
+
+    assert_eq!(first, ["notes.txt"]);
+    assert_eq!(program.shown_paths(), ["Page.java"]);
+}
+
+#[gpui_kit::test]
+fn the_keys_work_after_a_click_on_a_tab(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    let tab = program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        // The tabs of the side panel have numbers too.
+        window.find_all(0)[0].bounds()
+    });
+    let title = tab.origin + point(px(12.), tab.size.height / 2.);
+    program.cx.simulate_click(title, Modifiers::default());
+    program.press("f7");
+
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn the_keys_work_after_a_draft_scrolled_away(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let write_lines = |is_changed: fn(usize) -> bool| {
+        let lines = (1..=400).map(|line| match is_changed(line) {
+            true => format!("changed {line}\n"),
+            false => format!("line {line}\n"),
+        });
+        fs::write(worktree.path().join("long.txt"), lines.collect::<String>()).unwrap();
+    };
+    write_lines(|_| false);
+    commit(worktree.path());
+    write_lines(|line| line == 1 || line > 100);
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(worktree.path().to_owned()),
+        base: Some("HEAD".to_owned()),
+        ..WindowRequest::default()
+    });
     program.wait_for("the start page", |window, _| {
         window.try_find("start-review").is_some()
     });
+    program.write_comment("Why?");
+
+    program.press("f7");
+    program.wait_for("the code below", |window, _| {
+        window.try_find("save-comment").is_none()
+    });
+    program.press("alt-up");
+
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
+    });
+    assert!(program.is_writing());
+}
+
+#[gpui_kit::test]
+fn enter_always_sends_and_ctrl_enter_always_holds(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    for (keys, held, count) in [("ctrl-enter", 1, 1), ("enter", 1, 2), ("ctrl-enter", 2, 3)] {
+        program.write_comment("Why?");
+        program.press(keys);
+        program.wait_until("the comment", |program| {
+            program.comments(&worktree).len() == count && !program.is_writing()
+        });
+        assert_eq!(program.count_held(&worktree), Some(held));
+    }
 }
 
 #[gpui_kit::test]
@@ -589,6 +682,11 @@ impl<'a> Program<'a> {
             let shown = &tabs.reviews()[tabs.shown().unwrap()];
             read(shown.review.read(cx), cx)
         })
+    }
+
+    /// The files of the group.
+    fn shown_paths(&mut self) -> Vec<String> {
+        self.on_screen(Review::shown_paths)
     }
 
     fn is_writing(&mut self) -> bool {

@@ -62,6 +62,15 @@ impl TopOfScreen {
         }
     }
 
+    /// The same place when this many files come before those of the page.
+    pub(super) fn after(self, files: usize) -> Self {
+        let shift = |(file, line)| (files + file, line);
+        Self {
+            new: shift(self.new),
+            old: shift(self.old),
+        }
+    }
+
     pub(super) fn is_below(&self, file: usize, line: &DiffLinePosition) -> bool {
         match line.side() {
             DiffSide::Original => (file, line.line()) < self.old,

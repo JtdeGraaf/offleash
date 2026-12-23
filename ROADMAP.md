@@ -77,7 +77,7 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] Unfold the code above and below a change.
 - [x] Open called code right under the line.
 - [x] Step from change to change with F7, through all groups.
-- [x] Search in the code on screen with Ctrl+F.
+- [x] Search all changes with Ctrl+F.
 - [x] See which commit a line comes from.
 - [x] Name files that usually change along with a changed one, but didn't this time.
 - [x] Show moved code as moved, also between files.

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -27,7 +27,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
 use crate::pull_request::{pull_request_color, pull_request_text};
-use crate::session::show_status;
+use crate::session::{show_status, status_hint};
 use crate::time::text_for_age;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
@@ -79,6 +79,8 @@ struct ReadPullRequests {
 struct ReviewSoFar {
     /// The AI session that opened it.
     session: Option<LinkedSession>,
+    /// It is someone else's pull request.
+    is_someone_elses: bool,
     comments: CommentCounts,
     /// With when it was on screen. Null for one that never was.
     progress: Option<(Progress, SystemTime)>,
@@ -88,6 +90,7 @@ struct ReviewSoFar {
 #[derive(Default)]
 struct SavedReviews {
     comments: HashMap<WorktreeKey, CommentCounts>,
+    others_pull_requests: HashSet<WorktreeKey>,
     progress: ProgressByBranch,
     sessions: HashMap<WorktreeKey, LinkedSession>,
 }
@@ -99,6 +102,7 @@ impl SavedReviews {
         let branch = worktree.branch.clone().unwrap_or_default();
         Some(ReviewSoFar {
             session: self.sessions.get(&key).cloned(),
+            is_someone_elses: self.others_pull_requests.contains(&key),
             comments,
             progress: self.progress.get(&(key, branch)).copied(),
         })
@@ -549,7 +553,9 @@ fn show_worktree(
             }
         });
         let id = SharedString::from(format!("session {}", worktree.path.display()));
-        Some(show_status(id, session.status?, cx, open))
+        let is_someone_elses = review.is_some_and(|review| review.is_someone_elses);
+        let hint = status_hint(session.status, is_someone_elses);
+        Some(show_status(id, session.status?, &hint, cx, open))
     });
     let quiet = cx.theme().muted_foreground;
     let row = div()
@@ -681,10 +687,14 @@ fn read_settings_and_reviews(
 ) -> Result<(Settings, SavedReviews), SettingsError> {
     let settings = SettingsFile::in_folder(data_folder).read()?;
     // What can't be read is told about when the worktree is opened.
+    let comments = CommentStore::open(data_folder).ok();
+    let comments = comments.as_ref();
     let reviews = SavedReviews {
-        comments: CommentStore::open(data_folder)
-            .ok()
+        comments: comments
             .and_then(|store| store.count_by_worktree().ok())
+            .unwrap_or_default(),
+        others_pull_requests: comments
+            .and_then(|store| store.read_pull_request_reviews().ok())
             .unwrap_or_default(),
         progress: read_progress(data_folder).unwrap_or_default(),
         sessions: Sessions::open(data_folder)

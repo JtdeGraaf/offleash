@@ -95,6 +95,8 @@ session:
     en: The agent stopped, and a comment doesn't wake it up. It gets your comments when you tell it to go on.
   closed_hint:
     en: The session is closed. Your comments wait until it is opened again, or another agent opens this review.
+  review_hint:
+    en: Your comments wait here until you finish the review.
   unknown_hint:
     en: The agent that opened this review gets your comments.
   none_hint:
@@ -116,15 +118,15 @@ comment:
   send:
     en: Send
   send_reason:
-    en: An agent gets it the next time it looks
+    en: An agent gets it the next time it looks (Enter)
   hold:
     en: Hold
   hold_reason:
-    en: Keeps it until you send all your comments together
+    en: Keeps it until you send all your comments together (Ctrl+Enter)
   save:
     en: Save
   save_reason:
-    en: Stays here until you finish the review
+    en: Stays here until you finish the review (Enter)
   open_link:
     en: Open
   held:
@@ -217,6 +219,10 @@ overview:
     en: "Next in the stack: %{name}"
   progress:
     en: "%{reviewed} of %{count} files reviewed"
+  generated:
+    en: ", and %{count} generated that you can skip"
+  generated_files:
+    en: "%{count} files"
   easy_to_miss:
     en: Easy to miss
   code:
@@ -270,6 +276,8 @@ panel:
     en: Show or hide the files
 search:
   placeholder:
+    en: Search all changes
+  in_opened_code:
     en: Search this code
   previous:
     en: Previous (Shift+Enter)
@@ -300,6 +308,8 @@ window:
     en: "answered: %{count}"
   close:
     en: Close
+  title_and_more:
+    en: "%{title} (%{more})"
   close_tab:
     en: "Close %{title}"
 review:

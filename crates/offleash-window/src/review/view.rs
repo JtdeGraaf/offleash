@@ -82,6 +82,10 @@ pub fn bind_keys(cx: &mut App) {
 
 impl Render for LoadedReview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.comments.read(cx).is_typing(window, cx) {
+            // Only after drawing it is known whether the text field is on screen.
+            cx.defer_in(window, Self::leave_hidden_draft);
+        }
         self.update_search(cx);
         if std::mem::take(&mut self.wants_focus_on_code) {
             match self.live.shown_diff() {
@@ -110,7 +114,16 @@ impl Render for LoadedReview {
 }
 
 impl LoadedReview {
-    /// What the keys do. They also work while the focus is in the bar above the changes.
+    /// Keys go nowhere while the focus is on a text field that scrolled out of sight.
+    fn leave_hidden_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_typing = self.comments.read(cx).is_typing(window, cx);
+        if is_typing && !self.focus.contains_focused(window, cx) {
+            self.wants_focus_on_code = true;
+            cx.notify();
+        }
+    }
+
+    /// What the keys do.
     pub(super) fn with_keys(page: Div, cx: &Context<Self>) -> Div {
         page.on_action(cx.listener(|review, _: &FindInCode, window, cx| {
             review.open_search(window, cx);

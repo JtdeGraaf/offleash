@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    SharedString, Task,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
 use offleash_core::git::GitError;
@@ -42,6 +43,7 @@ use crate::review::loaded::LoadedEvent;
 pub use crate::review::comparing::ComparisonChosen;
 pub use crate::review::loaded::LoadedReview;
 pub use crate::review::stepping::Step;
+use crate::review::view::KEY_CONTEXT;
 pub use crate::review::view::bind_keys;
 
 /// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
@@ -294,6 +296,16 @@ impl Review {
     }
 
     #[cfg(test)]
+    pub fn shown_paths(&self, cx: &App) -> Vec<String> {
+        let diff = self
+            .loaded()
+            .and_then(|loaded| loaded.read(cx).live.shown_diff());
+        let files = diff.map(|diff| diff.read(cx).files());
+        let files = files.into_iter().flatten();
+        files.map(|file| file.path().to_string()).collect()
+    }
+
+    #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         let loading = t!("review.loading");
         matches!(&self.content, Content::Message(text) if *text != loading.as_ref())
@@ -349,6 +361,20 @@ impl Review {
             loaded.update(cx, |loaded, cx| loaded.set_on_screen(is_on_screen, cx));
         }
         cx.notify();
+    }
+
+    /// Makes the keys work for everything in `around`, so also while the focus is on a tab.
+    pub fn with_keys(&self, around: Div, cx: &mut App) -> Div {
+        let around = around.key_context(KEY_CONTEXT);
+        match self.loaded() {
+            Some(loaded) => loaded.update(cx, |_, cx| LoadedReview::with_keys(around, cx)),
+            None => around,
+        }
+    }
+
+    pub fn is_someone_elses(&self, cx: &App) -> bool {
+        let comments = self.comments(cx);
+        comments.is_some_and(|comments| comments.pull_request().is_some())
     }
 
     pub fn ask_to_save(&self, cx: &mut Context<Self>) {

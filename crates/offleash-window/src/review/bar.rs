@@ -14,7 +14,7 @@ use rust_i18n::t;
 
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::Step;
-use crate::review::view::{KEY_CONTEXT, show_message, show_notice};
+use crate::review::view::{show_message, show_notice};
 use crate::review::{Content, Review};
 
 impl Render for Review {
@@ -24,20 +24,12 @@ impl Render for Review {
             self.focus.focus(window, cx);
         }
         self.make_pickers(window, cx);
-        let page = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .track_focus(&self.focus)
-            .key_context(KEY_CONTEXT);
+        let page = div().flex().flex_col().size_full().track_focus(&self.focus);
         let notice = self.notice.iter().map(|notice| show_notice(notice, cx));
         let notice: Vec<_> = notice.collect();
-        let (page, body) = match &self.content {
-            Content::Message(text) => (page, show_message(text.clone())),
-            Content::Changes(loaded) => {
-                let page = loaded.update(cx, |_, cx| LoadedReview::with_keys(page, cx));
-                (page, loaded.clone().into_any_element())
-            }
+        let body = match &self.content {
+            Content::Message(text) => show_message(text.clone()),
+            Content::Changes(loaded) => loaded.clone().into_any_element(),
         };
         page.child(self.show_bar(window, cx))
             .children(notice)

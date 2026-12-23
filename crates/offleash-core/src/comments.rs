@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -200,6 +200,16 @@ impl CommentStore {
     /// The page of someone else's pull request. Null for the user's own work.
     pub fn pull_request_of(&self, worktree: &WorktreeKey) -> Result<Option<String>, CommentError> {
         Ok(read_pull_request(&self.0, worktree)?)
+    }
+
+    /// Every worktree with someone else's pull request.
+    pub fn read_pull_request_reviews(&self) -> Result<HashSet<WorktreeKey>, CommentError> {
+        let worktrees = self
+            .0
+            .prepare("SELECT worktree FROM pull_request_reviews")?
+            .query_map([], |row| row.get(0).map(WorktreeKey))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(worktrees)
     }
 
     pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {

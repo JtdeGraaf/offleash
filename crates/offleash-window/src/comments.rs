@@ -8,9 +8,9 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
-    Window, div,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
+    Styled as _, Subscription, Task, Window, div,
 };
 use offleash_core::comments::{Comment, CommentError, Side};
 use rust_i18n::t;
@@ -128,6 +128,12 @@ impl Comments {
         self.draft
             .as_ref()
             .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
+    }
+
+    /// Whether the keys go to the text field.
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        let draft = self.draft.as_ref();
+        draft.is_some_and(|draft| draft.input.focus_handle(cx).is_focused(window))
     }
 
     /// The line that is being commented on.
@@ -373,7 +379,7 @@ impl Comments {
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe(&input, |comments, _, event, cx| match event {
-            InputEvent::PressEnter { .. } => comments.save(comments.has_held(), cx),
+            InputEvent::PressEnter { secondary, .. } => comments.save(*secondary, cx),
             InputEvent::Change => comments.forget_warnings(cx),
             InputEvent::Focus | InputEvent::Blur => {}
         });
@@ -399,10 +405,6 @@ impl Comments {
     pub fn count_answered(&self) -> usize {
         let open = self.history.iter().filter(|comment| !comment.is_closed);
         open.filter(|comment| comment.answer.is_some()).count()
-    }
-
-    fn has_held(&self) -> bool {
-        self.count_held() > 0
     }
 
     pub fn pull_request(&self) -> Option<&SharedString> {
@@ -595,7 +597,7 @@ impl Comments {
             .into_any_element()
     }
 
-    /// The first one is also what Enter does.
+    /// Always in the same place. The first one is also what Enter does, and the second one Ctrl+Enter.
     fn show_ways_to_save(&self, cx: &Context<Self>) -> Vec<Button> {
         if self.pull_request.is_some() {
             let save = Button::new("save-comment")
@@ -607,22 +609,18 @@ impl Comments {
             return vec![save];
         }
         let send = Button::new("save-comment")
+            .primary()
             .small()
             .label(t!("comment.send").to_string())
             .tooltip(t!("comment.send_reason").to_string())
             .on_click(cx.listener(|comments, _, _, cx| comments.save(false, cx)));
         let hold = Button::new("hold-comment")
+            .ghost()
             .small()
             .label(t!("comment.hold").to_string())
             .tooltip(t!("comment.hold_reason").to_string())
             .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
-        // After the first one is held back, the user is collecting them.
-        let (first, second) = if self.has_held() {
-            (hold, send)
-        } else {
-            (send, hold)
-        };
-        vec![first.primary(), second.ghost()]
+        vec![send, hold]
     }
 }
 

@@ -1,9 +1,9 @@
-//! Searches the code on screen.
+//! Searches all changes, or the code a link opened.
 
 use std::ops::Range;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffLinePosition, DiffSpanHighlight, DiffState};
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSpanHighlight, DiffState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
@@ -15,6 +15,7 @@ use rust_i18n::t;
 
 use crate::jump::jump_to_line;
 use crate::peek::PeekContent;
+use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::{Step, TopOfScreen};
 
@@ -22,7 +23,7 @@ const FIELD_WIDTH_REMS: f32 = 20.;
 
 pub(super) struct Search {
     input: Entity<InputState>,
-    /// In the code a link opened, for as long as that is there. Otherwise on the page.
+    /// In the code a link opened, for as long as that is there. Otherwise in all changes.
     is_in_opened_code: bool,
     hits: Vec<Hit>,
     /// There are more hits than the settings allow.
@@ -36,8 +37,10 @@ pub(super) struct Search {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Hit {
-    /// The number of the file on the page.
+    /// The number of the file, in the order they are searched.
     file: usize,
+    /// Null when it is on the page already.
+    group: Option<usize>,
     line: DiffLinePosition,
     columns: Range<usize>,
 }
@@ -45,36 +48,46 @@ struct Hit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SearchedCode {
     text: SharedString,
-    diff: EntityId,
+    code: CodeToSearch,
     version: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeToSearch {
+    /// What a link opened.
+    Opened(EntityId),
+    /// In the order they are listed.
+    AllChanges,
+    /// In the order to review them.
+    Groups,
+}
+
+struct SearchedFile {
+    group: Option<usize>,
+    file: DiffFile,
+}
+
 impl LoadedReview {
-    /// Opens the search, or goes back to it. The start page has no code, so from there it searches all changes.
+    /// Opens the search, or goes back to it.
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let live = &self.live;
         let opened_code = self.opened_code().cloned();
         let is_in_opened_code = opened_code
             .as_ref()
             .is_some_and(|code| code.focus_handle(cx).contains_focused(window, cx));
-        if live.shown_diff().is_none() && !is_in_opened_code {
-            self.remember_spot(cx);
-            self.show_all_changes(cx);
-        }
-        let selected = self
-            .code_to_search(is_in_opened_code)
+        let selected = opened_code
+            .as_ref()
+            .filter(|_| is_in_opened_code)
+            .or_else(|| self.live.shown_diff())
             .map(|code| code.read(cx).selected_text(cx))
             .filter(|text| !text.is_empty() && !text.contains('\n'));
 
         let input = match &mut self.search {
             Some(search) => {
-                search.is_in_opened_code |= is_in_opened_code;
+                search.is_in_opened_code = is_in_opened_code;
                 search.input.clone()
             }
             None => {
-                let input = cx.new(|cx| {
-                    InputState::new(window, cx).placeholder(t!("search.placeholder").to_string())
-                });
+                let input = cx.new(|cx| InputState::new(window, cx));
                 let typing = cx.subscribe_in(&input, window, |review, _, event, window, cx| {
                     if let InputEvent::PressEnter { shift, .. } = event {
                         let step = if *shift { Step::Previous } else { Step::Next };
@@ -94,7 +107,13 @@ impl LoadedReview {
                 input
             }
         };
+        let placeholder = if is_in_opened_code {
+            t!("search.in_opened_code")
+        } else {
+            t!("search.placeholder")
+        };
         input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder.to_string(), window, cx);
             if let Some(selected) = selected {
                 input.set_value(selected, window, cx);
             }
@@ -122,11 +141,41 @@ impl LoadedReview {
         }
     }
 
-    fn code_to_search(&self, is_in_opened_code: bool) -> Option<&Entity<DiffState>> {
+    fn code_to_search(&self, is_in_opened_code: bool) -> CodeToSearch {
+        match self.opened_code().filter(|_| is_in_opened_code) {
+            Some(opened) => CodeToSearch::Opened(opened.entity_id()),
+            None if matches!(self.live.page, Page::AllChanges) => CodeToSearch::AllChanges,
+            None => CodeToSearch::Groups,
+        }
+    }
+
+    /// Where the hits of the page that is shown are.
+    fn searched_diff(&self, code: CodeToSearch) -> Option<&Entity<DiffState>> {
+        match code {
+            CodeToSearch::Opened(_) => self.opened_code(),
+            CodeToSearch::AllChanges | CodeToSearch::Groups => self.live.shown_diff(),
+        }
+    }
+
+    fn files_to_search(&self, code: CodeToSearch, cx: &App) -> Vec<SearchedFile> {
         let live = &self.live;
-        self.opened_code()
-            .filter(|_| is_in_opened_code)
-            .or_else(|| live.shown_diff())
+        if code == CodeToSearch::Groups {
+            let groups = live.groups.iter().enumerate();
+            let files = groups.flat_map(|(number, group)| {
+                let files = live.files_of(group).into_iter();
+                files.map(move |file| (Some(number), file))
+            });
+            return files
+                .map(|(group, file)| SearchedFile { group, file })
+                .collect();
+        }
+        let files = self
+            .searched_diff(code)
+            .map(|diff| diff.read(cx).files().to_vec());
+        let files = files.into_iter().flatten();
+        files
+            .map(|file| SearchedFile { group: None, file })
+            .collect()
     }
 
     /// Searches again when the text or the code is different now.
@@ -135,11 +184,11 @@ impl LoadedReview {
             return;
         };
         let live = &self.live;
-        let code = self.code_to_search(search.is_in_opened_code).cloned();
+        let code = self.code_to_search(search.is_in_opened_code);
         let text = search.input.read(cx).value();
-        let searched = code.as_ref().map(|code| SearchedCode {
+        let searched = Some(SearchedCode {
             text: text.clone(),
-            diff: code.entity_id(),
+            code,
             version: live.code_version.get(),
         });
         if search.searched == searched {
@@ -147,9 +196,9 @@ impl LoadedReview {
         }
         let is_same_text = search.searched.as_ref().map(|before| &before.text) == Some(&text);
         let most = live.settings.most_search_hits;
-        let mut hits = match (&code, SearchedText::new(&text)) {
-            (Some(code), Some(text)) => find_hits(code.read(cx), &text, most + 1),
-            _ => Vec::new(),
+        let mut hits = match SearchedText::new(&text) {
+            Some(text) => find_hits(&self.files_to_search(code, cx), &text, most + 1),
+            None => Vec::new(),
         };
         let has_more = hits.len() > most;
         hits.truncate(most);
@@ -173,17 +222,31 @@ impl LoadedReview {
         let Some(search) = &self.search else {
             return;
         };
-        let live = &self.live;
-        let Some(code) = self.code_to_search(search.is_in_opened_code).cloned() else {
+        let code = self.code_to_search(search.is_in_opened_code);
+        let shown_group = self.shown_group();
+        // After going to another group, the search goes on from there.
+        let current = search.current.filter(|&current| {
+            let group = search.hits[current].group;
+            group.is_none() || group == shown_group
+        });
+        let top = self.top_of_searched(code, cx);
+        let Some(next) = find_next(&search.hits, current, top, step) else {
             return;
         };
-        let top = TopOfScreen::find(code.read(cx));
-        let Some(next) = find_next(&search.hits, search.current, top, step) else {
-            return;
-        };
-        let line = search.hits[next].line.clone();
-        let lines_above = live.settings.lines_above_edit;
-        code.update(cx, |code, cx| jump_to_line(code, &line, lines_above, cx));
+        let Hit { group, line, .. } = search.hits[next].clone();
+        if let Some(group) = group.filter(|_| group != shown_group) {
+            self.show_group(group, cx);
+            if self.is_typing_search(window, cx) {
+                self.wants_focus_on_code = false;
+            }
+        }
+        let lines_above = self.live.settings.lines_above_edit;
+        if let Some(diff) = self.searched_diff(code) {
+            diff.update(cx, |diff, cx| {
+                diff.set_file_collapsed(line.path(), false, cx);
+                jump_to_line(diff, &line, lines_above, cx);
+            });
+        }
         if let Some(search) = &mut self.search {
             search.current = Some(next);
         }
@@ -191,15 +254,34 @@ impl LoadedReview {
         cx.notify();
     }
 
+    /// Null when the page is not a group.
+    fn shown_group(&self) -> Option<usize> {
+        match &self.live.page {
+            Page::Group(shown) => Some(shown.number),
+            Page::Overview | Page::AllChanges => None,
+        }
+    }
+
+    /// Before everything while there is no code on screen.
+    fn top_of_searched(&self, code: CodeToSearch, cx: &App) -> TopOfScreen {
+        let Some(diff) = self.searched_diff(code) else {
+            return TopOfScreen::default();
+        };
+        let live = &self.live;
+        let groups_before = self.shown_group().filter(|_| code == CodeToSearch::Groups);
+        let groups_before = &live.groups[..groups_before.unwrap_or(0)];
+        let files_before = groups_before.iter().map(|group| live.files_of(group).len());
+        TopOfScreen::find(diff.read(cx)).after(files_before.sum())
+    }
+
     /// The hits to mark in this code.
     pub(super) fn mark_hits(&self, code: &Entity<DiffState>, cx: &App) -> Vec<DiffSpanHighlight> {
         let Some(search) = &self.search else {
             return Vec::new();
         };
-        let is_searched = search
-            .searched
-            .as_ref()
-            .is_some_and(|searched| searched.diff == code.entity_id());
+        let searched = search.searched.as_ref();
+        let searched = searched.and_then(|searched| self.searched_diff(searched.code));
+        let is_searched = searched == Some(code);
         if !is_searched {
             return Vec::new();
         }
@@ -298,13 +380,17 @@ impl Search {
     }
 }
 
-fn find_hits(code: &DiffState, text: &SearchedText, most: usize) -> Vec<Hit> {
-    let files = code.files().iter().enumerate();
+fn find_hits(files: &[SearchedFile], text: &SearchedText, most: usize) -> Vec<Hit> {
+    let files = files.iter().enumerate();
     files
-        .flat_map(|(number, file)| file.source_lines().map(move |line| (number, line)))
-        .flat_map(|(file, (line, code))| {
+        .flat_map(|(number, searched)| {
+            let lines = searched.file.source_lines();
+            lines.map(move |line| (number, searched.group, line))
+        })
+        .flat_map(|(file, group, (line, code))| {
             text.find_in(code).map(move |columns| Hit {
                 file,
+                group,
                 line: line.clone(),
                 columns,
             })
@@ -341,6 +427,7 @@ mod tests {
             .into_iter()
             .map(|(file, line)| Hit {
                 file,
+                group: None,
                 line: DiffLinePosition::new("a", DiffSide::Modified, line),
                 columns: 0..1,
             })

@@ -27,15 +27,16 @@ fn status_color(status: SessionStatus, cx: &App) -> Hsla {
     }
 }
 
-/// A click opens the session itself.
+/// A click opens the session itself. `comments_go_to` tells what happens with a comment now.
 pub fn show_status(
     id: impl Into<ElementId>,
     status: SessionStatus,
+    comments_go_to: &str,
     cx: &App,
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     let text = status_text(status);
-    let hint = format!("{} {}", status_hint(Some(status)), t!("session.open_hint"));
+    let hint = format!("{comments_go_to} {}", t!("session.open_hint"));
     let color = status_color(status, cx);
     // The border and the icon tell that it does something else than what it is on.
     Button::new(id)
@@ -53,8 +54,9 @@ pub fn show_status(
 }
 
 /// What happens with a comment now.
-pub fn status_hint(status: Option<SessionStatus>) -> SharedString {
+pub fn status_hint(status: Option<SessionStatus>, is_someone_elses: bool) -> SharedString {
     let text = match status {
+        _ if is_someone_elses => t!("session.review_hint"),
         Some(SessionStatus::Working) => t!("session.working_hint"),
         Some(SessionStatus::Waiting) => t!("session.waiting_hint"),
         Some(SessionStatus::Stopped) => t!("session.stopped_hint"),

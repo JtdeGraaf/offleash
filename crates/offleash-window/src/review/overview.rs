@@ -80,14 +80,10 @@ impl LoadedReview {
 
     /// How much is reviewed, with the buttons to go on.
     fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
-        let to_review = || {
-            live.listed_groups
-                .iter()
-                .flat_map(|group| &group.files)
-                .filter(|file| !file.is_generated)
-        };
-        let reviewed = to_review().filter(|file| file.is_reviewed()).count();
-        let count = to_review().count();
+        let groups = || live.listed_groups.iter();
+        let reviewed: usize = groups().map(ListedGroup::reviewed).sum();
+        let count: usize = groups().map(ListedGroup::count).sum();
+        let generated = groups().map(|group| group.files.len()).sum::<usize>() - count;
         let start = Button::new("start-review")
             .primary()
             .small()
@@ -108,7 +104,10 @@ impl LoadedReview {
                     cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
         });
-        let progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
+        let mut progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
+        if generated > 0 {
+            progress += &t!("overview.generated", count = generated);
+        }
         let choice = live.has_arranged_groups().then(|| {
             let text = if live.shows_own_groups {
                 t!("overview.show_arranged")
@@ -228,14 +227,10 @@ fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
                 .child(group.folder.clone()),
         )
         .children(changed_again)
-        .child(small(
-            t!(
-                "overview.files",
-                reviewed = group.reviewed(),
-                count = group.files.len()
-            )
-            .to_string(),
-        ))
+        .child(small(match group.count() {
+            0 => t!("overview.generated_files", count = group.files.len()).to_string(),
+            count => t!("overview.files", reviewed = group.reviewed(), count = count).to_string(),
+        }))
         .child(show_counts(group.added(), group.removed(), cx.theme()))
 }
 

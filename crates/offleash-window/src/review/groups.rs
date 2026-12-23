@@ -139,6 +139,7 @@ impl LiveChanges {
         self.easy_to_miss_paths = grouped.grouping.easy_to_miss;
         self.missing = grouped.missing;
         self.moved = grouped.moved;
+        self.count_change();
         if let Page::Group(shown) = &self.page {
             let paths = &before[shown.number].paths;
             let top = shown.diff.read(cx).top_visible_line(DiffSide::Modified);
@@ -235,6 +236,7 @@ impl LoadedReview {
         } else {
             live.shown_whole.remove(path);
         }
+        live.count_change();
         live.refresh_group(&HashSet::from([path.to_owned()]), cx);
         cx.notify();
     }
