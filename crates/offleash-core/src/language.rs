@@ -10,6 +10,23 @@ use crate::settings::read_exact_file_patterns;
 
 static LANGUAGE_FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages");
 const DESCRIPTION_FILE: &str = "language.json";
+/// The names a symbols query can use, which `symbols.rs` reads. A name with a dot is a part of the whole.
+const SYMBOL_CAPTURES: [&str; 12] = [
+    "type",
+    "type.name",
+    "constant.name",
+    "child.name",
+    "child.parent",
+    "variable.name",
+    "variable.type",
+    "method",
+    "method.name",
+    "call.name",
+    "call.new",
+    "call.receiver",
+];
+/// What the quiet queries call the code they find.
+const QUIET_CAPTURE: &str = "quiet";
 
 #[derive(Debug, Error)]
 pub enum LanguageError {
@@ -19,6 +36,8 @@ pub enum LanguageError {
     InvalidDescription(String, #[source] serde_json::Error),
     #[error("{0} asks for the unknown grammar {1}")]
     UnknownGrammar(String, String),
+    #[error("the queries of {0} have the unknown name @{1}")]
+    UnknownCapture(String, String),
     #[error("the queries of {0} are not valid: {1}")]
     InvalidQuery(String, #[source] QueryError),
 }
@@ -40,6 +59,10 @@ struct Description {
     properties_start_uppercase: bool,
     /// Words for the object a method runs on, such as `this`.
     own_object_words: Vec<String>,
+    /// How every constructor is called. Null when it has the name of its type.
+    constructor_name: Option<String>,
+    /// Types that say nothing about a variable, such as the last part of `User | null`.
+    empty_types: Vec<String>,
     /// How generated methods start that only read or write a field. Empty when there are none.
     accessor_prefixes: Vec<String>,
     /// Patterns for files with tests, or with something only tests use.
@@ -55,6 +78,8 @@ pub struct Language {
     pub(crate) types_start_uppercase: bool,
     pub(crate) properties_start_uppercase: bool,
     pub(crate) own_object_words: Vec<String>,
+    pub(crate) constructor_name: Option<String>,
+    pub(crate) empty_types: Vec<String>,
     pub(crate) accessor_prefixes: Vec<String>,
     pub(crate) test_files: GlobSet,
     file_extensions: Vec<String>,
@@ -94,12 +119,17 @@ impl Language {
             .map(|path| read_file(Path::new(path)))
             .collect::<Result<Vec<_>, _>>()?
             .join("\n");
-        let read_query = |text: &str| {
-            Query::new(&grammar, text)
-                .map_err(|error| LanguageError::InvalidQuery(shown_path.clone(), error))
+        let read_query = |text: &str, known_captures: &[&str]| {
+            let query = Query::new(&grammar, text)
+                .map_err(|error| LanguageError::InvalidQuery(shown_path.clone(), error))?;
+            match find_unknown_capture(&query, known_captures) {
+                Some(name) => Err(LanguageError::UnknownCapture(shown_path.clone(), name)),
+                None => Ok(query),
+            }
         };
-        let query = read_query(&query_text)?;
-        let quiet_query = read_query(read_file(Path::new(&description.quiet_query))?)?;
+        let query = read_query(&query_text, &SYMBOL_CAPTURES)?;
+        let quiet_text = read_file(Path::new(&description.quiet_query))?;
+        let quiet_query = read_query(quiet_text, &[QUIET_CAPTURE])?;
 
         Ok(Self {
             grammar,
@@ -109,11 +139,21 @@ impl Language {
             types_start_uppercase: description.types_start_uppercase,
             properties_start_uppercase: description.properties_start_uppercase,
             own_object_words: description.own_object_words,
+            constructor_name: description.constructor_name,
+            empty_types: description.empty_types,
             accessor_prefixes: description.accessor_prefixes,
             test_files: description.test_files,
             file_extensions: description.file_extensions,
         })
     }
+}
+
+/// A mistyped name would otherwise find nothing, without any error.
+fn find_unknown_capture(query: &Query, known: &[&str]) -> Option<String> {
+    let mut names = query.capture_names().iter();
+    names
+        .find(|name| !known.contains(name))
+        .map(|name| (*name).to_owned())
 }
 
 fn read_file(path: &Path) -> Result<&'static str, LanguageError> {
@@ -134,4 +174,19 @@ fn find_grammar(name: &str) -> Option<tree_sitter::Language> {
         _ => return None,
     };
     Some(grammar.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_a_mistyped_name_in_a_query() {
+        let grammar = find_grammar("java").unwrap();
+        let query = Query::new(&grammar, "(identifier) @methd.name").unwrap();
+
+        let unknown = find_unknown_capture(&query, &SYMBOL_CAPTURES);
+
+        assert_eq!(unknown.as_deref(), Some("methd.name"));
+    }
 }

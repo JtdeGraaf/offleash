@@ -225,7 +225,8 @@ impl Index {
         let same_name = self.methods_where(&call.name, |_| true);
         match &call.receiver {
             Receiver::NewObject => {
-                let constructors = self.methods_owned_by(&call.name, &call.name);
+                let name = self.constructor_name(path, &call.name);
+                let constructors = self.methods_owned_by(&call.name, name);
                 Target::sure(if constructors.is_empty() {
                     self.find_type(&call.name)
                 } else {
@@ -244,26 +245,29 @@ impl Index {
             path: path.to_owned(),
             line: method.line,
         }];
-        // A constructor belongs to its own type only.
-        if let Some(owner) = method
+        let constructed = method
             .owner
             .as_deref()
-            .filter(|owner| *owner != method.name)
+            .filter(|owner| self.constructor_name(path, owner) == method.name);
+        // A constructor belongs to its own type only.
+        if let Some(owner) = method.owner.as_deref()
+            && constructed.is_none()
         {
             let related = self.all_related(owner, Self::parents_of).into_iter();
             for relative in related.chain(self.all_related(owner, Self::children_of)) {
                 wanted.extend(self.methods_owned_by(&relative, &method.name));
             }
         }
+        let called_name = constructed.unwrap_or(&method.name);
         self.called_in
-            .get(&method.name)
+            .get(called_name)
             .into_iter()
             .flatten()
             .flat_map(|calling_path| {
                 self.files[calling_path]
                     .calls
                     .iter()
-                    .filter(|call| call.name == method.name)
+                    .filter(|call| call.name == called_name)
                     .filter(|call| {
                         self.find_definitions(calling_path, call)
                             .iter()
@@ -518,6 +522,12 @@ impl Index {
             .into_iter()
             .flatten()
             .flat_map(|path| &self.files[path].inheritances)
+    }
+
+    fn constructor_name<'a>(&'a self, path: &str, type_name: &'a str) -> &'a str {
+        self.language_of(path)
+            .and_then(|language| language.constructor_name.as_deref())
+            .unwrap_or(type_name)
     }
 
     fn methods_owned_by(&self, owner: &str, name: &str) -> Vec<Place> {

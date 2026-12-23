@@ -113,6 +113,52 @@ fn a_new_object_leads_to_its_class_when_it_has_no_constructor() {
 }
 
 #[test]
+fn a_new_object_leads_to_its_constructor_in_every_language() {
+    for (file, class, call) in [
+        (
+            "Viewer.java",
+            "class Viewer {\n  Viewer() {}\n}",
+            "class Page { void show() { new Viewer(); } }",
+        ),
+        (
+            "Viewer.cs",
+            "class Viewer {\n  Viewer() {}\n}",
+            "class Page { void Show() { new Viewer(); } }",
+        ),
+        (
+            "viewer.ts",
+            "class Viewer {\n  constructor() {}\n}",
+            "function show() { new Viewer(); }",
+        ),
+    ] {
+        let mut index = Index::new(Languages::load().unwrap());
+        let page = file.replace("iewer", "iewerPage");
+        index.update_file(file, class);
+        index.update_file(&page, call);
+
+        assert_eq!(definitions_in(&index, &page, 1), [format!("{file}:2")]);
+        let constructor = &index.files()[file].methods[0];
+        assert_eq!(
+            shown(index.find_callers(file, constructor)),
+            [format!("{page}:1")]
+        );
+    }
+}
+
+#[test]
+fn a_type_that_can_be_empty_still_counts() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("viewer.ts", "class Viewer {\n  close() {}\n}");
+    index.update_file("plan.ts", "class Plan {\n  close() {}\n}");
+    index.update_file(
+        "page.ts",
+        "function show(viewer: Viewer | null | undefined) { viewer.close(); }",
+    );
+
+    assert_eq!(definitions_in(&index, "page.ts", 1), ["viewer.ts:2"]);
+}
+
+#[test]
 fn an_unknown_receiver_gives_every_method_with_that_name() {
     assert_eq!(
         definitions(9),

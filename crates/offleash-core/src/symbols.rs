@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use streaming_iterator::StreamingIterator as _;
-use tree_sitter::{Node, Parser, QueryCursor};
+use tree_sitter::{Node, Parser, QueryCapture, QueryCursor};
 
 use crate::language::Language;
 
@@ -89,110 +89,150 @@ pub fn read_symbols(language: &Language, source: &str) -> Symbols {
         .parse(source, None)
         .expect("parsing without a time limit always finishes");
 
-    let capture_names = language.query.capture_names();
-    let text_of = |node: Node| &source[node.byte_range()];
-    let line_of = |node: Node| node.start_position().row + 1;
-    let mut types: Vec<(Range<usize>, Type)> = Vec::new();
-    let mut constants: Vec<String> = Vec::new();
-    let mut inheritances: Vec<Inheritance> = Vec::new();
-    let mut variables: Vec<(Range<usize>, Variable)> = Vec::new();
-    let mut methods: Vec<(Range<usize>, Method)> = Vec::new();
-    let mut calls: Vec<(Range<usize>, Call)> = Vec::new();
-
+    let mut found = FoundSymbols::default();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&language.query, tree.root_node(), source.as_bytes());
-    while let Some(found) = matches.next() {
-        let node_named = |name: &str| -> Option<Node> {
-            found
-                .captures()
-                .iter()
-                .find(|capture| capture_names[capture.index as usize] == name)
-                .map(|capture| capture.node)
-        };
+    while let Some(query_match) = matches.next() {
+        found.add(&Captured {
+            language,
+            source,
+            captures: query_match.captures(),
+        });
+    }
+    found.finish()
+}
 
-        if let (Some(node), Some(name)) = (node_named("type"), node_named("type.name")) {
+/// One place a query found, with a node for each name.
+struct Captured<'a, 'tree> {
+    language: &'a Language,
+    source: &'a str,
+    captures: &'a [QueryCapture<'tree>],
+}
+
+impl<'a, 'tree> Captured<'a, 'tree> {
+    fn node(&self, name: &str) -> Option<Node<'tree>> {
+        let names = self.language.query.capture_names();
+        self.captures
+            .iter()
+            .find(|capture| names[capture.index as usize] == name)
+            .map(|capture| capture.node)
+    }
+
+    fn text(&self, node: Node) -> &'a str {
+        &self.source[node.byte_range()]
+    }
+
+    fn type_name(&self, node: Node) -> String {
+        simple_type_name(self.text(node), &self.language.empty_types).to_owned()
+    }
+
+    fn receiver(&self) -> Receiver {
+        if self.node("call.new").is_some() {
+            return Receiver::NewObject;
+        }
+        self.node("call.receiver")
+            .map_or(Receiver::OwnObject, |receiver| {
+                read_receiver(self.language, self.text(receiver))
+            })
+    }
+}
+
+/// What was found so far, with where it is in the file, in bytes.
+#[derive(Default)]
+struct FoundSymbols {
+    types: Vec<(Range<usize>, Type)>,
+    inheritances: Vec<Inheritance>,
+    constants: Vec<String>,
+    variables: Vec<(Range<usize>, Variable)>,
+    methods: Vec<(Range<usize>, Method)>,
+    calls: Vec<(Range<usize>, Call)>,
+}
+
+impl FoundSymbols {
+    fn add(&mut self, found: &Captured) {
+        if let (Some(node), Some(name)) = (found.node("type"), found.node("type.name")) {
             let declared = Type {
-                name: text_of(name).to_owned(),
+                name: found.text(name).to_owned(),
                 line: line_of(name),
             };
-            types.push((node.byte_range(), declared));
+            self.types.push((node.byte_range(), declared));
         }
-        if let Some(name) = node_named("constant.name") {
-            constants.push(text_of(name).to_owned());
+        if let Some(name) = found.node("constant.name") {
+            self.constants.push(found.text(name).to_owned());
         }
-        if let (Some(child), Some(parent)) = (node_named("child.name"), node_named("child.parent"))
+        if let (Some(child), Some(parent)) = (found.node("child.name"), found.node("child.parent"))
         {
-            inheritances.push(Inheritance {
-                child: text_of(child).to_owned(),
-                parent: simple_type_name(text_of(parent)).to_owned(),
+            self.inheritances.push(Inheritance {
+                child: found.text(child).to_owned(),
+                parent: found.type_name(parent),
             });
         }
         if let (Some(name), Some(type_node)) =
-            (node_named("variable.name"), node_named("variable.type"))
+            (found.node("variable.name"), found.node("variable.type"))
         {
             let variable = Variable {
-                name: text_of(name).to_owned(),
-                type_name: simple_type_name(text_of(type_node)).to_owned(),
+                name: found.text(name).to_owned(),
+                type_name: found.type_name(type_node),
                 owner: None,
                 line: line_of(name),
             };
-            variables.push((name.byte_range(), variable));
+            self.variables.push((name.byte_range(), variable));
         }
-        if let (Some(node), Some(name)) = (node_named("method"), node_named("method.name")) {
+        if let (Some(node), Some(name)) = (found.node("method"), found.node("method.name")) {
             let method = Method {
-                name: text_of(name).to_owned(),
+                name: found.text(name).to_owned(),
                 owner: None,
                 line: line_of(name),
                 column: name.start_position().column,
                 first_line: line_of(node),
                 last_line: node.end_position().row + 1,
             };
-            methods.push((node.byte_range(), method));
+            self.methods.push((node.byte_range(), method));
         }
-        if let Some(name) = node_named("call.name") {
-            let receiver = if node_named("call.new").is_some() {
-                Receiver::NewObject
-            } else {
-                node_named("call.receiver").map_or(Receiver::OwnObject, |receiver| {
-                    read_receiver(language, text_of(receiver))
-                })
-            };
+        if let Some(name) = found.node("call.name") {
             let call = Call {
-                name: text_of(name).to_owned(),
-                receiver,
+                name: found.text(name).to_owned(),
+                receiver: found.receiver(),
                 line: line_of(name),
                 column: name.start_position().column,
                 caller: None,
             };
-            calls.push((name.byte_range(), call));
+            self.calls.push((name.byte_range(), call));
         }
     }
 
-    types.sort_by_key(|(range, _)| range.start);
-    variables.sort_by_key(|(range, _)| range.start);
-    methods.sort_by_key(|(range, _)| range.start);
-    calls.sort_by_key(|(range, _)| range.start);
-    let type_around = |position| {
-        innermost_around(&types, position).map(|index: usize| types[index].1.name.clone())
-    };
-    for (range, variable) in &mut variables {
-        variable.owner = type_around(range.start);
+    /// Puts everything in the order of the file, and looks up what each one is in.
+    fn finish(mut self) -> Symbols {
+        self.types.sort_by_key(|(range, _)| range.start);
+        self.variables.sort_by_key(|(range, _)| range.start);
+        self.methods.sort_by_key(|(range, _)| range.start);
+        self.calls.sort_by_key(|(range, _)| range.start);
+        let type_around = |position| {
+            innermost_around(&self.types, position)
+                .map(|index: usize| self.types[index].1.name.clone())
+        };
+        for (range, variable) in &mut self.variables {
+            variable.owner = type_around(range.start);
+        }
+        for (range, method) in &mut self.methods {
+            method.owner = type_around(range.start);
+        }
+        for (range, call) in &mut self.calls {
+            call.caller = innermost_around(&self.methods, range.start);
+        }
+        Symbols {
+            types: without_ranges(self.types),
+            inheritances: self.inheritances,
+            constants: self.constants,
+            variables: without_ranges(self.variables),
+            methods: without_ranges(self.methods),
+            calls: without_ranges(self.calls),
+        }
     }
-    for (range, method) in &mut methods {
-        method.owner = type_around(range.start);
-    }
-    for (range, call) in &mut calls {
-        call.caller = innermost_around(&methods, range.start);
-    }
+}
 
-    Symbols {
-        types: without_ranges(types),
-        inheritances,
-        constants,
-        variables: without_ranges(variables),
-        methods: without_ranges(methods),
-        calls: without_ranges(calls),
-    }
+fn line_of(node: Node) -> usize {
+    node.start_position().row + 1
 }
 
 fn without_ranges<T>(entries: Vec<(Range<usize>, T)>) -> Vec<T> {
@@ -208,12 +248,12 @@ fn innermost_around<T>(ranges: &[(Range<usize>, T)], position: usize) -> Option<
         .map(|(index, _)| index)
 }
 
-/// `&mut java.util.List<Email>` becomes `List`.
-fn simple_type_name(text: &str) -> &str {
+/// `&mut java.util.List<Email>` becomes `List`, and `User | null` becomes `User` when `null` is an empty type.
+fn simple_type_name<'a>(text: &'a str, empty_types: &[String]) -> &'a str {
     let without_arguments = text.split(['<', '[', '?']).next().unwrap_or(text);
     without_arguments
         .rsplit(|character: char| !is_name_character(character))
-        .find(|part| !part.is_empty())
+        .find(|part| !part.is_empty() && !empty_types.iter().any(|empty| empty == part))
         .unwrap_or(text)
 }
 

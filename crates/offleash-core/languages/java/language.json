@@ -7,6 +7,8 @@
   "typesStartUppercase": true,
   "propertiesStartUppercase": false,
   "ownObjectWords": ["this"],
+  "constructorName": null,
+  "emptyTypes": [],
   "accessorPrefixes": ["", "get", "set", "is"],
   "testFiles": ["**/src/test/**", "*Test.java", "*Tests.java", "*IT.java"]
 }

@@ -7,6 +7,8 @@
   "typesStartUppercase": false,
   "propertiesStartUppercase": false,
   "ownObjectWords": ["this"],
+  "constructorName": "constructor",
+  "emptyTypes": ["null", "undefined"],
   "accessorPrefixes": [],
   "testFiles": ["*.test.*", "*.spec.*", "**/__tests__/**"]
 }
