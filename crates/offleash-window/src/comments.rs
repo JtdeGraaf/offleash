@@ -90,9 +90,11 @@ struct Draft {
     /// The answered comment it is a reply to. Null for a new comment.
     reply_to: Option<i64>,
     input: Entity<InputState>,
-    /// The next cancel throws the text away.
-    has_warned: bool,
-    _enter: Subscription,
+    /// The next cancel throws the text away. Starts again with every change of the text, like the one below.
+    has_tried_to_cancel: bool,
+    /// The next try to close the window throws the text away.
+    has_tried_to_leave: bool,
+    _events: Subscription,
 }
 
 /// What the user can do with a comment.
@@ -226,8 +228,10 @@ impl Comments {
                     .map(SavedComment::from)
                     .collect();
                 self.move_lines(|saved, files| {
-                    // A comment that is already on screen stays where it is.
                     match shown.iter().find(|one| one.comment.id == saved.comment.id) {
+                        // Another tab with the same code moved it already.
+                        Some(shown) if shown.comment.place.line != saved.comment.place.line => {}
+                        // A comment that is already on screen stays where it is.
                         Some(shown) => saved.line = shown.line.clone(),
                         None => saved.line.find_again(files),
                     }
@@ -353,17 +357,18 @@ impl Comments {
             InputState::new(window, cx).placeholder(t!("comment.placeholder").to_string())
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        let enter = cx.subscribe(&input, |comments, _, event, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                comments.save(comments.has_held(), cx);
-            }
+        let events = cx.subscribe(&input, |comments, _, event, cx| match event {
+            InputEvent::PressEnter { .. } => comments.save(comments.has_held(), cx),
+            InputEvent::Change => comments.forget_warnings(cx),
+            InputEvent::Focus | InputEvent::Blur => {}
         });
         self.draft = Some(Draft {
             line,
             reply_to,
             input,
-            has_warned: false,
-            _enter: enter,
+            has_tried_to_cancel: false,
+            has_tried_to_leave: false,
+            _events: events,
         });
         cx.notify();
     }
@@ -424,10 +429,6 @@ impl Comments {
     }
 
     pub fn change(&mut self, id: i64, change: CommentChange, cx: &mut Context<Self>) {
-        match change {
-            CommentChange::Close => self.closed.push(id),
-            CommentChange::UndoClose => self.closed.retain(|closed| *closed != id),
-        }
         let Some(saved_in) = &self.saved_in else {
             return;
         };
@@ -435,6 +436,11 @@ impl Comments {
             CommentChange::Close => saved_in.store.close(id),
             CommentChange::UndoClose => saved_in.store.undo_close(id),
         };
+        match change {
+            _ if result.is_err() => {}
+            CommentChange::Close => self.closed.push(id),
+            CommentChange::UndoClose => self.closed.retain(|closed| *closed != id),
+        }
         self.take_over(result, cx);
     }
 
@@ -442,10 +448,35 @@ impl Comments {
     fn cancel(&mut self, cx: &mut Context<Self>) {
         let is_writing = self.is_writing(cx);
         match &mut self.draft {
-            Some(draft) if is_writing && !draft.has_warned => draft.has_warned = true,
+            Some(draft) if is_writing && !draft.has_tried_to_cancel => {
+                draft.has_tried_to_cancel = true;
+            }
             _ => self.draft = None,
         }
         cx.notify();
+    }
+
+    /// The user was warned about the text as it was.
+    fn forget_warnings(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft
+            && (draft.has_tried_to_cancel || draft.has_tried_to_leave)
+        {
+            draft.has_tried_to_cancel = false;
+            draft.has_tried_to_leave = false;
+            cx.notify();
+        }
+    }
+
+    pub fn ask_to_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft {
+            draft.has_tried_to_leave = true;
+            cx.notify();
+        }
+    }
+
+    pub fn has_tried_to_leave(&self) -> bool {
+        let draft = self.draft.as_ref();
+        draft.is_some_and(|draft| draft.has_tried_to_leave)
     }
 
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
@@ -487,7 +518,7 @@ impl Comments {
             .tooltip(t!("comment.hold_reason").to_string())
             .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
         let (first, second) = if has_held { (hold, send) } else { (send, hold) };
-        let cancel_text = if draft.has_warned {
+        let cancel_text = if draft.has_tried_to_cancel {
             t!("comment.discard")
         } else {
             t!("comment.cancel")
@@ -631,5 +662,122 @@ impl From<Comment> for SavedComment {
             line: CommentedLine::from(&comment.place),
             comment,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit::component::diff::DiffSide;
+    use gpui_kit::{Empty, TestAppContext, VisualTestContext, init};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn text_typed_after_a_warning_gets_a_new_one(cx: &mut TestAppContext) {
+        let (comments, cx) = comments_in_a_window(cx);
+        start_draft(&comments, cx);
+        type_text(&comments, "Use the clock", cx);
+
+        comments.update(cx, |comments, cx| {
+            comments.cancel(cx);
+            comments.ask_to_save(cx);
+            assert!(comments.has_tried_to_leave());
+        });
+        type_text(&comments, " here", cx);
+
+        comments.update(cx, |comments, cx| {
+            assert!(!comments.has_tried_to_leave());
+            comments.cancel(cx);
+            assert!(comments.is_writing(cx));
+            comments.cancel(cx);
+            assert!(!comments.is_writing(cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_draft_closes_without_a_warning(cx: &mut TestAppContext) {
+        let (comments, cx) = comments_in_a_window(cx);
+        start_draft(&comments, cx);
+
+        comments.update(cx, |comments, cx| {
+            comments.cancel(cx);
+            assert_eq!(comments.draft_line(), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_review_without_the_code_does_not_move_a_comment_back(cx: &mut TestAppContext) {
+        let data = TempDir::new().unwrap();
+        let saved_in = || SavedIn {
+            store: CommentStore::open(data.path()).unwrap(),
+            worktree: WorktreeKey::find(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap(),
+            root: PathBuf::new(),
+            version: Version::Worktree,
+            branch: None,
+        };
+        let place = CommentPlace {
+            path: "a.txt".to_owned(),
+            side: Side::New,
+            line: 1,
+            lines_above: 0,
+            code: "save".to_owned(),
+        };
+        let comment = NewComment {
+            commit: "",
+            branch: None,
+            place: &place,
+            text: "Why?",
+            is_held: false,
+        };
+        let store = saved_in();
+        store.store.add(&store.worktree, &comment).unwrap();
+        let line = || store.store.read(&store.worktree).unwrap()[0].place.line;
+        let open = |files, cx: &mut TestAppContext| {
+            cx.new(|cx| {
+                let mut comments = Comments::default();
+                comments.connect(saved_in(), files, Duration::from_secs(1), cx);
+                comments
+            })
+        };
+        let with_code = open(new_file("+save\n", 1), cx);
+        let without_code = open(Vec::new(), cx);
+
+        with_code.update(cx, |comments, _| {
+            comments.follow_code(new_file("+first\n+save\n", 2));
+        });
+        assert_eq!(line(), 2);
+
+        for comments in [&without_code, &with_code] {
+            comments.update(cx, |comments, cx| comments.read_again(cx));
+            assert_eq!(line(), 2);
+        }
+    }
+
+    fn new_file(lines: &str, count: usize) -> Vec<DiffFile> {
+        let patch = format!("--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1,{count} @@\n{lines}");
+        DiffFile::parse(&patch).unwrap()
+    }
+
+    fn comments_in_a_window(cx: &mut TestAppContext) -> (Entity<Comments>, &mut VisualTestContext) {
+        cx.update(init);
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        (cx.new(|_| Comments::default()), cx)
+    }
+
+    fn start_draft(comments: &Entity<Comments>, cx: &mut VisualTestContext) {
+        let line = DiffLinePosition::new("a.txt", DiffSide::Modified, 1);
+        cx.update(|window, cx| {
+            comments.update(cx, |comments, cx| comments.start_at(line, &[], window, cx));
+        });
+    }
+
+    fn type_text(comments: &Entity<Comments>, text: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let input = comments.read(cx).draft.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| input.insert(text.to_owned(), window, cx));
+        });
     }
 }

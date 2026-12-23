@@ -7,13 +7,15 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use rust_i18n::t;
 
+use crate::review::Review;
 use crate::session::{show_status, status_hint};
-use crate::shell::{OpenReview, Shell};
+use crate::shell::Shell;
+use crate::shell::tabs::OpenReview;
 
 const WIDEST_TAB: f32 = 300.;
 
@@ -26,9 +28,9 @@ impl Shell {
             .ghost()
             .small()
             .label(t!("inbox.title").to_string())
-            .selected(self.shown.is_none())
+            .selected(self.tabs.shown().is_none())
             .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
-        let reviews = self.reviews.iter().enumerate();
+        let reviews = self.tabs.reviews().iter().enumerate();
         let tabs = TabBar::new("tabs")
             .max_width(px(WIDEST_TAB))
             .track_scroll(&self.tab_scroll)
@@ -53,14 +55,14 @@ impl Shell {
                 })
                 .item(item(t!("window.close").to_string(), Shell::close_review))
             });
-        match self.shown {
+        match self.tabs.shown() {
             Some(shown) => tabs.selected_index(shown),
             None => tabs,
         }
     }
 }
 
-fn show_tab(index: usize, open: &OpenReview, cx: &Context<Shell>) -> Tab {
+fn show_tab(index: usize, open: &OpenReview<Entity<Review>>, cx: &Context<Shell>) -> Tab {
     let review = open.review.read(cx);
     let session = review.session();
     let title: SharedString = session

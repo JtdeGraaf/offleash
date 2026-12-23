@@ -83,6 +83,13 @@ pub(super) struct SinceReview {
     pub(super) file: DiffFile,
 }
 
+/// What there is to show when a review opens.
+pub(super) enum Opening {
+    Look(Box<FirstLook>),
+    /// Another branch is checked out by now. This is what the worktree is.
+    Moved(Worktree),
+}
+
 /// Everything read when a worktree opens.
 pub(super) struct FirstLook {
     pub(super) source: Source,
@@ -332,7 +339,6 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         self.listed_groups = self.list_groups(&listed);
-        self.remember_progress(&listed, cx);
         self.easy_to_miss = self.list_easy_to_miss();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
@@ -341,11 +347,12 @@ impl LiveChanges {
         });
     }
 
-    /// For the inbox, which shows nothing about it when this fails.
-    fn remember_progress(&self, listed: &[ListedChange], cx: &App) {
-        let to_review = || listed.iter().filter(|change| !change.is_generated);
+    pub(super) fn remember_progress(&self, cx: &App) {
+        let changes = self.changes.files().iter();
+        let to_review = || changes.clone().filter(|change| !change.is_generated);
+        let is_reviewed = |change: &&FileChange| self.reviewed_paths.contains(&change.path);
         let progress = Progress {
-            reviewed: to_review().filter(|change| change.is_reviewed()).count(),
+            reviewed: to_review().filter(is_reviewed).count(),
             files: to_review().count(),
         };
         let (worktree, branch) = (self.worktree.clone(), self.source.branch.clone());
@@ -388,10 +395,13 @@ pub(super) fn look_first(
     version: Version,
     branch: Option<String>,
     base: &str,
-) -> Result<FirstLook, ReviewError> {
+) -> Result<Opening, ReviewError> {
     let data_folder = find_data_folder()?;
     let settings = SettingsFile::in_folder(&data_folder).read()?;
     let root = find_worktree_root(folder)?;
+    if version == Version::Worktree && read_branch(&root) != branch {
+        return Ok(Opening::Moved(find_worktree(&root, &settings)?));
+    }
     // Watching starts before reading, so no edit falls in between.
     let watch = (version == Version::Worktree).then(|| {
         let (sender, events) = unbounded();
@@ -446,7 +456,7 @@ pub(super) fn look_first(
         Version::Branch { .. } => Vec::new(),
     };
     let grouped = source.group(&index, changes.files(), &arranged);
-    Ok(FirstLook {
+    Ok(Opening::Look(Box::new(FirstLook {
         source,
         index,
         changes,
@@ -459,7 +469,7 @@ pub(super) fn look_first(
         worktree,
         settings,
         watch,
-    })
+    })))
 }
 
 pub(super) fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {

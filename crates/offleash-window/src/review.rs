@@ -42,12 +42,13 @@ use crate::review::comparing::Pickers;
 use crate::review::groups::Page;
 use crate::review::links::Links;
 use crate::review::live::{
-    FirstLook, Latest, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order,
+    FirstLook, Latest, LatestLook, LiveChanges, Opening, ReviewError, Watched, diff_mode, in_order,
     look_first, new_diff, scroll_to_top,
 };
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
+use crate::shell::OpenedFrom;
 use crate::side_panel::{PanelEvent, SidePanel};
 
 pub use crate::review::comparing::ComparisonChosen;
@@ -83,8 +84,7 @@ pub struct Review {
     /// Jumps to every new edit, until the reader takes over.
     is_following: bool,
     notice: Option<SharedString>,
-    /// The reader tried to leave with a comment that is not saved.
-    has_tried_to_leave: bool,
+    is_on_screen: bool,
     /// What the worktree is now, while a comment on what it was is being written.
     moved_to: Option<Opened>,
     history: History<Spot>,
@@ -109,6 +109,10 @@ pub struct Review {
 const TIME_UNTIL_RETRY: Duration = Duration::from_secs(2);
 
 impl EventEmitter<ComparisonChosen> for Review {}
+impl EventEmitter<WorktreeMoved> for Review {}
+
+/// Another branch is checked out than the review is about, or its base is gone. This is what the worktree is now.
+pub struct WorktreeMoved(pub Opened);
 
 /// The branch to show.
 #[derive(Clone)]
@@ -149,6 +153,14 @@ impl Opened {
             ..opened
         }
     }
+
+    /// The worktree with this branch. Null when it is not checked out.
+    pub fn checked_out(&self) -> Option<OpenedFrom> {
+        (self.version == Version::Worktree).then(|| OpenedFrom {
+            folder: self.folder.clone(),
+            branch: self.branch.clone(),
+        })
+    }
 }
 
 impl From<&Worktree> for Opened {
@@ -186,6 +198,15 @@ impl Review {
                 })
                 .await;
             let started = review.update(cx, |review, cx| {
+                let first_look = match first_look {
+                    Ok(Opening::Look(look)) => Ok(*look),
+                    Ok(Opening::Moved(worktree)) => {
+                        let opened = Opened::from(&worktree);
+                        review.move_along(Opened { place, ..opened }, cx);
+                        return None;
+                    }
+                    Err(error) => Err(error),
+                };
                 let started = review.start(first_look, cx);
                 review.show_place(place, cx);
                 started
@@ -226,7 +247,11 @@ impl Review {
                     .background_spawn(async move { source.look_again(&looked_at) })
                     .await;
                 let is_read = review.update(cx, |review, cx| match latest {
-                    Ok(Latest::Look(look)) => review.take_over(look, cx),
+                    Ok(Latest::Look(look)) => {
+                        let is_shown = review.take_over(look, cx);
+                        review.remember_progress(cx);
+                        is_shown
+                    }
                     Ok(Latest::Moved(worktree)) => {
                         review.move_along(Opened::from(&worktree), cx);
                         true
@@ -253,7 +278,6 @@ impl Review {
                 live.side_panel
                     .update(cx, |panel, cx| panel.show_comments(history, cx));
             }
-            review.has_tried_to_leave &= review.is_writing(cx);
             let has_draft = comments.read(cx).draft_line().is_some();
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;
@@ -286,7 +310,7 @@ impl Review {
             search: None,
             is_following: false,
             notice: None,
-            has_tried_to_leave: false,
+            is_on_screen: false,
             moved_to: None,
             history: History::default(),
             shows_files: None,
@@ -346,10 +370,22 @@ impl Review {
         self.comments.read(cx).count_answered()
     }
 
-    /// So the keys work right after it came on screen.
-    pub fn take_focus(&mut self, cx: &mut Context<Self>) {
-        self.wants_focus_on_code = !self.is_writing(cx);
+    pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
+        self.is_on_screen = is_on_screen;
+        // So the keys work right away.
+        self.wants_focus_on_code = is_on_screen && !self.is_writing(cx);
+        self.remember_progress(cx);
         cx.notify();
+    }
+
+    /// For the inbox, which shows nothing about it when this fails. Changes nobody looked at don't count as seen.
+    fn remember_progress(&self, cx: &App) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        if self.is_on_screen {
+            live.remember_progress(cx);
+        }
     }
 
     /// Shows what the worktree is now, but never with a comment that isn't saved.
@@ -360,13 +396,18 @@ impl Review {
             self.moved_to = Some(opened);
             cx.notify();
         } else {
-            cx.emit(ComparisonChosen(opened));
+            cx.emit(WorktreeMoved(opened));
         }
     }
 
     pub fn ask_to_save(&mut self, cx: &mut Context<Self>) {
-        self.has_tried_to_leave = true;
-        cx.notify();
+        self.comments
+            .update(cx, |comments, cx| comments.ask_to_save(cx));
+    }
+
+    /// Whether the reader was asked to save the text as it is now.
+    pub fn has_tried_to_leave(&self, cx: &App) -> bool {
+        self.comments.read(cx).has_tried_to_leave()
     }
 
     pub fn is_writing(&self, cx: &App) -> bool {
@@ -459,6 +500,7 @@ impl Review {
         live.side_panel
             .update(cx, |panel, cx| panel.show_comments(history, cx));
         self.content = Content::Changes(Box::new(live));
+        self.remember_progress(cx);
         // A branch in git stays as it is.
         let watch = look.watch?;
         self.follow_arrangements(cx);
@@ -630,6 +672,7 @@ impl Review {
         live.find_since_review();
         live.refresh_group(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
+        self.remember_progress(cx);
         self.pause_following(cx);
         cx.notify();
     }

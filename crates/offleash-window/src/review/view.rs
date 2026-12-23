@@ -104,7 +104,7 @@ impl Render for Review {
         });
         let problem = self.comments.read(cx).problem();
         let unsaved = self
-            .has_tried_to_leave
+            .has_tried_to_leave(cx)
             .then(|| SharedString::from(t!("review.not_saved_yet").to_string()));
         let notices = self
             .notice
@@ -199,7 +199,7 @@ impl Review {
             files.any(|file| file.path() == line.path()) && !diff.is_file_collapsed(line.path())
         });
         let is_gone = !live.files.contains_key(line.path().as_str());
-        !is_on_page && (is_gone || self.has_tried_to_leave)
+        !is_on_page && (is_gone || comments.has_tried_to_leave())
     }
 
     fn show_code(&self, state: &Entity<DiffState>, link_in: LinkIn, cx: &Context<Self>) -> Diff {
