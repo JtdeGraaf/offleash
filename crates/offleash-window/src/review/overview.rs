@@ -72,6 +72,17 @@ impl Review {
                 t!("overview.continue").to_string()
             })
             .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
+        let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
+        let next = next.map(|name| {
+            let chosen = name.clone();
+            Button::new("next-in-stack")
+                .primary()
+                .small()
+                .label(t!("overview.next_in_stack", name = name).to_string())
+                .on_click(cx.listener(move |review, _, _, cx| {
+                    review.choose_branch(Some(chosen.clone()), None, cx);
+                }))
+        });
         let progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
         let choice = live.has_arranged_groups().then(|| {
             let text = if live.shows_own_groups {
@@ -90,6 +101,7 @@ impl Review {
             .items_center()
             .gap_3()
             .children((reviewed < count).then_some(start))
+            .children(next)
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)

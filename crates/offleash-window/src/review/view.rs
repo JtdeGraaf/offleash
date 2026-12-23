@@ -10,6 +10,7 @@ use gpui_kit::component::diff::{
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -23,10 +24,11 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{Comments, OpenedUnder};
-use crate::peek::{Peek, PeekContent, WayToOpen, position_of};
+use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
 use crate::review::moved::show_ways_to_moved;
+use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
 use crate::review::stepping::Step;
 use crate::review::{Content, Review};
@@ -43,7 +45,9 @@ actions!(
         FindInCode,
         NextHit,
         PreviousHit,
-        CloseOpened
+        CloseOpened,
+        FinishGroup,
+        CommentOnChange
     ]
 );
 
@@ -70,6 +74,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f3", NextHit, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-enter", FinishGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -134,9 +140,8 @@ impl Render for Review {
                 if review.comments.read(cx).draft_line().is_some() || review.peek.is_none() {
                     cx.propagate();
                 } else {
-                    review.close_peek();
+                    review.close_opened(cx);
                 }
-                cx.notify();
             }))
             .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
             .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
@@ -144,6 +149,10 @@ impl Render for Review {
             .on_action(
                 cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)),
             )
+            .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
+            .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
+                review.comment_on_change(window, cx);
+            }))
             .on_action(cx.listener(|review, _: &NextChange, window, cx| {
                 review.step(Step::Next, window, cx);
             }))
@@ -256,7 +265,12 @@ impl Review {
         .detach();
     }
 
-    fn make_room_for_code(&self, line: &DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
+    fn make_room_for_code(
+        &mut self,
+        line: &DiffLinePosition,
+        room: Pixels,
+        cx: &mut Context<Self>,
+    ) {
         if let Content::Changes(live) = &self.content {
             let needed = px(live.settings.opened_code_height as f32);
             self.make_room(line, room, needed, cx);
@@ -265,7 +279,7 @@ impl Review {
 
     /// Moves a line up when what opened under it would fall off the screen.
     pub(super) fn make_room(
-        &self,
+        &mut self,
         line: &DiffLinePosition,
         room: Pixels,
         needed: Pixels,
@@ -279,12 +293,25 @@ impl Review {
         }
         if let Some(diff) = live.shown_diff() {
             let lines_above = live.settings.lines_above_edit;
+            let top_before = diff.read(cx).top_visible_line(line.side());
             diff.update(cx, |diff, cx| jump_to_line(diff, line, lines_above, cx));
+            // Opening one thing after another still goes back to where it began.
+            let is_same_line = self
+                .made_room
+                .as_ref()
+                .is_some_and(|made| made.line == *line);
+            if !is_same_line {
+                self.made_room = Some(MadeRoom {
+                    line: line.clone(),
+                    top_before,
+                });
+            }
         }
     }
 
     fn show_peek(&self, peek: &Peek, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let is_under_line = live.has_room_under(peek, cx);
+        let height = px(live.settings.opened_code_height as f32);
         let (title, body) = match &peek.content {
             PeekContent::Message(text) => (
                 div().child(text.clone()).into_any_element(),
@@ -305,7 +332,7 @@ impl Review {
                 div()
                     .child(t!("review.places", count = places.len()).to_string())
                     .into_any_element(),
-                show_choice(places, *way, peek.under.clone(), cx).into_any_element(),
+                show_choice(places, *way, peek.under.clone(), height, cx).into_any_element(),
             ),
             PeekContent::File(state) => {
                 let path = state.read(cx).files()[0].path().clone();
@@ -327,14 +354,10 @@ impl Review {
             .icon(IconName::Close)
             .accessibility_label(t!("review.close").to_string())
             .on_click(cx.listener(|review, _, _, cx| {
-                review.close_peek();
-                cx.notify();
+                review.close_opened(cx);
             }));
-        let height = px(live.settings.opened_code_height as f32);
-        let has_body = !matches!(
-            peek.content,
-            PeekContent::Message(_) | PeekContent::Commits(_)
-        );
+        let is_file = matches!(peek.content, PeekContent::File(_));
+        let has_body = is_file || matches!(peek.content, PeekContent::Choice(..));
 
         div()
             .flex()
@@ -346,7 +369,7 @@ impl Review {
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius)
                     .overflow_hidden()
-                    .when(has_body, |card| card.h(height))
+                    .when(is_file, |card| card.h(height))
             })
             .child(
                 div()
@@ -360,7 +383,11 @@ impl Review {
                     .child(title)
                     .child(close),
             )
-            .children(has_body.then(|| div().flex_1().min_h_0().child(body)))
+            .children(has_body.then(|| {
+                div()
+                    .when(is_file, |space| space.flex_1().min_h_0())
+                    .child(body)
+            }))
             .into_any_element()
     }
 
@@ -472,6 +499,16 @@ impl Review {
             .child(self.show_comparison(cx))
             .children(side_by_side)
             .children(self.is_live().then_some(follow))
+            .children(self.version.branch().map(|_| {
+                div()
+                    .id("not-live")
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground)
+                    .tooltip(|window, cx| {
+                        Tooltip::new(t!("review.not_live_reason").to_string()).build(window, cx)
+                    })
+                    .child(t!("review.not_live").to_string())
+            }))
     }
 
     fn is_showing_files(&self, window: &Window) -> bool {
@@ -541,6 +578,7 @@ impl Review {
             .primary()
             .small()
             .label(t!("group.finish").to_string())
+            .tooltip(t!("group.finish_key").to_string())
             .on_click(cx.listener(|review, _, _, cx| review.finish_group(cx)));
         Some(
             div()
@@ -751,17 +789,40 @@ fn show_message(text: SharedString) -> AnyElement {
 }
 
 fn show_choice(
-    places: &[Place],
+    places: &[FoundPlace],
     way: WayToOpen,
     under: Option<DiffLinePosition>,
+    height: Pixels,
     cx: &Context<Review>,
 ) -> impl IntoElement {
-    let buttons = places.iter().enumerate().map(|(number, place)| {
-        let (chosen, under) = (place.clone(), under.clone());
+    let quiet = cx.theme().muted_foreground;
+    let buttons = places.iter().enumerate().map(|(number, found)| {
+        let (chosen, under) = (found.place.clone(), under.clone());
+        let name = found.place.path.rsplit('/').next().unwrap_or_default();
+        let place = format!("{name}:{}", found.place.line);
         Button::new(number)
             .ghost()
             .small()
-            .label(format!("{}:{}", place.path, place.line))
+            .w_full()
+            .overflow_hidden()
+            .accessibility_label(place.clone())
+            .tooltip(found.place.path.clone())
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap_3()
+                    .child(div().flex_none().child(place))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(quiet)
+                            .child(found.code.clone()),
+                    ),
+            )
             .on_click(cx.listener(move |review, _, _, cx| {
                 review.open_place(&chosen, way, under.clone(), cx)
             }))
@@ -770,8 +831,8 @@ fn show_choice(
         .id("places")
         .flex()
         .flex_col()
-        .items_start()
-        .size_full()
+        .w_full()
+        .max_h(height)
         .p_2()
         .overflow_y_scroll()
         .children(buttons)

@@ -184,6 +184,21 @@ impl Review {
         cx.notify();
     }
 
+    /// Starts a comment on the change the reader stepped to.
+    pub(super) fn comment_on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let (Some(current), Some(diff)) = (&self.current_change, live.shown_diff()) else {
+            return;
+        };
+        let line = self.as_new_line(current.line.clone());
+        let files = diff.read(cx).files().to_vec();
+        self.comments.update(cx, |comments, cx| {
+            comments.start_at(line, &files, window, cx);
+        });
+    }
+
     fn remember_top(&mut self, cx: &App) {
         let Content::Changes(live) = &self.content else {
             return;

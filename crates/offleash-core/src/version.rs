@@ -85,7 +85,7 @@ impl Version {
     }
 
     /// Leaves out files that are gone, such as one that was deleted but not committed.
-    pub(crate) fn read_files(
+    pub fn read_files(
         &self,
         root: &Path,
         paths: Vec<String>,

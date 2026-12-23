@@ -17,6 +17,10 @@ inbox:
     en: Choose a repository
   answered:
     en: "answered comments: %{count}"
+  search:
+    en: Search a ticket, branch or repository
+  not_found:
+    en: Nothing found
   reading:
     en: "Reading %{path}…"
   waiting:
@@ -85,9 +89,11 @@ group:
   generated:
     en: Generated files
   previous:
-    en: Previous group
+    en: Previous group (Alt+Up)
   next:
-    en: Next group
+    en: Next group (Alt+Down)
+  finish_key:
+    en: Marks these files as reviewed and goes on (Alt+Enter)
   finish:
     en: "Reviewed, next"
   missing:
@@ -123,6 +129,8 @@ overview:
     en: Start reviewing
   continue:
     en: Continue reviewing
+  next_in_stack:
+    en: "Next in the stack: %{name}"
   progress:
     en: "%{reviewed} of %{count} files reviewed"
   easy_to_miss:
@@ -227,6 +235,10 @@ review:
     en: Inbox
   follow:
     en: Follow
+  not_live:
+    en: Not live
+  not_live_reason:
+    en: This branch has no worktree, so you see it as it is in git. Choose it again to see newer commits.
   side_by_side:
     en: Side by side
   not_remembered:
@@ -238,9 +250,9 @@ review:
   not_marked:
     en: "The file could not be marked: %{reason}"
   go_back:
-    en: Back
+    en: Back (Alt+Left)
   go_forward:
-    en: Forward
+    en: Forward (Alt+Right)
   previous_change:
     en: Previous change (Shift+F7)
   next_change:

@@ -40,15 +40,15 @@ use crate::review::comparing::Pickers;
 use crate::review::groups::Page;
 use crate::review::live::{
     FirstLook, Latest, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order,
-    jump_to_line, look_first, new_diff, scroll_to_top,
+    look_first, new_diff, scroll_to_top,
 };
-use crate::review::navigation::Spot;
+use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
 
 pub use crate::review::comparing::ComparisonChosen;
-pub use crate::review::live::Source;
+pub use crate::review::live::{Source, jump_to_line};
 pub use crate::review::view::bind_keys;
 
 /// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
@@ -63,6 +63,8 @@ pub struct Review {
     /// Waits here until the lists to choose from are made.
     branches: Option<Branches>,
     pickers: Option<Pickers>,
+    /// The branch that is built right on top of this one.
+    next_in_stack: Option<String>,
     choosing: Option<Task<()>>,
     content: Content,
     comments: Entity<Comments>,
@@ -91,6 +93,7 @@ pub struct Review {
     /// Something changed while the groups were being worked out.
     is_regrouping_late: bool,
     finding_origin: Option<Task<()>>,
+    made_room: Option<MadeRoom>,
     /// How much of the window is below the last click, to see whether something fits there.
     room_below_click: Pixels,
     _arrangements: Option<Task<()>>,
@@ -277,6 +280,7 @@ impl Review {
             base,
             branches: None,
             pickers: None,
+            next_in_stack: None,
             choosing: None,
             content: Content::Message(t!("review.loading").to_string().into()),
             comments,
@@ -297,6 +301,7 @@ impl Review {
             regrouping: None,
             is_regrouping_late: false,
             finding_origin: None,
+            made_room: None,
             room_below_click: Pixels::ZERO,
             _arrangements: None,
             _updates: updates,

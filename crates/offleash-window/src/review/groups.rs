@@ -289,6 +289,7 @@ impl Review {
         self.link = None;
         self.hovered_links = None;
         self.current_change = None;
+        self.made_room = None;
         self.pause_following(cx);
         cx.notify();
     }

@@ -91,7 +91,9 @@ impl Review {
             .is_some_and(|peek| peek.under.as_ref() == Some(&line));
         self.finding_origin = None;
         if !is_one_line || is_shown {
-            self.close_origin(cx);
+            if self.shown_origin().is_some() {
+                self.close_opened(cx);
+            }
             return;
         }
         let Some(found) = found else {
@@ -147,13 +149,6 @@ impl Review {
         }) = &mut self.peek
         {
             shown.opened = number;
-            cx.notify();
-        }
-    }
-
-    fn close_origin(&mut self, cx: &mut Context<Self>) {
-        if self.shown_origin().is_some() {
-            self.close_peek();
             cx.notify();
         }
     }

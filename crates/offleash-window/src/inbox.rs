@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, AsyncApp, Context, EventEmitter, InteractiveElement as _,
+    AnyElement, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, relative,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, relative, rems,
 };
 use offleash_core::comments::{CommentCounts, CommentStore, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
@@ -22,6 +23,8 @@ use rust_i18n::t;
 use crate::error_text::ErrorText as _;
 use crate::time::text_for_age;
 
+const SEARCH_WIDTH_REMS: f32 = 26.;
+
 /// All worktrees of the known repositories, grouped by ticket.
 pub struct Inbox {
     found: Option<Result<Found, SharedString>>,
@@ -29,6 +32,8 @@ pub struct Inbox {
     /// Why the last chosen folder was not added.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
+    /// Made on the first draw, because it needs the window.
+    search: Option<Entity<InputState>>,
 }
 
 pub struct WorktreeOpened(pub Worktree);
@@ -108,6 +113,7 @@ impl Inbox {
             shows_older: false,
             notice: None,
             reading: None,
+            search: None,
         }
     }
 
@@ -197,12 +203,36 @@ impl Inbox {
         .detach();
     }
 
+    fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(search) = &self.search {
+            return search.clone();
+        }
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("inbox.search").to_string()));
+        cx.subscribe(&search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        self.search = Some(search.clone());
+        search
+    }
+
     fn show_found(&self, found: &Found, cx: &Context<Self>) -> AnyElement {
         let now = SystemTime::now();
+        let search = self.search.as_ref();
+        let search = search.map_or(String::new(), |search| {
+            search.read(cx).value().trim().to_lowercase()
+        });
+        let is_nothing_found =
+            !search.is_empty() && !found.entries.iter().any(|entry| is_found(entry, &search));
         let (active, older): (Vec<&Entry>, Vec<&Entry>) = found
             .entries
             .iter()
-            .partition(|entry| found.is_active(entry, now));
+            .filter(|entry| is_found(entry, &search))
+            // Nobody searches for something to be told that it is old.
+            .partition(|entry| !search.is_empty() || found.is_active(entry, now));
         let older_count = older.len();
         let shown_older = if self.shows_older { older } else { Vec::new() };
 
@@ -228,7 +258,11 @@ impl Inbox {
             .overflow_y_scroll()
             .children(problems)
             .children(unread)
-            .children(entries);
+            .children(entries)
+            .children(is_nothing_found.then(|| {
+                Label::new(t!("inbox.not_found").to_string())
+                    .text_color(cx.theme().muted_foreground)
+            }));
         if older_count == 0 {
             return list.into_any_element();
         }
@@ -252,12 +286,13 @@ impl Inbox {
 }
 
 impl Render for Inbox {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let add = Button::new("add-repository")
             .small()
             .icon(IconName::Plus)
             .label(t!("inbox.add_repository").to_string())
             .on_click(cx.listener(|inbox, _, _, cx| inbox.add_repository(cx)));
+        let search = self.search_input(window, cx);
         let bar = div()
             .flex()
             .flex_none()
@@ -266,7 +301,14 @@ impl Render for Inbox {
             .px_4()
             .py_2()
             .bg(cx.theme().sidebar)
+            .gap_4()
             .child(Label::new(t!("inbox.title").to_string()))
+            .child(
+                div()
+                    .flex_1()
+                    .max_w(rems(SEARCH_WIDTH_REMS))
+                    .child(Input::new(&search).small().cleanable(true)),
+            )
             .child(add);
         let body = match &self.found {
             None => show_message(t!("inbox.loading").to_string(), None, cx),
@@ -294,12 +336,26 @@ impl Render for Inbox {
     }
 }
 
-fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>) -> AnyElement {
-    let ticket = match &entry.ticket {
+/// Every word has to be in the ticket, the branch or the repository of one of its worktrees.
+fn is_found(entry: &Entry, search: &str) -> bool {
+    let ticket = ticket_text(entry);
+    entry.worktrees.iter().any(|worktree| {
+        let name = worktree_name(worktree);
+        let text = format!("{ticket} {name} {}", worktree.repository).to_lowercase();
+        search.split_whitespace().all(|word| text.contains(word))
+    })
+}
+
+fn ticket_text(entry: &Entry) -> String {
+    match &entry.ticket {
         Some(Ticket::Key(key)) => key.clone(),
         Some(Ticket::Issue { number, .. }) => format!("#{number}"),
         None => String::new(),
-    };
+    }
+}
+
+fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>) -> AnyElement {
+    let ticket = ticket_text(entry);
     let rows = entry
         .worktrees
         .iter()

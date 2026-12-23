@@ -245,8 +245,10 @@ impl Comments {
                 let position =
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
                 let position = as_new_line(position, cx);
-                let line = CommentedLine::at(position, state.read(cx).files());
-                started.update(cx, |comments, cx| comments.start(line, window, cx));
+                let files = state.read(cx).files().to_vec();
+                started.update(cx, |comments, cx| {
+                    comments.start_at(position, &files, window, cx);
+                });
             })
             .render_annotation(move |annotation, _, cx| match &opened {
                 Some(opened) if *annotation.id() == OPENED_CODE.into() => (opened.show)(cx),
@@ -294,6 +296,16 @@ impl Comments {
                 saved.comment.place.line = line;
             }
         }
+    }
+
+    pub fn start_at(
+        &mut self,
+        line: DiffLinePosition,
+        files: &[DiffFile],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start(CommentedLine::at(line, files), window, cx);
     }
 
     fn start(&mut self, line: CommentedLine, window: &mut Window, cx: &mut Context<Self>) {

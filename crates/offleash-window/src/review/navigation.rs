@@ -1,11 +1,12 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
 use gpui_kit::{App, Context, Entity};
 use offleash_core::index::Place;
 use rust_i18n::t;
 
-use crate::peek::{Peek, PeekContent, WayToOpen, position_of};
+use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{jump_to_line, scroll_to_top};
 use crate::review::{Content, Review, ShownPlace};
@@ -13,8 +14,19 @@ use crate::review::{Content, Review, ShownPlace};
 /// A place in the code to come back to.
 pub(super) struct Spot {
     page: PageSpot,
-    /// Code a link led to, and the line it was opened under.
-    opened: Option<(Place, Option<DiffLinePosition>)>,
+    /// What a link led to, and the line it was opened under.
+    opened: Option<(OpenedSpot, Option<DiffLinePosition>)>,
+}
+
+enum OpenedSpot {
+    Code(Place),
+    Choice(Rc<[FoundPlace]>, WayToOpen),
+}
+
+/// The page moved up to show what opened under a line.
+pub(super) struct MadeRoom {
+    pub(super) line: DiffLinePosition,
+    pub(super) top_before: Option<DiffLinePosition>,
 }
 
 /// Where a page was scrolled to is null at the very top.
@@ -87,6 +99,31 @@ impl Review {
         self.finding_origin = None;
     }
 
+    /// Goes back to where the page was before it moved up for what was open, unless the reader went on.
+    pub(super) fn close_opened(&mut self, cx: &mut Context<Self>) {
+        self.close_peek();
+        cx.notify();
+        let Some(MadeRoom { line, top_before }) = self.made_room.take() else {
+            return;
+        };
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let Some(diff) = live.shown_diff() else {
+            return;
+        };
+        let lines_above = live.settings.lines_above_edit;
+        diff.update(cx, |diff, cx| {
+            let is_still_there = diff.top_visible_line(line.side()).is_some_and(|top| {
+                let above = line.line().saturating_sub(lines_above).max(1);
+                top.path() == line.path() && (above..=line.line()).contains(&top.line())
+            });
+            if let Some(top) = top_before.filter(|_| is_still_there) {
+                diff.scroll_to_line(top, cx);
+            }
+        });
+    }
+
     fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {
         match &self.content {
             // The index knows the code as it is now, not the removed lines.
@@ -133,7 +170,7 @@ impl Review {
                 self.open_place(place, way, under, cx);
                 return;
             }
-            _ => PeekContent::Choice(places, way),
+            _ => PeekContent::choice(&live.source, places, way),
         };
         self.open_peek(Peek { content, under });
         self.pause_following(cx);
@@ -163,7 +200,7 @@ impl Review {
         let Content::Changes(live) = &self.content else {
             return;
         };
-        let content = PeekContent::at(&live.source, place, cx);
+        let content = PeekContent::at(&live.source, place, live.settings.lines_above_edit, cx);
         self.open_peek(Peek { content, under });
         self.pause_following(cx);
         cx.notify();
@@ -204,7 +241,8 @@ impl Review {
                 path: position.path().to_string(),
                 line: position.line(),
             };
-            let content = PeekContent::at(&live.source, &place, cx);
+            let lines_above = live.settings.lines_above_edit;
+            let content = PeekContent::at(&live.source, &place, lines_above, cx);
             self.open_peek(Peek {
                 content,
                 under: None,
@@ -280,14 +318,15 @@ impl Review {
             Page::AllChanges => PageSpot::AllChanges(top(&live.diff)),
         };
         let opened = self.peek.as_ref().and_then(|peek| {
-            let PeekContent::File(file) = &peek.content else {
-                return None;
+            let opened = match &peek.content {
+                PeekContent::File(file) => OpenedSpot::Code(Place {
+                    path: file.read(cx).files().first()?.path().to_string(),
+                    line: top(file).map_or(1, |top| top.line()),
+                }),
+                PeekContent::Choice(places, way) => OpenedSpot::Choice(places.clone(), *way),
+                PeekContent::Message(_) | PeekContent::Commits(_) => return None,
             };
-            let place = Place {
-                path: file.read(cx).files().first()?.path().to_string(),
-                line: top(file).map_or(1, |top| top.line()),
-            };
-            Some((place, peek.under.clone()))
+            Some((opened, peek.under.clone()))
         });
         Some(Spot { page, opened })
     }
@@ -341,8 +380,11 @@ impl Review {
                 None => scroll_to_top(diff, cx),
             }
         }
-        let opened = spot.opened.map(|(place, under)| Peek {
-            content: PeekContent::at(&live.source, &place, cx),
+        let opened = spot.opened.map(|(opened, under)| Peek {
+            content: match opened {
+                OpenedSpot::Code(place) => PeekContent::at(&live.source, &place, 0, cx),
+                OpenedSpot::Choice(places, way) => PeekContent::Choice(places, way),
+            },
             under,
         });
         match opened {

@@ -482,7 +482,7 @@ pub(super) fn scroll_to_top(diff: &Entity<DiffState>, cx: &mut App) {
 }
 
 /// Shows some code above the line as well, as far as the diff has it.
-pub(super) fn jump_to_line(
+pub fn jump_to_line(
     diff: &mut DiffState,
     line: &DiffLinePosition,
     lines_above: usize,

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use gpui_kit::{
     AppContext as _, AsyncWindowContext, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
-use offleash_core::inbox::find_worktree;
+use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
 use rust_i18n::t;
@@ -21,14 +22,33 @@ use crate::review::{ComparisonChosen, Opened, Review, ReviewClosed};
 pub struct Shell {
     data_folder: PathBuf,
     inbox: Entity<Inbox>,
+    /// What was chosen to review in each worktree, with the branch it was on then.
+    last_choices: HashMap<OpenedFrom, Opened>,
+    opened_from: Option<OpenedFrom>,
     review: Option<Entity<Review>>,
     notice: Option<SharedString>,
     /// Asked for while a comment was being written.
-    waiting: Option<Opened>,
+    waiting: Option<(OpenedFrom, Opened)>,
     /// About closing the window with a comment that is not saved.
     has_warned: bool,
     _listening: Option<Task<()>>,
     _lock: WindowLock,
+}
+
+/// The worktree that led to a review. With another branch checked out it is about something else.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct OpenedFrom {
+    folder: PathBuf,
+    branch: Option<String>,
+}
+
+impl From<&Worktree> for OpenedFrom {
+    fn from(worktree: &Worktree) -> Self {
+        Self {
+            folder: worktree.path.clone(),
+            branch: worktree.branch.clone(),
+        }
+    }
 }
 
 impl Shell {
@@ -40,13 +60,20 @@ impl Shell {
     ) -> Self {
         let inbox = cx.new(|_| Inbox::new());
         cx.subscribe(&inbox, |shell, _, event: &WorktreeOpened, cx| {
-            shell.open(Opened::from(&event.0), cx);
+            let worktree = &event.0;
+            let from = OpenedFrom::from(worktree);
+            let last_choice = shell.last_choices.get(&from).cloned();
+            let opened = last_choice.unwrap_or_else(|| Opened::from(worktree));
+            shell.opened_from = Some(from);
+            shell.open(opened, cx);
         })
         .detach();
 
         let mut shell = Self {
             data_folder,
             inbox,
+            last_choices: HashMap::new(),
+            opened_from: None,
             review: None,
             notice: None,
             waiting: None,
@@ -133,7 +160,9 @@ impl Shell {
         let answered = shell.update_in(cx, |shell, window, cx| {
             window.activate_window();
             match found {
-                Some(Ok(worktree)) => shell.open_asked(Opened::asked(&worktree, request), cx),
+                Some(Ok(worktree)) => {
+                    shell.open_asked(&worktree, Opened::asked(&worktree, request), cx);
+                }
                 Some(Err(error)) => {
                     let text = t!("window.not_shown", reason = error.text()).to_string();
                     shell.notice = Some(text.into());
@@ -145,7 +174,7 @@ impl Shell {
         answered.is_ok()
     }
 
-    fn open_asked(&mut self, opened: Opened, cx: &mut Context<Self>) {
+    fn open_asked(&mut self, worktree: &Worktree, opened: Opened, cx: &mut Context<Self>) {
         self.notice = None;
         self.waiting = None;
         cx.notify();
@@ -155,10 +184,11 @@ impl Shell {
                 return;
             }
             if review.read(cx).is_writing(cx) {
-                self.waiting = Some(opened);
+                self.waiting = Some((OpenedFrom::from(worktree), opened));
                 return;
             }
         }
+        self.opened_from = Some(OpenedFrom::from(worktree));
         self.open(opened, cx);
     }
 
@@ -174,7 +204,12 @@ impl Shell {
             if review.read(cx).is_writing(cx) {
                 review.update(cx, |review, cx| review.ask_to_save(cx));
             } else {
-                shell.open(chosen.0.clone(), cx);
+                let mut choice = chosen.0.clone();
+                shell.open(choice.clone(), cx);
+                if let Some(from) = shell.opened_from.clone() {
+                    choice.place = None;
+                    shell.last_choices.insert(from, choice);
+                }
             }
         })
         .detach();
@@ -196,14 +231,15 @@ impl Render for Shell {
             let text = Label::new(notice.clone()).text_color(cx.theme().warning);
             div().flex_none().px_3().py_1().child(text)
         });
-        let waiting = self.waiting.iter().map(|opened| {
+        let waiting = self.waiting.iter().map(|(_, opened)| {
             let text = t!("window.waiting", title = opened.title()).to_string();
             let show = Button::new("show-waiting")
                 .primary()
                 .small()
                 .label(t!("window.show").to_string())
                 .on_click(cx.listener(|shell, _, _, cx| {
-                    if let Some(opened) = shell.waiting.take() {
+                    if let Some((from, opened)) = shell.waiting.take() {
+                        shell.opened_from = Some(from);
                         shell.open(opened, cx);
                     }
                 }));

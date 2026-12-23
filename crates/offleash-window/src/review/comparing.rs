@@ -1,11 +1,11 @@
 //! Chooses which branch to review, and which one to compare it with.
 
-use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectGroup, SelectState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, rems,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, rems,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
 use offleash_core::settings::SettingsFile;
@@ -19,7 +19,42 @@ use crate::review::{Content, Opened, Review, ShownPlace};
 const PICKER_WIDTH_REMS: f32 = 16.;
 const LIST_WIDTH_REMS: f32 = 26.;
 
-type BranchList = SearchableVec<SelectGroup<SharedString>>;
+/// The end of a branch name, which stays in sight. In a stack the names differ only there.
+const LETTERS_AT_THE_END: usize = 12;
+
+type BranchList = SearchableVec<SelectGroup<BranchName>>;
+
+/// A branch to choose. Leaves out the middle of its name when there is no room for all of it.
+#[derive(Clone)]
+struct BranchName(SharedString);
+
+impl SearchableListItem for BranchName {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.0.clone()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        let letters = self.0.char_indices().rev();
+        let split = letters
+            .map(|(start, _)| start)
+            .nth(LETTERS_AT_THE_END - 1)?;
+        let (start, end) = self.0.split_at(split);
+        Some(
+            div()
+                .flex()
+                .min_w_0()
+                .child(div().min_w_0().truncate().child(start.to_owned()))
+                .child(div().flex_none().child(end.to_owned()))
+                .into_any_element(),
+        )
+    }
+
+    fn value(&self) -> &SharedString {
+        &self.0
+    }
+}
 
 pub(super) struct Pickers {
     branch: Entity<SelectState<BranchList>>,
@@ -70,8 +105,11 @@ impl Review {
             names.iter().map(SharedString::from).collect()
         };
         let group = |title: String, names: Vec<SharedString>| {
+            let names: Vec<BranchName> = names.into_iter().map(BranchName).collect();
             (!names.is_empty()).then(|| SelectGroup::new(title).items(names))
         };
+        // The highest comes first.
+        self.next_in_stack = branches.above.last().cloned();
         let others = names(&branches.others);
         let below = names(&branches.below);
         let mut stack = names(&branches.above);
@@ -99,7 +137,7 @@ impl Review {
 
     fn make_picker(
         &self,
-        groups: [Option<SelectGroup<SharedString>>; 2],
+        groups: [Option<SelectGroup<BranchName>>; 2],
         picked: Picked,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -165,7 +203,8 @@ impl Review {
         place: Option<ShownPlace>,
         cx: &mut Context<Self>,
     ) {
-        if name.is_some() && name == self.branch {
+        // One in git is read again, because it doesn't show new commits by itself.
+        if name.is_some() && name == self.branch && self.version == Version::Worktree {
             return;
         }
         let folder = self.folder.clone();
