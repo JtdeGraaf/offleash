@@ -1,7 +1,7 @@
 //! How an AI session looks, wherever one is shown.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
     App, ClickEvent, ElementId, Hsla, ParentElement as _, SharedString, Styled as _, Window, div,
 };
@@ -36,17 +36,15 @@ pub fn show_status(
 ) -> Button {
     let text = status_text(status);
     let hint = format!("{} {}", status_hint(Some(status)), t!("session.open_hint"));
+    let color = status_color(status, cx);
+    // The border and the icon tell that it does something else than what it is on.
     Button::new(id)
-        .ghost()
+        .outline()
         .xsmall()
         .tooltip(hint)
         .accessibility_label(format!("{text}: {}", t!("session.open")))
-        .child(
-            div()
-                .text_sm()
-                .text_color(status_color(status, cx))
-                .child(text),
-        )
+        .child(div().text_color(color).child(text))
+        .child(Icon::new(IconName::ExternalLink).xsmall().text_color(color))
         .on_click(move |click, window, cx| {
             // What it is on opens the review.
             cx.stop_propagation();
