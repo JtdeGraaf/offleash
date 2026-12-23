@@ -24,6 +24,7 @@
     "program": "code.cmd",
     "arguments": ["--goto", "{path}:{line}"]
   },
+  "sessionLink": "claude://resume?session={session}",
   "generatedFiles": [
     "Cargo.lock",
     "package-lock.json",

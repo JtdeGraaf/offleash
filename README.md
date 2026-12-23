@@ -105,6 +105,11 @@ F4 and "Edit" open Visual Studio Code. For another editor, add it to `%APPDATA%\
 }
 ```
 
+## Your AI sessions
+
+A click on the status of a session opens it in the Claude app. A session that is busy in a terminal has to stop first.
+Claude doesn't document this link; if it changes, change `sessionLink` in the same file.
+
 ## From a terminal
 
 `offleash` opens the inbox, and `offleash open <worktree folder> [<base branch or commit>]` a worktree. Both use the

@@ -68,6 +68,8 @@ pub struct Settings {
     pub comment_starts: Vec<String>,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
+    /// Opens an AI session in its own program. `{session}` is filled in.
+    pub session_link: String,
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,

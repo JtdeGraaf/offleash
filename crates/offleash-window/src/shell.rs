@@ -12,6 +12,7 @@ use gpui_kit::{
     SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
 };
 use offleash_core::inbox::{Worktree, find_worktree};
+use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
 use rust_i18n::t;
@@ -286,6 +287,25 @@ impl Shell {
         self.shown = None;
         self.inbox.update(cx, |inbox, cx| inbox.keep_reading(cx));
         cx.notify();
+    }
+
+    fn session_in<'a>(&self, index: usize, cx: &'a App) -> Option<&'a LinkedSession> {
+        self.reviews.get(index)?.review.read(cx).session()
+    }
+
+    /// In the program it runs in.
+    fn open_session(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(session) = self.session_in(index, cx).cloned() else {
+            return;
+        };
+        match SettingsFile::in_folder(&self.data_folder).read() {
+            Ok(settings) => cx.open_url(&session.link(&settings.session_link)),
+            Err(error) => {
+                let text = t!("session.not_opened", reason = error.text()).to_string();
+                self.notice = Some(text.into());
+                cx.notify();
+            }
+        }
     }
 
     /// Never with a comment that isn't saved.

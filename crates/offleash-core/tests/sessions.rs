@@ -7,6 +7,7 @@ use std::process::{self, Command};
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
+use offleash_core::settings::SettingsFile;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -124,6 +125,21 @@ fn a_session_keeps_its_name_until_it_gives_another() {
     assert_eq!(name_after(Some(" ")).unwrap(), "Bigger buttons");
     assert_eq!(name_after(None).unwrap(), "Bigger buttons");
     assert_eq!(name_after(Some("Sounds")).unwrap(), "Sounds");
+}
+
+#[test]
+fn the_default_link_opens_a_session_in_claude() {
+    let data = TempDir::new().unwrap();
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    let session = LinkedSession {
+        id: "5cd84f48-c0a8".to_owned(),
+        name: None,
+        status: None,
+    };
+
+    let link = session.link(&settings.session_link);
+
+    assert_eq!(link, "claude://resume?session=5cd84f48-c0a8");
 }
 
 #[test]

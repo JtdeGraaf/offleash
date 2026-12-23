@@ -35,6 +35,13 @@ pub struct LinkedSession {
     pub status: Option<SessionStatus>,
 }
 
+impl LinkedSession {
+    /// What opens it, for the link in the settings.
+    pub fn link(&self, session_link: &str) -> String {
+        session_link.replace("{session}", &self.id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
     Working,

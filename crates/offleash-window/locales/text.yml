@@ -61,6 +61,12 @@ pull_request:
   open_in_browser:
     en: Open the pull request in your browser
 session:
+  open:
+    en: Open in Claude
+  open_hint:
+    en: Click to open the session in Claude.
+  not_opened:
+    en: "The session could not be opened: %{reason}"
   working:
     en: working
   waiting:
@@ -272,6 +278,8 @@ window:
     en: new
   answered:
     en: "answered: %{count}"
+  close:
+    en: Close
   close_tab:
     en: "Close %{title}"
 review:

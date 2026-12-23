@@ -25,7 +25,7 @@ use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::pull_request::{pull_request_color, pull_request_text};
-use crate::session::{status_color, status_text};
+use crate::session::show_status;
 use crate::time::text_for_age;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
@@ -489,9 +489,16 @@ fn show_worktree(
 ) -> AnyElement {
     let opened = worktree.clone();
     let session = review.and_then(|review| review.session.as_ref());
-    let status = session
-        .and_then(|session| session.status)
-        .filter(|_| has_room);
+    let status_button = session.filter(|_| has_room).and_then(|session| {
+        let opened = session.clone();
+        let open = cx.listener(move |inbox, _, _, cx| {
+            if let Some(Ok(found)) = &inbox.found {
+                cx.open_url(&opened.link(&found.settings.session_link));
+            }
+        });
+        let id = SharedString::from(format!("session {}", worktree.path.display()));
+        Some(show_status(id, session.status?, cx, open))
+    });
     let quiet = cx.theme().muted_foreground;
     let row = div()
         .flex()
@@ -512,12 +519,7 @@ fn show_worktree(
                         .text_color(quiet)
                         .children(session.and_then(|session| session.name.clone())),
                 )
-                .children(status.map(|status| {
-                    div()
-                        .flex_none()
-                        .text_color(status_color(status, cx))
-                        .child(status_text(status))
-                })),
+                .children(status_button),
         )
         .children(review.and_then(|review| show_comment_counts(review.comments, cx)))
         .child(
