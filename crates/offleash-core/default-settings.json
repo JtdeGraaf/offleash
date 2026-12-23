@@ -6,6 +6,7 @@
   "activeDays": 7,
   "inboxRefreshSeconds": 30,
   "pullRequestRefreshSeconds": 60,
+  "pullRequestsInInbox": 10,
   "linesAboveEdit": 4,
   "linesAroundChange": 3,
   "hiddenLinesAroundChange": 2000,

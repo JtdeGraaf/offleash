@@ -26,7 +26,7 @@ inbox:
   changed:
     en: New changes
   search:
-    en: Search a ticket, branch or repository
+    en: Search a ticket, branch, pull request or repository
   not_found:
     en: Nothing found
   reading:
@@ -39,6 +39,20 @@ inbox:
     en: Hide the ones without recent changes
   repository_not_read:
     en: "%{path} could not be read: %{reason}"
+  open_pull_requests:
+    en: "Open pull requests without a worktree in %{repository}: %{count}"
+  stack:
+    en: Stack
+  show_more_pull_requests:
+    en: "Show %{count} more"
+  show_fewer_pull_requests:
+    en: Show fewer
+  from_fork:
+    en: from a fork, opens in your browser
+  fetch_first:
+    en: fetch first
+  pull_request_not_fetched:
+    en: "The latest code of #%{number} is not on this PC yet. Run git fetch in %{path}, and try again."
   pull_requests_not_read:
     en: "The pull requests of %{path} could not be read: %{reason}"
 pull_request:
@@ -366,14 +380,14 @@ error:
     en: "%{path} does not exist any more."
   editor_not_started:
     en: "The editor could not be started: %{reason}"
-  github_not_started:
-    en: "The GitHub CLI could not be started: %{reason}"
-  github_failed:
-    en: "The GitHub CLI says: %{reason}"
-  github_no_answer:
-    en: "GitHub gave no answer in %{seconds} seconds."
-  github_not_understood:
-    en: "The GitHub CLI gave an answer Offleash doesn't understand: %{reason}"
+  host_not_started:
+    en: "The program for %{host} could not be started: %{reason}"
+  host_failed:
+    en: "%{host} says: %{reason}"
+  host_no_answer:
+    en: "%{host} gave no answer in %{seconds} seconds."
+  host_not_understood:
+    en: "%{host} gave an answer Offleash doesn't understand: %{reason}"
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:

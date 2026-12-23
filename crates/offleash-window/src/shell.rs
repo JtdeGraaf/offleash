@@ -23,7 +23,7 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::inbox::{Inbox, WorktreeOpened};
+use crate::inbox::{Inbox, PullRequestOpened, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
 use crate::shell::tabs::Tabs;
 
@@ -83,6 +83,10 @@ impl Shell {
             shell.show_review(index, cx);
         })
         .detach();
+        cx.subscribe(&inbox, |shell, _, event: &PullRequestOpened, cx| {
+            shell.open_pull_request(event, cx);
+        })
+        .detach();
 
         let mut shell = Self {
             _listening: Self::listen(data_folder.clone(), window, cx),
@@ -103,6 +107,20 @@ impl Shell {
                 .unwrap_or(true)
         });
         shell
+    }
+
+    fn open_pull_request(&mut self, event: &PullRequestOpened, cx: &mut Context<Self>) {
+        let (folder, place) = (event.folder.clone(), event.place.clone());
+        let opened = Opened::at_place(folder.clone(), event.branch.clone(), place);
+        let known = self.tabs.find(|open| open.review.read(cx).shows(&opened));
+        let index = known.unwrap_or_else(|| {
+            let from = opened.checked_out().unwrap_or_else(|| OpenedFrom {
+                folder,
+                branch: Some(event.branch.clone()),
+            });
+            self.tabs.add(from, self.open(opened, cx))
+        });
+        self.show_review(index, cx);
     }
 
     /// Does what other programs ask for, starting with what this window was opened for.

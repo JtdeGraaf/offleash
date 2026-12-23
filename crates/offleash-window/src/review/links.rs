@@ -107,7 +107,7 @@ fn keep_reading_pull_request(
         loop {
             let (folder, branch) = (folder.clone(), branch.clone());
             let read = run_in_background(cx, move || read_pull_request(&folder, &branch));
-            // The inbox tells why GitHub can't be read. Until it can, the last answer stays.
+            // The inbox tells why it can't be read. Until it can, the last answer stays.
             if let Ok(pull_request) = read.await {
                 let shown = review.update(cx, |review, cx| {
                     review.links.pull_request = pull_request;

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
 };
-use offleash_core::branches::Branches;
+use offleash_core::branches::{BranchPlace, Branches};
 use offleash_core::inbox::Worktree;
 use offleash_core::look::Comparison;
 use offleash_core::sessions::LinkedSession;
@@ -110,6 +110,26 @@ impl Opened {
                 line: request.line,
             }),
             ..opened
+        }
+    }
+
+    /// A branch, looked at from `folder` when it is not checked out.
+    pub fn at_place(folder: PathBuf, branch: String, place: BranchPlace) -> Self {
+        let (version, base) = match place {
+            BranchPlace::Worktree(worktree) => return Self::from(&worktree),
+            BranchPlace::Git { version, base } => (version, base),
+        };
+        let repository = folder.file_name().unwrap_or(folder.as_os_str());
+        // What it is called here, such as `origin/login`.
+        let branch = version.branch().map_or(branch, str::to_owned);
+        Self {
+            repository: repository.to_string_lossy().into_owned().into(),
+            folder,
+            name: branch.clone().into(),
+            branch: Some(branch),
+            version,
+            base,
+            place: None,
         }
     }
 

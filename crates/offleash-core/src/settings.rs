@@ -46,8 +46,10 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
-    /// How soon a change on GitHub shows.
+    /// How soon a change to a pull request shows.
     pub pull_request_refresh_seconds: u64,
+    /// For each repository, before the rest is folded. A stack that starts within them is shown whole.
+    pub pull_requests_in_inbox: usize,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.

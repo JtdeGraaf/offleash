@@ -3,7 +3,7 @@ use offleash_core::database::DatabaseError;
 use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::look::LookError;
-use offleash_core::pull_requests::PullRequestError;
+use offleash_core::pull_requests::{HostProblem, PullRequestError};
 use offleash_core::settings::SettingsError;
 use offleash_core::window::WindowError;
 use rust_i18n::t;
@@ -42,11 +42,21 @@ impl ErrorText for LookError {
 
 impl ErrorText for PullRequestError {
     fn text(&self) -> String {
-        match self {
-            Self::NotStarted(reason) => t!("error.github_not_started", reason = reason),
-            Self::Failed(reason) => t!("error.github_failed", reason = reason),
-            Self::NoAnswer(seconds) => t!("error.github_no_answer", seconds = seconds),
-            Self::NotUnderstood(reason) => t!("error.github_not_understood", reason = reason),
+        let (host, problem) = match self {
+            Self::Host { host, problem } => (host, problem),
+            Self::Git(error) => return error.text(),
+        };
+        match problem {
+            HostProblem::NotStarted(reason) => {
+                t!("error.host_not_started", host = host, reason = reason)
+            }
+            HostProblem::Failed(reason) => t!("error.host_failed", host = host, reason = reason),
+            HostProblem::NoAnswer(seconds) => {
+                t!("error.host_no_answer", host = host, seconds = seconds)
+            }
+            HostProblem::NotUnderstood(reason) => {
+                t!("error.host_not_understood", host = host, reason = reason)
+            }
         }
         .to_string()
     }

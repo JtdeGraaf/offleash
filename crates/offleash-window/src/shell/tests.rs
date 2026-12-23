@@ -9,8 +9,10 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext, init, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::pull_requests::{OpenPullRequest, PullRequest, PullRequestStatus, PullRequests};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
+use offleash_core::version::Version;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -308,6 +310,48 @@ fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
     assert_eq!(program.tabs(), [""; 0]);
 }
 
+#[gpui_kit::test]
+fn a_pull_request_without_a_worktree_opens_from_the_inbox(cx: &mut TestAppContext) {
+    let repository = worktree_on_branch("first");
+    let folder = repository.path().to_owned();
+    run_git(&folder, &["branch", "second"]);
+    let fetched = run_slow_work(|| Version::of_branch(&folder, "second").unwrap());
+    let mut program = Program::start(cx);
+    program.add_to_inbox(&folder);
+
+    program.host_answers(
+        &folder,
+        vec![
+            pull_request(1, "first", fetched.tip()),
+            pull_request(2, "second", fetched.tip()),
+            pull_request(3, "third", "1234567890123456789012345678901234567890"),
+        ],
+    );
+    program.wait_for("the pull requests", |window, _| {
+        window.try_find("pull request 2").is_some()
+    });
+    program.cx.update(|window, _| {
+        // Its worktree is in the inbox already.
+        assert!(window.try_find("pull request 1").is_none());
+    });
+
+    program.click("pull request 3");
+    program.wait_until("the reason", |program| {
+        let inbox = program
+            .shell
+            .read_with(program.cx, |shell, _| shell.inbox.clone());
+        inbox.read_with(program.cx, |inbox, _| inbox.has_notice())
+    });
+    assert_eq!(program.tabs(), [""; 0]);
+
+    program.click("pull request 2");
+    program.wait_until("the tab", |program| program.tabs() == ["second"]);
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
+    });
+    assert_eq!(program.count_files("second"), 1);
+}
+
 impl<'a> Program<'a> {
     fn start(cx: &'a mut TestAppContext) -> Self {
         // Git and the watch run on their own threads.
@@ -333,6 +377,43 @@ impl<'a> Program<'a> {
             shell: shell.unwrap(),
             cx: VisualTestContext::from_window(window.into(), cx).into_mut(),
         }
+    }
+
+    fn add_to_inbox(&mut self, folder: &Path) {
+        let settings = SettingsFile::in_folder(self.data.path());
+        run_slow_work(|| settings.add_repository(folder).unwrap());
+        self.cx.update(|_, cx| {
+            let inbox = self.shell.read(cx).inbox.clone();
+            inbox.update(cx, |inbox, cx| inbox.keep_reading(cx));
+        });
+    }
+
+    /// In place of the internet. The real answer comes first, and is empty without a remote.
+    fn host_answers(&mut self, folder: &Path, open: Vec<PullRequest>) {
+        let inbox = self
+            .shell
+            .read_with(self.cx, |shell, _| shell.inbox.clone());
+        self.wait_until("the first answer", |program| {
+            inbox.read_with(program.cx, |inbox, _| inbox.has_asked_about(folder))
+        });
+        let stacks = open.into_iter().map(|pull_request| {
+            vec![OpenPullRequest {
+                pull_request,
+                is_fetched: true,
+            }]
+        });
+        let found = PullRequests {
+            open: stacks.collect(),
+            ..PullRequests::default()
+        };
+        inbox.update(self.cx, |inbox, cx| {
+            inbox.take_over_pull_requests(folder.to_owned(), Ok(found), cx);
+        });
+    }
+
+    fn click(&mut self, id: &'static str) {
+        self.cx.update(|window, cx| window.click(id, cx));
+        self.cx.run_until_parked();
     }
 
     fn ask_for(&self, worktree: &TempDir) {
@@ -461,6 +542,19 @@ impl<'a> Program<'a> {
             tabs.map(|open| open.review.read(cx).name().to_string())
                 .collect()
         })
+    }
+}
+
+fn pull_request(number: u64, branch: &str, commit: &str) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("Work on {branch}"),
+        url: number.to_string(),
+        branch: branch.to_owned(),
+        commit: commit.to_owned(),
+        base: "main".to_owned(),
+        is_from_fork: false,
+        status: PullRequestStatus::Open,
     }
 }
 

@@ -58,6 +58,24 @@ impl Stacks {
             .unwrap_or_else(|| self.main.clone())
     }
 
+    /// What a branch on the server is called here. Null when it was never fetched.
+    pub fn find_pushed(&self, name: &str) -> Option<&str> {
+        let is_main = self
+            .main
+            .split_once('/')
+            .is_some_and(|(_, main)| main == name);
+        if is_main {
+            return Some(&self.main);
+        }
+        let on_server = self
+            .branches
+            .iter()
+            .find(|branch| branch.name_on_server.as_deref() == Some(name));
+        // Without its own name it is the same as the one here.
+        let here = || self.branches.iter().find(|branch| branch.name == name);
+        Some(&on_server.or_else(here)?.name)
+    }
+
     /// When the last commit of a branch was made.
     pub fn changed_at(&self, name: &str) -> Option<SystemTime> {
         let mut branches = self.branches.iter();

@@ -26,6 +26,7 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
+| Only the module of a host, such as GitHub, names it | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
 | A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
@@ -78,7 +79,11 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `shell.rs` has a tab for each open review, and `shell/tabs.rs` knows which one is on screen, and
   `shell/tab_strip.rs` draws them. A tab belongs to a worktree with its branch, and moves along to another branch. A review in another tab stays alive, with
   its unsaved comment.
-- `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
+- `pull_requests.rs` is the same for every host, such as GitHub. Each host is a module in `pull_requests/` that says which
+  servers are its own and reads their pull requests, and has a line in `HOSTS`. The window only knows the name it shows.
+  `github.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
+- The inbox lists open pull requests without a worktree (`inbox/open_pull_requests.rs`). `find_pull_request` in
+  `branches.rs` finds the code on this PC: the very commit the host has, or none, so nobody reviews old code unnoticed.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind

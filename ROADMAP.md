@@ -64,6 +64,9 @@ For local worktrees.
 Bitbucket first, then GitHub. Read only.
 
 - [x] Show the status of a branch's pull request on GitHub, through the GitHub CLI.
+- [x] List the open pull requests of each repository in the inbox, stacks together, and open them without a worktree.
+- [ ] Fetch a pull request from Offleash. For now, run `git fetch` first.
+- [ ] Bitbucket, as a second host next to GitHub.
 
 ## 3. Review in groups
 
