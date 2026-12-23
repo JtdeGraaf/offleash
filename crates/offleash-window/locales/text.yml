@@ -378,6 +378,8 @@ error:
     en: "Git could not be started: %{reason}"
   git_failed:
     en: "Git says: %{reason}"
+  git_not_understood:
+    en: "Git gave an answer that Offleash can't read: %{answer}"
   git_not_utf8:
     en: Git answered with text that could not be read.
   branch_not_found:

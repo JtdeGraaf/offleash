@@ -1,12 +1,15 @@
 mod repository;
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write as _;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use offleash_core::changes::{ChangeStart, Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::Side;
-use offleash_core::git::GitError;
+use offleash_core::git::{GitError, read_git};
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use tempfile::TempDir;
@@ -83,6 +86,76 @@ fn read_changes_shows_text_in_an_old_encoding() {
     let changes = read(worktree.path(), "HEAD").unwrap();
 
     assert_eq!(changed_lines(&changes), ["-first", "+caf\u{fffd}"]);
+}
+
+#[test]
+fn a_file_with_an_odd_name_is_in_the_list() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    // Windows can't have such files on disk, but a branch from elsewhere can.
+    let names = [
+        "a \"b\".txt",
+        "back\\slash.txt",
+        "new\nline.txt",
+        "caf\u{e9}.txt",
+        "end\"",
+    ];
+    let blob = read_git(folder, &["rev-parse", "HEAD:notes.txt"]).unwrap();
+    let entries: String = names
+        .iter()
+        .map(|name| format!("100644 blob {}\t{name}\0", blob.trim_end()))
+        .collect();
+    let tree = run_git_with_input(folder, &["mktree", "-z"], &entries);
+    let commit = run_git_with_input(folder, &["commit-tree", &tree, "-p", "HEAD"], "odd");
+    let version = Version::Branch {
+        name: "odd".to_owned(),
+        commit,
+    };
+
+    let changes = read_version(folder, &version, "HEAD").unwrap();
+
+    let mut paths: Vec<&str> = changes.iter().map(|file| file.path.as_str()).collect();
+    paths.retain(|path| *path != "notes.txt");
+    paths.sort_unstable();
+    let mut expected = names;
+    expected.sort_unstable();
+    assert_eq!(paths, expected);
+}
+
+#[test]
+fn a_new_file_that_another_program_keeps_to_itself_is_in_the_list() {
+    let worktree = worktree_with_one_commit();
+    let path = worktree.path().join("locked.txt");
+    let _locked = File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(path)
+        .unwrap();
+
+    let changes = read(worktree.path(), "HEAD").unwrap();
+
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "locked.txt");
+}
+
+#[test]
+fn another_repository_inside_is_not_a_file_until_it_is_added() {
+    let (worktree, inner) = (worktree_with_one_commit(), worktree_with_one_commit());
+    let folder = worktree.path();
+    let source = inner.path().to_str().unwrap();
+    run_git(folder, &["config", "diff.submodule", "log"]);
+    run_git(folder, &["clone", "--quiet", source, "inner"]);
+    assert_eq!(read(folder, "HEAD").unwrap(), []);
+
+    run_git(
+        folder,
+        &["-c", "advice.addEmbeddedRepo=false", "add", "inner"],
+    );
+
+    let changes = read(folder, "HEAD").unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "inner");
 }
 
 fn changed_lines(changes: &[FileChange]) -> Vec<&str> {
@@ -287,15 +360,37 @@ fn moment(second: u64) -> SystemTime {
 }
 
 fn read(folder: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
+    read_version(folder, &Version::Worktree, base)
+}
+
+fn read_version(folder: &Path, version: &Version, base: &str) -> Result<Vec<FileChange>, GitError> {
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    read_changes(
-        folder,
-        &Version::Worktree,
-        base,
-        3,
-        &settings.generated_files,
-    )
+    read_changes(folder, version, base, 3, &settings.generated_files)
+}
+
+/// What git answers, on one line.
+fn run_git_with_input(folder: &Path, arguments: &[&str], input: &str) -> String {
+    let mut git = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git.stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = git.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
 }
 
 #[test]

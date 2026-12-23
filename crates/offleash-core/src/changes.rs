@@ -1,16 +1,16 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
+use std::{fs, io};
 
 use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::{GitError, read_git, run_git, run_git_with_input};
-use crate::patch::{LineKind, Patch, PatchLine};
+use crate::patch::{LineKind, Patch, PatchLine, read_path};
 use crate::version::Version;
 
 /// One changed file, with its change as a git patch.
@@ -54,10 +54,10 @@ impl FileChange {
     }
 
     /// The path before the change.
-    pub fn old_path(&self) -> &str {
+    pub fn old_path(&self) -> String {
         Patch::read(&self.patch)
             .renamed_from()
-            .unwrap_or(&self.path)
+            .unwrap_or_else(|| self.path.clone())
     }
 
     /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
@@ -198,8 +198,11 @@ pub fn read_changes(
         // Paths are written as they are, also with accents in them.
         "-c",
         "core.quotePath=false",
-        "diff",
         // The user's own git settings must not change how the patch is written.
+        "-c",
+        "diff.suppressBlankEmpty=false",
+        "diff",
+        "--submodule=short",
         "--no-color",
         &around,
         "--no-ext-diff",
@@ -217,16 +220,19 @@ pub fn read_changes(
     // One file in an old encoding should not hide all other changes.
     let patch = String::from_utf8_lossy(&patch);
     let mut files: Vec<FileChange> = split_by_file(&patch)
-        .filter_map(|patch| {
-            let path = path_in(patch)?;
-            Some(FileChange {
+        .map(|patch| {
+            let path = path_in(patch).ok_or_else(|| {
+                let heading = patch.lines().next().unwrap_or_default();
+                GitError::NotUnderstood(heading.to_owned())
+            })?;
+            Ok(FileChange {
                 changed_at: is_on_disk.then(|| read_edit_time(root, &path)).flatten(),
                 is_generated: generated_files.is_match(&path),
                 patch: patch.to_owned(),
                 path,
             })
         })
-        .collect();
+        .collect::<Result<_, GitError>>()?;
     if !is_on_disk {
         return Ok(files);
     }
@@ -236,13 +242,20 @@ pub fn read_changes(
     // After `git rm --cached` a file is in both lists.
     let new_files = new_files
         .split_terminator('\0')
-        .filter(|path| !tracked.contains(*path));
-    // A file can be gone again by now, and another repository inside this one is no file.
+        .filter(|path| !tracked.contains(*path))
+        // Another repository inside this one, which is no file.
+        .filter(|path| !path.ends_with('/'));
     files.extend(new_files.filter_map(|path| {
-        let content = fs::read(root.join(path)).ok()?;
+        let content = match fs::read(root.join(path)) {
+            Ok(content) => Some(content),
+            // It is gone again by now.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            // Such as a file that another program keeps to itself. It still has to be in the list.
+            Err(_) => None,
+        };
         Some(FileChange {
             path: path.to_owned(),
-            patch: as_new_file_patch(path, &content),
+            patch: as_new_file_patch(path, content.as_deref()),
             changed_at: read_edit_time(root, path),
             is_generated: generated_files.is_match(path),
         })
@@ -293,30 +306,35 @@ fn split_by_file(patch: &str) -> impl Iterator<Item = &str> {
 
 fn path_in(patch: &str) -> Option<String> {
     let headers = || patch.lines().take_while(|line| !line.starts_with("@@"));
-    let after = |start: &str| headers().find_map(|line| line.strip_prefix(start));
-    let named = after("+++ b/")
-        .or_else(|| after("--- a/"))
-        .or_else(|| after("rename to "))
+    let after = |start: &str, folder: &str| {
+        let written = headers().find_map(|line| line.strip_prefix(start))?;
         // Git ends a path with a tab when there is a space in it.
-        .map(|path| path.trim_end_matches('\t'));
-    if let Some(path) = named {
-        return Some(path.to_owned());
+        let path = read_path(written.trim_end_matches('\t'));
+        path.strip_prefix(folder).map(str::to_owned)
+    };
+    let named = after("+++ ", "b/")
+        .or_else(|| after("--- ", "a/"))
+        .or_else(|| after("rename to ", ""));
+    if named.is_some() {
+        return named;
     }
     // Without changed text only the first line has the path, twice: `a/logo.png b/logo.png`.
     let both = patch.lines().next()?.strip_prefix("diff --git ")?;
     let (_, second) = both.split_at_checked(both.len() / 2 + 1)?;
-    second.strip_prefix("b/").map(str::to_owned)
+    read_path(second).strip_prefix("b/").map(str::to_owned)
 }
 
-fn as_new_file_patch(path: &str, content: &[u8]) -> String {
+/// Without `content` it is a file that can't be read.
+fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
     let mut patch = format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
-    if content.is_empty() {
-        return patch;
-    }
-    if content.contains(&0) {
-        patch.push_str(&format!("Binary files /dev/null and b/{path} differ\n"));
-        return patch;
-    }
+    let content = match content {
+        Some([]) => return patch,
+        Some(content) if !content.contains(&0) => content,
+        _ => {
+            patch.push_str(&format!("Binary files /dev/null and b/{path} differ\n"));
+            return patch;
+        }
+    };
 
     let source = String::from_utf8_lossy(content);
     let count = source.split_inclusive('\n').count();

@@ -81,12 +81,12 @@ pub fn find_line_origin(
             if let Version::Branch { commit, .. } = version {
                 arguments.push(commit);
             }
-            &change.path
+            change.path.clone()
         }
     };
-    arguments.extend(["--", path]);
+    arguments.extend(["--", &path]);
     let found = read_git(root, &arguments)?;
-    read_origin(root, &found, path, most_commits)
+    read_origin(root, &found, &path, most_commits)
 }
 
 fn is_tracked(root: &Path, path: &str) -> Result<bool, GitError> {

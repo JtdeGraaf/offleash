@@ -17,6 +17,8 @@ pub enum GitError {
     NoAnswer(u64),
     #[error("git returned text that is not UTF-8")]
     NotUtf8,
+    #[error("git gave an answer that Offleash can't read: {0}")]
+    NotUnderstood(String),
     #[error("there is no branch or commit {0}")]
     NotFound(String),
     #[error("{} is not a git worktree", .0.display())]

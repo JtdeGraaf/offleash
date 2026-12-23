@@ -19,6 +19,7 @@ impl ErrorText for GitError {
             Self::Failed(reason) => t!("error.git_failed", reason = reason),
             Self::NoAnswer(seconds) => t!("error.git_no_answer", seconds = seconds),
             Self::NotUtf8 => t!("error.git_not_utf8"),
+            Self::NotUnderstood(answer) => t!("error.git_not_understood", answer = answer),
             Self::NotFound(name) => t!("error.branch_not_found", name = name),
             Self::NotAWorktree(folder) => {
                 t!("error.not_a_worktree", folder = folder.display())

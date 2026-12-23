@@ -29,6 +29,40 @@ pub(crate) struct Patch<'a> {
     hunks: Vec<Vec<PatchLine<'a>>>,
 }
 
+/// Git writes a path with a quote, a backslash or a character that can't be shown between quotes, as C does.
+pub(crate) fn read_path(written: &str) -> String {
+    let quoted = written.strip_prefix('"');
+    let Some(quoted) = quoted.and_then(|path| path.strip_suffix('"')) else {
+        return written.to_owned();
+    };
+    let mut path = String::new();
+    let mut characters = quoted.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            path.push(character);
+            continue;
+        }
+        path.extend(characters.next().map(|escaped| match escaped {
+            'a' => '\x07',
+            'b' => '\x08',
+            't' => '\t',
+            'n' => '\n',
+            'v' => '\x0b',
+            'f' => '\x0c',
+            'r' => '\r',
+            // Any other one is its number in three octal digits.
+            '0'..='7' => {
+                let digits = [Some(escaped), characters.next(), characters.next()];
+                let digits = digits.into_iter().flatten();
+                let number = digits.filter_map(|digit| digit.to_digit(8));
+                char::from(number.fold(0, |sum, digit| sum * 8 + digit) as u8)
+            }
+            quote_or_backslash => quote_or_backslash,
+        }));
+    }
+    path
+}
+
 impl<'a> PatchLine<'a> {
     /// Without the sign in front.
     pub fn code(&self) -> &'a str {
@@ -98,9 +132,10 @@ impl<'a> Patch<'a> {
     }
 
     /// Null when the file kept its name.
-    pub fn renamed_from(&self) -> Option<&'a str> {
+    pub fn renamed_from(&self) -> Option<String> {
         let mut lines = self.header.lines();
-        lines.find_map(|line| line.strip_prefix("rename from "))
+        let path = lines.find_map(|line| line.strip_prefix("rename from "))?;
+        Some(read_path(path))
     }
 
     fn has_header(&self, start: &str) -> bool {
