@@ -19,6 +19,10 @@
   "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
+  "editor": {
+    "program": "code.cmd",
+    "arguments": ["--goto", "{path}:{line}"]
+  },
   "generatedFiles": [
     "Cargo.lock",
     "package-lock.json",

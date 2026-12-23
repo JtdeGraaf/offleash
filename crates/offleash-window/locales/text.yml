@@ -253,6 +253,12 @@ review:
     en: Inbox
   follow:
     en: Follow
+  edit:
+    en: Edit
+  edit_reason:
+    en: Open in your editor (F4)
+  not_opened:
+    en: "The file was not opened: %{reason}"
   send_comments:
     en: "Send comments: %{count}"
   not_live:
@@ -304,6 +310,12 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  no_editor:
+    en: "%{program} is not on this PC. Choose your editor in the settings."
+  no_file:
+    en: "%{path} does not exist any more."
+  editor_not_started:
+    en: "The editor could not be started: %{reason}"
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:

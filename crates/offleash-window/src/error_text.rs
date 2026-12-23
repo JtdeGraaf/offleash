@@ -1,5 +1,6 @@
 use offleash_core::comments::CommentError;
 use offleash_core::database::DatabaseError;
+use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::settings::SettingsError;
 use offleash_core::window::WindowError;
@@ -55,6 +56,17 @@ impl ErrorText for DatabaseError {
             Self::Folder(reason) => t!("error.data_folder", reason = reason),
             Self::Sqlite(reason) => t!("error.database", reason = reason),
             Self::TooNew => t!("error.database_too_new"),
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for EditorError {
+    fn text(&self) -> String {
+        match self {
+            Self::ProgramNotFound(program) => t!("error.no_editor", program = program),
+            Self::NoFile(path) => t!("error.no_file", path = path.display()),
+            Self::NotStarted(reason) => t!("error.editor_not_started", reason = reason),
         }
         .to_string()
     }

@@ -3,9 +3,11 @@ use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
 use gpui_kit::{App, Context, Entity};
+use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
 use rust_i18n::t;
 
+use crate::error_text::ErrorText as _;
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{jump_to_line, scroll_to_top};
@@ -122,6 +124,33 @@ impl Review {
                 diff.scroll_to_line(top, cx);
             }
         });
+    }
+
+    /// Opens the line the reader is at in their own editor. Without a path that is in the file at the top.
+    pub(super) fn open_in_editor(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
+            return;
+        };
+        let is_in_file = |line: &DiffLinePosition| path.is_none_or(|path| line.path() == path);
+        let line = self
+            .shown_change(diff)
+            .cloned()
+            .map(|line| self.as_new_line(line))
+            .filter(is_in_file)
+            .or_else(|| diff.top_visible_line(DiffSide::Modified).filter(is_in_file));
+        let place = line.map(|line| (line.path().to_string(), line.line()));
+        let Some((path, line)) = place.or_else(|| Some((path?.to_owned(), 1))) else {
+            return;
+        };
+        let file = live.root.join(path);
+        if let Err(error) = open_in_editor(&live.settings.editor, &file, line) {
+            let text = t!("review.not_opened", reason = error.text()).to_string();
+            self.notice = Some(text.into());
+            cx.notify();
+        }
     }
 
     fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {

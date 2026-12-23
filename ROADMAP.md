@@ -46,6 +46,7 @@ If the index fails, rethink the click-through first. The window stays GPUI, see
 For local worktrees.
 
 - [x] Inbox with all worktrees of the added repositories, grouped by ticket, with older ones hidden.
+- [x] Search the inbox, and see there how far each review is and what changed since.
 - [x] Live view: the newest change on top, new files included, following each edit until you take over.
 - [x] Comments move along with their code while it is edited.
 - [x] Keep comments after closing a worktree or the window.
@@ -78,7 +79,10 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] Name files that usually change along with a changed one, but didn't this time.
 - [x] Show moved code as moved, also between files.
 - [x] Review stacked branches one by one, and choose what to compare with.
-- [ ] Hide changes of only spaces, comment on several lines at once, and open a line in the editor.
+- [x] Comment on several lines at once, and open a line in the editor.
+- [x] Go from a finished branch to the next one in the stack.
+- [ ] Hide lines that only changed in spaces. Files with nothing else already have their own group.
+- [ ] Show the review progress of each branch in the list of branches.
 - [ ] Code that was unfolded folds again when another file in the group is edited. GPUI Kit forgets it.
 - [ ] Links on constants. They only follow functions and classes now.
 - [ ] Jan judges it on a real ticket: does it review easier than the list of files?
@@ -92,6 +96,7 @@ Including while an agent is building.
 - [x] New comments reach Claude Code while it works, through a hook.
 - [x] All comments with their answers in one list, also closed ones and ones whose code is no longer a change. The
       inbox shows which worktrees have answers.
+- [x] Reply to an answer, and hold comments back to send them together.
 - [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.

@@ -47,7 +47,8 @@ actions!(
         PreviousHit,
         CloseOpened,
         FinishGroup,
-        CommentOnChange
+        CommentOnChange,
+        OpenInEditor
     ]
 );
 
@@ -75,6 +76,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-enter", FinishGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("f4", OpenInEditor, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
     ]);
 }
@@ -152,6 +154,12 @@ impl Render for Review {
             .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
             .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
                 review.comment_on_change(window, cx);
+            }))
+            .on_action(cx.listener(|review, _: &OpenInEditor, _, cx| {
+                // The code of a branch in git is not in a file.
+                if review.is_live() {
+                    review.open_in_editor(None, cx);
+                }
             }))
             .on_action(cx.listener(|review, _: &NextChange, window, cx| {
                 review.step(Step::Next, window, cx);
@@ -694,6 +702,7 @@ impl Review {
                 line,
                 show: Box::new(move |cx| shown.update(cx, |review, cx| review.show_opened(cx))),
             });
+        let is_live = self.is_live();
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
             .decorations(marked_lines)
@@ -705,6 +714,19 @@ impl Review {
                 let moved = moved_counts.get(&path).map(|count| {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
+                });
+                let (opened, reader) = (path.clone(), review.clone());
+                let edit = is_live.then(|| {
+                    Button::new(SharedString::from(format!("edit {path}")))
+                        .ghost()
+                        .xsmall()
+                        .label(t!("review.edit").to_string())
+                        .tooltip(t!("review.edit_reason").to_string())
+                        .on_click(move |_, _, cx| {
+                            reader.update(cx, |review, cx| {
+                                review.open_in_editor(Some(&opened), cx);
+                            });
+                        })
                 });
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
@@ -725,6 +747,7 @@ impl Review {
                             .child(t!("review.since_review").to_string())
                     }))
                     .children(choice)
+                    .children(edit)
                     .child(checkbox)
             });
         let diff = show_ways_to_moved(diff, live, cx.entity());

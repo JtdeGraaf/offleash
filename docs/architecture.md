@@ -27,7 +27,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
-  `history.rs` remembers places to go back to. GPUI Kit's `Diff` draws all code, also unchanged code.
+  `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
 
 ## Comments and AI tools
 
@@ -41,6 +41,9 @@ Offleash passes comments on. It never starts, prompts or chats with an AI.
   `window.lock`. The window never switches away from a comment that isn't saved yet.
 - `offleash hook` answers a Claude Code hook with the comments Claude has not seen yet. Every comment is handed over
   once, and never to a subagent.
+- A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
+  left out of everything an AI tool reads.
+- `review_progress` has how far each review was when it was last on screen. The inbox compares it with the last edit.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
 
 ## Using the window from a script
@@ -118,8 +121,11 @@ files, not groups, because an edit can change the groups. Groups are worked out 
   goes through it. A branch that has a worktree always opens there, because only a worktree shows edits live.
 - `branches.rs` finds what a branch is stacked on: the closest branch with a part of its work since the main branch.
   That is what it is compared with, unless the reader picks another one (`review/comparing.rs`).
-- Reviewed marks belong to one comparison, because the same file has another change in each. Comments on a branch from
-  git are kept with the worktree it was opened from, and name the branch.
+- Reviewed marks belong to one comparison, because the same file has another change in each. The very same change stays
+  reviewed when the branch gets another base. Comments are kept with the worktree they were written in, and name the
+  branch they are about.
+- `standing.rs` notices a commit, another branch or a deleted base without asking git. The review then moves along.
+- `shell.rs` remembers what was last chosen for each worktree, until Offleash closes.
 
 ## What is told about a change
 

@@ -60,11 +60,28 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 | Key | What it does |
 | --- | --- |
 | F7, Shift+F7 | Next and previous change |
+| Alt+Enter | Mark the group as reviewed and go to the next |
+| Alt+Up, Alt+Down | Previous and next group |
+| Alt+Left, Alt+Right | Back and forward |
+| Alt+C | Comment on the change you stepped to |
+| F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search in the code |
 | Click on an underlined name | Show the code it leads to under the line |
 | Ctrl+click on an underlined name | Go to that code |
 | Click on a line number | Show the commits that changed the line |
+| Shift+click on another line number | Select the lines between, to comment on all of them |
 | Escape | Close what is open |
+
+## Your editor
+
+F4 and "Edit" open Visual Studio Code. For another editor, add it to `%APPDATA%\Offleash\settings.json`, such as Rider:
+
+```json
+"editor": {
+  "program": "C:/Program Files/JetBrains/JetBrains Rider 2026.1/bin/rider64.exe",
+  "arguments": ["--line", "{line}", "{path}"]
+}
+```
 
 ## From a terminal
 

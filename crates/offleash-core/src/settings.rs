@@ -64,6 +64,8 @@ pub struct Settings {
     pub settings_lines_on_overview: usize,
     /// Lines that start like this are left out there, as long as there are others.
     pub comment_starts: Vec<String>,
+    /// What opens a line of code outside Offleash.
+    pub editor: EditorSettings,
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
@@ -71,6 +73,15 @@ pub struct Settings {
     pub history: HistorySettings,
     pub moved_code: MovedCodeSettings,
     pub watch: WatchSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EditorSettings {
+    /// A name to find on `PATH`, or a full path.
+    pub program: String,
+    /// `{path}` and `{line}` are filled in.
+    pub arguments: Vec<String>,
 }
 
 /// How much of git's history is read, and when a file counts as one that usually changes along with another.

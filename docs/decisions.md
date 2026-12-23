@@ -3,6 +3,18 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · An answered comment gets a reply, and is not reopened
+
+A reply goes back to the agent with everything that was said before. There is no button that only reopens a comment.
+**Why:** reopening threw the answer away and didn't tell the agent what was still wrong, so it could only guess.
+
+## 2026-12-23 · Comments and marks belong to a branch, and the review moves along
+
+A comment is about the branch it was written on, and shows only there. When a worktree gets another branch while it is
+open, the review goes to that branch, after unsaved text is saved or cancelled.
+**Why:** agents switch branches in one worktree while they build a stack. Before, comments ended up on code they were not
+about, and the review kept showing a branch that was gone.
+
 ## 2026-12-23 · A branch is compared with the one it is stacked on
 
 Not with the main branch, unless there is nothing in between. Which one that is comes from git alone, and the reader can

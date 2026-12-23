@@ -149,17 +149,21 @@ impl Review {
         };
         let diff = live.shown_diff()?.read(cx);
         let stops = live.stops(diff);
-        let top = diff.top_visible_line(DiffSide::Modified);
-        let current = self.current_change.as_ref().filter(|current| {
-            let has_moved = current.top.is_some() && current.top != top;
-            !has_moved
-        });
-        let at = current.and_then(|current| stops.iter().find(|stop| stop.line == current.line));
+        let current = self.shown_change(diff);
+        let at = current.and_then(|line| stops.iter().find(|stop| stop.line == *line));
         let start = match at {
             Some(stop) => Start::At(stop.order),
             None => Start::Elsewhere(TopOfScreen::find(diff)),
         };
         find_next(&stops, start, step).map(|stop| stop.line.clone())
+    }
+
+    /// The change the reader stepped to. Null after moving on from it.
+    pub(super) fn shown_change(&self, diff: &DiffState) -> Option<&DiffLinePosition> {
+        let current = self.current_change.as_ref()?;
+        let has_moved =
+            current.top.is_some() && current.top != diff.top_visible_line(DiffSide::Modified);
+        (!has_moved).then_some(&current.line)
     }
 
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,11 +193,14 @@ impl Review {
         let Content::Changes(live) = &self.content else {
             return;
         };
-        let (Some(current), Some(diff)) = (&self.current_change, live.shown_diff()) else {
+        let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
             return;
         };
-        let line = self.as_new_line(current.line.clone());
-        let files = diff.read(cx).files().to_vec();
+        let Some(line) = self.shown_change(diff).cloned() else {
+            return;
+        };
+        let line = self.as_new_line(line);
+        let files = diff.files().to_vec();
         self.comments.update(cx, |comments, cx| {
             comments.start_at(line, &files, window, cx);
         });
