@@ -4,10 +4,10 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Row, params};
 use thiserror::Error;
 
-use crate::database::{DatabaseError, open_database, read_version};
+use crate::database::{Database, DatabaseError, open_database, read_version};
 
 const LOCK_NAME: &str = "window.lock";
 
@@ -54,7 +54,7 @@ pub struct WindowRequest {
 }
 
 /// Where requests wait until the window takes them.
-pub struct WindowRequests(Connection);
+pub struct WindowRequests(Database);
 
 impl WindowRequests {
     pub fn open(data_folder: &Path) -> Result<Self, WindowError> {

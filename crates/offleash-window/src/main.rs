@@ -1,6 +1,7 @@
 // Release builds open without a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod command;
 mod comments;
 mod error_text;
@@ -23,6 +24,7 @@ use std::process::exit;
 use gpui_kit::{
     AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
 };
+use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
@@ -62,6 +64,12 @@ fn show_window() -> Result<(), Box<dyn Error>> {
     };
 
     application().with_assets(Icons).run(|cx| {
+        let screen = ScreenThread::begin();
+        cx.on_app_quit(move |_| {
+            let _ = &screen;
+            async {}
+        })
+        .detach();
         init(cx);
         theme::apply(cx);
         review::bind_keys(cx);

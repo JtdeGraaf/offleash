@@ -3,14 +3,14 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
-use gpui_kit::{AppContext as _, Context, Entity, SharedString};
+use gpui_kit::{App, AppContext as _, Entity, SharedString};
 use offleash_core::index::Place;
 use offleash_core::look::Source;
 use offleash_core::origin::LineHistory;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
-use crate::review::{LoadedReview, jump_to_line};
+use crate::review::jump_to_line;
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
 pub struct Peek {
@@ -50,30 +50,52 @@ pub struct ShownCommits {
 }
 
 impl PeekContent {
+    /// `lines_above` are shown over the line itself.
+    pub fn show(read: ReadCode, lines_above: usize, cx: &mut App) -> Self {
+        match read {
+            ReadCode::Nothing(text) => Self::Message(text),
+            ReadCode::Choice(places, way) => Self::Choice(places.into(), way),
+            ReadCode::File(files, position) => Self::File(cx.new(|cx| {
+                let mut state = DiffState::new(files, cx);
+                jump_to_line(&mut state, &position, lines_above, cx);
+                state
+            })),
+        }
+    }
+
     /// Shows the file as it is now, with the same code in sight. Links would lead to the wrong place otherwise.
-    pub fn refresh(&mut self, source: &Source, cx: &mut Context<LoadedReview>) {
+    pub fn refresh(&mut self, read: ReadCode, cx: &mut App) {
         let Self::File(state) = self else {
             return;
         };
-        let before = state.read(cx).files().to_vec();
-        let place = Place {
-            path: before[0].path().to_string(),
-            line: 1,
+        let ReadCode::File(files, _) = &read else {
+            *self = Self::show(read, 0, cx);
+            return;
         };
-        let now = Self::at(source, &place, 0, cx);
-        if let Self::File(new_state) = &now {
-            let files = new_state.read(cx).files().to_vec();
-            if before[0].source_lines().eq(files[0].source_lines()) {
-                return;
-            }
-            let top = state.read(cx).top_visible_line(DiffSide::Modified);
-            if let Some(line) = top.and_then(|top| follow_line(&top, &before, &files)) {
-                new_state.update(cx, |state, cx| state.scroll_to_line(line, cx));
-            }
+        let before = state.read(cx).files();
+        if before[0].source_lines().eq(files[0].source_lines()) {
+            return;
+        }
+        let top = state.read(cx).top_visible_line(DiffSide::Modified);
+        let line = top.and_then(|top| follow_line(&top, before, files));
+        let now = Self::show(read, 0, cx);
+        if let (Self::File(state), Some(line)) = (&now, line) {
+            state.update(cx, |state, cx| state.scroll_to_line(line, cx));
         }
         *self = now;
     }
+}
 
+/// Code that was read to show it.
+pub enum ReadCode {
+    /// With the reason.
+    Nothing(SharedString),
+    Choice(Vec<FoundPlace>, WayToOpen),
+    /// A whole file, and the line it is about.
+    File(Vec<DiffFile>, DiffLinePosition),
+}
+
+impl ReadCode {
     pub fn choice(source: &Source, places: Vec<Place>, way: WayToOpen) -> Self {
         let paths: BTreeSet<String> = places.iter().map(|place| place.path.clone()).collect();
         // The places say enough without their code.
@@ -94,32 +116,21 @@ impl PeekContent {
         Self::Choice(found.collect(), way)
     }
 
-    /// `lines_above` are shown over the line itself.
-    pub fn at(
-        source: &Source,
-        place: &Place,
-        lines_above: usize,
-        cx: &mut Context<LoadedReview>,
-    ) -> Self {
+    pub fn at(source: &Source, place: &Place) -> Self {
         let text = match source.version.read_file(&source.root, &place.path) {
             Ok(content) if content.is_empty() || content.contains(&0) => {
                 let text = t!("review.no_text", path = place.path);
-                return Self::Message(text.to_string().into());
+                return Self::Nothing(text.to_string().into());
             }
             Ok(content) => String::from_utf8_lossy(&content).into_owned(),
             Err(error) => {
                 let text = t!("review.file_not_read", path = place.path, reason = error);
-                return Self::Message(text.to_string().into());
+                return Self::Nothing(text.to_string().into());
             }
         };
         let files = DiffFile::parse(&as_unchanged_patch(&place.path, &text))
             .expect("a patch without changes is valid");
-        let position = position_of(place);
-        Self::File(cx.new(|cx| {
-            let mut state = DiffState::new(files, cx);
-            jump_to_line(&mut state, &position, lines_above, cx);
-            state
-        }))
+        Self::File(files, position_of(place))
     }
 }
 

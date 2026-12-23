@@ -5,10 +5,12 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextP
 use gpui_kit::{App, Context, Entity};
 use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
+use offleash_core::look::Source;
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
-use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
+use crate::peek::{FoundPlace, Peek, PeekContent, ReadCode, WayToOpen, position_of};
 use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::{jump_to_line, scroll_to_top};
@@ -91,10 +93,60 @@ impl LoadedReview {
         self.peek = Some(peek);
     }
 
-    /// Also forgets the commits that are still being looked up, or they would open over what comes next.
+    /// Also forgets what is still being read, or it would open over what comes next.
     pub(super) fn close_peek(&mut self) {
         self.peek = None;
-        self.finding_origin = None;
+        self.opening = None;
+    }
+
+    /// What is open now stays until the code is read.
+    fn read_and_open(
+        &mut self,
+        read: impl FnOnce(&Source) -> ReadCode + Send + 'static,
+        lines_above: usize,
+        under: Option<DiffLinePosition>,
+        cx: &mut Context<Self>,
+    ) {
+        let source = self.live.source.clone();
+        let reading = run_in_background(cx, move || read(&source));
+        self.opening = Some(cx.spawn(async move |review, cx| {
+            let read = reading.await;
+            let _ = review.update(cx, |review, cx| {
+                let content = PeekContent::show(read, lines_above, cx);
+                review.open_peek(Peek { content, under });
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Shows an opened file as it is after an edit.
+    pub(super) fn refresh_peek(&mut self, cx: &mut Context<Self>) {
+        let Some(Peek {
+            content: PeekContent::File(shown),
+            ..
+        }) = &self.peek
+        else {
+            return;
+        };
+        let shown = shown.clone();
+        let place = Place {
+            path: shown.read(cx).files()[0].path().to_string(),
+            line: 1,
+        };
+        let source = self.live.source.clone();
+        let reading = run_in_background(cx, move || ReadCode::at(&source, &place));
+        self.refreshing_peek = Some(cx.spawn(async move |review, cx| {
+            let read = reading.await;
+            let _ = review.update(cx, |review, cx| {
+                // Something else can be open by now.
+                if let Some(peek) = &mut review.peek
+                    && matches!(&peek.content, PeekContent::File(file) if *file == shown)
+                {
+                    peek.content.refresh(read, cx);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Goes back to where the page was before it moved up for what was open, unless the reader went on.
@@ -137,12 +189,15 @@ impl LoadedReview {
         let Some((path, line)) = place.or_else(|| Some((path?.to_owned(), 1))) else {
             return;
         };
-        let file = live.source.root.join(path);
-        if let Err(error) = open_in_editor(&live.settings.editor, &file, line) {
-            let text = t!("review.not_opened", reason = error.text()).to_string();
-            self.notice = Some(text.into());
-            cx.notify();
-        }
+        let (file, editor) = (live.source.root.join(path), live.settings.editor.clone());
+        let opening = run_in_background(cx, move || open_in_editor(&editor, &file, line));
+        cx.spawn(async move |review, cx| {
+            if let Err(error) = opening.await {
+                let text = t!("review.not_opened", reason = error.text()).to_string();
+                let _ = review.update(cx, |review, cx| review.notify_about(text, cx));
+            }
+        })
+        .detach();
     }
 
     fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {
@@ -182,15 +237,20 @@ impl LoadedReview {
         let places = live
             .index
             .follow_link(line.path(), line.line(), position.offset());
-        let content = match places.as_slice() {
-            [] => PeekContent::Message(t!("review.no_usages").to_string().into()),
+        match places.as_slice() {
+            [] => {
+                let content = PeekContent::Message(t!("review.no_usages").to_string().into());
+                self.open_peek(Peek { content, under });
+            }
             [place] => {
                 self.open_place(place, way, under, cx);
                 return;
             }
-            _ => PeekContent::choice(&live.source, places, way),
-        };
-        self.open_peek(Peek { content, under });
+            _ => {
+                let read = move |source: &Source| ReadCode::choice(source, places, way);
+                self.read_and_open(read, 0, under, cx);
+            }
+        }
         self.pause_following(cx);
         cx.notify();
     }
@@ -215,9 +275,14 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) {
         self.remember_spot(cx);
-        let live = &self.live;
-        let content = PeekContent::at(&live.source, place, live.settings.lines_above_edit, cx);
-        self.open_peek(Peek { content, under });
+        let place = place.clone();
+        let lines_above = self.live.settings.lines_above_edit;
+        self.read_and_open(
+            move |source| ReadCode::at(source, &place),
+            lines_above,
+            under,
+            cx,
+        );
         self.pause_following(cx);
         cx.notify();
     }
@@ -253,11 +318,12 @@ impl LoadedReview {
                 line: position.line(),
             };
             let lines_above = live.settings.lines_above_edit;
-            let content = PeekContent::at(&live.source, &place, lines_above, cx);
-            self.open_peek(Peek {
-                content,
-                under: None,
-            });
+            self.read_and_open(
+                move |source| ReadCode::at(source, &place),
+                lines_above,
+                None,
+                cx,
+            );
         }
         self.pause_following(cx);
         cx.notify();
@@ -384,16 +450,16 @@ impl LoadedReview {
                 None => scroll_to_top(diff, cx),
             }
         }
-        let opened = spot.opened.map(|(opened, under)| Peek {
-            content: match opened {
-                OpenedSpot::Code(place) => PeekContent::at(&live.source, &place, 0, cx),
-                OpenedSpot::Choice(places, way) => PeekContent::Choice(places, way),
-            },
-            under,
-        });
-        match opened {
-            Some(peek) => self.open_peek(peek),
-            None => self.close_peek(),
+        self.close_peek();
+        match spot.opened {
+            Some((OpenedSpot::Code(place), under)) => {
+                self.read_and_open(move |source| ReadCode::at(source, &place), 0, under, cx);
+            }
+            Some((OpenedSpot::Choice(places, way), under)) => self.open_peek(Peek {
+                content: PeekContent::Choice(places, way),
+                under,
+            }),
+            None => {}
         }
         self.pause_following(cx);
         cx.notify();

@@ -8,6 +8,7 @@ use rayon::prelude::*;
 
 use crate::files::list_files;
 use crate::git::{GitError, find_commit, read_git, run_git, run_git_with_input};
+use crate::screen_thread::expect_slow_work_allowed;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Version {
@@ -75,6 +76,7 @@ impl Version {
     }
 
     pub fn read_file(&self, root: &Path, path: &str) -> io::Result<Vec<u8>> {
+        expect_slow_work_allowed();
         match self {
             Self::Worktree => fs::read(root.join(path)),
             Self::Branch { commit, .. } => {
@@ -90,6 +92,7 @@ impl Version {
         root: &Path,
         paths: Vec<String>,
     ) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+        expect_slow_work_allowed();
         let Self::Branch { commit, .. } = self else {
             let read = |path: String| {
                 let content = fs::read(root.join(&path)).ok()?;

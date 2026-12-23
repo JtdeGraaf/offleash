@@ -18,7 +18,7 @@ use crate::inbox::{Worktree, find_worktree, read_branch};
 use crate::index::{Index, IndexUpdate};
 use crate::language::Languages;
 use crate::moved::{MovedCode, find_moved_code};
-use crate::reviewed::ReviewedFiles;
+use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{
     FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
 };
@@ -56,6 +56,8 @@ pub enum FirstLook {
 pub struct ReadReview {
     pub changes: ReadChanges,
     pub comments: CommentStore,
+    pub arrangements: Arrangements,
+    pub reviewed: ReviewedStore,
     /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
     pub watch: Option<Result<WorktreeWatch, String>>,
 }
@@ -67,7 +69,6 @@ pub struct ReadChanges {
     pub changes: Changes,
     pub settings: Settings,
     pub grouped: GroupedChanges,
-    pub arrangements: Arrangements,
     pub arranged: Vec<ArrangedGroup>,
     pub worktree: WorktreeKey,
     pub reviewed: ReviewedFiles,
@@ -175,21 +176,22 @@ pub fn look_first(
         Version::Branch { .. } => Vec::new(),
     };
     let grouped = source.group(&index, changes.files(), &arranged);
-    let reviewed = ReviewedFiles::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
+    let reviewed = ReviewedStore::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
     let changes = ReadChanges {
         source,
         index,
         changes,
         settings,
         grouped,
-        arrangements,
         arranged,
         worktree,
-        reviewed,
+        reviewed: reviewed.read()?,
     };
     Ok(FirstLook::Read(Box::new(ReadReview {
         changes,
         comments: CommentStore::open(&data_folder)?,
+        arrangements,
+        reviewed,
         watch,
     })))
 }

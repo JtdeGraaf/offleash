@@ -27,6 +27,7 @@ use offleash_core::version::Version;
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::comments::Comments;
 use crate::error_text::ErrorText as _;
 use crate::inbox::worktree_name;
@@ -149,9 +150,7 @@ impl Review {
     pub fn open(opened: Opened, data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
         let (read_from, comparison) = (data_folder.clone(), opened.comparison());
         let reading = cx.spawn(async move |review, cx| {
-            let read = cx
-                .background_spawn(async move { read_first(read_from, &comparison) })
-                .await;
+            let read = run_in_background(cx, move || read_first(read_from, &comparison)).await;
             let _ = review.update(cx, |review, cx| review.start(read, cx));
         });
         let (folder, branch) = (opened.folder.clone(), opened.branch.clone());
@@ -235,6 +234,12 @@ impl Review {
     pub fn has_notice(&self, cx: &App) -> bool {
         let loaded = self.loaded();
         self.notice.is_some() || loaded.is_some_and(|loaded| loaded.read(cx).notice.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn has_problem_with_comments(&self, cx: &App) -> bool {
+        self.comments(cx)
+            .is_some_and(|comments| comments.problem().is_some())
     }
 
     #[cfg(test)]

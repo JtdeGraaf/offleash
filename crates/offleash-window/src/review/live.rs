@@ -9,8 +9,8 @@ use async_channel::{Receiver, unbounded};
 use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Window, px};
-use offleash_core::arrangement::{ArrangedGroup, Arrangements};
+use gpui_kit::{App, Context, Entity, Window, px};
+use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::changes::{Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::companions::MissingFile;
@@ -22,7 +22,7 @@ use offleash_core::look::{
     look_first,
 };
 use offleash_core::moved::MovedCode;
-use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, save_progress};
+use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
 use offleash_core::watch::WatchEvent;
 use rust_i18n::t;
@@ -46,7 +46,6 @@ pub(super) struct LiveChanges {
     /// The same changes in the order to review them. For a moment after an edit they are from before it.
     pub(super) groups: Vec<Group>,
     pub(super) listed_groups: Rc<[ListedGroup]>,
-    pub(super) arrangements: Arrangements,
     pub(super) worktree: WorktreeKey,
     /// What an AI tool arranged, also while our own groups are shown.
     pub(super) arranged: Vec<ArrangedGroup>,
@@ -125,7 +124,6 @@ impl LiveChanges {
             diff,
             groups: read.grouped.grouping.groups,
             listed_groups: Rc::new([]),
-            arrangements: read.arrangements,
             worktree: read.worktree,
             arranged: read.arranged,
             shows_own_groups: false,
@@ -270,20 +268,14 @@ impl LiveChanges {
         });
     }
 
-    pub(super) fn remember_progress(&self, cx: &App) {
+    pub(super) fn progress(&self) -> Progress {
         let changes = self.changes.files().iter();
         let to_review = || changes.clone().filter(|change| !change.is_generated);
         let is_reviewed = |change: &&FileChange| self.reviewed_paths.contains(&change.path);
-        let progress = Progress {
+        Progress {
             reviewed: to_review().filter(is_reviewed).count(),
             files: to_review().count(),
-        };
-        let (worktree, branch) = (self.worktree.clone(), self.source.branch.clone());
-        let data_folder = self.source.data_folder.clone();
-        cx.background_spawn(async move {
-            let _ = save_progress(&data_folder, &worktree, branch.as_deref(), progress);
-        })
-        .detach();
+        }
     }
 
     pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {

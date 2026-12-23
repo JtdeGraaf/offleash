@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use thiserror::Error;
 
 use crate::changes::FileChange;
 use crate::comments::WorktreeKey;
-use crate::database::{DatabaseError, open_database, read_version};
+use crate::database::{Database, DatabaseError, open_database, read_version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrangedGroup {
@@ -65,7 +65,7 @@ pub fn check_arrangement(
 }
 
 /// The arranged groups of all worktrees, in the app's own data folder.
-pub struct Arrangements(Connection);
+pub struct Arrangements(Database);
 
 impl Arrangements {
     pub fn open(data_folder: &Path) -> Result<Self, DatabaseError> {

@@ -22,6 +22,7 @@ use offleash_core::reviewed::ReviewState;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::comments::{CommentChange, show_conversation, text_for_status};
 
 const INDENT_REMS: f32 = 0.75;
@@ -199,9 +200,7 @@ impl SidePanel {
     fn read_files(&self, cx: &Context<Self>) {
         let (root, version) = (self.root.clone(), self.version.clone());
         cx.spawn(async move |panel, cx| {
-            let files = cx
-                .background_spawn(async move { version.list_files(&root) })
-                .await;
+            let files = run_in_background(cx, move || version.list_files(&root)).await;
             // When git fails, such as for a deleted worktree, the last list stays.
             if let Ok(files) = files {
                 let _ = panel.update(cx, |panel, cx| {

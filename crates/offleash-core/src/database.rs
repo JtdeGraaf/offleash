@@ -1,9 +1,12 @@
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use thiserror::Error;
+
+use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
@@ -41,13 +44,35 @@ impl DatabaseError {
     }
 }
 
+/// The only way to the data, so nothing uses it on the thread that draws the window.
+pub(crate) struct Database(Connection);
+
+impl Deref for Database {
+    type Target = Connection;
+
+    #[track_caller]
+    fn deref(&self) -> &Connection {
+        expect_slow_work_allowed();
+        &self.0
+    }
+}
+
+impl DerefMut for Database {
+    #[track_caller]
+    fn deref_mut(&mut self) -> &mut Connection {
+        expect_slow_work_allowed();
+        &mut self.0
+    }
+}
+
 /// Opens the database in the app's own data folder, and makes it when it isn't there.
-pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseError> {
+pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseError> {
+    expect_slow_work_allowed();
     fs::create_dir_all(data_folder).map_err(DatabaseError::Folder)?;
     let mut connection = Connection::open(data_folder.join(FILE_NAME))?;
     connection.busy_timeout(LONGEST_WAIT)?;
     if is_newest(&connection)? {
-        return Ok(connection);
+        return Ok(Database(connection));
     }
     connection.pragma_update(None, "journal_mode", "wal")?;
 
@@ -61,7 +86,7 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseEr
         transaction.pragma_update(None, "user_version", STEPS.len() as u32)?;
     }
     transaction.commit()?;
-    Ok(connection)
+    Ok(Database(connection))
 }
 
 /// A newer Offleash can have changed the database while this one was open.

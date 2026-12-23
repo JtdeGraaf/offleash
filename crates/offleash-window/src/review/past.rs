@@ -7,9 +7,9 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px, rems,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::comments::Side;
@@ -17,6 +17,7 @@ use offleash_core::companions::MissingFile;
 use offleash_core::origin::{Commit, LineOrigin, find_line_origin};
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
 use crate::peek::{Peek, PeekContent, ShownCommits};
 use crate::review::groups::Page;
@@ -87,7 +88,7 @@ impl LoadedReview {
         let is_shown = self
             .shown_origin()
             .is_some_and(|peek| peek.under.as_ref() == Some(&line));
-        self.finding_origin = None;
+        self.opening = None;
         if !is_one_line || is_shown {
             if self.shown_origin().is_some() {
                 self.close_opened(cx);
@@ -102,13 +103,12 @@ impl LoadedReview {
         let (root, base) = (live.source.root.clone(), live.source.base.clone());
         let version = live.source.version.clone();
         let most_commits = live.settings.history.most_line_commits;
-        self.finding_origin = Some(cx.spawn(async move |review, cx| {
-            let origin = cx
-                .background_spawn(async move {
-                    let LineInGit { change, side, line } = found;
-                    find_line_origin(&root, &version, &base, &change, side, line, most_commits)
-                })
-                .await;
+        self.opening = Some(cx.spawn(async move |review, cx| {
+            let origin = run_in_background(cx, move || {
+                let LineInGit { change, side, line } = found;
+                find_line_origin(&root, &version, &base, &change, side, line, most_commits)
+            })
+            .await;
             let content = match origin {
                 Ok(LineOrigin::Committed(history)) => {
                     PeekContent::Commits(ShownCommits { history, opened: 0 })

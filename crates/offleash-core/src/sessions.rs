@@ -5,11 +5,11 @@ use std::env;
 use std::path::Path;
 use std::process;
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::comments::{WorktreeKey, seconds_now};
-use crate::database::{DatabaseError, check_version, open_database, read_version};
+use crate::database::{Database, DatabaseError, check_version, open_database, read_version};
 
 /// Claude Code sets it for the programs it starts.
 const SESSION_VARIABLE: &str = "CLAUDE_CODE_SESSION_ID";
@@ -134,7 +134,7 @@ impl RunningPrograms {
     }
 }
 
-pub struct Sessions(Connection);
+pub struct Sessions(Database);
 
 impl Sessions {
     pub fn open(data_folder: &Path) -> Result<Self, DatabaseError> {
@@ -221,7 +221,7 @@ impl Sessions {
         self.0.execute(
             "UPDATE sessions
              SET status = ?2, status_at = ?3, process = ?4,
-                 waiting_process = CASE WHEN process IS ?4 THEN waiting_process END
+                 waiting_process = CASE WHEN process IS NULL OR process IS ?4 THEN waiting_process END
              WHERE id = ?1 AND (status IS NOT ?2 OR process IS NOT ?4)",
             params![session, activity.saved(), seconds_now(), process],
         )?;

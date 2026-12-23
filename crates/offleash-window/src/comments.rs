@@ -1,7 +1,7 @@
 mod line;
+mod saved_in;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,15 +13,13 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
     Window, div,
 };
-use offleash_core::comments::{
-    Comment, CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
-};
-use offleash_core::git::read_git;
-use offleash_core::version::Version;
+use offleash_core::comments::{Comment, CommentError, Side};
 use rust_i18n::t;
 
+use crate::background::BackgroundStore;
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::follow_line;
+pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
 use crate::time::text_for_age;
 
@@ -29,10 +27,9 @@ const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
 
 /// The comments on the worktree of a review.
-#[derive(Default)]
 pub struct Comments {
-    /// Null until the review is loaded.
-    saved_in: Option<SavedIn>,
+    store: BackgroundStore<SavedIn>,
+    code: ShownCode,
     saved: Vec<SavedComment>,
     /// Every comment ever written here.
     history: Vec<Comment>,
@@ -42,47 +39,14 @@ pub struct Comments {
     /// The changes as they are now, to find the lines in.
     files: Vec<DiffFile>,
     problem: Option<SharedString>,
-    refreshing: Option<Task<()>>,
-}
-
-/// Where the comments of this worktree are kept.
-pub struct SavedIn {
-    pub store: CommentStore,
-    pub worktree: WorktreeKey,
-    pub root: PathBuf,
-    pub version: Version,
-    /// Null when a commit is checked out.
-    pub branch: Option<String>,
-}
-
-impl SavedIn {
-    /// One without a branch is about what is in the worktree.
-    fn has_code_of(&self, comment: &Comment) -> bool {
-        match &comment.branch {
-            None => self.version == Version::Worktree,
-            branch => *branch == self.branch,
-        }
-    }
-
-    fn add(&self, place: &CommentPlace, text: &str, is_held: bool) -> Result<(), CommentError> {
-        // A new repository has no commit yet.
-        let commit = read_git(&self.root, &["rev-parse", "--verify", self.version.tip()])
-            .map(|commit| commit.trim_end().to_owned())
-            .unwrap_or_default();
-        let comment = NewComment {
-            commit: &commit,
-            branch: self.branch.as_deref(),
-            place,
-            text,
-            is_held,
-        };
-        self.store.add(&self.worktree, &comment)
-    }
+    _refreshing: Task<()>,
 }
 
 struct SavedComment {
     comment: Comment,
     line: CommentedLine,
+    /// Null when the line in the database is the newest.
+    line_being_saved: Option<usize>,
 }
 
 struct Draft {
@@ -90,6 +54,7 @@ struct Draft {
     /// The answered comment it is a reply to. Null for a new comment.
     reply_to: Option<i64>,
     input: Entity<InputState>,
+    is_saving: bool,
     /// The next cancel throws the text away. Starts again with every change of the text, like the one below.
     has_tried_to_cancel: bool,
     /// The next try to close the window throws the text away.
@@ -114,35 +79,42 @@ pub struct OpenedUnder {
 
 impl Comments {
     /// Reads the comments, and again whenever an agent changed something.
-    pub fn connect(
-        &mut self,
+    pub fn new(
         saved_in: SavedIn,
         files: Vec<DiffFile>,
         refresh_time: Duration,
         cx: &mut Context<Self>,
-    ) {
-        let mut known_version = saved_in.store.version().ok();
-        self.saved_in = Some(saved_in);
-        self.files = files;
-        self.read_again(cx);
-        self.refreshing = Some(cx.spawn(async move |comments, cx| {
+    ) -> Self {
+        let refreshing = cx.spawn(async move |comments, cx| {
             loop {
-                cx.background_executor().timer(refresh_time).await;
-                let updated = comments.update(cx, |comments, cx| {
-                    let version = comments
-                        .saved_in
-                        .as_ref()
-                        .and_then(|saved_in| saved_in.store.version().ok());
-                    if version != known_version {
-                        known_version = version;
-                        comments.read_again(cx);
-                    }
+                let reading =
+                    comments.update(cx, |comments, _| comments.store.run(SavedIn::read_changed));
+                let Ok(reading) = reading else {
+                    return;
+                };
+                let read = reading.await;
+                let shown = comments.update(cx, |comments, cx| match read {
+                    Ok(None) => {}
+                    Ok(Some(history)) => comments.show_history(Ok(history), cx),
+                    Err(error) => comments.show_history(Err(error), cx),
                 });
-                if updated.is_err() {
+                if shown.is_err() {
                     return;
                 }
+                cx.background_executor().timer(refresh_time).await;
             }
-        }));
+        });
+        Self {
+            code: saved_in.code.clone(),
+            store: BackgroundStore::new(saved_in, cx),
+            saved: Vec::new(),
+            history: Vec::new(),
+            closed: Vec::new(),
+            draft: None,
+            files,
+            problem: None,
+            _refreshing: refreshing,
+        }
     }
 
     /// Whether there is text that isn't saved yet.
@@ -183,8 +155,7 @@ impl Comments {
 
     /// The code of another branch is not on screen.
     pub fn is_about_shown_code(&self, comment: &Comment) -> bool {
-        let saved_in = self.saved_in.as_ref();
-        saved_in.is_some_and(|saved_in| saved_in.has_code_of(comment))
+        self.code.has(comment)
     }
 
     /// Where the code of a comment is now.
@@ -202,47 +173,52 @@ impl Comments {
         self.problem.as_ref()
     }
 
-    fn read_again(&mut self, cx: &mut Context<Self>) {
-        let Some(saved_in) = &self.saved_in else {
-            return;
-        };
-        match saved_in.store.read_all(&saved_in.worktree) {
-            Ok(history) => {
-                self.problem = None;
-                let comments: Vec<Comment> = history
-                    .iter()
-                    .filter(|comment| saved_in.has_code_of(comment))
-                    .filter(|comment| !comment.is_closed)
-                    .cloned()
-                    .collect();
-                self.history = history;
-                let shown = std::mem::take(&mut self.saved);
-                // Closed ones are not in the database's answer, but stay to undo it.
-                let closed = shown
-                    .iter()
-                    .filter(|one| self.closed.contains(&one.comment.id))
-                    .map(|one| one.comment.clone());
-                self.saved = comments
-                    .into_iter()
-                    .chain(closed)
-                    .map(SavedComment::from)
-                    .collect();
-                self.move_lines(|saved, files| {
-                    match shown.iter().find(|one| one.comment.id == saved.comment.id) {
-                        // Another tab with the same code moved it already.
-                        Some(shown) if shown.comment.place.line != saved.comment.place.line => {}
-                        // A comment that is already on screen stays where it is.
-                        Some(shown) => saved.line = shown.line.clone(),
-                        None => saved.line.find_again(files),
-                    }
-                });
-            }
+    fn show_history(
+        &mut self,
+        history: Result<Vec<Comment>, CommentError>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        self.history = match history {
+            Ok(history) => history,
             Err(error) => {
                 let text = t!("comment.not_read", reason = error.text()).to_string();
                 self.problem = Some(text.into());
+                return;
             }
-        }
-        cx.notify();
+        };
+        self.problem = None;
+        let shown = std::mem::take(&mut self.saved);
+        let open = self
+            .history
+            .iter()
+            .filter(|comment| self.code.has(comment) && !comment.is_closed);
+        // Closed ones stay to undo it.
+        let closed = shown
+            .iter()
+            .map(|one| &one.comment)
+            .filter(|comment| self.closed.contains(&comment.id));
+        let comments: Vec<Comment> = open.chain(closed).cloned().collect();
+        let find_shown = |id| shown.iter().find(|one| one.comment.id == id);
+        let saved = comments.into_iter().map(|comment| {
+            let shown = find_shown(comment.id);
+            let mut saved = SavedComment::from(comment);
+            match shown {
+                None => saved.line.find_again(&self.files),
+                // Another tab with the same code moved it already.
+                Some(shown)
+                    if shown.line_being_saved.is_none()
+                        && shown.comment.place.line != saved.comment.place.line => {}
+                // A comment that is already on screen stays where it is.
+                Some(shown) => {
+                    saved.line = shown.line.clone();
+                    saved.line_being_saved = shown.line_being_saved;
+                }
+            }
+            saved
+        });
+        self.saved = saved.collect();
+        self.save_lines(cx);
     }
 
     /// Shows the comments between the lines, with a button on each line to add one.
@@ -294,29 +270,57 @@ impl Comments {
     }
 
     /// Keeps comments with their code after edits above it.
-    pub fn follow_code(&mut self, files: Vec<DiffFile>) {
+    pub fn follow_code(&mut self, files: Vec<DiffFile>, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.files, files);
         if let Some(draft) = &mut self.draft {
             draft.line.follow_code(&before, &self.files);
         }
-        self.move_lines(|saved, files| saved.line.follow_code(&before, files));
+        for saved in &mut self.saved {
+            saved.line.follow_code(&before, &self.files);
+        }
+        self.save_lines(cx);
     }
 
-    fn move_lines(&mut self, find: impl Fn(&mut SavedComment, &[DiffFile])) {
+    /// An agent has to hear the lines as they are now. If this fails, it still has the code.
+    fn save_lines(&mut self, cx: &mut Context<Self>) {
+        let mut moves = Vec::new();
         for saved in &mut self.saved {
-            let line_before = saved.comment.place.line;
-            find(saved, &self.files);
             let line = saved.line.position.line();
+            let last_line = saved.line_being_saved.unwrap_or(saved.comment.place.line);
             // Old lines only move with another base, which says nothing about the comment.
-            if line == line_before || saved.comment.place.side == Side::Old {
-                continue;
+            if line != last_line && saved.comment.place.side != Side::Old {
+                saved.line_being_saved = Some(line);
+                moves.push((saved.comment.id, line));
             }
-            // An agent has to hear the line as it is now. If this fails, it still has the code.
-            if let Some(saved_in) = &self.saved_in
-                && saved_in.store.move_to_line(saved.comment.id, line).is_ok()
-            {
-                saved.comment.place.line = line;
-            }
+        }
+        if moves.is_empty() {
+            return;
+        }
+        let saving = self.store.run(move |saved_in| {
+            let is_saved = saved_in.move_to_lines(&moves).is_ok();
+            (moves, is_saved)
+        });
+        cx.spawn(async move |comments, cx| {
+            let (moves, is_saved) = saving.await;
+            let _ = comments.update(cx, |comments, _| {
+                for (id, line) in moves {
+                    comments.finish_move(id, line, is_saved);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_move(&mut self, id: i64, line: usize, is_saved: bool) {
+        let Some(saved) = self.saved.iter_mut().find(|saved| saved.comment.id == id) else {
+            return;
+        };
+        if is_saved {
+            saved.comment.place.line = line;
+        }
+        // It can have moved again in the meantime.
+        if saved.line_being_saved == Some(line) {
+            saved.line_being_saved = None;
         }
     }
 
@@ -345,6 +349,9 @@ impl Comments {
         cx: &mut Context<Self>,
     ) {
         if let Some(draft) = &mut self.draft {
+            if draft.is_saving {
+                return;
+            }
             // Text that was already typed moves along to the new line.
             draft.line = line;
             draft.reply_to = reply_to;
@@ -366,6 +373,7 @@ impl Comments {
             line,
             reply_to,
             input,
+            is_saving: false,
             has_tried_to_cancel: false,
             has_tried_to_leave: false,
             _events: events,
@@ -389,65 +397,87 @@ impl Comments {
         self.count_held() > 0
     }
 
-    pub fn send_held(&mut self, cx: &mut Context<Self>) {
-        let Some(saved_in) = &self.saved_in else {
-            return;
-        };
-        let result = saved_in.store.send_held(&saved_in.worktree);
-        self.take_over(result, cx);
+    pub fn send_held(&self, cx: &mut Context<Self>) {
+        self.change_saved(
+            |saved_in| saved_in.store.send_held(&saved_in.worktree),
+            |_, _| {},
+            cx,
+        );
     }
 
-    /// Shows what was saved, or why it wasn't.
-    fn take_over(&mut self, result: Result<(), CommentError>, cx: &mut Context<Self>) {
-        match result {
-            Ok(()) => self.read_again(cx),
-            Err(error) => {
-                let text = t!("comment.not_saved", reason = error.text()).to_string();
-                self.problem = Some(text.into());
-                cx.notify();
-            }
-        }
+    /// Shows what was saved, or why it wasn't. `finish` hears first whether it was.
+    fn change_saved(
+        &self,
+        change: impl FnOnce(&mut SavedIn) -> Result<(), CommentError> + Send + 'static,
+        finish: impl FnOnce(&mut Self, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let changing = self
+            .store
+            .run(move |saved_in| change(saved_in).map(|()| saved_in.read()));
+        cx.spawn(async move |comments, cx| {
+            let changed = changing.await;
+            let _ = comments.update(cx, |comments, cx| {
+                finish(comments, changed.is_ok());
+                match changed {
+                    Ok(history) => comments.show_history(history, cx),
+                    Err(error) => {
+                        let text = t!("comment.not_saved", reason = error.text()).to_string();
+                        comments.problem = Some(text.into());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
+    /// The text stays until it is really saved.
     fn save(&mut self, is_held: bool, cx: &mut Context<Self>) {
-        let (Some(draft), Some(saved_in)) = (&self.draft, &mut self.saved_in) else {
+        let Some(draft) = &mut self.draft else {
             return;
         };
         let text = draft.input.read(cx).value().trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() || draft.is_saving {
             return;
         }
 
-        let result = match draft.reply_to {
-            Some(id) => saved_in.store.reply(id, &text, is_held),
-            None => saved_in.add(&draft.line.place(), &text, is_held),
-        };
-        if result.is_ok() {
-            self.draft = None;
-        }
-        self.take_over(result, cx);
+        draft.is_saving = true;
+        let (reply_to, place) = (draft.reply_to, draft.line.place());
+        self.change_saved(
+            move |saved_in| match reply_to {
+                Some(id) => saved_in.store.reply(id, &text, is_held),
+                None => saved_in.add(&place, &text, is_held),
+            },
+            |comments, is_saved| match &mut comments.draft {
+                Some(draft) if !is_saved => draft.is_saving = false,
+                _ => comments.draft = None,
+            },
+            cx,
+        );
+        cx.notify();
     }
 
-    pub fn change(&mut self, id: i64, change: CommentChange, cx: &mut Context<Self>) {
-        let Some(saved_in) = &self.saved_in else {
-            return;
-        };
-        let result = match change {
-            CommentChange::Close => saved_in.store.close(id),
-            CommentChange::UndoClose => saved_in.store.undo_close(id),
-        };
-        match change {
-            _ if result.is_err() => {}
-            CommentChange::Close => self.closed.push(id),
-            CommentChange::UndoClose => self.closed.retain(|closed| *closed != id),
-        }
-        self.take_over(result, cx);
+    pub fn change(&self, id: i64, change: CommentChange, cx: &mut Context<Self>) {
+        self.change_saved(
+            move |saved_in| match change {
+                CommentChange::Close => saved_in.store.close(id),
+                CommentChange::UndoClose => saved_in.store.undo_close(id),
+            },
+            move |comments, is_saved| match change {
+                _ if !is_saved => {}
+                CommentChange::Close => comments.closed.push(id),
+                CommentChange::UndoClose => comments.closed.retain(|closed| *closed != id),
+            },
+            cx,
+        );
     }
 
     /// Typed text needs a second cancel, because it can't be brought back.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         let is_writing = self.is_writing(cx);
         match &mut self.draft {
+            Some(draft) if draft.is_saving => {}
             Some(draft) if is_writing && !draft.has_tried_to_cancel => {
                 draft.has_tried_to_cancel = true;
             }
@@ -537,7 +567,7 @@ impl Comments {
                     comments.cancel(cx);
                 }
             }))
-            .child(Input::new(&draft.input))
+            .child(Input::new(&draft.input).disabled(draft.is_saving))
             .child(
                 div()
                     .flex()
@@ -661,23 +691,27 @@ impl From<Comment> for SavedComment {
         Self {
             line: CommentedLine::from(&comment.place),
             comment,
+            line_being_saved: None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use gpui_kit::component::diff::DiffSide;
     use gpui_kit::{Empty, TestAppContext, VisualTestContext, init};
+    use offleash_core::comments::{CommentPlace, CommentStore, NewComment, WorktreeKey};
+    use offleash_core::version::Version;
     use tempfile::TempDir;
 
     use super::*;
 
     #[gpui_kit::test]
     fn text_typed_after_a_warning_gets_a_new_one(cx: &mut TestAppContext) {
-        let (comments, cx) = comments_in_a_window(cx);
+        let data = TempDir::new().unwrap();
+        let (comments, cx) = comments_in_a_window(&data, cx);
         start_draft(&comments, cx);
         type_text(&comments, "Use the clock", cx);
 
@@ -699,7 +733,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn an_empty_draft_closes_without_a_warning(cx: &mut TestAppContext) {
-        let (comments, cx) = comments_in_a_window(cx);
+        let data = TempDir::new().unwrap();
+        let (comments, cx) = comments_in_a_window(&data, cx);
         start_draft(&comments, cx);
 
         comments.update(cx, |comments, cx| {
@@ -711,13 +746,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_review_without_the_code_does_not_move_a_comment_back(cx: &mut TestAppContext) {
         let data = TempDir::new().unwrap();
-        let saved_in = || SavedIn {
-            store: CommentStore::open(data.path()).unwrap(),
-            worktree: WorktreeKey::find(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap(),
-            root: PathBuf::new(),
-            version: Version::Worktree,
-            branch: None,
-        };
         let place = CommentPlace {
             path: "a.txt".to_owned(),
             side: Side::New,
@@ -732,27 +760,44 @@ mod tests {
             text: "Why?",
             is_held: false,
         };
-        let store = saved_in();
+        let store = saved_in(&data);
         store.store.add(&store.worktree, &comment).unwrap();
         let line = || store.store.read(&store.worktree).unwrap()[0].place.line;
         let open = |files, cx: &mut TestAppContext| {
-            cx.new(|cx| {
-                let mut comments = Comments::default();
-                comments.connect(saved_in(), files, Duration::from_secs(1), cx);
-                comments
-            })
+            let comments = cx.new(|cx| Comments::new(saved_in(&data), files, REFRESH_TIME, cx));
+            cx.run_until_parked();
+            comments
         };
         let with_code = open(new_file("+save\n", 1), cx);
         let without_code = open(Vec::new(), cx);
 
-        with_code.update(cx, |comments, _| {
-            comments.follow_code(new_file("+first\n+save\n", 2));
+        with_code.update(cx, |comments, cx| {
+            comments.follow_code(new_file("+first\n+save\n", 2), cx);
         });
+        cx.run_until_parked();
         assert_eq!(line(), 2);
 
-        for comments in [&without_code, &with_code] {
-            comments.update(cx, |comments, cx| comments.read_again(cx));
-            assert_eq!(line(), 2);
+        cx.executor().advance_clock(REFRESH_TIME * 2);
+        cx.run_until_parked();
+        assert_eq!(line(), 2);
+        let shown = |comments: &Entity<Comments>, cx: &mut TestAppContext| {
+            comments.read_with(cx, |comments, _| comments.saved[0].comment.place.line)
+        };
+        assert_eq!((shown(&with_code, cx), shown(&without_code, cx)), (2, 2));
+    }
+
+    const REFRESH_TIME: Duration = Duration::from_secs(1);
+
+    fn saved_in(data: &TempDir) -> SavedIn {
+        SavedIn {
+            store: CommentStore::open(data.path()).unwrap(),
+            worktree: WorktreeKey::find(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap(),
+            root: PathBuf::new(),
+            code: ShownCode {
+                version: Version::Worktree,
+                branch: None,
+            },
+            known_version: None,
         }
     }
 
@@ -761,10 +806,15 @@ mod tests {
         DiffFile::parse(&patch).unwrap()
     }
 
-    fn comments_in_a_window(cx: &mut TestAppContext) -> (Entity<Comments>, &mut VisualTestContext) {
+    fn comments_in_a_window<'a>(
+        data: &TempDir,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Comments>, &'a mut VisualTestContext) {
         cx.update(init);
         let (_, cx) = cx.add_window_view(|_, _| Empty);
-        (cx.new(|_| Comments::default()), cx)
+        let saved_in = saved_in(data);
+        let comments = cx.new(|cx| Comments::new(saved_in, Vec::new(), REFRESH_TIME, cx));
+        (comments, cx)
     }
 
     fn start_draft(comments: &Entity<Comments>, cx: &mut VisualTestContext) {

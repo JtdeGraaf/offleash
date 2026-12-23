@@ -10,7 +10,9 @@ use gpui_kit::{TestAppContext, VisualTestContext, init, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::reviewed::read_progress;
+use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::window::{WindowRequests, claim_window};
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 use super::*;
@@ -32,6 +34,8 @@ struct Program<'a> {
     data: TempDir,
     shell: Entity<Shell>,
     cx: &'a mut VisualTestContext,
+    /// Fails the test when something slow happens in between the drawing.
+    _screen: ScreenThread,
 }
 
 #[gpui_kit::test]
@@ -109,6 +113,52 @@ fn a_comment_is_saved_with_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_comment_that_can_not_be_saved_keeps_its_text(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+
+    let other_program = program.keep_database_busy();
+    program.press("enter");
+    program.wait_until("the reason", |program| {
+        program.on_screen(Review::has_problem_with_comments)
+    });
+    assert!(program.is_writing());
+
+    other_program.execute_batch("ROLLBACK").unwrap();
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    let comments = program.comments(&worktree);
+    assert_eq!(comments, [("notes.txt".to_owned(), 1, "Why?".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn a_mark_that_can_not_be_saved_is_taken_back(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("f7");
+
+    let other_program = program.keep_database_busy();
+    program.press("alt-enter");
+    program.wait_until("the notice", |program| {
+        program.on_screen(Review::has_notice)
+    });
+    other_program.execute_batch("ROLLBACK").unwrap();
+
+    program.wait_until("the progress", |program| {
+        program.progress(&worktree, "first") == Some((0, 1))
+    });
+    // The first try was the last group, so it went back to the start page.
+    program.press("f7");
+    program.press("alt-enter");
+    program.wait_until("the mark", |program| {
+        program.progress(&worktree, "first") == Some((1, 1))
+    });
+}
+
+#[gpui_kit::test]
 fn text_that_is_not_saved_keeps_its_tab_and_the_window_open(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -174,7 +224,7 @@ fn side_by_side_is_remembered(cx: &mut TestAppContext) {
 
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
-        settings.read().unwrap().side_by_side
+        run_slow_work(|| settings.read().unwrap().side_by_side)
     });
 }
 
@@ -194,8 +244,10 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
         note: None,
         paths: vec!["notes.txt".to_owned()],
     };
-    let mut arrangements = Arrangements::open(program.data.path()).unwrap();
-    arrangements.save(&key_of(&worktree), &[group]).unwrap();
+    run_slow_work(|| {
+        let mut arrangements = Arrangements::open(program.data.path()).unwrap();
+        arrangements.save(&key_of(&worktree), &[group]).unwrap();
+    });
 
     program.wait_for("the choice between groups", has_choice);
 }
@@ -268,6 +320,7 @@ impl<'a> Program<'a> {
         let data = TempDir::new().unwrap();
         fs::write(data.path().join("settings.json"), SETTINGS).unwrap();
         let lock = claim_window(data.path()).unwrap().unwrap();
+        let screen = ScreenThread::begin();
         let mut shell = None;
         let window = cx.open_window(size(px(1300.), px(850.)), |window, cx| {
             let view = cx.new(|cx| Shell::new(lock, data.path().into(), window, cx));
@@ -276,6 +329,7 @@ impl<'a> Program<'a> {
         });
         Self {
             data,
+            _screen: screen,
             shell: shell.unwrap(),
             cx: VisualTestContext::from_window(window.into(), cx).into_mut(),
         }
@@ -289,8 +343,10 @@ impl<'a> Program<'a> {
     }
 
     fn ask(&self, request: WindowRequest) {
-        let requests = WindowRequests::open(self.data.path()).unwrap();
-        requests.ask(&request).unwrap();
+        run_slow_work(|| {
+            let requests = WindowRequests::open(self.data.path()).unwrap();
+            requests.ask(&request).unwrap();
+        });
     }
 
     /// Like a click in the inbox: in front of what is on screen.
@@ -302,6 +358,13 @@ impl<'a> Program<'a> {
         self.wait_for("the start page", |window, _| {
             window.try_find("start-review").is_some()
         });
+    }
+
+    /// Another program that writes. It is done after `ROLLBACK`.
+    fn keep_database_busy(&self) -> Connection {
+        let connection = Connection::open(self.data.path().join("offleash.db")).unwrap();
+        connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        connection
     }
 
     fn write_comment(&mut self, text: &str) {
@@ -368,7 +431,7 @@ impl<'a> Program<'a> {
     /// How many files the inbox knows as reviewed, and how many there were when the reader last saw them.
     fn progress(&self, worktree: &TempDir, branch: &str) -> Option<(usize, usize)> {
         let key = (key_of(worktree), branch.to_owned());
-        let progress = read_progress(self.data.path()).unwrap();
+        let progress = run_slow_work(|| read_progress(self.data.path()).unwrap());
         let (progress, _) = progress.get(&key)?;
         Some((progress.reviewed, progress.files))
     }
@@ -382,9 +445,12 @@ impl<'a> Program<'a> {
 
     /// The file, line and text of each one.
     fn comments(&self, worktree: &TempDir) -> Vec<(String, usize, String)> {
-        let store = CommentStore::open(self.data.path()).unwrap();
-        let comments = store.read(&key_of(worktree)).unwrap().into_iter();
+        let comments = run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            store.read(&key_of(worktree)).unwrap()
+        });
         comments
+            .into_iter()
             .map(|comment| (comment.place.path, comment.place.line, comment.text))
             .collect()
     }

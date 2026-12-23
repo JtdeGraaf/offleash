@@ -13,6 +13,7 @@ use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
 use crate::review::{Opened, Review, ShownPlace};
 
@@ -76,13 +77,12 @@ impl Review {
         let (folder, version) = (self.about.folder.clone(), self.about.version.clone());
         let own = self.about.branch.clone();
         cx.spawn(async move |review, cx| {
-            let branches = cx
-                .background_spawn(async move {
-                    let settings = settings.read()?;
-                    let own = own.as_deref();
-                    Ok::<_, LookError>(Branches::read(&folder, &version, own, &settings)?)
-                })
-                .await;
+            let branches = run_in_background(cx, move || {
+                let settings = settings.read()?;
+                let own = own.as_deref();
+                Ok::<_, LookError>(Branches::read(&folder, &version, own, &settings)?)
+            })
+            .await;
             let _ = review.update(cx, |review, cx| {
                 match branches {
                     Ok(branches) => review.branches = Some(branches),
@@ -216,13 +216,12 @@ impl Review {
         let folder = self.about.folder.clone();
         let opened = self.about.clone();
         self.choosing = Some(cx.spawn(async move |review, cx| {
-            let found = cx
-                .background_spawn(async move {
-                    let settings = settings.read()?;
-                    let place = find_branch(&folder, name.as_deref(), &settings)?;
-                    Ok::<_, LookError>((place, name))
-                })
-                .await;
+            let found = run_in_background(cx, move || {
+                let settings = settings.read()?;
+                let place = find_branch(&folder, name.as_deref(), &settings)?;
+                Ok::<_, LookError>((place, name))
+            })
+            .await;
             let _ = review.update(cx, |review, cx| match found {
                 Ok((BranchPlace::Worktree(worktree), _)) => {
                     cx.emit(ComparisonChosen(Opened {

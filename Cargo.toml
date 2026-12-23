@@ -23,6 +23,7 @@ gpui-kit = { version = "=1.1.0", features = [
   "tree-sitter-typescript",
   "tree-sitter-yaml",
 ] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 rust-i18n = "4.2.0"
 serde_json = "1"
 tempfile = "3.27.0"

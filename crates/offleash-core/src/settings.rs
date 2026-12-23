@@ -7,6 +7,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+use crate::screen_thread::expect_slow_work_allowed;
+
 const DEFAULTS: &str = include_str!("../default-settings.json");
 const FILE_NAME: &str = "settings.json";
 const FOLDER_NAME: &str = "Offleash";
@@ -197,6 +199,7 @@ impl SettingsFile {
     }
 
     fn read_own_values(&self) -> Result<Map<String, Value>, SettingsError> {
+        expect_slow_work_allowed();
         match fs::read_to_string(&self.0) {
             Ok(text) => serde_json::from_str(&text).map_err(|error| self.invalid(error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),

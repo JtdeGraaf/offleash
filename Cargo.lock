@@ -5173,6 +5173,7 @@ dependencies = [
  "gpui-kit",
  "offleash-core",
  "open",
+ "rusqlite",
  "rust-i18n",
  "serde_json",
  "similar",

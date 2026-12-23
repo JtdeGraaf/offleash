@@ -1,17 +1,19 @@
 //! What a review is connected to outside the code: the AI session that opened it, and its pull request.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Task, div};
+use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Task, div};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::pull_requests::{PullRequest, read_pull_request};
 use offleash_core::sessions::{LinkedSession, Sessions};
-use offleash_core::settings::{Settings, SettingsFile};
+use offleash_core::settings::SettingsFile;
 use rust_i18n::t;
 
+use crate::background::{BackgroundStore, run_in_background};
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::review::Review;
 
@@ -26,46 +28,53 @@ pub(super) struct Links {
 }
 
 impl Links {
-    /// Reads them now, and again for as long as the review is open.
+    /// Reads them now, and again for as long as the review is open. The review itself tells about settings with a
+    /// mistake.
     pub(super) fn keep_reading(
-        data_folder: &Path,
+        data_folder: &Arc<Path>,
         folder: PathBuf,
         branch: Option<String>,
         cx: &mut Context<Review>,
     ) -> Self {
-        // The review itself tells about settings with a mistake.
-        let Ok(settings) = SettingsFile::in_folder(data_folder).read() else {
-            return Self::default();
-        };
-        let session = keep_reading_session(data_folder, &folder, &settings, cx);
+        let session = keep_reading_session(data_folder.clone(), folder.clone(), cx);
         let pull_request =
-            branch.map(|branch| keep_reading_pull_request(folder, branch, &settings, cx));
+            branch.map(|branch| keep_reading_pull_request(data_folder, folder, branch, cx));
         Self {
-            _updates: session.into_iter().chain(pull_request).collect(),
+            _updates: pull_request.into_iter().chain([session]).collect(),
             ..Self::default()
         }
     }
 }
 
 fn keep_reading_session(
-    data_folder: &Path,
-    folder: &Path,
-    settings: &Settings,
+    data_folder: Arc<Path>,
+    folder: PathBuf,
     cx: &mut Context<Review>,
-) -> Option<Task<()>> {
-    let worktree = WorktreeKey::find(folder)?;
-    let sessions = Sessions::open(data_folder).ok()?;
-    let pause = Duration::from_millis(settings.refresh_milliseconds);
-    Some(cx.spawn(async move |review, cx| {
+) -> Task<()> {
+    cx.spawn(async move |review, cx| {
+        let opened = run_in_background(cx, move || {
+            let settings = SettingsFile::in_folder(&data_folder).read().ok()?;
+            let sessions = Sessions::open(&data_folder).ok()?;
+            let pause = Duration::from_millis(settings.refresh_milliseconds);
+            Some((WorktreeKey::find(&folder)?, sessions, pause))
+        });
+        let Some((worktree, sessions, pause)) = opened.await else {
+            return;
+        };
+        let sessions = cx.update(|cx| BackgroundStore::new(sessions, cx));
         let mut known_version = None;
         let mut checked_at = Instant::now();
         loop {
-            // A database that is busy for a moment gets another try.
-            let version = sessions.version().ok();
+            let worktree = worktree.clone();
             let is_due = checked_at.elapsed() > PAUSE_BETWEEN_CHECKS;
-            if (version != known_version || is_due)
-                && let Ok(session) = sessions.session_of(&worktree)
-            {
+            let read = sessions.run(move |sessions| {
+                // A database that is busy for a moment gets another try.
+                let version = sessions.version().ok();
+                let has_to_read = version != known_version || is_due;
+                let session = has_to_read.then(|| sessions.session_of(&worktree).ok());
+                Some((version, session.flatten()?))
+            });
+            if let Some((version, session)) = read.await {
                 known_version = version;
                 checked_at = Instant::now();
                 let shown = review.update(cx, |review, cx| {
@@ -80,20 +89,24 @@ fn keep_reading_session(
             }
             cx.background_executor().timer(pause).await;
         }
-    }))
+    })
 }
 
 fn keep_reading_pull_request(
+    data_folder: &Path,
     folder: PathBuf,
     branch: String,
-    settings: &Settings,
     cx: &mut Context<Review>,
 ) -> Task<()> {
-    let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
+    let settings = SettingsFile::in_folder(data_folder);
     cx.spawn(async move |review, cx| {
+        let Ok(settings) = run_in_background(cx, move || settings.read()).await else {
+            return;
+        };
+        let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
         loop {
             let (folder, branch) = (folder.clone(), branch.clone());
-            let read = cx.background_spawn(async move { read_pull_request(&folder, &branch) });
+            let read = run_in_background(cx, move || read_pull_request(&folder, &branch));
             // The inbox tells why GitHub can't be read. Until it can, the last answer stays.
             if let Ok(pull_request) = read.await {
                 let shown = review.update(cx, |review, cx| {

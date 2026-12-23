@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use thiserror::Error;
 
-use crate::database::{DatabaseError, check_version, open_database, read_version};
+use crate::database::{Database, DatabaseError, check_version, open_database, read_version};
 
 /// The comments no agent has seen yet.
 const UNSENT: &str = "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL AND NOT is_held";
@@ -143,7 +143,7 @@ impl WorktreeKey {
 }
 
 /// The comments of all worktrees, in the app's own data folder.
-pub struct CommentStore(Connection);
+pub struct CommentStore(Database);
 
 impl CommentStore {
     pub fn open(data_folder: &Path) -> Result<Self, DatabaseError> {

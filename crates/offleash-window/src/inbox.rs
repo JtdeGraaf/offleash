@@ -23,6 +23,7 @@ use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use rust_i18n::t;
 
+use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::session::show_status;
@@ -188,7 +189,7 @@ impl Inbox {
         self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
             loop {
                 let file = SettingsFile::in_folder(&data_folder);
-                let read = cx.background_spawn(async move { file.read() });
+                let read = run_in_background(cx, move || file.read());
                 // Reading the worktrees tells about a mistake in the settings.
                 let Ok(settings) = read.await else {
                     return;
@@ -218,8 +219,7 @@ impl Inbox {
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
                 let data_folder = data_folder.clone();
-                let read =
-                    cx.background_spawn(async move { read_settings_and_reviews(&data_folder) });
+                let read = run_in_background(cx, move || read_settings_and_reviews(&data_folder));
                 let (settings, reviews) = match read.await {
                     Ok(read) => read,
                     // There is nothing to repeat until the mistake is out of the settings.
@@ -286,9 +286,7 @@ impl Inbox {
             let Ok(Ok(Some(folders))) = chosen.await else {
                 return;
             };
-            let added = cx
-                .background_spawn(async move { save_repositories(&file, &folders) })
-                .await;
+            let added = run_in_background(cx, move || save_repositories(&file, &folders)).await;
             // The inbox is gone when the window closed in the meantime.
             let _ = inbox.update(cx, |inbox, cx| {
                 inbox.notice = added.err();
@@ -660,10 +658,11 @@ fn read_aside(
     let (folder, settings, reviews) = (folder.to_owned(), settings.clone(), reviews.clone());
     cx.spawn(async move |cx| {
         let repository = folder.clone();
-        let read = cx
-            .background_spawn(async move { read_repository(&repository, &settings, &reviews) })
-            .await
-            .map_err(|error| not_read(&folder, &error));
+        let read = run_in_background(cx, move || {
+            read_repository(&repository, &settings, &reviews)
+        })
+        .await
+        .map_err(|error| not_read(&folder, &error));
         // The inbox is gone when the window closed in the meantime.
         let _ = inbox.update(cx, |inbox, cx| {
             if let Some(Ok(found)) = &mut inbox.found {
@@ -678,9 +677,7 @@ fn read_pull_requests_aside(inbox: WeakEntity<Inbox>, folder: &Path, cx: &AsyncA
     let folder = folder.to_owned();
     cx.spawn(async move |cx| {
         let repository = folder.clone();
-        let read = cx
-            .background_spawn(async move { read_pull_requests(&repository) })
-            .await;
+        let read = run_in_background(cx, move || read_pull_requests(&repository)).await;
         // The inbox is gone when the window closed in the meantime.
         let _ = inbox.update(cx, |inbox, cx| {
             let known = inbox.pull_requests.entry(folder.clone()).or_default();

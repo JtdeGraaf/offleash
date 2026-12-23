@@ -1,0 +1,81 @@
+use std::path::PathBuf;
+
+use offleash_core::comments::{
+    Comment, CommentError, CommentPlace, CommentStore, NewComment, WorktreeKey,
+};
+use offleash_core::git::read_git;
+use offleash_core::version::Version;
+
+/// Where the comments of a worktree are kept.
+pub struct SavedIn {
+    pub store: CommentStore,
+    pub worktree: WorktreeKey,
+    pub root: PathBuf,
+    pub code: ShownCode,
+    /// Null until they were read.
+    pub known_version: Option<i64>,
+}
+
+/// The code that is on screen.
+#[derive(Clone)]
+pub struct ShownCode {
+    pub version: Version,
+    /// Null when a commit is checked out.
+    pub branch: Option<String>,
+}
+
+impl ShownCode {
+    /// A comment without a branch is about what is in the worktree.
+    pub(super) fn has(&self, comment: &Comment) -> bool {
+        match &comment.branch {
+            None => self.version == Version::Worktree,
+            branch => *branch == self.branch,
+        }
+    }
+}
+
+impl SavedIn {
+    pub(super) fn read(&self) -> Result<Vec<Comment>, CommentError> {
+        self.store.read_all(&self.worktree)
+    }
+
+    /// Null when nothing is different. After a mistake it reads everything again.
+    pub(super) fn read_changed(&mut self) -> Result<Option<Vec<Comment>>, CommentError> {
+        let known_version = self.known_version.take();
+        let version = self.store.version()?;
+        let changed = if known_version == Some(version) {
+            None
+        } else {
+            Some(self.read()?)
+        };
+        self.known_version = Some(version);
+        Ok(changed)
+    }
+
+    pub(super) fn add(
+        &self,
+        place: &CommentPlace,
+        text: &str,
+        is_held: bool,
+    ) -> Result<(), CommentError> {
+        // A new repository has no commit yet.
+        let tip = self.code.version.tip();
+        let commit = read_git(&self.root, &["rev-parse", "--verify", tip])
+            .map(|commit| commit.trim_end().to_owned())
+            .unwrap_or_default();
+        let comment = NewComment {
+            commit: &commit,
+            branch: self.code.branch.as_deref(),
+            place,
+            text,
+            is_held,
+        };
+        self.store.add(&self.worktree, &comment)
+    }
+
+    pub(super) fn move_to_lines(&self, moves: &[(i64, usize)]) -> Result<(), CommentError> {
+        moves
+            .iter()
+            .try_for_each(|(id, line)| self.store.move_to_line(*id, *line))
+    }
+}

@@ -7,6 +7,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use std::{env, thread};
 
+use crate::screen_thread::expect_slow_work_allowed;
+
 /// Without this Windows opens a console for every command, because the app has none itself.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -23,6 +25,7 @@ pub(crate) enum ProgramError {
 }
 
 pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    expect_slow_work_allowed();
     let mut command = Command::new(program);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);

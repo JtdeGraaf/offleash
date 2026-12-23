@@ -21,6 +21,7 @@ use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
 use rust_i18n::t;
 
+use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
@@ -48,7 +49,7 @@ pub struct Shell {
     tab_scroll: ScrollHandle,
     focus: FocusHandle,
     notice: Option<SharedString>,
-    _listening: Option<Task<()>>,
+    _listening: Task<()>,
     _lock: WindowLock,
 }
 
@@ -84,6 +85,7 @@ impl Shell {
         .detach();
 
         let mut shell = Self {
+            _listening: Self::listen(data_folder.clone(), window, cx),
             data_folder,
             inbox,
             last_choices: HashMap::new(),
@@ -91,7 +93,6 @@ impl Shell {
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             notice: None,
-            _listening: None,
             _lock: lock,
         };
         shell.show_inbox(cx);
@@ -101,31 +102,37 @@ impl Shell {
                 .update(cx, |shell, cx| shell.can_close(cx))
                 .unwrap_or(true)
         });
-        match shell.listen(window, cx) {
-            Ok(listening) => shell._listening = Some(listening),
-            Err(reason) => {
-                let text = t!("window.not_reachable", reason = reason).to_string();
-                shell.notice = Some(text.into());
-            }
-        }
         shell
     }
 
     /// Does what other programs ask for, starting with what this window was opened for.
-    fn listen(&self, window: &Window, cx: &mut Context<Self>) -> Result<Task<()>, String> {
-        let settings = SettingsFile::in_folder(&self.data_folder)
-            .read()
-            .map_err(|error| error.text())?;
-        let requests = WindowRequests::open(&self.data_folder).map_err(|error| error.text())?;
-        let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
-        Ok(cx.spawn_in(window, async move |shell, cx| {
+    fn listen(data_folder: Arc<Path>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |shell, cx| {
+            let opened = run_in_background(cx, move || open_requests(&data_folder)).await;
+            let (settings, requests) = match opened {
+                Ok(opened) => opened,
+                Err(reason) => {
+                    let _ = shell.update(cx, |shell, cx| {
+                        let text = t!("window.not_reachable", reason = reason).to_string();
+                        shell.notice = Some(text.into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
+            let Ok(requests) = cx.update(|_, cx| BackgroundStore::new(requests, cx)) else {
+                return;
+            };
             let mut known_version = None;
             loop {
-                // A database that is busy for a moment gets another try.
-                let version = requests.version().ok();
-                if version != known_version
-                    && let Ok(asked) = requests.take()
-                {
+                let taken = requests.run(move |requests| {
+                    // A database that is busy for a moment gets another try.
+                    let version = requests.version().ok();
+                    let asked = (version != known_version).then(|| requests.take().ok());
+                    Some((version, asked.flatten()?))
+                });
+                if let Some((version, asked)) = taken.await {
                     known_version = version;
                     for request in asked {
                         if !Self::answer(request, settings.clone(), &shell, cx).await {
@@ -135,7 +142,7 @@ impl Shell {
                 }
                 cx.background_executor().timer(refresh_time).await;
             }
-        }))
+        })
     }
 
     /// The first try with a comment that isn't saved only warns. The second one closes, unless there is new text by
@@ -166,10 +173,9 @@ impl Shell {
         cx: &mut AsyncWindowContext,
     ) -> bool {
         let found = match request.worktree.clone() {
-            Some(folder) => Some(
-                cx.background_spawn(async move { find_worktree(&folder, &settings) })
-                    .await,
-            ),
+            Some(folder) => {
+                Some(run_in_background(cx, move || find_worktree(&folder, &settings)).await)
+            }
             None => None,
         };
         let answered = shell.update_in(cx, |shell, window, cx| {
@@ -316,14 +322,20 @@ impl Shell {
         let Some(session) = self.session_in(index, cx).cloned() else {
             return;
         };
-        match SettingsFile::in_folder(&self.data_folder).read() {
-            Ok(settings) => cx.open_url(&session.link(&settings.session_link)),
-            Err(error) => {
-                let text = t!("session.not_opened", reason = error.text()).to_string();
-                self.notice = Some(text.into());
-                cx.notify();
-            }
-        }
+        let settings = SettingsFile::in_folder(&self.data_folder);
+        let reading = run_in_background(cx, move || settings.read());
+        cx.spawn(async move |shell, cx| {
+            let settings = reading.await;
+            let _ = shell.update(cx, |shell, cx| match settings {
+                Ok(settings) => cx.open_url(&session.link(&settings.session_link)),
+                Err(error) => {
+                    let text = t!("session.not_opened", reason = error.text()).to_string();
+                    shell.notice = Some(text.into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Never with a comment that isn't saved.
@@ -341,6 +353,16 @@ impl Shell {
         }
         cx.notify();
     }
+}
+
+/// The reason is for the reader.
+fn open_requests(data_folder: &Path) -> Result<(Settings, WindowRequests), String> {
+    let settings = SettingsFile::in_folder(data_folder).read();
+    let requests = WindowRequests::open(data_folder);
+    Ok((
+        settings.map_err(|error| error.text())?,
+        requests.map_err(|error| error.text())?,
+    ))
 }
 
 impl Render for Shell {

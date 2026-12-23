@@ -7,18 +7,19 @@ use std::time::Duration;
 use async_channel::Receiver;
 use gpui_kit::component::diff::{DiffEvent, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadReview, Source};
-use offleash_core::reviewed::ReviewState;
+use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
 
-use crate::comments::{Comments, SavedIn, follow_line};
+use crate::background::{BackgroundStore, run_in_background};
+use crate::comments::{Comments, SavedIn, ShownCode, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
@@ -35,6 +36,8 @@ use crate::side_panel::{PanelEvent, SidePanel};
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
     pub(super) comments: Entity<Comments>,
+    reviewed: BackgroundStore<ReviewedStore>,
+    settings: BackgroundStore<SettingsFile>,
     /// The branch that is built right on top of this one.
     pub(super) next_in_stack: Option<String>,
     pub(super) peek: Option<Peek>,
@@ -61,7 +64,9 @@ pub struct LoadedReview {
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
     pub(super) is_regrouping_late: bool,
-    pub(super) finding_origin: Option<Task<()>>,
+    /// Reads what opens next, such as code or the commits of a line.
+    pub(super) opening: Option<Task<()>>,
+    pub(super) refreshing_peek: Option<Task<()>>,
     pub(super) made_room: Option<MadeRoom>,
     /// How much of the window is below the last click, to see whether something fits there.
     pub(super) room_below_click: Pixels,
@@ -92,6 +97,8 @@ impl LoadedReview {
         let ReadReview {
             changes: read,
             comments,
+            arrangements,
+            reviewed,
             watch,
         } = read;
         let source = &read.source;
@@ -101,9 +108,13 @@ impl LoadedReview {
             store: comments,
             worktree: read.worktree.clone(),
             root: source.root.clone(),
-            version: source.version.clone(),
-            branch: source.branch.clone(),
+            code: ShownCode {
+                version: source.version.clone(),
+                branch: source.branch.clone(),
+            },
+            known_version: None,
         };
+        let settings = SettingsFile::in_folder(&source.data_folder);
         let comments = Self::connect_comments(saved_in, shown.clone(), refresh_time, cx);
         let diff = cx.new(|cx| new_diff(shown, &read.settings, cx));
         Self::listen_to(&diff, cx);
@@ -113,7 +124,13 @@ impl LoadedReview {
         let mut updates = Vec::new();
         // A branch in git stays as it is.
         if let Some(watch) = watch {
-            updates.push(Self::follow_arrangements(refresh_time, cx));
+            let worktree = read.worktree.clone();
+            updates.push(Self::follow_arrangements(
+                arrangements,
+                worktree,
+                refresh_time,
+                cx,
+            ));
             match watch {
                 Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
                 Err(reason) => {
@@ -131,12 +148,11 @@ impl LoadedReview {
         live.list_changes(cx);
         // Folding moves the view.
         scroll_to_top(&live.diff, cx);
-        let history = comments.read(cx).history();
-        live.side_panel
-            .update(cx, |panel, cx| panel.show_comments(history, cx));
         Self {
             live,
             comments,
+            reviewed: BackgroundStore::new(reviewed, cx),
+            settings: BackgroundStore::new(settings, cx),
             next_in_stack: None,
             peek: None,
             link: None,
@@ -154,7 +170,8 @@ impl LoadedReview {
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,
-            finding_origin: None,
+            opening: None,
+            refreshing_peek: None,
             made_room: None,
             room_below_click: Pixels::ZERO,
             _updates: updates,
@@ -167,11 +184,7 @@ impl LoadedReview {
         refresh_time: Duration,
         cx: &mut Context<Self>,
     ) -> Entity<Comments> {
-        let comments = cx.new(|cx| {
-            let mut comments = Comments::default();
-            comments.connect(saved_in, files, refresh_time, cx);
-            comments
-        });
+        let comments = cx.new(|cx| Comments::new(saved_in, files, refresh_time, cx));
         cx.observe(&comments, |review: &mut Self, comments, cx| {
             let history = comments.read(cx).history();
             let side_panel = &review.live.side_panel;
@@ -225,15 +238,23 @@ impl LoadedReview {
         self.is_on_screen = is_on_screen;
         // So the keys work right away.
         self.wants_focus_on_code = is_on_screen && !self.comments.read(cx).is_writing(cx);
-        self.remember_progress(cx);
+        self.remember_progress();
         cx.notify();
     }
 
     /// Changes nobody looked at don't count as seen.
-    fn remember_progress(&self, cx: &App) {
-        if self.is_on_screen {
-            self.live.remember_progress(cx);
+    fn remember_progress(&self) {
+        if !self.is_on_screen {
+            return;
         }
+        let live = &self.live;
+        let (progress, worktree) = (live.progress(), live.worktree.clone());
+        let (branch, data_folder) = (live.source.branch.clone(), live.source.data_folder.clone());
+        let saving = self.reviewed.run(move |_| {
+            // The inbox shows it. It is no reason to disturb a review.
+            let _ = save_progress(&data_folder, &worktree, branch.as_deref(), progress);
+        });
+        drop(saving);
     }
 
     pub(super) fn listen_to(diff: &Entity<DiffState>, cx: &mut Context<Self>) {
@@ -281,9 +302,7 @@ impl LoadedReview {
                     continue;
                 };
                 let (source, looked_at) = (source.clone(), paths.clone());
-                let latest = cx
-                    .background_spawn(async move { source.look_again(&looked_at) })
-                    .await;
+                let latest = run_in_background(cx, move || source.look_again(&looked_at)).await;
                 let is_read = review.update(cx, |review, cx| review.show_latest(latest, cx));
                 match is_read {
                     Ok(true) => {}
@@ -327,14 +346,12 @@ impl LoadedReview {
         let edits = self.live.take_over(latest)?;
         self.notice = None;
         self.moved_to = None;
-        if let Some(peek) = &mut self.peek {
-            peek.content.refresh(&self.live.source, cx);
-        }
+        self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
         }
         self.live.list_changes(cx);
-        self.remember_progress(cx);
+        self.remember_progress();
         // Also without edits: a merge can change what uses what.
         self.regroup(cx);
         cx.notify();
@@ -347,7 +364,7 @@ impl LoadedReview {
         let before = live.diff.read(cx).files().to_vec();
         let shown = in_order(&live.changes, &live.files);
         self.comments
-            .update(cx, |comments, _| comments.follow_code(shown.clone()));
+            .update(cx, |comments, cx| comments.follow_code(shown.clone(), cx));
         if let Some(peek) = &mut self.peek {
             peek.under = peek
                 .under
@@ -401,11 +418,16 @@ impl LoadedReview {
         for diff in live.diffs() {
             diff.update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
         }
-        let saved = SettingsFile::in_folder(&live.source.data_folder).set_side_by_side(is_on);
-        if let Err(error) = saved {
-            let text = t!("review.not_remembered", reason = error.text()).to_string();
-            self.notice = Some(text.into());
-        }
+        let saving = self
+            .settings
+            .run(move |settings| settings.set_side_by_side(is_on));
+        cx.spawn(async move |review, cx| {
+            if let Err(error) = saving.await {
+                let text = t!("review.not_remembered", reason = error.text()).to_string();
+                let _ = review.update(cx, |review, cx| review.notify_about(text, cx));
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -418,6 +440,7 @@ impl LoadedReview {
         self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
     }
 
+    /// Shows at once, and takes it back when it can't be saved.
     pub(super) fn set_reviewed(
         &mut self,
         paths: &[String],
@@ -425,19 +448,40 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) {
         let live = &mut self.live;
-        let changes: Vec<&FileChange> = paths
-            .iter()
-            .filter_map(|path| live.changes.files().iter().find(|one| one.path == *path))
-            .collect();
-        let result = if is_reviewed {
+        let changes = paths.iter().filter_map(|path| live.find_change(path));
+        let changes: Vec<FileChange> = changes.cloned().collect();
+        let earlier = if is_reviewed {
             live.reviewed.mark(&changes)
         } else {
             live.reviewed.unmark(&changes)
         };
-        if let Err(error) = result {
-            let text = t!("review.not_marked", reason = error.text()).to_string();
-            self.notice = Some(text.into());
-        }
+        let saving = self.reviewed.run(move |reviewed| {
+            if is_reviewed {
+                reviewed.mark(&changes)
+            } else {
+                reviewed.unmark(&changes)
+            }
+        });
+        self.show_marks(paths, cx);
+        self.pause_following(cx);
+
+        let paths = paths.to_vec();
+        cx.spawn(async move |review, cx| {
+            let Err(error) = saving.await else {
+                return;
+            };
+            let _ = review.update(cx, |review, cx| {
+                review.live.reviewed.put_back(earlier);
+                review.show_marks(&paths, cx);
+                let text = t!("review.not_marked", reason = error.text());
+                review.notify_about(text.to_string(), cx);
+            });
+        })
+        .detach();
+    }
+
+    fn show_marks(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let live = &mut self.live;
         for path in paths {
             live.shown_whole.remove(path);
             if let Some(change) = live.find_change(path) {
@@ -447,8 +491,7 @@ impl LoadedReview {
         live.find_since_review();
         live.refresh_group(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
-        self.remember_progress(cx);
-        self.pause_following(cx);
+        self.remember_progress();
         cx.notify();
     }
 }

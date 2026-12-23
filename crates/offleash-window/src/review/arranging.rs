@@ -2,11 +2,15 @@
 
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Task};
+use gpui_kit::{Context, Task};
+use offleash_core::arrangement::{ArrangedGroup, Arrangements};
+use offleash_core::comments::WorktreeKey;
+use offleash_core::database::DatabaseError;
 use offleash_core::groups::GroupKind;
 use offleash_core::look::GroupedChanges;
 use rust_i18n::t;
 
+use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
@@ -35,9 +39,8 @@ impl LoadedReview {
             live.arranged.clone()
         };
         self.regrouping = Some(cx.spawn(async move |review, cx| {
-            let grouped = cx
-                .background_spawn(async move { source.group(&index, &changes, &arranged) })
-                .await;
+            let grouped =
+                run_in_background(cx, move || source.group(&index, &changes, &arranged)).await;
             let _ = review.update(cx, |review, cx| {
                 review.regrouping = None;
                 if std::mem::take(&mut review.is_regrouping_late) {
@@ -60,16 +63,27 @@ impl LoadedReview {
     }
 
     /// Shows what an AI tool arranges while the review is open.
-    pub(super) fn follow_arrangements(refresh_time: Duration, cx: &mut Context<Self>) -> Task<()> {
-        let mut known_version = None;
+    pub(super) fn follow_arrangements(
+        arrangements: Arrangements,
+        worktree: WorktreeKey,
+        refresh_time: Duration,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let arrangements = BackgroundStore::new(arrangements, cx);
         cx.spawn(async move |review, cx| {
+            let mut known_version = None;
             loop {
                 cx.background_executor().timer(refresh_time).await;
+                let worktree = worktree.clone();
+                let read = arrangements.run(move |arrangements| {
+                    let version = arrangements.version().ok();
+                    (version != known_version).then(|| (version, arrangements.read(&worktree)))
+                });
+                let read = read.await;
                 let updated = review.update(cx, |review, cx| {
-                    let version = review.live.arrangements.version().ok();
-                    if version != known_version {
+                    if let Some((version, arranged)) = read {
                         known_version = version;
-                        review.read_arrangement(cx);
+                        review.take_over_arrangement(arranged, cx);
                     }
                 });
                 if updated.is_err() {
@@ -79,9 +93,13 @@ impl LoadedReview {
         })
     }
 
-    fn read_arrangement(&mut self, cx: &mut Context<Self>) {
+    fn take_over_arrangement(
+        &mut self,
+        arranged: Result<Vec<ArrangedGroup>, DatabaseError>,
+        cx: &mut Context<Self>,
+    ) {
         let live = &mut self.live;
-        match live.arrangements.read(&live.worktree) {
+        match arranged {
             Ok(arranged) if arranged == live.arranged => {}
             Ok(arranged) => {
                 live.arranged = arranged;
@@ -90,9 +108,8 @@ impl LoadedReview {
             }
             // The groups on screen stay.
             Err(error) => {
-                let text = t!("review.groups_not_read", reason = error.text()).to_string();
-                self.notice = Some(text.into());
-                cx.notify();
+                let text = t!("review.groups_not_read", reason = error.text());
+                self.notify_about(text.to_string(), cx);
             }
         }
     }
