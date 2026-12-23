@@ -198,6 +198,28 @@ fn a_stopped_session_waits_until_a_comment_makes_it_work() {
 }
 
 #[test]
+fn a_session_that_waits_before_its_program_is_known_still_waits() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    open_review(&data, "a", folder, folder);
+    let stop = stop("a", folder);
+
+    wait_for_comments(
+        &stop,
+        data.path(),
+        LONG_ENOUGH,
+        || {
+            answer_hook(&stop, data.path(), LONG_ENOUGH, Some(std::process::id())).unwrap();
+            assert_eq!(status(&data, folder), SessionStatus::Waiting);
+            comment(&data, folder, "Why?");
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+}
+
+#[test]
 fn a_comment_is_not_handed_to_an_event_that_can_not_take_it() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     comment(&data, worktree.path(), "Why?");
