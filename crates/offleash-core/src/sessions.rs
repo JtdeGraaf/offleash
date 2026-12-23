@@ -4,13 +4,22 @@ use std::collections::HashMap;
 use std::env;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use crate::comments::WorktreeKey;
+use crate::comments::{WorktreeKey, seconds_now};
 use crate::database::{DatabaseError, check_version, open_database, read_version};
 
 /// Claude Code sets it for the programs it starts.
 const SESSION_VARIABLE: &str = "CLAUDE_CODE_SESSION_ID";
+
+/// The same for the program the session itself runs in.
+const PROCESS_VARIABLE: &str = "CLAUDE_PID";
+
+/// The program of the session that started this one. Null when it doesn't say.
+pub fn session_process() -> Option<u32> {
+    env::var(PROCESS_VARIABLE).ok()?.parse().ok()
+}
 
 /// The session that started this program. Null when the user did, or an AI tool that doesn't say.
 pub fn current_session() -> Option<String> {
@@ -22,6 +31,95 @@ pub struct LinkedSession {
     pub id: String,
     /// What it calls itself.
     pub name: Option<String>,
+    /// Null when no hook told about it.
+    pub status: Option<SessionStatus>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Working,
+    /// It stopped, and a comment wakes it.
+    Waiting,
+    /// It stopped, and only the user can make it go on.
+    Stopped,
+    Closed,
+}
+
+/// What a hook tells about a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Activity {
+    Working,
+    Stopped,
+    Closed,
+}
+
+impl Activity {
+    fn saved(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Stopped => "stopped",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+struct SavedSession {
+    id: String,
+    name: Option<String>,
+    status: Option<String>,
+    status_at: Option<i64>,
+    process: Option<u32>,
+    is_listening: bool,
+}
+
+impl SavedSession {
+    fn look_up(self, running: &RunningPrograms) -> LinkedSession {
+        let is_gone = self
+            .process
+            .zip(self.status_at)
+            .is_some_and(|(process, since)| !running.has(process, since));
+        let status = self.status.as_deref().map(|status| match status {
+            "closed" => SessionStatus::Closed,
+            _ if is_gone => SessionStatus::Closed,
+            "working" => SessionStatus::Working,
+            _ if self.is_listening => SessionStatus::Waiting,
+            _ => SessionStatus::Stopped,
+        });
+        LinkedSession {
+            id: self.id,
+            name: self.name,
+            status,
+        }
+    }
+}
+
+/// Null when Windows doesn't tell. Then every program counts as running.
+struct RunningPrograms(Option<System>);
+
+impl RunningPrograms {
+    fn among(processes: impl Iterator<Item = u32>) -> Self {
+        let processes: Vec<Pid> = processes.map(Pid::from_u32).collect();
+        let mut system = System::new().ok();
+        if let Some(system) = &mut system
+            && !processes.is_empty()
+        {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&processes),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+        }
+        Self(system)
+    }
+
+    /// Windows gives the number of a program that ended to a new one.
+    fn has(&self, process: u32, since: i64) -> bool {
+        let Some(system) = &self.0 else {
+            return true;
+        };
+        let program = system.process(Pid::from_u32(process));
+        program.is_some_and(|program| program.start_time() as i64 <= since)
+    }
 }
 
 pub struct Sessions(Connection);
@@ -63,35 +161,54 @@ impl Sessions {
         &self,
         worktree: &WorktreeKey,
     ) -> Result<Option<LinkedSession>, DatabaseError> {
-        let session = self
-            .0
-            .query_row(
-                "SELECT id, name FROM review_sessions JOIN sessions ON id = session WHERE worktree = ?1",
-                [worktree.as_str()],
-                |row| {
-                    Ok(LinkedSession {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(session)
+        Ok(self.by_worktree()?.remove(worktree))
     }
 
-    /// The name of the session each review is linked to, for those that have one.
-    pub fn names_by_worktree(&self) -> Result<HashMap<WorktreeKey, String>, DatabaseError> {
-        let names = self
+    /// The session each review is linked to.
+    pub fn by_worktree(&self) -> Result<HashMap<WorktreeKey, LinkedSession>, DatabaseError> {
+        let saved: Vec<(WorktreeKey, SavedSession)> = self
             .0
             .prepare(
-                "SELECT worktree, name FROM review_sessions JOIN sessions ON id = session
-                 WHERE name IS NOT NULL",
+                "SELECT worktree, id, name, status, status_at, process, is_listening
+                 FROM review_sessions JOIN sessions ON id = session",
             )?
             .query_map([], |row| {
-                Ok((WorktreeKey::from_saved(row.get(0)?), row.get(1)?))
+                let session = SavedSession {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    status: row.get(3)?,
+                    status_at: row.get(4)?,
+                    process: row.get(5)?,
+                    is_listening: row.get(6)?,
+                };
+                Ok((WorktreeKey::from_saved(row.get(0)?), session))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(names)
+        let processes = saved.iter().filter_map(|(_, session)| session.process);
+        let running = RunningPrograms::among(processes);
+        let linked = saved
+            .into_iter()
+            .map(|(worktree, session)| (worktree, session.look_up(&running)));
+        Ok(linked.collect())
+    }
+
+    /// Remembers what a session does, when it opened a review. `process` is the program it runs in.
+    pub(crate) fn record(
+        &self,
+        session: &str,
+        activity: Activity,
+        process: Option<u32>,
+    ) -> Result<(), DatabaseError> {
+        check_version(&self.0)?;
+        // Another program means that the session was closed and continued, so what waited for it is gone too.
+        self.0.execute(
+            "UPDATE sessions
+             SET status = ?2, status_at = ?3, process = ?4,
+                 is_listening = CASE WHEN process IS ?4 THEN is_listening ELSE 0 END
+             WHERE id = ?1 AND (status IS NOT ?2 OR process IS NOT ?4)",
+            params![session, activity.saved(), seconds_now(), process],
+        )?;
+        Ok(())
     }
 
     /// A number that changes when another program saved something.
@@ -112,11 +229,20 @@ impl Sessions {
     pub(crate) fn start_waiting(&self, session: &str) -> Result<i64, DatabaseError> {
         check_version(&self.0)?;
         let waiter = self.0.query_row(
-            "UPDATE sessions SET waiter = waiter + 1 WHERE id = ?1 RETURNING waiter",
+            "UPDATE sessions SET waiter = waiter + 1, is_listening = 1 WHERE id = ?1 RETURNING waiter",
             [session],
             |row| row.get(0),
         )?;
         Ok(waiter)
+    }
+
+    /// The comments woke it up, so it works on them.
+    pub(crate) fn stop_waiting(&self, session: &str) -> Result<(), DatabaseError> {
+        self.0.execute(
+            "UPDATE sessions SET status = ?2, status_at = ?3, is_listening = 0 WHERE id = ?1",
+            params![session, Activity::Working.saved(), seconds_now()],
+        )?;
+        Ok(())
     }
 
     pub(crate) fn is_latest_waiter(

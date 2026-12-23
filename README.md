@@ -45,13 +45,23 @@ Claude can now open Offleash on the worktree it works in, find and show another 
 comments. This also works while Offleash is closed. Ask for example "open this in Offleash", "show me the worktree of
 HUUS-142", "handle my Offleash comments" or "group this review by feature".
 
-Optional: hooks hand new comments to Claude by themselves while it is still working. This repository has them in
-`.claude/settings.json`; copy the `hooks` part to `~/.claude/settings.json` to have them everywhere. The first runs
-after every step Claude takes, the second when it is about to stop. The third keeps waiting after that, for a week at
-most: when you comment on a review that session opened, it wakes up and goes on. No other session does.
+Optional: hooks hand new comments to Claude by themselves. This repository has them in `.claude/settings.json`; copy the
+`hooks` part to `~/.claude/settings.json` to have them everywhere. Claude then gets a comment at its next step. After it
+stopped, `offleash wait` keeps waiting for a week at most: when you comment on a review that session opened, it wakes up
+and goes on. No other session does.
 
-The bar of a review shows which session it belongs to, by the name the session gave itself. The last session that opens
-a worktree gets its comments.
+## Several sessions at once
+
+Every review has its own tab, with the name the AI session gave itself. The last session that opens a worktree gets its
+comments. A review that an agent opens while you are reading another one waits in a tab marked "new". With the hooks, a
+tab also shows what its session does:
+
+| Status | What happens with a comment |
+| --- | --- |
+| working | The agent gets it at its next step |
+| ready | The agent is done for now, and the comment wakes it up |
+| stopped | The agent gets it when you tell it to go on |
+| closed | It waits until the session is opened again, or another agent opens the review |
 
 ## Pull requests on GitHub
 
@@ -81,6 +91,8 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select the lines between, to comment on all of them |
 | Escape | Close what is open |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
+| Ctrl+W | Close the tab |
 
 ## Your editor
 

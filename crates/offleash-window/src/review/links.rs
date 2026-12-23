@@ -1,15 +1,11 @@
 //! What a review is connected to outside the code: the AI session that opened it, and its pull request.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
-use gpui_kit::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Task, div, rems,
-};
+use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Task, div};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::pull_requests::{PullRequest, read_pull_request};
 use offleash_core::sessions::{LinkedSession, Sessions};
@@ -19,11 +15,12 @@ use rust_i18n::t;
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::review::Review;
 
-const WIDEST_NAME_REMS: f32 = 16.;
+/// How often to see whether the session is still there.
+const PAUSE_BETWEEN_CHECKS: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Links {
-    session: Option<LinkedSession>,
+    pub(super) session: Option<LinkedSession>,
     pull_request: Option<PullRequest>,
     _updates: Vec<Task<()>>,
 }
@@ -59,13 +56,16 @@ fn keep_reading_session(
     let pause = Duration::from_millis(settings.refresh_milliseconds);
     Some(cx.spawn(async move |review, cx| {
         let mut known_version = None;
+        let mut checked_at = Instant::now();
         loop {
             // A database that is busy for a moment gets another try.
             let version = sessions.version().ok();
-            if version != known_version
+            let is_due = checked_at.elapsed() > PAUSE_BETWEEN_CHECKS;
+            if (version != known_version || is_due)
                 && let Ok(session) = sessions.session_of(&worktree)
             {
                 known_version = version;
+                checked_at = Instant::now();
                 let shown = review.update(cx, |review, cx| {
                     if review.links.session != session {
                         review.links.session = session;
@@ -108,39 +108,6 @@ fn keep_reading_pull_request(
 }
 
 impl Review {
-    pub(super) fn show_session(&self, cx: &Context<Self>) -> AnyElement {
-        let (name, hint) = match &self.links.session {
-            Some(LinkedSession { name, .. }) => {
-                let name = name.clone();
-                let unnamed = || t!("session.unnamed").to_string();
-                (
-                    name.unwrap_or_else(unnamed),
-                    t!("session.linked_hint").to_string(),
-                )
-            }
-            None => (
-                t!("session.none").to_string(),
-                t!("session.none_hint").to_string(),
-            ),
-        };
-        let color = match self.links.session {
-            Some(_) => cx.theme().foreground,
-            None => cx.theme().muted_foreground,
-        };
-        div()
-            .id("session")
-            .flex()
-            .items_center()
-            .gap_1()
-            .min_w_0()
-            .max_w(rems(WIDEST_NAME_REMS))
-            .text_color(color)
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-            .child(Icon::new(IconName::Bot).small().flex_none())
-            .child(div().min_w_0().truncate().child(name))
-            .into_any_element()
-    }
-
     pub(super) fn show_pull_request(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let pull_request = self.links.pull_request.as_ref()?;
         let url = pull_request.url.clone();

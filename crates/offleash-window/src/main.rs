@@ -9,6 +9,7 @@ mod inbox;
 mod peek;
 mod pull_request;
 mod review;
+mod session;
 mod shell;
 mod side_panel;
 mod theme;
@@ -63,6 +64,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
         init(cx);
         theme::apply(cx);
         review::bind_keys(cx);
+        shell::bind_keys(cx);
 
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {

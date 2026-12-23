@@ -26,6 +26,7 @@ use offleash_core::branches::Branches;
 use offleash_core::changes::FileChange;
 use offleash_core::inbox::Worktree;
 use offleash_core::reviewed::ReviewState;
+use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent};
@@ -51,6 +52,7 @@ use crate::side_panel::{PanelEvent, SidePanel};
 
 pub use crate::review::comparing::ComparisonChosen;
 pub use crate::review::live::{Source, jump_to_line};
+pub use crate::review::stepping::Step;
 pub use crate::review::view::bind_keys;
 
 /// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
@@ -106,9 +108,6 @@ pub struct Review {
 /// After git failed, such as on a file that another program had open.
 const TIME_UNTIL_RETRY: Duration = Duration::from_secs(2);
 
-pub struct ReviewClosed;
-
-impl EventEmitter<ReviewClosed> for Review {}
 impl EventEmitter<ComparisonChosen> for Review {}
 
 /// The branch to show.
@@ -138,15 +137,6 @@ enum Content {
 }
 
 impl Opened {
-    pub fn title(&self) -> String {
-        t!(
-            "review.title",
-            repository = self.repository,
-            name = self.name
-        )
-        .to_string()
-    }
-
     /// What another program asked for.
     pub fn asked(worktree: &Worktree, request: WindowRequest) -> Self {
         let opened = Self::from(worktree);
@@ -328,10 +318,34 @@ impl Review {
     }
 
     pub fn shows(&self, opened: &Opened) -> bool {
+        self.shows_branch(opened) && self.base == opened.base
+    }
+
+    /// Whatever it is compared with.
+    pub fn shows_branch(&self, opened: &Opened) -> bool {
         self.folder == opened.folder
             && self.version == opened.version
             && self.branch == opened.branch
-            && self.base == opened.base
+    }
+
+    pub fn repository(&self) -> &SharedString {
+        &self.repository
+    }
+
+    /// The branch, or the folder when a commit is checked out.
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
+    /// The AI session the comments go to.
+    pub fn session(&self) -> Option<&LinkedSession> {
+        self.links.session.as_ref()
+    }
+
+    /// So the keys work right after it came on screen.
+    pub fn take_focus(&mut self, cx: &mut Context<Self>) {
+        self.wants_focus_on_code = !self.is_writing(cx);
+        cx.notify();
     }
 
     /// Shows what the worktree is now, but never with a comment that isn't saved.
@@ -343,15 +357,6 @@ impl Review {
             cx.notify();
         } else {
             cx.emit(ComparisonChosen(opened));
-        }
-    }
-
-    /// Goes back to the inbox, but never with a comment that isn't saved.
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        if self.is_writing(cx) {
-            self.ask_to_save(cx);
-        } else {
-            cx.emit(ReviewClosed);
         }
     }
 

@@ -2,10 +2,11 @@ mod repository;
 
 use std::io;
 use std::path::Path;
+use std::process::{self, Command};
 
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
-use offleash_core::sessions::{LinkedSession, Sessions};
+use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -19,7 +20,7 @@ fn a_hook_gets_each_comment_once() {
     comment(&data, worktree.path(), "Use the clock");
     let stop = stop("a", worktree.path());
 
-    let answer = answer_hook(&stop, data.path(), LONG_ENOUGH).unwrap();
+    let answer = answer_hook(&stop, data.path(), LONG_ENOUGH, None).unwrap();
     let answer: Value = serde_json::from_str(&answer.unwrap()).unwrap();
 
     assert_eq!(answer["hookSpecificOutput"]["hookEventName"], "Stop");
@@ -29,7 +30,10 @@ fn a_hook_gets_each_comment_once() {
     assert!(text.ends_with(
         "Comment 1 on src/Page.java:12\nCode: save();\nThe user says: Use the clock\n\n"
     ));
-    assert_eq!(answer_hook(&stop, data.path(), LONG_ENOUGH).unwrap(), None);
+    assert_eq!(
+        answer_hook(&stop, data.path(), LONG_ENOUGH, None).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -40,7 +44,7 @@ fn a_hook_leaves_comments_for_the_main_conversation() {
         "session_id": "a", "cwd": worktree.path(), "hook_event_name": "PostToolBatch", "agent_id": "b"
     });
 
-    let answer = answer_hook(&input.to_string(), data.path(), LONG_ENOUGH);
+    let answer = answer_hook(&input.to_string(), data.path(), LONG_ENOUGH, None);
 
     assert_eq!(answer.unwrap(), None);
     assert!(is_new(&data, worktree.path()));
@@ -53,7 +57,7 @@ fn comments_that_do_not_fit_wait_for_the_next_hook() {
     comment(&data, worktree.path(), &"longer ".repeat(1000));
     let stop = stop("a", worktree.path());
     let answer = || {
-        answer_hook(&stop, data.path(), LONG_ENOUGH)
+        answer_hook(&stop, data.path(), LONG_ENOUGH, None)
             .unwrap()
             .unwrap()
     };
@@ -72,10 +76,15 @@ fn comments_go_to_the_session_that_opened_the_review_and_to_no_other() {
 
     let working_there = stop("other", worktree.path());
     assert_eq!(
-        answer_hook(&working_there, data.path(), LONG_ENOUGH).unwrap(),
+        answer_hook(&working_there, data.path(), LONG_ENOUGH, None).unwrap(),
         None
     );
-    let opener = answer_hook(&stop("opener", elsewhere.path()), data.path(), LONG_ENOUGH);
+    let opener = answer_hook(
+        &stop("opener", elsewhere.path()),
+        data.path(),
+        LONG_ENOUGH,
+        None,
+    );
     assert!(opener.unwrap().unwrap().contains("The user says: Why?"));
 }
 
@@ -90,6 +99,7 @@ fn a_later_session_takes_the_review_over() {
     let linked = LinkedSession {
         id: "second".to_owned(),
         name: Some("second".to_owned()),
+        status: Some(SessionStatus::Working),
     };
     assert_eq!(sessions.session_of(&key).unwrap(), Some(linked));
     assert_eq!(sessions.worktrees_of("first").unwrap(), []);
@@ -103,7 +113,7 @@ fn a_session_keeps_its_name_until_it_gives_another() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     let mut name_after = |name| {
         sessions.link("a", name, &key).unwrap();
-        sessions.names_by_worktree().unwrap().remove(&key)
+        sessions.session_of(&key).unwrap().unwrap().name
     };
 
     assert_eq!(name_after(None), None);
@@ -114,6 +124,73 @@ fn a_session_keeps_its_name_until_it_gives_another() {
     assert_eq!(name_after(Some(" ")).unwrap(), "Bigger buttons");
     assert_eq!(name_after(None).unwrap(), "Bigger buttons");
     assert_eq!(name_after(Some("Sounds")).unwrap(), "Sounds");
+}
+
+#[test]
+fn a_review_tells_what_its_session_does() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    open_review(&data, "a", folder, folder);
+    let status_after = |event: &str, process| {
+        let input = json!({ "session_id": "a", "cwd": folder, "hook_event_name": event });
+        answer_hook(&input.to_string(), data.path(), LONG_ENOUGH, process).unwrap();
+        status(&data, folder)
+    };
+    let own = Some(process::id());
+
+    assert_eq!(status_after("Stop", own), SessionStatus::Stopped);
+    assert_eq!(
+        status_after("UserPromptSubmit", own),
+        SessionStatus::Working
+    );
+    assert_eq!(status_after("Interrupt", own), SessionStatus::Stopped);
+    assert_eq!(status_after("PostToolBatch", own), SessionStatus::Working);
+    assert_eq!(status_after("Notification", own), SessionStatus::Working);
+    assert_eq!(status_after("SessionEnd", own), SessionStatus::Closed);
+
+    let mut ended = Command::new("git").arg("--version").spawn().unwrap();
+    ended.wait().unwrap();
+    assert_eq!(
+        status_after("PostToolBatch", Some(ended.id())),
+        SessionStatus::Closed
+    );
+}
+
+#[test]
+fn a_stopped_session_waits_until_a_comment_makes_it_work() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    open_review(&data, "a", folder, folder);
+    let stop = stop("a", folder);
+    answer_hook(&stop, data.path(), LONG_ENOUGH, None).unwrap();
+
+    wait_for_comments(
+        &stop,
+        data.path(),
+        LONG_ENOUGH,
+        || {
+            assert_eq!(status(&data, folder), SessionStatus::Waiting);
+            comment(&data, folder, "Why?");
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    assert_eq!(status(&data, folder), SessionStatus::Working);
+}
+
+#[test]
+fn a_comment_is_not_handed_to_an_event_that_can_not_take_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    comment(&data, worktree.path(), "Why?");
+    let input =
+        json!({ "session_id": "a", "cwd": worktree.path(), "hook_event_name": "SessionEnd" });
+
+    let answer = answer_hook(&input.to_string(), data.path(), LONG_ENOUGH, None);
+
+    assert_eq!(answer.unwrap(), None);
+    assert!(is_new(&data, worktree.path()));
 }
 
 #[test]
@@ -218,7 +295,7 @@ fn open_review(data: &TempDir, session: &str, works_in: &Path, opened: &Path) {
             { "tool_name": "mcp__offleash__open_review", "tool_input": { "folder": opened, "session_name": session } }
         ]
     });
-    let answer = answer_hook(&input.to_string(), data.path(), LONG_ENOUGH);
+    let answer = answer_hook(&input.to_string(), data.path(), LONG_ENOUGH, None);
     assert_eq!(answer.unwrap(), None);
 }
 
@@ -244,6 +321,13 @@ fn save_comment(data: &TempDir, worktree: &Path, text: &str, is_held: bool) {
     let store = CommentStore::open(data.path()).unwrap();
     let key = WorktreeKey::find(worktree).unwrap();
     store.add(&key, &comment).unwrap();
+}
+
+fn status(data: &TempDir, worktree: &Path) -> SessionStatus {
+    let key = WorktreeKey::find(worktree).unwrap();
+    let sessions = Sessions::open(data.path()).unwrap();
+    let session = sessions.session_of(&key).unwrap().unwrap();
+    session.status.unwrap()
 }
 
 fn is_new(data: &TempDir, worktree: &Path) -> bool {

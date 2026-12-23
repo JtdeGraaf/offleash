@@ -19,12 +19,13 @@ use offleash_core::inbox::{
 };
 use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
-use offleash_core::sessions::Sessions;
+use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::pull_request::{pull_request_color, pull_request_text};
+use crate::session::{status_color, status_text};
 use crate::time::text_for_age;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
@@ -71,8 +72,8 @@ struct ReadPullRequests {
 /// What the user did with a worktree.
 #[derive(Clone)]
 struct ReviewSoFar {
-    /// The name of the AI session that opened it.
-    session: Option<SharedString>,
+    /// The AI session that opened it.
+    session: Option<LinkedSession>,
     comments: CommentCounts,
     /// With when it was on screen. Null for one that never was.
     progress: Option<(Progress, SystemTime)>,
@@ -83,7 +84,7 @@ struct ReviewSoFar {
 struct SavedReviews {
     comments: HashMap<WorktreeKey, CommentCounts>,
     progress: ProgressByBranch,
-    sessions: HashMap<WorktreeKey, String>,
+    sessions: HashMap<WorktreeKey, LinkedSession>,
 }
 
 impl SavedReviews {
@@ -92,7 +93,7 @@ impl SavedReviews {
         let comments = self.comments.get(&key).copied().unwrap_or_default();
         let branch = worktree.branch.clone().unwrap_or_default();
         Some(ReviewSoFar {
-            session: self.sessions.get(&key).map(SharedString::from),
+            session: self.sessions.get(&key).cloned(),
             comments,
             progress: self.progress.get(&(key, branch)).copied(),
         })
@@ -475,6 +476,7 @@ fn show_worktree(
     cx: &Context<Inbox>,
 ) -> AnyElement {
     let opened = worktree.clone();
+    let session = review.and_then(|review| review.session.as_ref());
     let quiet = cx.theme().muted_foreground;
     let row = div()
         .flex()
@@ -493,8 +495,14 @@ fn show_worktree(
                         .min_w_0()
                         .truncate()
                         .text_color(quiet)
-                        .children(review.and_then(|review| review.session.clone())),
-                ),
+                        .children(session.and_then(|session| session.name.clone())),
+                )
+                .children(session.and_then(|session| session.status).map(|status| {
+                    div()
+                        .flex_none()
+                        .text_color(status_color(status, cx))
+                        .child(status_text(status))
+                })),
         )
         .children(review.and_then(|review| show_comment_counts(review.comments, cx)))
         .child(
@@ -610,7 +618,7 @@ fn read_settings_and_reviews() -> Result<(Settings, SavedReviews), SettingsError
             .unwrap_or_default(),
         progress: read_progress(&data_folder).unwrap_or_default(),
         sessions: Sessions::open(&data_folder)
-            .and_then(|sessions| sessions.names_by_worktree())
+            .and_then(|sessions| sessions.by_worktree())
             .unwrap_or_default(),
     };
     Ok((settings, reviews))

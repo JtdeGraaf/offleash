@@ -95,6 +95,7 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
     let session = LinkedSession {
         id: SESSION.to_owned(),
         name: Some("Share a list".to_owned()),
+        status: None,
     };
     assert_eq!(linked.unwrap(), Some(session));
 }

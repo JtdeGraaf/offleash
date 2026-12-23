@@ -101,7 +101,10 @@ Including while an agent is building.
 - [x] Reply to an answer, and hold comments back to send them together.
 - [x] A comment wakes the session that opened the review after it stopped, and no other one. Tried with two real Claude
       Code sessions in one worktree.
-- [x] See which session a review belongs to.
+- [x] See which session a review belongs to, and whether it is working, ready for comments, stopped or closed.
+- [x] A tab for every review, so several sessions can be reviewed at the same time.
+- [ ] Show when a session asks for permission. No hook tells when the answer was given.
+- [ ] Open the same tabs again after a restart.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.
 - [x] An agent makes, names and reorders the groups of a review, with a note for each.

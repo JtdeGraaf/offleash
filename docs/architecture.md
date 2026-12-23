@@ -38,13 +38,16 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `offleash mcp` is the MCP server. An AI tool starts one for each session and talks to it over standard input and
   output, so there is no port, and it works while the window is closed.
 - `window.rs` is how others reach the window: they save a request, and start the program when nobody holds
-  `window.lock`. The window never switches away from a comment that isn't saved yet.
+  `window.lock`. While the user reads a review in Offleash itself, another one opens in a tab behind it.
 - `offleash hook` answers a Claude Code hook with the comments Claude has not seen yet. Every comment is handed over
   once, and never to a subagent.
 - `sessions.rs` knows which session a review belongs to: the last one that opened it, through `open_review` or
   `offleash open`. Its comments go to no other session. Without one, they go to any session that works in the worktree.
 - `offleash wait` runs in the background after a session stopped. A comment ends it with exit code 2, which wakes that
   session. A later wait of the same session replaces it, and it ends when nobody reads its output any more.
+- The hooks also tell what a session does. A session whose program is gone counts as closed, whatever it said last.
+- `shell.rs` has a tab for each open review, and `shell/tab_strip.rs` draws them. A review in another tab stays alive, with
+  its unsaved comment.
 - `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.

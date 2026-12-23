@@ -17,7 +17,7 @@ pub(super) struct CurrentChange {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Step {
+pub enum Step {
     Next,
     Previous,
 }

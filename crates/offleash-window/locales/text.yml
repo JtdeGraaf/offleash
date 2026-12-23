@@ -61,14 +61,26 @@ pull_request:
   open_in_browser:
     en: Open the pull request in your browser
 session:
-  unnamed:
-    en: Session without a name
-  linked_hint:
-    en: The AI session that opened this review. Your comments go to it, and to no other.
-  none:
-    en: No session
+  working:
+    en: working
+  waiting:
+    en: ready
+  stopped:
+    en: stopped
+  closed:
+    en: closed
+  working_hint:
+    en: The agent is working. It gets your comments at its next step.
+  waiting_hint:
+    en: The agent is done for now. A comment wakes it up.
+  stopped_hint:
+    en: The agent stopped, and a comment doesn't wake it up. It gets your comments when you tell it to go on.
+  closed_hint:
+    en: The session is closed. Your comments wait until it is opened again, or another agent opens this review.
+  unknown_hint:
+    en: The agent that opened this review gets your comments.
   none_hint:
-    en: No AI session opened this review. Your comments go to the next one that works in this worktree.
+    en: No agent opened this review. Your comments go to the next one that works in this worktree.
 time:
   unknown:
     en: unknown
@@ -256,17 +268,15 @@ window:
     en: "AI tools can't open worktrees here: %{reason}"
   not_shown:
     en: "The worktree could not be opened: %{reason}"
-  waiting:
-    en: "An AI tool wants to show %{title}. Your comment is not saved yet."
-  show:
-    en: Discard my comment and show it
+  new:
+    en: new
+  close_tab:
+    en: "Close %{title}"
 review:
   loading:
     en: Reading the changes…
   empty:
     en: "No changes since %{base} yet"
-  title:
-    en: "%{repository} · %{name}"
   branch:
     en: Branch to review
   compared_with:
@@ -279,8 +289,6 @@ review:
     en: Search branches
   branches_not_read:
     en: "The branches could not be read: %{reason}"
-  back:
-    en: Inbox
   follow:
     en: Follow
   edit:

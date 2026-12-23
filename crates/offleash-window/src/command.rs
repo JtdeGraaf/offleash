@@ -12,7 +12,7 @@ use std::{env, fs, thread};
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentError, WorktreeKey};
 use offleash_core::mcp::{ask_for_window, serve};
-use offleash_core::sessions::{Sessions, current_session};
+use offleash_core::sessions::{Sessions, current_session, session_process};
 use offleash_core::settings::{SettingsFile, find_data_folder};
 use offleash_core::window::WindowRequest;
 
@@ -25,7 +25,12 @@ pub fn hook() -> Result<(), Box<dyn Error>> {
     io::stdin().read_to_string(&mut input)?;
     let folder = find_data_folder()?;
     let settings = SettingsFile::in_folder(&folder).read()?;
-    match answer_hook(&input, &folder, settings.longest_hook_text) {
+    match answer_hook(
+        &input,
+        &folder,
+        settings.longest_hook_text,
+        session_process(),
+    ) {
         Ok(answer) => print!("{}", answer.unwrap_or_default()),
         // The comments go along the next time.
         Err(HookError::Comments(CommentError::Database(error))) if error.is_busy() => {}

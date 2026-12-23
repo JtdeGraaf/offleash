@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · One window, with a tab for each review
+
+Not a window for each AI session. A review an agent opens never takes the place of what Jan is reading.
+**Why:** several agents work at the same time. Tabs with the name and status of each session show all of them in one
+place, while windows have to be searched for. The price: every open tab keeps its worktree up to date in the background.
+
 ## 2026-12-23 · A comment wakes the session that opened the review, and no other
 
 A review belongs to the last AI session that opened it, and shows its name. Only that session gets the comments, also

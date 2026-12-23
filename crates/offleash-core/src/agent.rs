@@ -15,7 +15,7 @@ use crate::database::DatabaseError;
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
 use crate::inbox::{Worktree, read_branch};
-use crate::sessions::Sessions;
+use crate::sessions::{Activity, Sessions};
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 /// What the tool is called in Claude Code, after a part that depends on how the server was added.
@@ -51,6 +51,26 @@ struct HookInput {
     tool_calls: Vec<ToolCall>,
 }
 
+impl HookInput {
+    /// Null for an event Offleash doesn't use.
+    fn activity(&self) -> Option<Activity> {
+        match self.hook_event_name.as_str() {
+            "UserPromptSubmit" | "PostToolBatch" => Some(Activity::Working),
+            "Stop" | "StopFailure" | "Interrupt" => Some(Activity::Stopped),
+            "SessionEnd" => Some(Activity::Closed),
+            _ => None,
+        }
+    }
+
+    /// Claude Code ignores the answer to the other events, and the comments would be lost.
+    fn can_take_comments(&self) -> bool {
+        matches!(
+            self.hook_event_name.as_str(),
+            "UserPromptSubmit" | "PostToolBatch" | "Stop"
+        )
+    }
+}
+
 #[derive(Deserialize)]
 struct ToolCall {
     tool_name: String,
@@ -69,11 +89,13 @@ impl ToolCall {
     }
 }
 
-/// The answer to a Claude Code hook: the new comments for this session, if there are any.
+/// The answer to a Claude Code hook: the new comments for this session, if there are any. `process` is the program the
+/// session runs in.
 pub fn answer_hook(
     input: &str,
     data_folder: &Path,
     longest_text: usize,
+    process: Option<u32>,
 ) -> Result<Option<String>, HookError> {
     let input: HookInput = serde_json::from_str(input)?;
     let mut sessions = Sessions::open(data_folder)?;
@@ -82,6 +104,13 @@ pub fn answer_hook(
     }
     // A subagent knows only its own task, so comments wait for the main conversation.
     if input.agent_id.is_some() {
+        return Ok(None);
+    }
+    let Some(activity) = input.activity() else {
+        return Ok(None);
+    };
+    sessions.record(&input.session_id, activity, process)?;
+    if !input.can_take_comments() {
         return Ok(None);
     }
 
@@ -98,6 +127,10 @@ pub fn answer_hook(
         answer = Some(output.to_string());
         Ok(())
     })?;
+    if answer.is_some() {
+        // Comments keep a session going that was about to stop.
+        sessions.record(&input.session_id, Activity::Working, process)?;
+    }
     Ok(answer)
 }
 
@@ -148,7 +181,10 @@ pub fn wait_for_comments(
                 return Ok(Waited::NotNeeded);
             }
             match hand_over_new(&mut store, &worktrees, longest_text, &mut hand_over) {
-                Ok(true) => return Ok(Waited::HandedOver),
+                Ok(true) => {
+                    sessions.stop_waiting(&session)?;
+                    return Ok(Waited::HandedOver);
+                }
                 Ok(false) => known_version = Some(version),
                 // Another program is writing, so look again after the pause.
                 Err(HookError::Comments(CommentError::Database(error))) if error.is_busy() => {}
