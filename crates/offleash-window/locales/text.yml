@@ -39,6 +39,36 @@ inbox:
     en: Hide the ones without recent changes
   repository_not_read:
     en: "%{path} could not be read: %{reason}"
+  pull_requests_not_read:
+    en: "The pull requests of %{path} could not be read: %{reason}"
+pull_request:
+  merged:
+    en: merged
+  closed:
+    en: closed
+  checks_failed:
+    en: checks failed
+  changes_requested:
+    en: changes requested
+  draft:
+    en: draft
+  checks_running:
+    en: checks running
+  approved:
+    en: approved
+  open:
+    en: open
+  open_in_browser:
+    en: Open the pull request in your browser
+session:
+  unnamed:
+    en: Session without a name
+  linked_hint:
+    en: The AI session that opened this review. Your comments go to it, and to no other.
+  none:
+    en: No session
+  none_hint:
+    en: No AI session opened this review. Your comments go to the next one that works in this worktree.
 time:
   unknown:
     en: unknown
@@ -316,6 +346,14 @@ error:
     en: "%{path} does not exist any more."
   editor_not_started:
     en: "The editor could not be started: %{reason}"
+  github_not_started:
+    en: "The GitHub CLI could not be started: %{reason}"
+  github_failed:
+    en: "The GitHub CLI says: %{reason}"
+  github_no_answer:
+    en: "GitHub gave no answer in %{seconds} seconds."
+  github_not_understood:
+    en: "The GitHub CLI gave an answer Offleash doesn't understand: %{reason}"
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:

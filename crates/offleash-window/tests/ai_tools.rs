@@ -9,12 +9,15 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use repository::{run_git, worktree_with_one_commit};
+
+const SESSION: &str = "0d9c";
 
 #[test]
 fn an_ai_tool_reads_and_resolves_comments() {
@@ -70,7 +73,9 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
         path.canonicalize().unwrap()
     );
 
-    let shown = json!({ "folder": path, "file": "src\\Page.java", "line": 3 });
+    let shown = json!({
+        "folder": path, "session_name": "Share a list", "file": "src\\Page.java", "line": 3
+    });
     assert_eq!(
         tool.call("open_review", &shown),
         format!("Offleash shows {listed_path}.")
@@ -85,6 +90,13 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
             line: Some(3),
         })
     );
+    let sessions = Sessions::open(data.path()).unwrap();
+    let linked = sessions.session_of(&WorktreeKey::find(&path).unwrap());
+    let session = LinkedSession {
+        id: SESSION.to_owned(),
+        name: Some("Share a list".to_owned()),
+    };
+    assert_eq!(linked.unwrap(), Some(session));
 }
 
 #[test]
@@ -144,7 +156,10 @@ fn a_folder_without_git_can_not_be_shown() {
     let _lock = claim_window(data.path()).unwrap().unwrap();
     let mut tool = AiTool::start(data.path());
 
-    let answer = tool.call("open_review", &json!({ "folder": folder.path() }));
+    let answer = tool.call(
+        "open_review",
+        &json!({ "folder": folder.path(), "session_name": "Notes" }),
+    );
 
     assert!(answer.starts_with("git failed: "), "{answer}");
     let requests = WindowRequests::open(data.path()).unwrap();
@@ -155,12 +170,46 @@ fn a_folder_without_git_can_not_be_shown() {
 fn the_hook_hands_over_a_comment_and_reports_its_own_mistakes() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     add_comment(worktree.path(), data.path(), "Keep this");
-    let input = json!({ "cwd": worktree.path(), "hook_event_name": "Stop" }).to_string();
+    let input = stop(worktree.path());
 
-    let (is_ok, answer) = run_hook(data.path(), &input);
-    assert!(is_ok && answer.contains("Keep this"), "{answer}");
-    assert_eq!(run_hook(data.path(), &input), (true, String::new()));
-    assert_eq!(run_hook(data.path(), "no json"), (false, String::new()));
+    let (code, answer) = run_hook(data.path(), &input);
+    assert!(code == 0 && answer.contains("Keep this"), "{answer}");
+    assert_eq!(run_hook(data.path(), &input), (0, String::new()));
+    assert_eq!(run_hook(data.path(), "no json"), (1, String::new()));
+}
+
+#[test]
+fn a_comment_wakes_the_session_that_opened_the_review() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let mut sessions = Sessions::open(data.path()).unwrap();
+    sessions.link(SESSION, None, &key).unwrap();
+    let waiting = start_with_input(data.path(), "wait", &stop(worktree.path()));
+
+    add_comment(worktree.path(), data.path(), "Keep this");
+
+    let output = waiting.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    // The code that tells Claude Code to go on.
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text.contains("The user says: Keep this"), "{text}");
+}
+
+#[test]
+fn waiting_ends_when_the_session_is_gone() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let mut sessions = Sessions::open(data.path()).unwrap();
+    sessions.link(SESSION, None, &key).unwrap();
+    let mut waiting = start_with_input(data.path(), "wait", &stop(worktree.path()));
+
+    drop(waiting.stdout.take());
+
+    assert_eq!(waiting.wait().unwrap().code(), Some(1));
+}
+
+fn stop(folder: &Path) -> String {
+    json!({ "session_id": SESSION, "cwd": folder, "hook_event_name": "Stop" }).to_string()
 }
 
 fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {
@@ -189,19 +238,24 @@ fn offleash(data: &Path, command: &str) -> Command {
     program
         .arg(command)
         .env("OFFLEASH_DATA", data)
+        .env("CLAUDE_CODE_SESSION_ID", SESSION)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     program
 }
 
-fn run_hook(data: &Path, input: &str) -> (bool, String) {
-    let mut hook = offleash(data, "hook").spawn().unwrap();
-    let mut stdin = hook.stdin.take().unwrap();
+fn start_with_input(data: &Path, command: &str, input: &str) -> Child {
+    let mut program = offleash(data, command).spawn().unwrap();
+    let mut stdin = program.stdin.take().unwrap();
     stdin.write_all(input.as_bytes()).unwrap();
-    drop(stdin);
+    program
+}
+
+fn run_hook(data: &Path, input: &str) -> (i32, String) {
+    let hook = start_with_input(data, "hook", input);
     let output = hook.wait_with_output().unwrap();
     (
-        output.status.success(),
+        output.status.code().unwrap(),
         String::from_utf8(output.stdout).unwrap(),
     )
 }

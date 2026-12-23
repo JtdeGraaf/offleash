@@ -17,11 +17,14 @@ use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
+use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
+use offleash_core::sessions::Sessions;
 use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
+use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::time::text_for_age;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
@@ -33,6 +36,9 @@ pub struct Inbox {
     /// Why the last chosen folder was not added.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
+    /// By the folder of the repository.
+    pull_requests: HashMap<PathBuf, ReadPullRequests>,
+    reading_pull_requests: Option<Task<()>>,
     /// Made on the first draw, because it needs the window.
     search: Option<Entity<InputState>>,
 }
@@ -54,9 +60,19 @@ struct ReadRepository {
     reviews: HashMap<PathBuf, ReviewSoFar>,
 }
 
+/// What GitHub said the last time.
+#[derive(Default)]
+struct ReadPullRequests {
+    by_branch: PullRequestsByBranch,
+    /// Why there is nothing newer.
+    problem: Option<SharedString>,
+}
+
 /// What the user did with a worktree.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ReviewSoFar {
+    /// The name of the AI session that opened it.
+    session: Option<SharedString>,
     comments: CommentCounts,
     /// With when it was on screen. Null for one that never was.
     progress: Option<(Progress, SystemTime)>,
@@ -67,6 +83,7 @@ struct ReviewSoFar {
 struct SavedReviews {
     comments: HashMap<WorktreeKey, CommentCounts>,
     progress: ProgressByBranch,
+    sessions: HashMap<WorktreeKey, String>,
 }
 
 impl SavedReviews {
@@ -75,6 +92,7 @@ impl SavedReviews {
         let comments = self.comments.get(&key).copied().unwrap_or_default();
         let branch = worktree.branch.clone().unwrap_or_default();
         Some(ReviewSoFar {
+            session: self.sessions.get(&key).map(SharedString::from),
             comments,
             progress: self.progress.get(&(key, branch)).copied(),
         })
@@ -118,6 +136,14 @@ impl Found {
             .find_map(|read| read.reviews.get(&worktree.path))
     }
 
+    fn repository_of(&self, worktree: &Worktree) -> Option<&Path> {
+        self.repositories.iter().find_map(|(folder, read)| {
+            let read = read.as_ref()?.as_ref().ok()?;
+            let is_here = read.worktrees.iter().any(|one| one.path == worktree.path);
+            is_here.then_some(folder.as_path())
+        })
+    }
+
     /// Work with open comments isn't done, however old it is.
     fn is_active(&self, entry: &Entry, now: SystemTime) -> bool {
         let days = self.settings.active_days;
@@ -141,15 +167,46 @@ impl Inbox {
             shows_older: false,
             notice: None,
             reading: None,
+            pull_requests: HashMap::new(),
+            reading_pull_requests: None,
             search: None,
         }
     }
 
     pub fn pause(&mut self) {
         self.reading = None;
+        self.reading_pull_requests = None;
+    }
+
+    fn keep_reading_pull_requests(&mut self, cx: &mut Context<Self>) {
+        self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
+            loop {
+                let read = cx.background_spawn(async { SettingsFile::find()?.read() });
+                // Reading the worktrees tells about a mistake in the settings.
+                let Ok(settings) = read.await else {
+                    return;
+                };
+                let readings: Vec<Task<()>> = settings
+                    .repositories
+                    .iter()
+                    .map(|folder| read_pull_requests_aside(inbox.clone(), folder, cx))
+                    .collect();
+                for reading in readings {
+                    reading.await;
+                }
+                let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
+                cx.background_executor().timer(pause).await;
+            }
+        }));
+    }
+
+    fn pull_request_of(&self, worktree: &Worktree, found: &Found) -> Option<&PullRequest> {
+        let read = self.pull_requests.get(found.repository_of(worktree)?)?;
+        read.by_branch.get(worktree.branch.as_ref()?)
     }
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
+        self.keep_reading_pull_requests(cx);
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
                 let read = cx.background_spawn(async { read_settings_and_reviews() });
@@ -274,7 +331,11 @@ impl Inbox {
         let entries = active
             .into_iter()
             .chain(shown_older)
-            .map(|entry| show_entry(entry, found, now, cx));
+            .map(|entry| self.show_entry(entry, found, now, cx));
+        let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
+            let problem = self.pull_requests.get(folder)?.problem.clone()?;
+            Some(Label::new(problem).text_color(cx.theme().muted_foreground))
+        });
         let list = div()
             .id("worktrees")
             .flex()
@@ -285,6 +346,7 @@ impl Inbox {
             .pb_4()
             .overflow_y_scroll()
             .children(problems)
+            .children(github_problems)
             .children(unread)
             .children(entries)
             .children(is_nothing_found.then(|| {
@@ -309,6 +371,29 @@ impl Inbox {
                 cx.notify();
             }));
         list.child(div().flex().pt_2().child(toggle))
+            .into_any_element()
+    }
+
+    fn show_entry(
+        &self,
+        entry: &Entry,
+        found: &Found,
+        now: SystemTime,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let ticket = ticket_text(entry);
+        let rows = entry.worktrees.iter().map(|worktree| {
+            let pull_request = self.pull_request_of(worktree, found);
+            show_worktree(worktree, found.review_of(worktree), pull_request, now, cx)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().w_24().flex_none().pt_1().child(Label::new(ticket)))
+            .child(div().flex().flex_col().flex_1().min_w_0().children(rows))
             .into_any_element()
     }
 }
@@ -382,26 +467,10 @@ fn ticket_text(entry: &Entry) -> String {
     }
 }
 
-fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>) -> AnyElement {
-    let ticket = ticket_text(entry);
-    let rows = entry
-        .worktrees
-        .iter()
-        .map(|worktree| show_worktree(worktree, found.review_of(worktree), now, cx));
-    div()
-        .flex()
-        .flex_none()
-        .py_1()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(div().w_24().flex_none().pt_1().child(Label::new(ticket)))
-        .child(div().flex().flex_col().flex_1().min_w_0().children(rows))
-        .into_any_element()
-}
-
 fn show_worktree(
     worktree: &Worktree,
     review: Option<&ReviewSoFar>,
+    pull_request: Option<&PullRequest>,
     now: SystemTime,
     cx: &Context<Inbox>,
 ) -> AnyElement {
@@ -413,12 +482,31 @@ fn show_worktree(
         .gap_4()
         .child(
             div()
+                .flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .child(worktree_name(worktree)),
+                .gap_3()
+                .child(div().flex_none().child(worktree_name(worktree)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(quiet)
+                        .children(review.and_then(|review| review.session.clone())),
+                ),
         )
         .children(review.and_then(|review| show_comment_counts(review.comments, cx)))
+        .child(
+            div()
+                .w_48()
+                .flex_none()
+                .children(pull_request.map(|pull_request| {
+                    div()
+                        .text_color(pull_request_color(pull_request.status, cx))
+                        .child(pull_request_text(pull_request))
+                })),
+        )
         .child(
             div().w_32().flex_none().text_color(quiet).child(
                 review
@@ -521,6 +609,9 @@ fn read_settings_and_reviews() -> Result<(Settings, SavedReviews), SettingsError
             .and_then(|store| store.count_by_worktree().ok())
             .unwrap_or_default(),
         progress: read_progress(&data_folder).unwrap_or_default(),
+        sessions: Sessions::open(&data_folder)
+            .and_then(|sessions| sessions.names_by_worktree())
+            .unwrap_or_default(),
     };
     Ok((settings, reviews))
 }
@@ -545,6 +636,38 @@ fn read_aside(
                 found.take_over(&folder, read);
                 cx.notify();
             }
+        });
+    })
+}
+
+fn read_pull_requests_aside(inbox: WeakEntity<Inbox>, folder: &Path, cx: &AsyncApp) -> Task<()> {
+    let folder = folder.to_owned();
+    cx.spawn(async move |cx| {
+        let repository = folder.clone();
+        let read = cx
+            .background_spawn(async move { read_pull_requests(&repository) })
+            .await;
+        // The inbox is gone when the window closed in the meantime.
+        let _ = inbox.update(cx, |inbox, cx| {
+            let known = inbox.pull_requests.entry(folder.clone()).or_default();
+            match read {
+                Ok(by_branch) => {
+                    *known = ReadPullRequests {
+                        by_branch,
+                        problem: None,
+                    }
+                }
+                // What GitHub said before stays on screen.
+                Err(error) => {
+                    let text = t!(
+                        "inbox.pull_requests_not_read",
+                        path = folder.display(),
+                        reason = error.text()
+                    );
+                    known.problem = Some(text.to_string().into());
+                }
+            }
+            cx.notify();
         });
     })
 }

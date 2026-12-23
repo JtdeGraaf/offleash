@@ -517,6 +517,8 @@ impl Review {
             .child(div().flex().child(previous_change).child(next_change))
             .child(div().flex_none().child(self.repository.clone()))
             .child(self.show_comparison(cx))
+            .children(self.show_pull_request(cx))
+            .child(self.show_session(cx))
             .children(send)
             .children(side_by_side)
             .children(self.is_live().then_some(follow))

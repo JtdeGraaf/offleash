@@ -7,7 +7,7 @@ use thiserror::Error;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -15,6 +15,7 @@ const STEPS: [&str; 7] = [
     include_str!("../database/5-arranged-groups.sql"),
     include_str!("../database/6-comparisons.sql"),
     include_str!("../database/7-replies.sql"),
+    include_str!("../database/8-sessions.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);

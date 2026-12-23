@@ -7,6 +7,7 @@ mod error_text;
 mod history;
 mod inbox;
 mod peek;
+mod pull_request;
 mod review;
 mod shell;
 mod side_panel;
@@ -30,7 +31,7 @@ use crate::shell::Shell;
 rust_i18n::i18n!("locales", fallback = "en");
 
 const USAGE: &str =
-    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook]";
+    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait]";
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -41,6 +42,7 @@ fn main() {
         ["open", folder, _] => command::open(folder, arguments.last()),
         ["mcp"] => command::mcp(),
         ["hook"] => command::hook(),
+        ["wait"] => command::wait(),
         _ => Err(USAGE.into()),
     };
     if let Err(error) = result {

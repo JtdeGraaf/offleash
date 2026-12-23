@@ -1,20 +1,25 @@
-//! What Offleash tells an AI tool from outside. It never starts or prompts one itself.
+//! What Offleash tells an AI tool from outside. It never starts one itself.
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::comments::{Comment, CommentError, CommentStore, Exchange, Side, WorktreeKey};
+use crate::database::DatabaseError;
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
 use crate::inbox::{Worktree, read_branch};
+use crate::sessions::Sessions;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+/// What the tool is called in Claude Code, after a part that depends on how the server was added.
+const OPEN_REVIEW: &str = "offleash__open_review";
 const NEW_COMMENTS: &str = include_str!("../agent-texts/new-comments.md");
 
 #[derive(Debug, Error)]
@@ -23,48 +28,171 @@ pub enum HookError {
     NotUnderstood(#[from] serde_json::Error),
     #[error(transparent)]
     Comments(#[from] CommentError),
+    #[error("the session is gone: {0}")]
+    SessionGone(#[source] io::Error),
+}
+
+impl From<DatabaseError> for HookError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Comments(error.into())
+    }
 }
 
 /// What Claude Code sends a hook, as far as it matters here.
 #[derive(Deserialize)]
 struct HookInput {
+    session_id: String,
     cwd: PathBuf,
     hook_event_name: String,
     /// Only there for a subagent.
     agent_id: Option<String>,
+    /// Only there after the session used tools.
+    #[serde(default)]
+    tool_calls: Vec<ToolCall>,
 }
 
-/// The answer to a Claude Code hook: the new comments on the worktree it works in, if there are any.
+#[derive(Deserialize)]
+struct ToolCall {
+    tool_name: String,
+    tool_input: Value,
+}
+
+impl ToolCall {
+    /// The worktree it shows to the user, and what the session calls itself. Null for any other tool.
+    fn opened_review(&self) -> Option<(WorktreeKey, Option<&str>)> {
+        if !self.tool_name.ends_with(OPEN_REVIEW) {
+            return None;
+        }
+        let folder = self.tool_input.get("folder")?.as_str()?;
+        let name = self.tool_input.get("session_name").and_then(Value::as_str);
+        Some((WorktreeKey::find(Path::new(folder))?, name))
+    }
+}
+
+/// The answer to a Claude Code hook: the new comments for this session, if there are any.
 pub fn answer_hook(
     input: &str,
-    store: &mut CommentStore,
+    data_folder: &Path,
     longest_text: usize,
 ) -> Result<Option<String>, HookError> {
     let input: HookInput = serde_json::from_str(input)?;
+    let mut sessions = Sessions::open(data_folder)?;
+    for (worktree, name) in input.tool_calls.iter().filter_map(ToolCall::opened_review) {
+        sessions.link(&input.session_id, name, &worktree)?;
+    }
     // A subagent knows only its own task, so comments wait for the main conversation.
     if input.agent_id.is_some() {
         return Ok(None);
     }
-    let Some(worktree) = WorktreeKey::find(&input.cwd) else {
-        return Ok(None);
-    };
-    let branch = read_branch(&input.cwd);
-    let branch = branch.as_deref();
-    // What doesn't fit goes along the next time.
-    let comments = store.take_unsent(&worktree, |comments| {
-        count_that_fit(comments, branch, longest_text)
-    })?;
-    if comments.is_empty() {
-        return Ok(None);
-    }
 
-    let answer = json!({
-        "hookSpecificOutput": {
-            "hookEventName": input.hook_event_name,
-            "additionalContext": format!("{NEW_COMMENTS}\n{}", describe(&comments, branch)),
+    let mut store = CommentStore::open(data_folder)?;
+    let worktrees = worktrees_for(&input, &sessions)?;
+    let mut answer = None;
+    hand_over_new(&mut store, &worktrees, longest_text, |text| {
+        let output = json!({
+            "hookSpecificOutput": {
+                "hookEventName": input.hook_event_name,
+                "additionalContext": text,
+            }
+        });
+        answer = Some(output.to_string());
+        Ok(())
+    })?;
+    Ok(answer)
+}
+
+/// Every review this session opened, and the worktree it works in unless another session opened that one.
+fn worktrees_for(
+    input: &HookInput,
+    sessions: &Sessions,
+) -> Result<Vec<WorktreeKey>, DatabaseError> {
+    let mut worktrees = sessions.worktrees_of(&input.session_id)?;
+    if let Some(own) = WorktreeKey::find(&input.cwd)
+        && sessions.session_of(&own)?.is_none()
+    {
+        worktrees.push(own);
+    }
+    Ok(worktrees)
+}
+
+/// What came of waiting for comments.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Waited {
+    HandedOver,
+    /// The session opened no review, or a later wait of the same session took over.
+    NotNeeded,
+}
+
+/// Waits until the user comments on a review this session opened, and hands the comments to `hand_over`. `pause` waits
+/// a moment, and fails when the session is gone.
+pub fn wait_for_comments(
+    input: &str,
+    data_folder: &Path,
+    longest_text: usize,
+    mut pause: impl FnMut() -> io::Result<()>,
+    mut hand_over: impl FnMut(&str) -> io::Result<()>,
+) -> Result<Waited, HookError> {
+    let session = serde_json::from_str::<HookInput>(input)?.session_id;
+    let sessions = Sessions::open(data_folder)?;
+    if sessions.worktrees_of(&session)?.is_empty() {
+        return Ok(Waited::NotNeeded);
+    }
+    let waiter = sessions.start_waiting(&session)?;
+    let mut store = CommentStore::open(data_folder)?;
+    let mut known_version = None;
+    loop {
+        let version = store.version()?;
+        if known_version != Some(version) {
+            let worktrees = sessions.worktrees_of(&session)?;
+            if worktrees.is_empty() || !sessions.is_latest_waiter(&session, waiter)? {
+                return Ok(Waited::NotNeeded);
+            }
+            match hand_over_new(&mut store, &worktrees, longest_text, &mut hand_over) {
+                Ok(true) => return Ok(Waited::HandedOver),
+                Ok(false) => known_version = Some(version),
+                // Another program is writing, so look again after the pause.
+                Err(HookError::Comments(CommentError::Database(error))) if error.is_busy() => {}
+                Err(error) => return Err(error),
+            }
         }
-    });
-    Ok(Some(answer.to_string()))
+        pause().map_err(HookError::SessionGone)?;
+    }
+}
+
+/// Hands over what the user said about the first of `worktrees` with new comments. The others follow the next time.
+/// Comments that could not be handed over stay new.
+fn hand_over_new(
+    store: &mut CommentStore,
+    worktrees: &[WorktreeKey],
+    longest_text: usize,
+    mut hand_over: impl FnMut(&str) -> io::Result<()>,
+) -> Result<bool, HookError> {
+    for worktree in worktrees {
+        let mut handed_over = Ok(());
+        let taken = store.take_unsent(worktree, |comments| {
+            if comments.is_empty() {
+                return 0;
+            }
+            let count = count_that_fit(comments, worktree, longest_text);
+            handed_over = hand_over(&describe_new(&comments[..count], worktree));
+            if handed_over.is_ok() { count } else { 0 }
+        })?;
+        handed_over.map_err(HookError::SessionGone)?;
+        if !taken.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn describe_new(comments: &[Comment], worktree: &WorktreeKey) -> String {
+    let folder = worktree.folder();
+    let branch = read_branch(folder);
+    format!(
+        "{NEW_COMMENTS}\nThe comments are about the worktree {}.\n\n{}",
+        folder.display(),
+        describe(comments, branch.as_deref())
+    )
 }
 
 /// Comments as an AI tool reads them. `checked_out` is the branch it works on, null when it is on none.
@@ -172,13 +300,10 @@ pub fn describe_groups(groups: &[Group]) -> String {
     text
 }
 
-fn count_that_fit(comments: &[Comment], checked_out: Option<&str>, longest_text: usize) -> usize {
+fn count_that_fit(comments: &[Comment], worktree: &WorktreeKey, longest_text: usize) -> usize {
     let fitting = (1..=comments.len())
-        .take_while(|&count| {
-            let length = NEW_COMMENTS.len() + describe(&comments[..count], checked_out).len();
-            length <= longest_text
-        })
+        .take_while(|&count| describe_new(&comments[..count], worktree).len() <= longest_text)
         .count();
     // One very long comment still has to arrive some time.
-    fitting.max(1).min(comments.len())
+    fitting.max(1)
 }

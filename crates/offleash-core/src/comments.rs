@@ -118,6 +118,17 @@ impl WorktreeKey {
         &self.0
     }
 
+    /// As the user knows it, without what Windows puts in front of a full path.
+    pub fn folder(&self) -> &Path {
+        let is_drive = |path: &&str| path.as_bytes().get(1) == Some(&b':');
+        Path::new(
+            self.0
+                .strip_prefix(r"\\?\")
+                .filter(is_drive)
+                .unwrap_or(&self.0),
+        )
+    }
+
     /// The worktree that `folder` is in. Null outside a worktree.
     pub fn find(folder: &Path) -> Option<Self> {
         let folder = fs::canonicalize(folder).ok()?;
@@ -198,7 +209,7 @@ impl CommentStore {
         )
     }
 
-    /// Open comments no agent has seen yet, which count as seen from now on. `take` says how many.
+    /// Open comments no agent has seen yet, which count as seen from now on. `take` says how many of them.
     pub fn take_unsent(
         &mut self,
         worktree: &WorktreeKey,

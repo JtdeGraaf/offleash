@@ -38,6 +38,8 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
+    /// How soon a change on GitHub shows.
+    pub pull_request_refresh_seconds: u64,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.

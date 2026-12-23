@@ -1,18 +1,11 @@
-use std::io::{self, Read, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
 
 use thiserror::Error;
 
-/// Without this Windows opens a console for every git command, because the app has none itself.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Even the whole history of a large repository takes less.
-const LONGEST_WAIT: Duration = Duration::from_secs(60);
+use crate::program::{ProgramError, hidden_command, take_answer};
 
 #[derive(Debug, Error)]
 pub enum GitError {
@@ -28,6 +21,16 @@ pub enum GitError {
     NotFound(String),
     #[error("{} is not a git worktree", .0.display())]
     NotAWorktree(PathBuf),
+}
+
+impl From<ProgramError> for GitError {
+    fn from(error: ProgramError) -> Self {
+        match error {
+            ProgramError::NotStarted(reason) => Self::NotStarted(reason),
+            ProgramError::Failed(reason) => Self::Failed(reason),
+            ProgramError::NoAnswer(seconds) => Self::NoAnswer(seconds),
+        }
+    }
 }
 
 /// Runs a git command that only reads `folder` and returns what it prints.
@@ -84,7 +87,7 @@ pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitE
         .stdin(Stdio::null())
         .spawn()
         .map_err(GitError::NotStarted)?;
-    take_answer(running)
+    Ok(take_answer(running)?)
 }
 
 /// For a git command that reads what to do from its input.
@@ -103,13 +106,11 @@ pub(crate) fn run_git_with_input(
     let answer = take_answer(running);
     // When git stops early, its own answer says why.
     let _ = writing.join();
-    answer
+    Ok(answer?)
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Command {
-    let mut git = Command::new("git");
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut git, CREATE_NO_WINDOW);
+    let mut git = hidden_command("git");
     // Without this, even `git status` can lock the worktree and break an agent's commit.
     git.arg("--no-optional-locks")
         .arg("-C")
@@ -118,36 +119,4 @@ fn git(folder: &Path, arguments: &[&str]) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     git
-}
-
-fn take_answer(mut running: Child) -> Result<Vec<u8>, GitError> {
-    let answer = read_aside(running.stdout.take());
-    let reason = read_aside(running.stderr.take());
-    let Ok(answer) = answer.recv_timeout(LONGEST_WAIT) else {
-        // Such as a folder on a network drive that is gone. It can have stopped by itself just now.
-        let _ = running.kill();
-        return Err(GitError::NoAnswer(LONGEST_WAIT.as_secs()));
-    };
-    let status = running.wait().map_err(GitError::NotStarted)?;
-    if !status.success() {
-        let reason = reason.recv_timeout(LONGEST_WAIT).unwrap_or_default();
-        let reason = String::from_utf8_lossy(&reason).trim().to_owned();
-        return Err(GitError::Failed(reason));
-    }
-
-    Ok(answer)
-}
-
-/// Git writes to two pipes, and waits when one of them is full.
-fn read_aside(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
-    let mut pipe = pipe.expect("the output is piped");
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut text = Vec::new();
-        // What was read before it failed still counts, and git's own status says the rest.
-        let _ = pipe.read_to_end(&mut text);
-        // Nobody listens any more after the longest wait.
-        let _ = sender.send(text);
-    });
-    receiver
 }

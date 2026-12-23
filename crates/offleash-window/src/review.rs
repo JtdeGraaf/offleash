@@ -1,6 +1,7 @@
 mod arranging;
 mod comparing;
 mod groups;
+mod links;
 mod live;
 mod moved;
 mod navigation;
@@ -38,6 +39,7 @@ use crate::inbox::worktree_name;
 use crate::peek::Peek;
 use crate::review::comparing::Pickers;
 use crate::review::groups::Page;
+use crate::review::links::Links;
 use crate::review::live::{
     FirstLook, Latest, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order,
     look_first, new_diff, scroll_to_top,
@@ -68,6 +70,7 @@ pub struct Review {
     choosing: Option<Task<()>>,
     content: Content,
     comments: Entity<Comments>,
+    links: Links,
     peek: Option<Peek>,
     /// The name under the pointer, when a click on it leads somewhere.
     link: Option<(DiffLinePosition, Range<usize>)>,
@@ -271,6 +274,7 @@ impl Review {
             cx.notify();
         })
         .detach();
+        let links = Links::keep_reading(opened_folder.clone(), branch.clone(), cx);
         let review = Self {
             folder: opened_folder,
             repository,
@@ -284,6 +288,7 @@ impl Review {
             choosing: None,
             content: Content::Message(t!("review.loading").to_string().into()),
             comments,
+            links,
             peek: None,
             link: None,
             hovered_links: None,

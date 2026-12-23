@@ -2,18 +2,15 @@ mod repository;
 
 use std::fs;
 
-use offleash_core::agent::{answer_hook, describe};
+use offleash_core::agent::describe;
 use offleash_core::comments::{
     Comment, CommentError, CommentPlace, CommentStore, Exchange, NewComment, Side, WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
-use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use repository::worktree_with_one_commit;
-
-const LONG_ENOUGH: usize = 8000;
 
 #[test]
 fn a_comment_is_still_there_after_opening_the_store_again() {
@@ -238,65 +235,6 @@ fn nothing_is_saved_when_a_newer_offleash_changed_the_database() {
         saved,
         Err(CommentError::Database(DatabaseError::TooNew))
     ));
-}
-
-#[test]
-fn a_hook_gets_each_comment_once() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, "Use the clock");
-    let input = json!({ "cwd": worktree.path(), "hook_event_name": "Stop", "session_id": "1" });
-
-    let answer = answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap();
-    let answer: Value = serde_json::from_str(&answer.unwrap()).unwrap();
-
-    assert_eq!(answer["hookSpecificOutput"]["hookEventName"], "Stop");
-    let text = answer["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(text.ends_with(
-        "Comment 1 on src/Page.java:12\nCode: save();\nThe user says: Use the clock\n\n"
-    ));
-    assert_eq!(
-        answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap(),
-        None
-    );
-}
-
-#[test]
-fn a_hook_leaves_comments_for_the_main_conversation() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, "Not for a subagent");
-    let input =
-        json!({ "cwd": worktree.path(), "hook_event_name": "PostToolBatch", "agent_id": "a" });
-
-    assert_eq!(
-        answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap(),
-        None
-    );
-    assert_eq!(store.read(&key).unwrap()[0].sent_at, None);
-}
-
-#[test]
-fn comments_that_do_not_fit_wait_for_the_next_hook() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, &"long ".repeat(1000));
-    add(&store, &key, &"longer ".repeat(1000));
-    let input = json!({ "cwd": worktree.path(), "hook_event_name": "Stop" }).to_string();
-
-    let first = answer_hook(&input, &mut store, LONG_ENOUGH)
-        .unwrap()
-        .unwrap();
-    assert!(first.contains("Comment 1 ") && !first.contains("Comment 2 "));
-    let second = answer_hook(&input, &mut store, LONG_ENOUGH)
-        .unwrap()
-        .unwrap();
-    assert!(second.contains("Comment 2 "));
 }
 
 fn open(data: &TempDir) -> CommentStore {

@@ -3,6 +3,21 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · A comment wakes the session that opened the review, and no other
+
+A review belongs to the last AI session that opened it, and shows its name. Only that session gets the comments, also
+after it stopped. Offleash still never starts a session or chats with one. Replaces the part of "Offleash passes on
+comments, and never chats" that said it never prompts one.
+**Why:** Jan had to tell a stopped session to look at the comments, and with several sessions the wrong one could take
+them. Claude Code's own hook wakes a session that is still open. Continuing one from outside could give two copies of it
+that both edit the worktree.
+
+## 2026-12-23 · GitHub goes through the GitHub CLI
+
+Offleash runs `gh`, and only to read. It has no login of its own and never sees a token. Replaces the plan in the idea
+to keep GitHub tokens in Windows Credential Manager; Bitbucket has no such program, so that is still open.
+**Why:** Jan is logged in there already, and doesn't want to manage credentials in Offleash.
+
 ## 2026-12-23 · An answered comment gets a reply, and is not reopened
 
 A reply goes back to the agent with everything that was said before. There is no button that only reopens a comment.

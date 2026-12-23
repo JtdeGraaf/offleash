@@ -19,6 +19,7 @@ use crate::groups::group_changes;
 use crate::inbox::{find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
+use crate::sessions::{Sessions, current_session};
 use crate::settings::{Settings, SettingsFile};
 use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
@@ -79,6 +80,9 @@ struct ListWorktrees {
 struct OpenReview {
     /// The absolute path of the worktree to show.
     folder: PathBuf,
+    /// A short name for what you do in this conversation, in at most five words. The user sees it next to the review,
+    /// to tell your session from others.
+    session_name: String,
     /// A file to jump to, relative to the worktree, such as src/Page.java.
     file: Option<String>,
     /// A line in that file.
@@ -194,20 +198,25 @@ impl OffleashTools {
     #[tool(
         description = "Shows a worktree to the user in Offleash, with its changes since the branch it is stacked on, or else the main branch. Starts Offleash when it is closed."
     )]
-    fn open_review(
-        &self,
-        Parameters(OpenReview { folder, file, line }): Parameters<OpenReview>,
-    ) -> Result<String, String> {
+    fn open_review(&self, Parameters(asked): Parameters<OpenReview>) -> Result<String, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()
             .map_err(as_text)?;
-        let worktree = find_worktree(&folder, &settings).map_err(as_text)?;
+        let worktree = find_worktree(&asked.folder, &settings).map_err(as_text)?;
         let shown = worktree.path.display().to_string();
+        // The hook does this as well, and knows it better after Claude Code continued an older session. But not every
+        // project has the hook.
+        if let Some(session) = current_session() {
+            let key = find_key(&worktree.path)?;
+            Sessions::open(&self.data_folder)
+                .and_then(|mut sessions| sessions.link(&session, Some(&asked.session_name), &key))
+                .map_err(as_text)?;
+        }
         let request = WindowRequest {
             worktree: Some(worktree.path),
             base: None,
-            path: file.map(|file| file.replace('\\', "/")),
-            line,
+            path: asked.file.map(|file| file.replace('\\', "/")),
+            line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
         Ok(format!("Offleash shows {shown}."))

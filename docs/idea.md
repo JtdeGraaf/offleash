@@ -70,7 +70,7 @@ A pull request from Bitbucket Cloud or GitHub opens in the same review view, wit
 - **From the inbox or by link:** pick one from the list, or paste its address.
 - **No checkout:** the app fetches the branch into the existing clone, so your worktrees stay as they are.
 - **Existing comments** from the pull request are shown on their lines.
-- **Access tokens** are kept in Windows Credential Manager, never in a file.
+- **Access to GitHub** goes through the GitHub CLI, which keeps the login. For Bitbucket this is still open.
 
 **Out of scope for now:** posting comments to a pull request and approving it. The app only reads pull requests.
 
@@ -97,7 +97,7 @@ The app offers an MCP server on this PC. Claude, or another tool, connects to it
 
 A [Claude Code hook](https://code.claude.com/docs/en/hooks) that runs after each edit tells the app which session made it. Its reply can carry new comments, which Claude reads on its next step, so you can steer it while it is building.
 
-Once Claude has stopped, a comment does not wake it up. You then tell the session to handle your comments.
+Once Claude has stopped, a comment wakes the session that opened the review, and no other.
 
 ## Tech stack
 

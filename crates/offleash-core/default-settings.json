@@ -5,6 +5,7 @@
   "issuePattern": "(?:^|/)#?([0-9]+)(?:-|$)",
   "activeDays": 7,
   "inboxRefreshSeconds": 30,
+  "pullRequestRefreshSeconds": 60,
   "linesAboveEdit": 4,
   "linesAroundChange": 3,
   "hiddenLinesAroundChange": 2000,

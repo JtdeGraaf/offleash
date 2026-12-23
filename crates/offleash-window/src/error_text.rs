@@ -2,6 +2,7 @@ use offleash_core::comments::CommentError;
 use offleash_core::database::DatabaseError;
 use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
+use offleash_core::pull_requests::PullRequestError;
 use offleash_core::settings::SettingsError;
 use offleash_core::window::WindowError;
 use rust_i18n::t;
@@ -22,6 +23,18 @@ impl ErrorText for GitError {
             Self::NotAWorktree(folder) => {
                 t!("error.not_a_worktree", folder = folder.display())
             }
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for PullRequestError {
+    fn text(&self) -> String {
+        match self {
+            Self::NotStarted(reason) => t!("error.github_not_started", reason = reason),
+            Self::Failed(reason) => t!("error.github_failed", reason = reason),
+            Self::NoAnswer(seconds) => t!("error.github_no_answer", seconds = seconds),
+            Self::NotUnderstood(reason) => t!("error.github_not_understood", reason = reason),
         }
         .to_string()
     }

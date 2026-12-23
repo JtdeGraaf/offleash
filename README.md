@@ -47,8 +47,18 @@ HUUS-142", "handle my Offleash comments" or "group this review by feature".
 
 Optional: hooks hand new comments to Claude by themselves while it is still working. This repository has them in
 `.claude/settings.json`; copy the `hooks` part to `~/.claude/settings.json` to have them everywhere. The first runs
-after every step Claude takes, the second when it is about to stop. Claude does not wake up for a comment you write
-after that.
+after every step Claude takes, the second when it is about to stop. The third keeps waiting after that, for a week at
+most: when you comment on a review that session opened, it wakes up and goes on. No other session does.
+
+The bar of a review shows which session it belongs to, by the name the session gave itself. The last session that opens
+a worktree gets its comments.
+
+## Pull requests on GitHub
+
+The inbox and the review show the pull request of a branch: its number, and whether checks failed, someone asked for
+changes, and so on. Offleash asks the [GitHub CLI](https://cli.github.com) for it, so log in there once with
+`gh auth login`. It never sees your password or token. Without the GitHub CLI, or for a repository that is not on GitHub,
+it shows nothing.
 
 ## Stacked branches
 

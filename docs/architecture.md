@@ -31,7 +31,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
 
 ## Comments and AI tools
 
-Offleash passes comments on. It never starts, prompts or chats with an AI.
+Offleash passes comments on. It never starts an AI or chats with one. It wakes only the session that opened the review.
 
 - `database.rs` opens `offleash.db` in the app's own data folder. The window, the MCP helper and the hook are separate
   programs that each open it. The window notices what the others save by asking SQLite for its data version.
@@ -41,6 +41,11 @@ Offleash passes comments on. It never starts, prompts or chats with an AI.
   `window.lock`. The window never switches away from a comment that isn't saved yet.
 - `offleash hook` answers a Claude Code hook with the comments Claude has not seen yet. Every comment is handed over
   once, and never to a subagent.
+- `sessions.rs` knows which session a review belongs to: the last one that opened it, through `open_review` or
+  `offleash open`. Its comments go to no other session. Without one, they go to any session that works in the worktree.
+- `offleash wait` runs in the background after a session stopped. A comment ends it with exit code 2, which wakes that
+  session. A later wait of the same session replaces it, and it ends when nobody reads its output any more.
+- `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
 - `review_progress` has how far each review was when it was last on screen. The inbox compares it with the last edit.

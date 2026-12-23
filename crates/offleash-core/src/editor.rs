@@ -1,15 +1,12 @@
 //! Opens a line of code in the user's own editor.
 
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{env, io};
 
 use thiserror::Error;
 
+use crate::program::{find_program, hidden_command};
 use crate::settings::EditorSettings;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Error)]
 pub enum EditorError {
@@ -32,24 +29,11 @@ pub fn open_in_editor(
     }
     let program = find_program(&editor.program)
         .ok_or_else(|| EditorError::ProgramNotFound(editor.program.clone()))?;
-    let mut command = Command::new(program);
-    command.args(arguments_for(editor, file, line));
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    command.spawn().map_err(EditorError::NotStarted)?;
+    hidden_command(program)
+        .args(arguments_for(editor, file, line))
+        .spawn()
+        .map_err(EditorError::NotStarted)?;
     Ok(())
-}
-
-/// In the folders of `PATH`, never in the folder Offleash was started in. A full path is used as it is.
-fn find_program(name: &str) -> Option<PathBuf> {
-    if Path::new(name).is_absolute() {
-        return Some(PathBuf::from(name)).filter(|program| program.is_file());
-    }
-    let folders = env::var_os("PATH")?;
-    env::split_paths(&folders)
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
-        .find(|program| program.is_file())
 }
 
 fn arguments_for(editor: &EditorSettings, file: &Path, line: usize) -> Vec<String> {

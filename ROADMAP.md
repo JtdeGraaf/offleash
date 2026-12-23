@@ -63,6 +63,8 @@ For local worktrees.
 
 Bitbucket first, then GitHub. Read only.
 
+- [x] Show the status of a branch's pull request on GitHub, through the GitHub CLI.
+
 ## 3. Review in groups
 
 Worked out from the index. It first showed one step for each method; see [docs/decisions.md](docs/decisions.md).
@@ -97,7 +99,9 @@ Including while an agent is building.
 - [x] All comments with their answers in one list, also closed ones and ones whose code is no longer a change. The
       inbox shows which worktrees have answers.
 - [x] Reply to an answer, and hold comments back to send them together.
-- [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
+- [x] A comment wakes the session that opened the review after it stopped, and no other one. Tried with two real Claude
+      Code sessions in one worktree.
+- [x] See which session a review belongs to.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.
 - [x] An agent makes, names and reorders the groups of a review, with a note for each.
