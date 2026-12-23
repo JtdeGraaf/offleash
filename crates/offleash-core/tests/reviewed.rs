@@ -14,7 +14,7 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let open = || {
         let key = WorktreeKey::find(worktree.path()).unwrap();
-        ReviewedFiles::open(data.path(), key, String::new()).unwrap()
+        ReviewedFiles::open(data.path(), key, None, "main").unwrap()
     };
     let mut reviewed = open();
     assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::ToReview);
@@ -47,7 +47,7 @@ fn a_file_that_changed_again_shows_only_what_is_new() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let open = || {
         let key = WorktreeKey::find(worktree.path()).unwrap();
-        ReviewedFiles::open(data.path(), key, String::new()).unwrap()
+        ReviewedFiles::open(data.path(), key, None, "main").unwrap()
     };
     let edited = change(&PATCH.replace("+three", "+four"));
     assert_eq!(open().since_review(&edited, 9), None);
@@ -61,18 +61,38 @@ fn a_file_that_changed_again_shows_only_what_is_new() {
 }
 
 #[test]
-fn a_file_is_reviewed_for_one_comparison_at_a_time() {
+fn a_file_is_reviewed_for_one_branch_and_base() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let open = |comparison: &str| {
+    let open = |branch: &str, base: &str| {
         let key = WorktreeKey::find(worktree.path()).unwrap();
-        ReviewedFiles::open(data.path(), key, comparison.to_owned()).unwrap()
+        ReviewedFiles::open(data.path(), key, Some(branch), base).unwrap()
     };
 
-    open("step-2 since step-1").mark(&[&change(PATCH)]).unwrap();
+    open("step-2", "step-1").mark(&[&change(PATCH)]).unwrap();
 
-    let state = |comparison: &str| open(comparison).state_of(&change(PATCH));
-    assert_eq!(state("step-2 since step-1"), ReviewState::Reviewed);
-    assert_eq!(state(""), ReviewState::ToReview);
+    let edited = PATCH.replace("+three", "+four");
+    let state = |branch, base, patch| open(branch, base).state_of(&change(patch));
+    assert_eq!(state("step-2", "step-1", PATCH), ReviewState::Reviewed);
+    assert_eq!(state("step-2", "main", &edited), ReviewState::ToReview);
+    assert_eq!(state("step-1", "step-1", PATCH), ReviewState::ToReview);
+}
+
+#[test]
+fn the_same_change_stays_reviewed_with_another_base() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let open = |base: &str| {
+        let key = WorktreeKey::find(worktree.path()).unwrap();
+        ReviewedFiles::open(data.path(), key, Some("step-2"), base).unwrap()
+    };
+    open("step-1").mark(&[&change(PATCH)]).unwrap();
+
+    let mut reviewed = open("main");
+    assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::Reviewed);
+
+    reviewed.unmark(&[&change(PATCH)]).unwrap();
+    assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::ToReview);
+    let state = open("step-1").state_of(&change(PATCH));
+    assert_eq!(state, ReviewState::ToReview);
 }
 
 #[test]

@@ -69,6 +69,6 @@
   "watch": {
     "quietMilliseconds": 300,
     "longestWaitMilliseconds": 1000,
-    "goneCheckMilliseconds": 500
+    "checkMilliseconds": 500
   }
 }

@@ -27,7 +27,7 @@ use offleash_core::inbox::Worktree;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
-use offleash_core::watch::WatchEvent;
+use offleash_core::watch::{EditedPaths, WatchEvent};
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 
@@ -39,8 +39,8 @@ use crate::peek::Peek;
 use crate::review::comparing::Pickers;
 use crate::review::groups::Page;
 use crate::review::live::{
-    FirstLook, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order, jump_to_line,
-    look_first, new_diff, scroll_to_top,
+    FirstLook, Latest, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order,
+    jump_to_line, look_first, new_diff, scroll_to_top,
 };
 use crate::review::navigation::Spot;
 use crate::review::searching::Search;
@@ -78,6 +78,8 @@ pub struct Review {
     notice: Option<SharedString>,
     /// The reader tried to leave with a comment that is not saved.
     has_tried_to_leave: bool,
+    /// What the worktree is now, while a comment on what it was is being written.
+    moved_to: Option<Opened>,
     history: History<Spot>,
     /// Null until the reader decides. Until then the width of the window does.
     shows_files: Option<bool>,
@@ -85,12 +87,17 @@ pub struct Review {
     /// So Page Down works right after opening a group.
     wants_focus_on_code: bool,
     regrouping: Option<Task<()>>,
+    /// Something changed while the groups were being worked out.
+    is_regrouping_late: bool,
     finding_origin: Option<Task<()>>,
     /// How much of the window is below the last click, to see whether something fits there.
     room_below_click: Pixels,
     _arrangements: Option<Task<()>>,
     _updates: Task<()>,
 }
+
+/// After git failed, such as on a file that another program had open.
+const TIME_UNTIL_RETRY: Duration = Duration::from_secs(2);
 
 pub struct ReviewClosed;
 
@@ -173,12 +180,13 @@ impl Review {
             place,
         } = opened;
         let opened_folder = folder.clone();
-        let (opened_version, compared_with) = (version.clone(), base.clone());
+        let (opened_version, own_branch) = (version.clone(), branch.clone());
+        let compared_with = base.clone();
         let updates = cx.spawn(async move |review, cx| {
             let first_look = cx
-                .background_spawn(
-                    async move { look_first(&folder, opened_version, &compared_with) },
-                )
+                .background_spawn(async move {
+                    look_first(&folder, opened_version, own_branch, &compared_with)
+                })
                 .await;
             let started = review.update(cx, |review, cx| {
                 let started = review.start(first_look, cx);
@@ -188,21 +196,55 @@ impl Review {
             let Ok(Some(watched)) = started else {
                 return;
             };
-            while let Ok(event) = watched.events.recv().await {
-                let WatchEvent::Edited(paths) = event else {
-                    let _ = review.update(cx, |review, cx| {
-                        review.notice = Some(t!("review.gone").to_string().into());
-                        cx.notify();
-                    });
-                    return;
+            let mut unread = None;
+            loop {
+                let event = if unread.is_some() {
+                    cx.background_executor().timer(TIME_UNTIL_RETRY).await;
+                    watched.events.try_recv().ok()
+                } else {
+                    let Ok(event) = watched.events.recv().await else {
+                        return;
+                    };
+                    Some(event)
+                };
+                let edited = match event {
+                    Some(WatchEvent::Edited(paths)) => Some(paths),
+                    Some(WatchEvent::Gone) => {
+                        let _ = review.update(cx, |review, cx| {
+                            review.notice = Some(t!("review.gone").to_string().into());
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    None => None,
+                };
+                let paths = match (unread.take(), edited) {
+                    (Some(earlier), Some(later)) => EditedPaths::and(earlier, later),
+                    (Some(paths), None) | (None, Some(paths)) => paths,
+                    (None, None) => continue,
                 };
                 let source = watched.source.clone();
+                let looked_at = paths.clone();
                 let latest = cx
-                    .background_spawn(async move { source.look_again(&paths) })
+                    .background_spawn(async move { source.look_again(&looked_at) })
                     .await;
-                let updated = review.update(cx, |review, cx| review.take_over(latest, cx));
-                if updated.is_err() {
-                    return;
+                let is_read = review.update(cx, |review, cx| match latest {
+                    Ok(Latest::Look(look)) => review.take_over(look, cx),
+                    Ok(Latest::Moved(worktree)) => {
+                        review.move_along(Opened::from(&worktree), cx);
+                        true
+                    }
+                    Err(error) => {
+                        review.notice = Some(error.text().into());
+                        cx.notify();
+                        false
+                    }
+                });
+                match is_read {
+                    Ok(true) => {}
+                    // What is on screen stays, and these files are read again.
+                    Ok(false) => unread = Some(paths),
+                    Err(_) => return,
                 }
             }
         });
@@ -215,6 +257,9 @@ impl Review {
                     .update(cx, |panel, cx| panel.show_comments(history, cx));
             }
             review.has_tried_to_leave &= review.is_writing(cx);
+            if let Some(opened) = review.moved_to.take() {
+                review.move_along(opened, cx);
+            }
             cx.notify();
         })
         .detach();
@@ -238,11 +283,13 @@ impl Review {
             is_following: false,
             notice: None,
             has_tried_to_leave: false,
+            moved_to: None,
             history: History::default(),
             shows_files: None,
             focus: cx.focus_handle(),
             wants_focus_on_code: false,
             regrouping: None,
+            is_regrouping_late: false,
             finding_origin: None,
             room_below_click: Pixels::ZERO,
             _arrangements: None,
@@ -265,7 +312,22 @@ impl Review {
     }
 
     pub fn shows(&self, opened: &Opened) -> bool {
-        self.folder == opened.folder && self.version == opened.version && self.base == opened.base
+        self.folder == opened.folder
+            && self.version == opened.version
+            && self.branch == opened.branch
+            && self.base == opened.base
+    }
+
+    /// Shows what the worktree is now, but never with a comment that isn't saved.
+    fn move_along(&mut self, opened: Opened, cx: &mut Context<Self>) {
+        if self.is_writing(cx) {
+            let text = t!("review.moved", name = opened.name, base = opened.base);
+            self.notice = Some(text.to_string().into());
+            self.moved_to = Some(opened);
+            cx.notify();
+        } else {
+            cx.emit(ComparisonChosen(opened));
+        }
     }
 
     /// Goes back to the inbox, but never with a comment that isn't saved.
@@ -306,6 +368,7 @@ impl Review {
             worktree: look.worktree.clone(),
             root: look.source.root.clone(),
             version: look.source.version.clone(),
+            branch: self.branch.clone(),
         };
         let files = shown.clone();
         let refresh_time = Duration::from_millis(look.settings.refresh_milliseconds);
@@ -314,8 +377,9 @@ impl Review {
         });
         let diff = cx.new(|cx| new_diff(shown, &look.settings, cx));
         Self::listen_to(&diff, cx);
-        let side_panel =
-            cx.new(|_| SidePanel::new(look.source.root.clone(), look.source.version.clone()));
+        let (root, version) = (look.source.root.clone(), look.source.version.clone());
+        let branch = self.branch.clone();
+        let side_panel = cx.new(|_| SidePanel::new(root, version, branch));
         cx.subscribe(&side_panel, |review, _, event, cx| match event {
             PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
             PanelEvent::FileChosen(path) => review.open_file(path, cx),
@@ -395,20 +459,21 @@ impl Review {
         .detach();
     }
 
-    fn take_over(&mut self, latest: Result<LatestLook, ReviewError>, cx: &mut Context<Self>) {
+    /// False when it could not be shown.
+    fn take_over(&mut self, latest: LatestLook, cx: &mut Context<Self>) -> bool {
         let Content::Changes(live) = &mut self.content else {
-            return;
+            return true;
         };
         cx.notify();
-        let edits = match latest.and_then(|latest| live.take_over(latest)) {
+        let edits = match live.take_over(latest) {
             Ok(edits) => edits,
-            // What is on screen stays; the next edit tries again.
             Err(error) => {
                 self.notice = Some(error.text().into());
-                return;
+                return false;
             }
         };
         self.notice = None;
+        self.moved_to = None;
         let edited: HashSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
         if let Some(peek) = &mut self.peek {
             peek.content.refresh(&live.source, cx);
@@ -417,7 +482,7 @@ impl Review {
             live.list_changes(cx);
             // A merge can change what uses what.
             self.regroup(cx);
-            return;
+            return true;
         }
 
         let generated: HashSet<&str> = live
@@ -461,6 +526,7 @@ impl Review {
         self.link = None;
         self.hovered_links = None;
         self.regroup(cx);
+        true
     }
 
     fn pause_following(&mut self, cx: &mut Context<Self>) {

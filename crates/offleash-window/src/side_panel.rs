@@ -34,6 +34,8 @@ const CHANGES: usize = 3;
 pub struct SidePanel {
     root: PathBuf,
     version: Version,
+    /// Null when a commit is checked out.
+    branch: Option<String>,
     view: View,
     /// In the order to review them.
     groups: Rc<[ListedGroup]>,
@@ -146,10 +148,11 @@ enum ChangeRow {
 }
 
 impl SidePanel {
-    pub fn new(root: PathBuf, version: Version) -> Self {
+    pub fn new(root: PathBuf, version: Version, branch: Option<String>) -> Self {
         Self {
             root,
             version,
+            branch,
             view: View::Review,
             groups: Rc::new([]),
             page: ListedPage::Overview,
@@ -293,9 +296,16 @@ impl SidePanel {
             .size_full()
             .p_1()
             .overflow_y_scroll()
-            .children(open.into_iter().map(|comment| show_comment(comment, cx)))
+            .children(
+                open.into_iter()
+                    .map(|comment| show_comment(comment, self.branch.as_deref(), cx)),
+            )
             .children(heading)
-            .children(closed.into_iter().map(|comment| show_comment(comment, cx)))
+            .children(
+                closed
+                    .into_iter()
+                    .map(|comment| show_comment(comment, self.branch.as_deref(), cx)),
+            )
             .into_any_element()
     }
 
@@ -541,7 +551,14 @@ pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> impl IntoElem
         .child(count(theme.danger, format!("−{removed}")))
 }
 
-fn show_comment(comment: &Comment, cx: &Context<SidePanel>) -> AnyElement {
+/// `shown_branch` is null when a commit is checked out.
+fn show_comment(
+    comment: &Comment,
+    shown_branch: Option<&str>,
+    cx: &Context<SidePanel>,
+) -> AnyElement {
+    let branch = comment.branch.clone();
+    let other_branch = branch.filter(|branch| shown_branch != Some(branch));
     let id = comment.id;
     let number = id as usize;
     let quiet = cx.theme().muted_foreground;
@@ -586,7 +603,7 @@ fn show_comment(comment: &Comment, cx: &Context<SidePanel>) -> AnyElement {
         .bg(cx.theme().muted)
         .when(comment.is_closed, |card| card.text_color(quiet))
         .child(div().flex().child(place))
-        .children(comment.branch.clone().map(|branch| {
+        .children(other_branch.map(|branch| {
             let text = t!("panel.in_branch", branch = branch).to_string();
             div().truncate().text_color(quiet).child(text)
         }))

@@ -20,6 +20,7 @@ mod patch;
 pub mod reviewed;
 pub mod search;
 pub mod settings;
+mod standing;
 pub mod symbols;
 pub mod version;
 pub mod watch;

@@ -19,8 +19,12 @@ impl LiveChanges {
 }
 
 impl Review {
-    /// Happens in the background. A newer call takes the place of one that is still busy.
+    /// Happens in the background, once at a time: each one keeps the whole index in memory.
     pub(super) fn regroup(&mut self, cx: &mut Context<Self>) {
+        if self.regrouping.is_some() {
+            self.is_regrouping_late = true;
+            return;
+        }
         let Content::Changes(live) = &self.content else {
             return;
         };
@@ -35,7 +39,14 @@ impl Review {
             let grouped = cx
                 .background_spawn(async move { source.group(&index, &changes, &arranged) })
                 .await;
-            let _ = review.update(cx, |review, cx| review.take_over_groups(grouped, cx));
+            let _ = review.update(cx, |review, cx| {
+                review.regrouping = None;
+                if std::mem::take(&mut review.is_regrouping_late) {
+                    review.regroup(cx);
+                } else {
+                    review.take_over_groups(grouped, cx);
+                }
+            });
         }));
     }
 

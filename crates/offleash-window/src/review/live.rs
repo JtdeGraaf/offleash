@@ -19,7 +19,7 @@ use offleash_core::companions::{MissingFile, PastChanges};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::groups::{Group, Grouping, group_changes};
-use offleash_core::inbox::find_main_branch;
+use offleash_core::inbox::{Worktree, find_worktree, read_branch};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::moved::{MovedCode, find_moved_code};
@@ -105,6 +105,8 @@ pub(super) struct FirstLook {
 pub struct Source {
     pub root: PathBuf,
     pub version: Version,
+    /// Null when a commit is checked out.
+    branch: Option<String>,
     base: String,
     lines_around_change: usize,
     generated_files: GlobSet,
@@ -119,6 +121,13 @@ pub(super) struct GroupedChanges {
     pub(super) grouping: Grouping,
     pub(super) missing: Vec<MissingFile>,
     pub(super) moved: Vec<MovedCode>,
+}
+
+/// What there is to show after an edit.
+pub(super) enum Latest {
+    Look(LatestLook),
+    /// Another branch is checked out, or the base is gone. This is what the worktree is now.
+    Moved(Worktree),
 }
 
 /// What a worktree looks like after an edit.
@@ -169,14 +178,20 @@ impl ErrorText for ReviewError {
 
 impl Source {
     /// Files outside the changes count too: a merge brings in code that links lead to.
-    pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<LatestLook, ReviewError> {
-        let changes = read_changes(
+    pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<Latest, ReviewError> {
+        if read_branch(&self.root) != self.branch {
+            return self.find_again();
+        }
+        let changes = match read_changes(
             &self.root,
             &self.version,
             &self.base,
             self.lines_around_change,
             &self.generated_files,
-        )?;
+        ) {
+            Err(GitError::NotFound(_)) => return self.find_again(),
+            changes => changes?,
+        };
         let code = match edited {
             EditedPaths::Known(paths) => {
                 Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
@@ -187,7 +202,12 @@ impl Source {
                 self.languages.clone(),
             )?),
         };
-        Ok(LatestLook { changes, code })
+        Ok(Latest::Look(LatestLook { changes, code }))
+    }
+
+    fn find_again(&self) -> Result<Latest, ReviewError> {
+        let settings = SettingsFile::find()?.read()?;
+        Ok(Latest::Moved(find_worktree(&self.root, &settings)?))
     }
 
     pub(super) fn group(
@@ -344,6 +364,7 @@ impl LiveChanges {
 pub(super) fn look_first(
     folder: &Path,
     version: Version,
+    branch: Option<String>,
     base: &str,
 ) -> Result<FirstLook, ReviewError> {
     let data_folder = find_data_folder()?;
@@ -352,7 +373,7 @@ pub(super) fn look_first(
     // Watching starts before reading, so no edit falls in between.
     let watch = (version == Version::Worktree).then(|| {
         let (sender, events) = unbounded();
-        watch_worktree(root.clone(), &settings.watch, move |event| {
+        watch_worktree(root.clone(), base, &settings.watch, move |event| {
             // Nobody listens any more once the review is closed.
             let _ = sender.try_send(event);
         })
@@ -387,6 +408,7 @@ pub(super) fn look_first(
         generated_files: settings.generated_files.clone(),
         file_kinds: settings.file_kinds.clone(),
         lines_around_change: settings.hidden_lines_around_change,
+        branch: branch.clone(),
         base: base.to_owned(),
         root: root.clone(),
         version: version.clone(),
@@ -401,12 +423,6 @@ pub(super) fn look_first(
         Version::Worktree => arrangements.read(&worktree)?,
         Version::Branch { .. } => Vec::new(),
     };
-    let main = find_main_branch(&root, &settings.base_branches);
-    let comparison = match version.branch() {
-        None if base == main => String::new(),
-        None => format!("since {base}"),
-        Some(branch) => format!("{branch} since {base}"),
-    };
     let grouped = source.group(&index, changes.files(), &arranged);
     Ok(FirstLook {
         source,
@@ -417,7 +433,7 @@ pub(super) fn look_first(
         arrangements,
         arranged,
         comments: CommentStore::open(&data_folder)?,
-        reviewed: ReviewedFiles::open(&data_folder, worktree.clone(), comparison)?,
+        reviewed: ReviewedFiles::open(&data_folder, worktree.clone(), branch.as_deref(), base)?,
         worktree,
         settings,
         watch,

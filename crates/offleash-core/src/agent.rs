@@ -12,7 +12,7 @@ use thiserror::Error;
 use crate::comments::{Comment, CommentError, CommentStore, Side, WorktreeKey};
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
-use crate::inbox::Worktree;
+use crate::inbox::{Worktree, read_branch};
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const NEW_COMMENTS: &str = include_str!("../agent-texts/new-comments.md");
@@ -48,9 +48,12 @@ pub fn answer_hook(
     let Some(worktree) = WorktreeKey::find(&input.cwd) else {
         return Ok(None);
     };
+    let branch = read_branch(&input.cwd);
+    let branch = branch.as_deref();
     // What doesn't fit goes along the next time.
-    let comments =
-        store.take_unsent(&worktree, |comments| count_that_fit(comments, longest_text))?;
+    let comments = store.take_unsent(&worktree, |comments| {
+        count_that_fit(comments, branch, longest_text)
+    })?;
     if comments.is_empty() {
         return Ok(None);
     }
@@ -58,14 +61,14 @@ pub fn answer_hook(
     let answer = json!({
         "hookSpecificOutput": {
             "hookEventName": input.hook_event_name,
-            "additionalContext": format!("{NEW_COMMENTS}\n{}", describe(&comments)),
+            "additionalContext": format!("{NEW_COMMENTS}\n{}", describe(&comments, branch)),
         }
     });
     Ok(Some(answer.to_string()))
 }
 
-/// Comments as an AI tool reads them.
-pub fn describe(comments: &[Comment]) -> String {
+/// Comments as an AI tool reads them. `checked_out` is the branch it works on, null when it is on none.
+pub fn describe(comments: &[Comment], checked_out: Option<&str>) -> String {
     let mut text = String::new();
     for comment in comments {
         let place = &comment.place;
@@ -73,9 +76,12 @@ pub fn describe(comments: &[Comment]) -> String {
             Side::Old => " (a removed line)",
             Side::New => "",
         };
-        let branch = comment.branch.as_ref().map_or(String::new(), |branch| {
-            format!(" in branch {branch}, not the one checked out here")
-        });
+        let branch = match comment.branch.as_deref() {
+            Some(branch) if checked_out != Some(branch) => {
+                format!(" in branch {branch}, not the one checked out here")
+            }
+            _ => String::new(),
+        };
         write!(
             text,
             "Comment {} on {}:{}{removed}{branch}\nCode: {}\nThe user says: {}\n\n",
@@ -158,10 +164,10 @@ pub fn describe_groups(groups: &[Group]) -> String {
     text
 }
 
-fn count_that_fit(comments: &[Comment], longest_text: usize) -> usize {
+fn count_that_fit(comments: &[Comment], checked_out: Option<&str>, longest_text: usize) -> usize {
     let fitting = (1..=comments.len())
         .take_while(|&count| {
-            let length = NEW_COMMENTS.len() + describe(&comments[..count]).len();
+            let length = NEW_COMMENTS.len() + describe(&comments[..count], checked_out).len();
             length <= longest_text
         })
         .count();

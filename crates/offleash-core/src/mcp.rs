@@ -16,7 +16,7 @@ use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
 use crate::groups::group_changes;
-use crate::inbox::{find_worktree, read_all_worktrees};
+use crate::inbox::{find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
 use crate::settings::{Settings, SettingsFile};
@@ -153,7 +153,7 @@ impl OffleashTools {
         if comments.is_empty() {
             return Ok("There are no open comments.".to_owned());
         }
-        Ok(describe(&comments))
+        Ok(describe(&comments, read_branch(&folder).as_deref()))
     }
 
     #[tool(

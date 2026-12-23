@@ -104,6 +104,7 @@ fn read_details(
             branch,
             commit,
         } = worktree;
+        let branch = branch.or_else(|| read_branch(&path));
         let name = branch.as_deref();
         let committed_at = match name {
             Some(name) => stacks.changed_at(name),
@@ -154,6 +155,25 @@ fn find_listed(
         return Ok(None);
     }
     Ok(read_details(folder, listed, settings)?.pop())
+}
+
+/// The branch a worktree is on. Null when a commit is checked out.
+pub fn read_branch(worktree: &Path) -> Option<String> {
+    if let Ok(branch) = read_git(worktree, &["symbolic-ref", "--quiet", "HEAD"]) {
+        let branch = branch.trim_end();
+        return branch.strip_prefix("refs/heads/").map(str::to_owned);
+    }
+    // During a rebase git leaves the branch for a moment, and comes back to it.
+    ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .into_iter()
+        .find_map(|file| {
+            let path = read_git(worktree, &["rev-parse", "--git-path", file]).ok()?;
+            let branch = fs::read_to_string(worktree.join(path.trim_end())).ok()?;
+            branch
+                .trim_end()
+                .strip_prefix("refs/heads/")
+                .map(str::to_owned)
+        })
 }
 
 fn is_same_folder(one: &Path, other: &Path) -> bool {

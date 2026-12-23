@@ -13,7 +13,7 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
     Window, div,
 };
-use offleash_core::comments::{Comment, CommentStore, WorktreeKey};
+use offleash_core::comments::{Comment, CommentStore, Side, WorktreeKey};
 use offleash_core::git::read_git;
 use offleash_core::version::Version;
 use rust_i18n::t;
@@ -49,6 +49,18 @@ pub struct SavedIn {
     pub worktree: WorktreeKey,
     pub root: PathBuf,
     pub version: Version,
+    /// Null when a commit is checked out.
+    pub branch: Option<String>,
+}
+
+impl SavedIn {
+    /// One without a branch is about what is in the worktree.
+    fn has_code_of(&self, comment: &Comment) -> bool {
+        match &comment.branch {
+            None => self.version == Version::Worktree,
+            branch => *branch == self.branch,
+        }
+    }
 }
 
 struct SavedComment {
@@ -149,6 +161,12 @@ impl Comments {
         self.history.iter().find(|comment| comment.id == id)
     }
 
+    /// The code of another branch is not on screen.
+    pub fn is_about_shown_code(&self, comment: &Comment) -> bool {
+        let saved_in = self.saved_in.as_ref();
+        saved_in.is_some_and(|saved_in| saved_in.has_code_of(comment))
+    }
+
     /// Where the code of a comment is now.
     pub fn find_line(&self, id: i64) -> Option<DiffLinePosition> {
         let shown = self.saved.iter().find(|saved| saved.comment.id == id);
@@ -165,22 +183,15 @@ impl Comments {
     }
 
     fn read_again(&mut self, cx: &mut Context<Self>) {
-        let Some(SavedIn {
-            store,
-            worktree,
-            version,
-            ..
-        }) = &self.saved_in
-        else {
+        let Some(saved_in) = &self.saved_in else {
             return;
         };
-        match store.read_all(worktree) {
+        match saved_in.store.read_all(&saved_in.worktree) {
             Ok(history) => {
                 self.problem = None;
                 let comments: Vec<Comment> = history
                     .iter()
-                    // The code of another branch is not on screen.
-                    .filter(|comment| comment.branch.as_deref() == version.branch())
+                    .filter(|comment| saved_in.has_code_of(comment))
                     .filter(|comment| !comment.is_closed)
                     .cloned()
                     .collect();
@@ -272,7 +283,8 @@ impl Comments {
             let line_before = saved.comment.place.line;
             find(saved, &self.files);
             let line = saved.line.position.line();
-            if line == line_before {
+            // Old lines only move with another base, which says nothing about the comment.
+            if line == line_before || saved.comment.place.side == Side::Old {
                 continue;
             }
             // An agent has to hear the line as it is now. If this fails, it still has the code.
@@ -331,7 +343,7 @@ impl Comments {
         match saved_in.store.add(
             &saved_in.worktree,
             &commit,
-            saved_in.version.branch(),
+            saved_in.branch.as_deref(),
             &place,
             &text,
         ) {

@@ -129,7 +129,8 @@ pub struct WatchSettings {
     pub quiet_milliseconds: u64,
     /// Edits that keep coming are shown after this long anyway.
     pub longest_wait_milliseconds: u64,
-    pub gone_check_milliseconds: u64,
+    /// How often to look for a commit, another branch or a deleted worktree.
+    pub check_milliseconds: u64,
 }
 
 /// `OFFLEASH_DATA` points to another data folder, for trying things out.

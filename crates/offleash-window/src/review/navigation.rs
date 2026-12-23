@@ -227,7 +227,7 @@ impl Review {
         let Some(comment) = comments.find(id) else {
             return;
         };
-        if comment.branch.as_deref() == self.version.branch() {
+        if comments.is_about_shown_code(comment) {
             if let Some(position) = comments.find_line(id) {
                 self.show_line(position, cx);
             }

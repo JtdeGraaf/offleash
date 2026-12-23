@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, params};
@@ -20,9 +20,13 @@ pub enum ReviewState {
 pub struct ReviewedFiles {
     connection: Connection,
     worktree: WorktreeKey,
+    /// What the names of all comparisons of this branch start with.
+    start: String,
     comparison: String,
     /// What each change looked like when it was reviewed, by path.
     changes: HashMap<String, ReviewedChange>,
+    /// The path and fingerprint of what was reviewed when the same branch was compared with another one.
+    with_other_bases: HashSet<(String, String)>,
 }
 
 struct ReviewedChange {
@@ -32,13 +36,16 @@ struct ReviewedChange {
 }
 
 impl ReviewedFiles {
-    /// `comparison` says which branches are compared. Empty for the worktree itself with the main branch.
+    /// Every branch and base has its own marks. `branch` is null when a commit is checked out.
     pub fn open(
         data_folder: &Path,
         worktree: WorktreeKey,
-        comparison: String,
+        branch: Option<&str>,
+        base: &str,
     ) -> Result<Self, DatabaseError> {
         let connection = open_database(data_folder)?;
+        let start = start_of_comparison(branch);
+        let comparison = format!("{start}{base}");
         let changes = connection
             .prepare(
                 "SELECT path, fingerprint, patch FROM reviewed_files
@@ -52,18 +59,38 @@ impl ReviewedFiles {
                 Ok((row.get(0)?, change))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let with_other_bases = connection
+            .prepare(
+                "SELECT path, fingerprint FROM reviewed_files
+                 WHERE worktree = ?1 AND comparison <> ?2 AND substr(comparison, 1, length(?3)) = ?3",
+            )?
+            .query_map([worktree.as_str(), &comparison, &start], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             connection,
             worktree,
+            start,
             comparison,
             changes,
+            with_other_bases,
         })
     }
 
     pub fn state_of(&self, change: &FileChange) -> ReviewState {
-        match self.changes.get(&change.path) {
+        let fingerprint = change.fingerprint();
+        let reviewed = self.changes.get(&change.path);
+        if reviewed.is_some_and(|reviewed| reviewed.fingerprint == fingerprint) {
+            return ReviewState::Reviewed;
+        }
+        // Such as after the branch below was merged. The very same change needs no second look.
+        let key = (change.path.clone(), fingerprint);
+        if self.with_other_bases.contains(&key) {
+            return ReviewState::Reviewed;
+        }
+        match reviewed {
             None => ReviewState::ToReview,
-            Some(reviewed) if reviewed.fingerprint == change.fingerprint() => ReviewState::Reviewed,
             Some(_) => ReviewState::ChangedSince,
         }
     }
@@ -124,11 +151,32 @@ impl ReviewedFiles {
                 "DELETE FROM reviewed_files WHERE worktree = ?1 AND comparison = ?2 AND path = ?3",
                 params![self.worktree.as_str(), self.comparison, change.path],
             )?;
+            // The same change would count as reviewed because of its other marks.
+            transaction.execute(
+                "DELETE FROM reviewed_files WHERE worktree = ?1 AND path = ?2 AND fingerprint = ?3
+                 AND substr(comparison, 1, length(?4)) = ?4",
+                params![
+                    self.worktree.as_str(),
+                    change.path,
+                    change.fingerprint(),
+                    self.start
+                ],
+            )?;
         }
         transaction.commit()?;
         for change in changes {
             self.changes.remove(&change.path);
+            let key = (change.path.clone(), change.fingerprint());
+            self.with_other_bases.remove(&key);
         }
         Ok(())
+    }
+}
+
+/// No branch has a space in its name, so this never fits another one.
+fn start_of_comparison(branch: Option<&str>) -> String {
+    match branch {
+        Some(branch) => format!("{branch} since "),
+        None => "since ".to_owned(),
     }
 }

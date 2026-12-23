@@ -44,7 +44,7 @@ pub struct Comment {
     pub id: i64,
     /// The last commit in the code it was written on.
     pub commit: String,
-    /// The branch it is about. Null for the code in the worktree itself.
+    /// The branch it is about. Null when a commit was checked out, or when an older Offleash saved it.
     pub branch: Option<String>,
     pub place: CommentPlace,
     pub text: String,
@@ -92,7 +92,7 @@ impl CommentStore {
         Ok(Self(open_database(data_folder)?))
     }
 
-    /// `branch` is null for the code in the worktree itself.
+    /// `branch` is null when a commit is checked out.
     pub fn add(
         &self,
         worktree: &WorktreeKey,

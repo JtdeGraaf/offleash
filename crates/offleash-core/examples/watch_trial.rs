@@ -51,7 +51,7 @@ fn main() {
             &repository,
             &["worktree", "add", "--quiet", &shown_path]
         ));
-        let watch = watch_worktree(path.clone(), &settings.watch, {
+        let watch = watch_worktree(path.clone(), "main", &settings.watch, {
             let (root, reads, gone): (PathBuf, _, _) = (path.clone(), reads.clone(), gone.clone());
             let generated_files = settings.generated_files.clone();
             move |event| match event {

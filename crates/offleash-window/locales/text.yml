@@ -245,6 +245,8 @@ review:
     en: "%{path} has no text to show"
   gone:
     en: This worktree was deleted. You still see its last changes.
+  moved:
+    en: "This worktree is now %{name}, compared with %{base}. Save or cancel your comment to go there."
   groups_not_read:
     en: "The groups of your AI tool could not be read: %{reason}"
   not_watched:

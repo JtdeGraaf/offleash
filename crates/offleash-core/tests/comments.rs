@@ -40,8 +40,13 @@ fn a_comment_on_another_branch_says_so() {
 
     assert_eq!(comments[0].branch.as_deref(), Some("step-2"));
     assert_eq!(comments[1].branch, None);
-    let text = describe(&comments);
-    assert_eq!(text.matches("in branch step-2").count(), 1, "{text}");
+    let mentions = |checked_out| {
+        let text = describe(&comments, checked_out);
+        text.matches("in branch step-2").count()
+    };
+    assert_eq!(mentions(Some("main")), 1);
+    assert_eq!(mentions(None), 1);
+    assert_eq!(mentions(Some("step-2")), 0);
 }
 
 #[test]

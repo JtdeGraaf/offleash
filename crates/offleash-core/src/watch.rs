@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,10 +10,11 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::git::read_git;
 use crate::settings::WatchSettings;
+use crate::standing::GitFolder;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
-    /// Files changed, and the edits paused.
+    /// Files changed, and the edits paused. Without paths only a commit or a branch did.
     Edited(EditedPaths),
     /// The worktree was deleted. Nothing follows after this.
     Gone,
@@ -27,9 +28,21 @@ pub enum EditedPaths {
     Unknown,
 }
 
+impl EditedPaths {
+    pub fn and(self, later: Self) -> Self {
+        match (self, later) {
+            (Self::Known(mut paths), Self::Known(later)) => {
+                paths.extend(later);
+                Self::Known(paths)
+            }
+            _ => Self::Unknown,
+        }
+    }
+}
+
 type SharedWatcher = Arc<Mutex<Option<RecommendedWatcher>>>;
 
-/// Watches a worktree until it is dropped.
+/// Stops watching when it is dropped.
 pub struct WorktreeWatch(SharedWatcher);
 
 impl Drop for WorktreeWatch {
@@ -38,8 +51,10 @@ impl Drop for WorktreeWatch {
     }
 }
 
+/// Also reports when the worktree, or the branch it is compared with, gets another commit.
 pub fn watch_worktree(
     root: PathBuf,
+    base: &str,
     settings: &WatchSettings,
     report: impl Fn(WatchEvent) + Send + 'static,
 ) -> notify::Result<WorktreeWatch> {
@@ -49,12 +64,14 @@ pub fn watch_worktree(
     let shared = Arc::new(Mutex::new(Some(watcher)));
 
     let watching = Watching {
-        ignored: read_ignored_folders(&root),
+        ignored: read_ignored(&root),
+        git_folder: GitFolder::find(&root),
+        base: base.to_owned(),
         root,
         events,
         quiet: Duration::from_millis(settings.quiet_milliseconds),
         longest_wait: Duration::from_millis(settings.longest_wait_milliseconds),
-        gone_check: Duration::from_millis(settings.gone_check_milliseconds),
+        check_time: Duration::from_millis(settings.check_milliseconds),
     };
     let watcher = shared.clone();
     thread::spawn(move || watching.run(&watcher, report));
@@ -64,17 +81,21 @@ pub fn watch_worktree(
 struct Watching {
     root: PathBuf,
     events: Receiver<notify::Result<Event>>,
-    /// Folders git ignores, such as build output, and other repositories inside this one.
-    ignored: Vec<PathBuf>,
+    /// What git ignores, such as build output, and other repositories inside this one.
+    ignored: HashSet<PathBuf>,
+    git_folder: GitFolder,
+    base: String,
     quiet: Duration,
     longest_wait: Duration,
-    gone_check: Duration,
+    check_time: Duration,
 }
 
 impl Watching {
     fn run(mut self, watcher: &SharedWatcher, report: impl Fn(WatchEvent)) {
+        let mut standing = self.git_folder.read_standing(&self.base);
+        let mut checked_at = Instant::now();
         loop {
-            let edited = match self.events.recv_timeout(self.gone_check) {
+            let edited = match self.events.recv_timeout(self.check_time) {
                 Ok(event) if self.is_edit(&event) => self.wait_for_pause(event),
                 Ok(_) | Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -85,8 +106,18 @@ impl Watching {
                 report(WatchEvent::Gone);
                 return;
             }
-            if let Some(paths) = edited {
-                self.ignored = read_ignored_folders(&self.root);
+            if edited.is_some() {
+                self.ignored = read_ignored(&self.root);
+            }
+            let edited = edited.and_then(|paths| self.leave_out_ignored(paths));
+            if edited.is_none() && checked_at.elapsed() < self.check_time {
+                continue;
+            }
+            let standing_before = standing;
+            standing = self.git_folder.read_standing(&self.base);
+            checked_at = Instant::now();
+            if edited.is_some() || standing != standing_before {
+                let paths = edited.unwrap_or(EditedPaths::Known(BTreeSet::new()));
                 report(WatchEvent::Edited(paths));
             }
         }
@@ -145,6 +176,16 @@ impl Watching {
         EditedPaths::Known(paths)
     }
 
+    /// Null when nothing else was edited. A new file is only known to be ignored after asking git again.
+    fn leave_out_ignored(&self, edited: EditedPaths) -> Option<EditedPaths> {
+        let EditedPaths::Known(mut paths) = edited else {
+            return Some(edited);
+        };
+        let had_paths = !paths.is_empty();
+        paths.retain(|path| self.is_watched(&self.root.join(path)));
+        (!had_paths || !paths.is_empty()).then_some(EditedPaths::Known(paths))
+    }
+
     fn is_edit(&self, event: &notify::Result<Event>) -> bool {
         match event {
             Ok(event) if matches!(event.kind, EventKind::Access(_)) => false,
@@ -156,7 +197,7 @@ impl Watching {
 
     fn is_watched(&self, path: &Path) -> bool {
         !path.starts_with(self.root.join(".git"))
-            && !self.ignored.iter().any(|folder| path.starts_with(folder))
+            && !path.ancestors().any(|path| self.ignored.contains(path))
     }
 
     /// Git's own file goes with the worktree. Without it, git would answer for a repository around it.
@@ -177,7 +218,7 @@ fn stop(watcher: &SharedWatcher) {
     drop(stopped);
 }
 
-fn read_ignored_folders(root: &Path) -> Vec<PathBuf> {
+fn read_ignored(root: &Path) -> HashSet<PathBuf> {
     let list = |arguments: &[&str]| {
         // Without the list more events count as edits, which only costs time.
         read_git(root, arguments).unwrap_or_default()
@@ -191,10 +232,13 @@ fn read_ignored_folders(root: &Path) -> Vec<PathBuf> {
         "-z",
     ]);
     let not_added = list(&["ls-files", "--others", "--exclude-standard", "-z"]);
+    // Another repository is the only folder git names here. The files are new ones.
+    let repositories = not_added
+        .split_terminator('\0')
+        .filter(|path| path.ends_with('/'));
     ignored
         .split_terminator('\0')
-        .chain(not_added.split_terminator('\0'))
-        .filter_map(|path| path.strip_suffix('/'))
-        .map(|path| root.join(path))
+        .chain(repositories)
+        .map(|path| root.join(path.trim_end_matches('/')))
         .collect()
 }
