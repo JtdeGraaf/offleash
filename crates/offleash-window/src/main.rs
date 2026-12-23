@@ -1,13 +1,18 @@
 // Release builds open without a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod command;
 mod comments;
 mod error_text;
 mod history;
+mod icons;
 mod inbox;
+mod jump;
 mod peek;
+mod pull_request;
 mod review;
+mod session;
 mod shell;
 mod side_panel;
 mod theme;
@@ -18,19 +23,20 @@ use std::error::Error;
 use std::process::exit;
 
 use gpui_kit::{
-    AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, assets, init,
-    open_window,
+    AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
 };
+use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
+use crate::icons::Icons;
 use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
 const USAGE: &str =
-    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook]";
+    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait]";
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -41,6 +47,7 @@ fn main() {
         ["open", folder, _] => command::open(folder, arguments.last()),
         ["mcp"] => command::mcp(),
         ["hook"] => command::hook(),
+        ["wait"] => command::wait(),
         _ => Err(USAGE.into()),
     };
     if let Err(error) = result {
@@ -57,10 +64,17 @@ fn show_window() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
 
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(Icons).run(|cx| {
+        let screen = ScreenThread::begin();
+        cx.on_app_quit(move |_| {
+            let _ = &screen;
+            async {}
+        })
+        .detach();
         init(cx);
         theme::apply(cx);
         review::bind_keys(cx);
+        shell::bind_keys(cx);
 
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -70,7 +84,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
             ..Default::default()
         };
         open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(lock, data_folder, window, cx))
+            cx.new(|cx| Shell::new(lock, data_folder.into(), window, cx))
         })
         .detach_and_log_err(cx);
     });

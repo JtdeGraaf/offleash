@@ -5,12 +5,27 @@
   "issuePattern": "(?:^|/)#?([0-9]+)(?:-|$)",
   "activeDays": 7,
   "inboxRefreshSeconds": 30,
+  "pullRequestRefreshSeconds": 60,
   "linesAboveEdit": 4,
+  "linesAroundChange": 3,
+  "hiddenLinesAroundChange": 2000,
+  "linesToUnfold": 20,
+  "mostSearchHits": 2000,
   "refreshMilliseconds": 500,
   "longestHookText": 8000,
   "sideBySide": false,
+  "hideSpaces": false,
   "sidePanelFromWidth": 1000,
-  "sidePanelWidth": 320,
+  "sidePanelWidth": 380,
+  "openedCodeHeight": 340,
+  "openedCommitHeight": 240,
+  "settingsLinesOnOverview": 3,
+  "commentStarts": ["--", "#", "//", "/*", "<!--"],
+  "editor": {
+    "program": "code.cmd",
+    "arguments": ["--goto", "{path}:{line}"]
+  },
+  "sessionLink": "claude://resume?session={session}",
   "generatedFiles": [
     "Cargo.lock",
     "package-lock.json",
@@ -24,11 +39,90 @@
     "*.Designer.cs",
     "*.g.cs",
     "*.uid",
-    "*.import"
+    "*.import",
+    "*.translation",
+    "*.gen.*",
+    "**/generated/**"
   ],
+  "fileKinds": {
+    "translations": [
+      "**/messages*.properties", "*.resx",
+      "**/locales/**", "**/locale/**", "**/i18n/**", "**/translations/**", "**/lang/**"
+    ],
+    "docs": ["*.md", "*.adoc", "**/docs/**/*.txt", "README*", "LICENSE*", "NOTICE*"],
+    "besideCode": [
+      "*.approved.txt",
+      "*.sql", "*.html", "*.css", "*.scss", "*.vue", "*.xaml", "*.axaml", "*.tscn", "*.graphql", "*.proto", "*.scm",
+      "*.js", "*.jsx", "*.py", "*.go", "*.kt", "*.kts", "*.groovy", "*.c", "*.cpp", "*.h", "*.hpp", "*.php", "*.rb",
+      "*.swift", "*.sh", "*.ps1", "*.bat", "*.gd", "*.gdshader", "*.pks", "*.pkb",
+      "**/resources/**/*.md", "**/resources/**/*.txt"
+    ],
+    "migrations": ["**/migration/**", "**/migrations/**", "**/changelog/**"],
+    "screenFolders": ["*front*", "*client*", "*web*", "*app*", "*ui*", "*game*"]
+  },
+  "grouping": {
+    "size": {
+      "smallestLimit": 150,
+      "largestLimit": 450,
+      "groupsToAimFor": 4,
+      "mostFiles": 14,
+      "smallGroup": 40,
+      "roomForSmall": 1.35
+    },
+    "likeness": {
+      "least": 0.2,
+      "leastForSmall": 0.12,
+      "weightAcrossSides": 0.15,
+      "weightOfTest": 0.3,
+      "weightOfAverage": 0.6,
+      "byFolderSteps": [1, 0.7, 0.45, 0.2, 0.1, 0.1],
+      "layoutFolders": ["test", "main"]
+    },
+    "mentions": {
+      "weightInUnchangedCode": 0.35,
+      "shortestName": 4,
+      "mostDeclaringFiles": 2
+    },
+    "tests": {
+      "shortestName": 4,
+      "clearlyMore": 1.3,
+      "implementationEnding": "Impl"
+    },
+    "repeatedEdits": {
+      "fewestFiles": 4,
+      "longest": 40,
+      "quotes": ["\"", "'", "`"]
+    },
+    "names": {
+      "shareOfOneFile": 0.8,
+      "shareOfFolder": 0.6,
+      "shareOfCommonFolder": 0.9,
+      "fewestFilesForCommonFolder": 4
+    },
+    "databaseScripts": {
+      "files": ["*.sql"],
+      "tablePattern": "(?i)\\btable\\s+(?:if\\s+(?:not\\s+)?exists\\s+)?(?:\\w+\\.)?(\\w+)",
+      "commentStart": "--",
+      "weightOfTable": 1.5
+    },
+    "pullOfLast": 0.25
+  },
+  "history": {
+    "commits": 1000,
+    "largestCommit": 30,
+    "timesTogether": 5,
+    "shareTogether": 0.8,
+    "mostLineCommits": 20
+  },
+  "movedCode": {
+    "lines": 3,
+    "letters": 40,
+    "linesBetween": 3,
+    "mostPlaces": 50
+  },
   "watch": {
     "quietMilliseconds": 300,
     "longestWaitMilliseconds": 1000,
-    "goneCheckMilliseconds": 500
+    "checkMilliseconds": 500
   }
 }

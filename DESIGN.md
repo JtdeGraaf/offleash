@@ -35,8 +35,8 @@ grey level make the hierarchy; sizes stay close together.
 
 ## Layout
 
-Tabs on top (Inbox, Live, Review), steps on the left, code on the right. Compact rows. In a narrow window beside a
-terminal, the step list goes above the code instead of squeezing it.
+A tab for each open review on top, groups on the left, code on the right. Compact rows. In a narrow window beside a
+terminal, the list goes above the code instead of squeezing it.
 
 ## Elevation & Depth
 

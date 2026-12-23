@@ -1,0 +1,259 @@
+//! Reads the source of both crates, and fails when it breaks a rule from `docs/architecture.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use regex::Regex;
+use serde_json::Value;
+
+const CORE: &str = "offleash-core";
+const WINDOW: &str = "offleash-window";
+
+/// The code of one file, without its tests.
+struct Source {
+    /// From the `src` folder, such as `review/live.rs`.
+    path: String,
+    code: String,
+}
+
+#[test]
+fn modules_never_need_each_other_in_a_circle() {
+    for krate in [CORE, WINDOW] {
+        let uses = find_uses(&read_sources(krate));
+        let circles: Vec<String> = uses
+            .keys()
+            .filter(|module| find_all_used(module, &uses).contains(*module))
+            .cloned()
+            .collect();
+
+        assert_eq!(
+            circles, [""; 0],
+            "{krate}: move what both need to its own module"
+        );
+    }
+}
+
+#[test]
+fn the_core_knows_no_window() {
+    let dependencies = fs::read_to_string(crate_folder(CORE).join("Cargo.toml")).unwrap();
+
+    assert!(!dependencies.contains("gpui"));
+    assert_only_in(CORE, r"\bgpui", &[]);
+}
+
+#[test]
+fn only_one_module_opens_the_database() {
+    assert_only_in(CORE, r"Connection::open", &["database.rs"]);
+    assert_only_in(WINDOW, r"\brusqlite\b", &[]);
+}
+
+#[test]
+fn only_one_module_starts_programs() {
+    assert_only_in(CORE, r"Command::new", &["program.rs"]);
+    assert_only_in(WINDOW, r"Command::new", &[]);
+}
+
+/// Tests pass their own folder in, so they never touch the user's data.
+#[test]
+fn only_the_start_of_the_program_looks_for_the_data_folder() {
+    let pattern = r"find_data_folder|SettingsFile::find\b";
+    assert_only_in(CORE, pattern, &["settings.rs"]);
+    assert_only_in(WINDOW, pattern, &["command.rs", "main.rs"]);
+}
+
+/// `command.rs` runs without a window.
+#[test]
+fn the_window_reads_no_files_itself() {
+    assert_only_in(WINDOW, r"\bfs::|\bthread::", &["command.rs"]);
+}
+
+#[test]
+fn colours_are_in_the_themes() {
+    assert_only_in(WINDOW, r"\brgba?\(|\bhsla\(|0x[0-9a-fA-F]", &[]);
+}
+
+#[test]
+fn only_the_list_of_parsers_names_a_language() {
+    let pattern =
+        r#""(java|javascript|typescript|tsx|csharp|rust|sql)"|"\.(java|ts|tsx|js|cs|rs|sql)""#;
+    assert_only_in(CORE, pattern, &["language.rs"]);
+}
+
+/// One that is missing leaves an empty button.
+#[test]
+fn every_extra_icon_is_in_the_program() {
+    let sources = read_sources(WINDOW);
+    let find = |pattern: &str| -> BTreeSet<String> {
+        let pattern = Regex::new(pattern).unwrap();
+        let codes = sources.iter().map(|source| source.code.as_str());
+        let found = codes.flat_map(|code| pattern.captures_iter(code));
+        found.map(|found| found[1].to_owned()).collect()
+    };
+    let listed = find(r"icon_assets!\(ExtraIcons, \[([^\]]*)\]");
+    let listed: BTreeSet<String> = listed
+        .iter()
+        .flat_map(|icons| icons.split(','))
+        .map(|icon| icon.trim().to_owned())
+        .collect();
+
+    assert_eq!(find(r"assets::IconName::(\w+)"), listed);
+}
+
+#[test]
+fn limits_and_weights_of_the_groups_are_in_the_settings() {
+    for source in read_sources(CORE) {
+        if source.path.starts_with("groups") {
+            assert_eq!(
+                find_lines(&source, r"\bconst \w+: [fiu]|\d\.\d"),
+                [""; 0],
+                "put it in default-settings.json, under `grouping`"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_setting_is_used() {
+    let defaults = fs::read_to_string(crate_folder(CORE).join("default-settings.json")).unwrap();
+    let mut names = BTreeSet::new();
+    collect_names(&serde_json::from_str(&defaults).unwrap(), &mut names);
+    let code: String = [CORE, WINDOW]
+        .into_iter()
+        .flat_map(read_sources)
+        .map(|source| source.code)
+        .collect();
+
+    let is_used = |name: &String| {
+        let field = Regex::new(&format!(r"\.\s*{}\b", as_field(name))).unwrap();
+        field.is_match(&code)
+    };
+    let unused: Vec<String> = names.into_iter().filter(|name| !is_used(name)).collect();
+
+    assert_eq!(unused, [""; 0]);
+}
+
+#[test]
+fn a_circle_is_found_through_other_modules() {
+    let source = |path: &str, code: &str| Source {
+        path: path.to_owned(),
+        code: code.to_owned(),
+    };
+    let uses = find_uses(&[
+        source("inbox.rs", "use crate::branches::Stacks;"),
+        source("branches/below.rs", "use crate::{git, settings::Settings};"),
+        source("git.rs", "fn read() { crate::inbox::find(); }"),
+        source("settings.rs", ""),
+    ]);
+
+    assert_eq!(
+        find_all_used("inbox", &uses),
+        ["branches", "git", "inbox", "settings"]
+            .map(str::to_owned)
+            .into()
+    );
+    assert!(find_all_used("settings", &uses).is_empty());
+}
+
+#[track_caller]
+fn assert_only_in(krate: &str, pattern: &str, allowed: &[&str]) {
+    let found: Vec<String> = read_sources(krate)
+        .iter()
+        .filter(|source| !allowed.contains(&source.path.as_str()))
+        .flat_map(|source| find_lines(source, pattern))
+        .collect();
+
+    assert_eq!(found, [""; 0], "{krate}: only allowed in {allowed:?}");
+}
+
+fn find_lines(source: &Source, pattern: &str) -> Vec<String> {
+    let pattern = Regex::new(pattern).unwrap();
+    (1..)
+        .zip(source.code.lines())
+        .filter(|(_, line)| pattern.is_match(line))
+        .map(|(number, line)| format!("{}:{number}: {}", source.path, line.trim()))
+        .collect()
+}
+
+/// Which modules at the top of the crate each one names.
+fn find_uses(sources: &[Source]) -> BTreeMap<String, BTreeSet<String>> {
+    let module_of = |source: &Source| {
+        let end = source.path.find(['/', '.']).unwrap();
+        source.path[..end].to_owned()
+    };
+    let path = Regex::new(r"crate::(?:(\w+)|\{([^;]*)\};)").unwrap();
+    let word = Regex::new(r"\w+").unwrap();
+    let mut uses: BTreeMap<String, BTreeSet<String>> = sources
+        .iter()
+        .map(|source| (module_of(source), BTreeSet::new()))
+        .collect();
+    let modules: BTreeSet<String> = uses.keys().cloned().collect();
+    for source in sources {
+        let module = module_of(source);
+        for found in path.captures_iter(&source.code) {
+            let names = found.get(1).or(found.get(2)).unwrap().as_str();
+            let used = word
+                .find_iter(names)
+                .map(|name| name.as_str().to_owned())
+                .filter(|name| modules.contains(name) && *name != module);
+            uses.get_mut(&module).unwrap().extend(used);
+        }
+    }
+    uses
+}
+
+fn find_all_used(module: &str, uses: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut next: Vec<&String> = uses[module].iter().collect();
+    while let Some(used) = next.pop() {
+        if found.insert(used.clone()) {
+            next.extend(&uses[used]);
+        }
+    }
+    found
+}
+
+fn collect_names(settings: &Value, names: &mut BTreeSet<String>) {
+    for (name, value) in settings.as_object().into_iter().flatten() {
+        names.insert(name.clone());
+        collect_names(value, names);
+    }
+}
+
+/// `activeDays` is `active_days` in code.
+fn as_field(name: &str) -> String {
+    let capital = Regex::new("[A-Z]").unwrap();
+    capital.replace_all(name, "_$0").to_lowercase()
+}
+
+fn crate_folder(krate: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(krate)
+}
+
+fn read_sources(krate: &str) -> Vec<Source> {
+    let root = crate_folder(krate).join("src");
+    let mut sources = Vec::new();
+    let mut folders = vec![root.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let shown = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let shown = shown.replace('\\', "/");
+            // Whole files of tests, such as `shell/tests.rs`.
+            if shown.ends_with("tests.rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+            sources.push(Source {
+                path: shown,
+                code: code.to_owned(),
+            });
+        }
+    }
+    sources
+}

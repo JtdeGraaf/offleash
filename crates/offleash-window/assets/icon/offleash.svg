@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Offleash</title>
+  <rect width="256" height="256" rx="56" fill="#f2c14e"/>
+  <g fill="none" stroke-linecap="round">
+    <!-- The bug. -->
+    <g transform="translate(148 118) rotate(35) scale(.74) translate(-128 -140)">
+      <path d="M80 122 L20 78 M72 156 H28 M80 190 L44 216 M176 122 L214 98 M184 156 H228 M176 190 L212 216" stroke="#1c1d1f" stroke-width="19"/>
+      <path d="M106 58 C102 38 92 30 78 26 M150 58 C154 38 164 30 178 26" stroke="#1c1d1f" stroke-width="15"/>
+      <path d="M80 98 C80 36 176 36 176 98Z" fill="#1c1d1f"/>
+      <ellipse cx="128" cy="160" rx="68" ry="74" fill="#1c1d1f"/>
+      <path d="M128 118 V226" stroke="#f2c14e" stroke-width="10"/>
+      <path d="M84 98 H172" stroke="#d8443c" stroke-width="25"/>
+    </g>
+    <!-- The leash, with nobody at the handle. -->
+    <path d="M139 73 C92 38 30 58 32 114 C33 142 50 152 50 172" stroke="#d8443c" stroke-width="18"/>
+    <ellipse cx="54" cy="202" rx="20" ry="28" transform="rotate(-14 54 202)" stroke="#d8443c" stroke-width="16"/>
+  </g>
+</svg>

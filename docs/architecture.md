@@ -10,28 +10,93 @@ crates/
   system tray without a window, and stays testable without one.
 - **The window only shows and forwards.** Rules, git, parsing, storage and MCP belong in the core.
 - **`gpui-kit` is the only window dependency.** It brings the matching GPUI with it, so don't add `gpui` separately.
+- **Nothing slow runs on the thread that draws the window.** Git, the database and files are read through
+  `background.rs`. `screen_thread.rs` in the core stops a debug build, and so every test, that does it anyway.
+
+## Rules that are checked
+
+A rule that a program can check is a check that fails the build, not only a sentence here.
+
+| Rule | Checked by |
+| --- | --- |
+| Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
+| The core has no window library | `tests/architecture.rs` |
+| Only `database.rs` opens the database, and only `program.rs` starts programs | `tests/architecture.rs` |
+| The window reads no files, and has no colours in code | `tests/architecture.rs` |
+| Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
+| Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
+| Every setting is used | `tests/architecture.rs` |
+| Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
+| A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
+| A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
+| A query of a language only uses names the code reads | `Languages::load`, which every test of the index runs |
+| Every text is written and used | A test in `error_text.rs` |
+
+When a check stands in the way, change the code. Change the check only together with the rule, in
+[decisions.md](decisions.md).
 
 ## The review screen
 
-The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two. `review.rs`
-reads the changes and the index in the background, takes over new edits and follows links, its folder `review/` has the live data, moving through the code and
-drawing. `peek.rs` shows code that isn't among the changes, and `comments.rs` holds the comments, and `comments/line.rs` keeps
-each one at its line. `side_panel.rs` lists
-the changes and all files, and only tells the review what was chosen. `history.rs` remembers places to go back to. GPUI Kit's
-`Diff` draws all code, also unchanged code.
+The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.
+
+- `review.rs` is the tab around a review: it opens one, and shows what went wrong. `review/loaded.rs` is a review that
+  has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
+  to read again, is in `look.rs` in the core.
+- In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
+  page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
+- A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
+  changes in one page, the latest edit on top.
+- A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
+  of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
+- A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
+  there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
+- `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
+  each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
+  `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
 
 ## Comments and AI tools
 
-Offleash passes comments on. It never starts, prompts or chats with an AI.
+Offleash passes comments on. It never starts an AI or chats with one. It wakes only the session that opened the review.
 
-- `database.rs` opens `offleash.db` in the app's own data folder. The window, the MCP helper and the hook are separate
+- `database.rs` opens `offleash.db` in the app's own data folder. A change to its tables is a new step in `database/`,
+  with a line in the tests of `database.rs` for what the user would miss. The window, the MCP helper and the hook are separate
   programs that each open it. The window notices what the others save by asking SQLite for its data version.
 - `offleash mcp` is the MCP server. An AI tool starts one for each session and talks to it over standard input and
   output, so there is no port, and it works while the window is closed.
 - `window.rs` is how others reach the window: they save a request, and start the program when nobody holds
-  `window.lock`. The window never switches away from a comment that isn't saved yet.
+  `window.lock`. Requests wait in line, so two sessions can both open a review while the window still starts. While the user reads a review in Offleash itself, another one opens in a tab behind it.
 - `offleash hook` answers a Claude Code hook with the comments Claude has not seen yet. Every comment is handed over
   once, and never to a subagent.
+- `sessions.rs` knows which session a review belongs to: the last one that opened it, through `open_review` or
+  `offleash open`. Its comments go to no other session, and another one that reads them
+  with `get_comments` doesn't make them count as seen. Without one, they go to any session that works in the worktree.
+- `offleash wait` runs in the background after a session stopped. A comment ends it with exit code 2, which wakes that
+  session. A later wait of the same session replaces it, and it ends when nobody reads its output any more or when the session
+  is closed. A session only counts as ready while this program runs.
+- The hooks also tell what a session does. A session whose program is gone counts as closed, whatever it said last.
+- `shell.rs` has a tab for each open review, and `shell/tabs.rs` knows which one is on screen, and
+  `shell/tab_strip.rs` draws them. A tab belongs to a worktree with its branch, and moves along to another branch. A review in another tab stays alive, with
+  its unsaved comment.
+- `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
+- A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
+  left out of everything an AI tool reads.
+- `needs_user` on a comment is what the agent says about its own answer. Offleash never guesses it from the text.
+- The table `pull_request_reviews` has the worktrees with someone else's pull request. `CommentStore` itself holds every
+  comment there until the user sends them all, so neither the window nor an AI tool can forget to. An AI tool can start
+  such a review through `open_review`; only the window can end it. The comments come with other instructions,
+  `pull-request-comments.md`. The skill in `skills/offleash-pr` sets up the worktree and posts. Offleash itself posts
+  nothing.
+- `discussions.rs` has what others said on the pull request before. An AI tool puts it in a file, and
+  `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
+  become work for an agent. In the window, `comments/discussions.rs` finds its lines, and `review/marks.rs` draws the marks
+  beside the code. A line has room for one mark, so a discussion goes before moved code.
+- `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind
+  it. The inbox compares it with the last edit.
+- The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them
+  after every change. What an AI tool asked for goes before what was on screen the last time.
+- Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
+  AI tools keep the whole change.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
 
 ## Using the window from a script
@@ -49,11 +114,12 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | What | Where |
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
+| The icon | `crates/offleash-window/assets/icon`. The `.ico` has `offleash-small.svg` up to 24 pixels and `offleash.svg` above that, so make it again after a change |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
-| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits and tree-sitter queries that find methods, calls and variables. Test file patterns follow with the missing tests mark |
-| Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win, from `%APPDATA%\Offleash\settings.json` |
+| Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits, how constructors are called and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
+| Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win one by one, also inside a group, from `%APPDATA%\Offleash\settings.json` |
 
-A new language needs its parser crate added and registered, plus its data folder. The index and flow order must never
+A new language needs its parser crate added and registered, plus its data folder. The index and the groups must never
 name a language.
 
 Data files are built into the program. Each one has a test that fails on a mistake in the file, because GPUI Kit
@@ -75,7 +141,58 @@ include calls through those types, and through types that override it.
 While a worktree is open, the index reads every file that changed on disk again, not only the changed files on screen:
 a merge also moves code the links lead to.
 
-`cargo run --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
+`cargo run -p offleash-core --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
+
+## Groups to review
+
+`groups.rs` splits the changes into a handful of groups of whole files, only from the code index and the patches. Every
+changed file is in exactly one group.
+
+1. `groups/changed_file.rs` tells what kind of file each one is, by the patterns in the settings.
+2. `groups/quiet.rs` takes out files with nothing to follow: only comments, imports or layout, or the same small edit in
+   several files. Outside tests only a true rename counts as such: the new name exists and the old one is gone.
+3. `groups/mentions.rs` finds which files use each other, by the names they declare and by calls that surely go there.
+4. `groups/cluster.rs` keeps files together that are never read apart, such as a test and its code, and joins them while
+   they are alike and the group stays small enough. Its limits are in the settings, under `grouping`.
+5. `groups/order.rs` puts what uses something before it, finishes the frontend before the backend, and does not depend
+   on what was edited last.
+
+The start page also shows the first changed lines of what is easy to miss: settings, and changes to a database, which
+stay in the group of their code.
+
+An AI tool can arrange the groups with `set_groups`; `arrangement.rs` checks and saves them. Files it left out, and files
+that changed later, still get groups of our own, so no change gets lost. What is easy to miss is always worked out by
+Offleash. The window shows new groups at once (`review/arranging.rs`), and the reader can switch to Offleash's own.
+
+Hiding a real change is worse than showing a dull one, so when in doubt a file counts as code. Reviewed marks belong to
+files, not groups, because an edit can change the groups. Groups are worked out in the background after every edit.
+
+`cargo run -p offleash-core --release --example groups_trial -- <folder> <base>` prints the groups of a real change, to judge by hand.
+
+## Which branches are compared
+
+- `version.rs` is the code to look at: the files in a worktree, or a branch as git has it. Everything that reads code
+  goes through it. A branch that has a worktree always opens there, because only a worktree shows edits live.
+- `stacks.rs` finds what a branch is stacked on: the closest branch with a part of its work since the main branch.
+  That is what it is compared with, unless the reader picks another one (`review/comparing.rs`).
+- Reviewed marks belong to one comparison, because the same file has another change in each. The very same change stays
+  reviewed when the branch gets another base. Comments are kept with the worktree they were written in, and name the
+  branch they are about.
+- `standing.rs` notices a commit, another branch or a deleted base without asking git. The review then moves along.
+- `shell.rs` remembers what was last chosen for each worktree, until Offleash closes.
+
+## What is told about a change
+
+- `origin.rs` finds the commit a line comes from with `git blame`, and the older ones with `git log -L`, only when the
+  reader clicks its number. Removed lines are looked up where the branch left its base.
+- `companions.rs` reads which files changed together in the last commits, once when a worktree opens. A file is named
+  when it nearly always changes along with a changed one and didn't this time. Generated files, documentation and very
+  large commits don't count.
+- `moved.rs` pairs removed lines with the same added lines, in all changed files at once and without looking at
+  indentation. Every line moves only once. Code that only got another indentation in its place doesn't count as moved.
+
+Their limits are in the settings, under `history` and `movedCode`.
+`cargo run -p offleash-core --release --example moved_trial -- <folder> <base>` prints the moved code of a real change.
 
 ## Reading worktrees
 
@@ -86,7 +203,7 @@ An agent may be working in any worktree the app watches, so:
 - Read a file and close it at once.
 - `watch.rs` waits for a short pause in the edits before anything is read. While files are only being deleted it keeps
   waiting, because a git command running in a folder stops Windows from deleting it.
-- After a change here, run `cargo run --release --example watch_trial -- inbox`. No command may fail.
+- After a change here, run `cargo run -p offleash-core --release --example watch_trial -- inbox`. No command may fail.
 - Stop watching a folder as soon as it is gone.
 - Comments, plans and the index live in the app's own data folder.
 
@@ -98,6 +215,9 @@ An agent may be working in any worktree the app watches, so:
 - Typed text and closed comments are never lost in one click. The reader gets a warning or an undo.
 
 ## Tests
+
+`shell/tests.rs` opens the whole window without a screen: it clicks, types and looks at what is shown, with real
+repositories and a real database. A change to what the window does gets a test there.
 
 Core tests run the real `git` on temporary repositories. Fake only what is outside this PC, like the Bitbucket and
 GitHub APIs.

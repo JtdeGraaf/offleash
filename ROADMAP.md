@@ -26,9 +26,9 @@ Prove the two least proven parts before building features: the light index and t
 | Update after saving a file | Under 1 second | 72 ms for the busiest file in Spring, without the wait for a pause in the edits |
 | Ctrl+click on 50 sampled calls | At least 45 land right or show the right method in a short list | Java 48, C# 48, TypeScript 49; TSX 24 of 25; Rust 48 of 49, on this small repository only |
 | Scrolling a 10,000-line diff | No visible stutter | At most 12.4 ms between two draws, on a 14,800-line diff |
-| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | 0 of 100 commits and 0 of 25 deletes failed, by a script: `cargo run --release --example watch_trial` |
+| Claude edits, commits and deletes a watched worktree | No failed commands on Claude's side | 0 of 100 commits and 0 of 25 deletes failed, by a script: `cargo run -p offleash-core --release --example watch_trial` |
 
-Measured on 2026-12-22 with `cargo run --release --example index_trial`, on a PC with 16 threads and files that were
+Measured on 2026-12-22 with `cargo run -p offleash-core --release --example index_trial`, on a PC with 16 threads and files that were
 likely still in Windows' file cache. Claude judged the samples by hand. They hold only calls whose name also exists in
 the repository. A call into a library counts as right when it leads nowhere. Calls on the result of another call, like
 `builder().build()`, are the main misses. C# has since moved to the parser version GPUI Kit uses; 34 calls sampled again
@@ -46,26 +46,51 @@ If the index fails, rethink the click-through first. The window stays GPUI, see
 For local worktrees.
 
 - [x] Inbox with all worktrees of the added repositories, grouped by ticket, with older ones hidden.
+- [x] Search the inbox, and see there how far each review is and what changed since.
 - [x] Live view: the newest change on top, new files included, following each edit until you take over.
 - [x] Comments move along with their code while it is edited.
 - [x] Keep comments after closing a worktree or the window.
-- [ ] Remove a repository from the inbox. For now, edit the settings file.
+- [x] Remove a repository from the inbox. Opening a review adds its repository.
 - [x] Back and forward after a jump, also with Alt+Left, Alt+Right and the mouse.
 - [x] Old and new code side by side, or below each other.
 - [x] A list of changed files, and an explorer with all files of the repository. Both can be searched.
 - [x] Generated files come last and folded, by the patterns in the settings.
 - [x] Mark files as reviewed. A file comes back when its change is different.
-- [ ] Show only what changed since the last review of a file, instead of its whole change again.
+- [x] Show only what changed since the last review of a file, instead of its whole change again.
 - [ ] Closing the window leaves the app in the system tray.
 
 ## 2. Pull requests
 
 Bitbucket first, then GitHub. Read only.
 
-## 3. Flow order
+- [x] Show the status of a branch's pull request on GitHub, through the GitHub CLI.
+- [x] Review someone else's pull request from its link. Claude sets it up, and checks and posts the comments afterwards.
+- [x] Show what others said on the pull request as notes beside the code. An AI tool fetches them.
 
-Worked out from the index. Before starting, write the order for one real ticket by hand and check that it makes the
-review easier.
+## 3. Review in groups
+
+Worked out from the index. It first showed one step for each method; see [docs/decisions.md](docs/decisions.md).
+
+- [x] Groups of whole files, with tests beside the code they cover, callers first, and nothing left out.
+- [x] A start page with changed settings, database changes and all groups.
+- [x] Review group by group. A file comes back when it changed.
+- [x] Small repeated edits, comments, translations and generated files apart, with one tick for each kind.
+- [x] Unfold the code above and below a change.
+- [x] Open called code right under the line.
+- [x] Step from change to change with F7, through all groups.
+- [x] Search all changes with Ctrl+F.
+- [x] See which commit a line comes from.
+- [x] Name files that usually change along with a changed one, but didn't this time.
+- [x] Show moved code as moved, also between files.
+- [x] Review stacked branches one by one, and choose what to compare with.
+- [x] Comment on several lines at once, and open a line in the editor.
+- [x] Go from a finished branch to the next one in the stack, or to the comments that are left.
+- [x] Hide lines that only changed in spaces. Files with nothing else already have their own group.
+- [ ] Show the review progress of each branch in the list of branches.
+- [ ] Code that was unfolded folds again when another file in the group is edited. GPUI Kit forgets it.
+- [ ] Links on constants. They only follow functions and classes now.
+- [ ] Jan judges it on a real ticket: does it review easier than the list of files?
+- [ ] Follow a call from the frontend to its endpoint, and from code to the database scripts.
 
 ## 4. MCP control and comments
 
@@ -73,9 +98,20 @@ Including while an agent is building.
 
 - [x] An agent reads comments and marks them as handled, through MCP.
 - [x] New comments reach Claude Code while it works, through a hook.
-- [ ] Try it with a real Claude Code session. So far a script played Claude, with Claude Code's documented hook input.
+- [x] All comments with their answers in one list, also closed ones and ones whose code is no longer a change. The
+      inbox shows which worktrees have answers.
+- [x] Reply to an answer, and hold comments back to send them together.
+- [x] Edit a comment until an agent has seen it.
+- [x] An answer that needs the user stands out, and so does a comment that no session will see by itself.
+- [x] A comment wakes the session that opened the review after it stopped, and no other one. Tried with two real Claude
+      Code sessions in one worktree.
+- [x] See which session a review belongs to, and whether it is working, ready for comments, stopped or closed.
+- [x] A tab for every review, so several sessions can be reviewed at the same time.
+- [ ] Show when a session asks for permission. No hook tells when the answer was given.
+- [x] Open the same tabs again after a restart, and a closed one with Ctrl+Shift+T.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.
+- [x] An agent makes, names and reorders the groups of a review, with a note for each.
 - [ ] `submit_plan`, `submit_walkthrough` and `find_usages`.
 
 ## 5. Several repos in one review

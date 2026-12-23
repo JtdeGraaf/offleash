@@ -39,7 +39,27 @@ fn adding_a_repository_keeps_the_users_own_settings() {
 }
 
 #[test]
-fn remembers_side_by_side_next_to_the_users_own_settings() {
+fn removing_a_repository_leaves_the_others_and_the_users_own_settings() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("settings.json");
+    let own = r#"{ "activeDays": 30, "repositories": ["C:/shop", "C:/blog"] }"#;
+    fs::write(&file, own).unwrap();
+
+    let settings_file = SettingsFile::in_folder(folder.path());
+    settings_file
+        .remove_repository(Path::new("C:/shop"))
+        .unwrap();
+
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({ "activeDays": 30, "repositories": ["C:/blog"] })
+    );
+}
+
+#[test]
+fn remembers_how_to_look_next_to_the_users_own_settings() {
     let folder = TempDir::new().unwrap();
     fs::write(
         folder.path().join("settings.json"),
@@ -47,13 +67,28 @@ fn remembers_side_by_side_next_to_the_users_own_settings() {
     )
     .unwrap();
     let settings_file = SettingsFile::in_folder(folder.path());
-    assert!(!settings_file.read().unwrap().side_by_side);
+    let before = settings_file.read().unwrap();
+    assert!(!before.side_by_side && !before.hide_spaces);
 
     settings_file.set_side_by_side(true).unwrap();
+    settings_file.set_hide_spaces(true).unwrap();
 
     let settings = settings_file.read().unwrap();
-    assert!(settings.side_by_side);
+    assert!(settings.side_by_side && settings.hide_spaces);
     assert_eq!(settings.active_days, 30);
+}
+
+#[test]
+fn a_group_with_one_own_setting_keeps_its_other_defaults() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "history": { "commits": 5 }, "baseBranches": ["trunk"] }"#;
+    fs::write(folder.path().join("settings.json"), own).unwrap();
+
+    let settings = SettingsFile::in_folder(folder.path()).read().unwrap();
+
+    assert_eq!(settings.history.commits, 5);
+    assert_eq!(settings.history.largest_commit, 30);
+    assert_eq!(settings.base_branches, ["trunk"]);
 }
 
 #[test]

@@ -3,7 +3,12 @@
   "family": "csharp",
   "fileExtensions": ["cs"],
   "queries": ["csharp/symbols.scm"],
+  "quietQuery": "csharp/quiet.scm",
   "typesStartUppercase": true,
+  "propertiesStartUppercase": true,
   "ownObjectWords": ["this"],
-  "accessorPrefixes": []
+  "constructorName": null,
+  "emptyTypes": [],
+  "accessorPrefixes": [],
+  "testFiles": ["*Test.cs", "*Tests.cs", "**/*Tests/**"]
 }

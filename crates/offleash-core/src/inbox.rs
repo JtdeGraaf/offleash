@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
+use thiserror::Error;
 
 use crate::git::{GitError, find_worktree_root, read_git};
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsError, SettingsFile};
+use crate::stacks::Stacks;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
@@ -19,7 +21,7 @@ pub struct Worktree {
     /// Null when a commit is checked out instead of a branch.
     pub branch: Option<String>,
     pub ticket: Option<Ticket>,
-    /// What its changes are compared with.
+    /// What its changes are compared with: the branch it is stacked on, or else the main branch.
     pub base: String,
     /// The last commit or edit. Null when git could not read the worktree.
     pub last_change: Option<SystemTime>,
@@ -52,48 +54,127 @@ impl Worktree {
 
 /// Every worktree of a repository that still exists, wherever it is on disk.
 pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
+    read_details(repository, list_worktrees(repository)?, settings)
+}
+
+/// A worktree as git lists it.
+struct ListedWorktree {
+    path: PathBuf,
+    /// The name of the repository's folder.
+    repository: String,
+    branch: Option<String>,
+    /// Zeros when there is none yet.
+    commit: String,
+}
+
+fn list_worktrees(repository: &Path) -> Result<Vec<ListedWorktree>, GitError> {
     let listing = read_git(repository, &["worktree", "list", "--porcelain", "-z"])?;
-    let base = find_base(repository, &settings.base_branches);
-    let blocks: Vec<&str> = listing.split("\0\0").collect();
-    let name = blocks
-        .first()
-        .and_then(|block| value_of(block, "worktree "))
+    let name = value_of(&listing, "worktree ")
         .and_then(|path| Path::new(path).file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-
-    let worktrees = blocks
-        .into_par_iter()
-        .filter_map(|block| {
-            let path = PathBuf::from(value_of(block, "worktree ")?);
-            let has_files = !block.split('\0').any(|line| line == "bare");
-            if !has_files || !path.is_dir() {
-                return None;
-            }
-            let branch = value_of(block, "branch refs/heads/").map(str::to_owned);
-            Some(Worktree {
-                ticket: branch
-                    .as_deref()
-                    .and_then(|branch| find_ticket(branch, &name, settings)),
-                last_change: read_last_change(&path).ok(),
-                repository: name.clone(),
-                base: base.clone(),
-                branch,
-                path,
-            })
+    let worktrees = listing.split("\0\0").filter_map(|block| {
+        let path = PathBuf::from(value_of(block, "worktree ")?);
+        // The folder of a bare repository has none.
+        let commit = value_of(block, "HEAD ")?.to_owned();
+        path.is_dir().then(|| ListedWorktree {
+            path,
+            repository: name.clone(),
+            branch: value_of(block, "branch refs/heads/").map(str::to_owned),
+            commit,
         })
+    });
+    Ok(worktrees.collect())
+}
+
+fn read_details(
+    repository: &Path,
+    listed: Vec<ListedWorktree>,
+    settings: &Settings,
+) -> Result<Vec<Worktree>, GitError> {
+    let not_on_a_branch: Vec<&str> = listed
+        .iter()
+        .filter(|worktree| worktree.branch.is_none())
+        .map(|worktree| worktree.commit.as_str())
         .collect();
-    Ok(worktrees)
+    let stacks = Stacks::read(repository, &not_on_a_branch, settings)?;
+    let worktrees = listed.into_par_iter().map(|worktree| {
+        let ListedWorktree {
+            path,
+            repository,
+            branch,
+            commit,
+        } = worktree;
+        let branch = branch.or_else(|| read_branch(&path));
+        let name = branch.as_deref();
+        let committed_at = match name {
+            Some(name) => stacks.changed_at(name),
+            None => read_commit_time(&path),
+        };
+        Worktree {
+            ticket: name.and_then(|name| find_ticket(name, &repository, settings)),
+            last_change: read_last_change(&path, committed_at).ok(),
+            base: stacks.find_base(&path, &commit, name),
+            repository,
+            branch,
+            path,
+        }
+    });
+    Ok(worktrees.collect())
 }
 
 /// The worktree that `folder` is in, also when its repository is not in the inbox.
 pub fn find_worktree(folder: &Path, settings: &Settings) -> Result<Worktree, GitError> {
     let root = find_worktree_root(folder)?;
-    let known = read_worktrees(&root, settings)?;
-    let found = known
-        .into_iter()
-        .find(|worktree| is_same_folder(&worktree.path, &root));
+    let found = find_listed(&root, settings, |worktree| {
+        is_same_folder(&worktree.path, &root)
+    })?;
     found.ok_or(GitError::NotAWorktree(root))
+}
+
+/// The worktree of the same repository that has this branch.
+pub(crate) fn find_checked_out(
+    folder: &Path,
+    branch: &str,
+    settings: &Settings,
+) -> Result<Option<Worktree>, GitError> {
+    find_listed(folder, settings, |worktree| {
+        worktree.branch.as_deref() == Some(branch)
+    })
+}
+
+/// Only reads the details of the one it finds. There can be a hundred others.
+fn find_listed(
+    folder: &Path,
+    settings: &Settings,
+    is_wanted: impl Fn(&ListedWorktree) -> bool,
+) -> Result<Option<Worktree>, GitError> {
+    let mut listed = list_worktrees(folder)?;
+    listed.retain(is_wanted);
+    listed.truncate(1);
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    Ok(read_details(folder, listed, settings)?.pop())
+}
+
+/// The branch a worktree is on. Null when a commit is checked out.
+pub fn read_branch(worktree: &Path) -> Option<String> {
+    if let Ok(branch) = read_git(worktree, &["symbolic-ref", "--quiet", "HEAD"]) {
+        let branch = branch.trim_end();
+        return branch.strip_prefix("refs/heads/").map(str::to_owned);
+    }
+    // During a rebase git leaves the branch for a moment, and comes back to it.
+    ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .into_iter()
+        .find_map(|file| {
+            let path = read_git(worktree, &["rev-parse", "--git-path", file]).ok()?;
+            let branch = fs::read_to_string(worktree.join(path.trim_end())).ok()?;
+            branch
+                .trim_end()
+                .strip_prefix("refs/heads/")
+                .map(str::to_owned)
+        })
 }
 
 fn is_same_folder(one: &Path, other: &Path) -> bool {
@@ -113,10 +194,37 @@ pub fn read_all_worktrees(settings: &Settings) -> (Vec<Worktree>, Vec<(PathBuf, 
             Err(error) => problems.push((repository.clone(), error)),
         }
     }
-    // Two added folders can be worktrees of the same repository.
+    (without_doubles(worktrees), problems)
+}
+
+#[derive(Debug, Error)]
+pub enum InboxError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+}
+
+/// Adds the repository that `folder` is in, unless one of its worktrees is in the inbox already.
+pub fn add_to_inbox(folder: &Path, settings: &SettingsFile) -> Result<(), InboxError> {
+    let folders = list_worktrees(folder)?.into_iter();
+    let folders: Vec<PathBuf> = folders.map(|worktree| worktree.path).collect();
+    let same = |folder: &PathBuf| fs::canonicalize(folder).ok();
+    let known: HashSet<PathBuf> = folders.iter().filter_map(same).collect();
+    let mut added = settings.read()?.repositories.into_iter();
+    let is_added = added.any(|added| same(&added).is_some_and(|added| known.contains(&added)));
+    // Git lists the main one first.
+    if let Some(main) = folders.first().filter(|_| !is_added) {
+        settings.add_repository(main)?;
+    }
+    Ok(())
+}
+
+/// Two added folders can be worktrees of the same repository.
+pub fn without_doubles(mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
     let mut known = HashSet::new();
     worktrees.retain(|worktree| known.insert(worktree.path.clone()));
-    (worktrees, problems)
+    worktrees
 }
 
 /// Puts work on the same ticket together, with the latest work on top.
@@ -153,39 +261,17 @@ fn find_ticket(branch: &str, repository: &str, settings: &Settings) -> Option<Ti
     })
 }
 
-fn find_base(repository: &Path, base_branches: &[String]) -> String {
-    let remote_head = [
-        "symbolic-ref",
-        "--quiet",
-        "--short",
-        "refs/remotes/origin/HEAD",
-    ];
-    if let Ok(name) = read_git(repository, &remote_head) {
-        return name.trim_end().to_owned();
-    }
-    base_branches
-        .iter()
-        .find(|branch| {
-            let reference = format!("refs/heads/{branch}");
-            read_git(
-                repository,
-                &["rev-parse", "--verify", "--quiet", &reference],
-            )
-            .is_ok()
-        })
-        .cloned()
-        // Without a main branch there is still the work that isn't committed.
-        .unwrap_or_else(|| "HEAD".to_owned())
+fn read_commit_time(worktree: &Path) -> Option<SystemTime> {
+    let seconds = read_git(worktree, &["log", "-1", "--format=%ct"]).ok()?;
+    let seconds = seconds.trim_end().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
-fn read_last_change(worktree: &Path) -> Result<SystemTime, GitError> {
-    // A new repository has no commit yet.
-    let commit_time = read_git(worktree, &["log", "-1", "--format=%ct"])
-        .ok()
-        .and_then(|seconds| seconds.trim_end().parse().ok())
-        .map_or(SystemTime::UNIX_EPOCH, |seconds| {
-            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-        });
+/// `committed_at` is null in a new repository, which has no commit yet.
+fn read_last_change(
+    worktree: &Path,
+    committed_at: Option<SystemTime>,
+) -> Result<SystemTime, GitError> {
     let status = read_git(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
     let last_edit = status
         .split_terminator('\0')
@@ -193,5 +279,7 @@ fn read_last_change(worktree: &Path) -> Result<SystemTime, GitError> {
         .filter_map(|line| line.get(3..))
         .filter_map(|path| fs::metadata(worktree.join(path)).ok()?.modified().ok())
         .max();
-    Ok(last_edit.map_or(commit_time, |edit| edit.max(commit_time)))
+    Ok(last_edit
+        .max(committed_at)
+        .unwrap_or(SystemTime::UNIX_EPOCH))
 }

@@ -6,7 +6,9 @@ use similar::{Algorithm, capture_diff_slices};
 /// The line a comment is about, wherever edits move it.
 #[derive(Clone)]
 pub(super) struct CommentedLine {
+    /// The last line, for a comment on several.
     pub(super) position: DiffLinePosition,
+    lines_above: usize,
     code: SharedString,
     /// The line is not among the changes, so the comment moves to the top of the file.
     is_lost: bool,
@@ -20,6 +22,7 @@ impl From<&CommentPlace> for CommentedLine {
         };
         Self {
             position: DiffLinePosition::new(place.path.clone(), side, place.line),
+            lines_above: place.lines_above,
             code: place.code.clone().into(),
             is_lost: false,
         }
@@ -35,6 +38,7 @@ impl CommentedLine {
                 DiffSide::Modified => Side::New,
             },
             line: self.position.line(),
+            lines_above: self.lines_above,
             code: self.code.to_string(),
         }
     }
@@ -49,9 +53,18 @@ impl CommentedLine {
             .unwrap_or_default();
         Self {
             position,
+            lines_above: 0,
             code,
             is_lost: false,
         }
+    }
+
+    /// The lines from `first` belong to it as well, when they are in the same version of the file.
+    pub(super) fn starting_at(mut self, first: &DiffLinePosition) -> Self {
+        if first.path() == self.position.path() && first.side() == self.position.side() {
+            self.lines_above = self.position.line().saturating_sub(first.line());
+        }
+        self
     }
 
     /// Finds the line after an edit, also when the edit changed that very line.
@@ -115,18 +128,69 @@ impl CommentedLine {
             .collect()
     }
 
-    pub(super) fn annotation(&self, id: ElementId) -> DiffAnnotation {
-        if self.is_lost {
-            DiffAnnotation::file(id, self.position.path().clone())
-        } else {
-            DiffAnnotation::line(id, self.position.clone())
+    /// Null when the line is not among the changes.
+    pub(super) fn shown_position(&self) -> Option<&DiffLinePosition> {
+        (!self.is_lost).then_some(&self.position)
+    }
+
+    /// A comment without a place on the page is at the top of its file.
+    pub(super) fn annotation(
+        &self,
+        id: ElementId,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
+    ) -> DiffAnnotation {
+        match self.shown_position().and_then(place_on_page) {
+            Some(place) => DiffAnnotation::line(id, place),
+            None => DiffAnnotation::file(id, self.position.path().clone()),
         }
     }
+}
+
+/// Where a line is after an edit. Null when nothing of its file is left.
+pub fn follow_line(
+    line: &DiffLinePosition,
+    before: &[DiffFile],
+    now: &[DiffFile],
+) -> Option<DiffLinePosition> {
+    let mut followed = CommentedLine::at(line.clone(), before);
+    followed.follow_code(before, now);
+    (!followed.is_lost).then_some(followed.position)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_without_a_place_on_the_page_goes_to_the_top_of_its_file() {
+        let on = |side| CommentedLine {
+            position: DiffLinePosition::new("a", side, 2),
+            lines_above: 0,
+            code: "two".into(),
+            is_lost: false,
+        };
+        let only_new =
+            |line: &DiffLinePosition| (line.side() == DiffSide::Modified).then(|| line.clone());
+        let line_of = |side| {
+            let annotation = on(side).annotation("id".into(), only_new);
+            annotation.position().map(DiffLinePosition::line)
+        };
+
+        assert_eq!(line_of(DiffSide::Original), None);
+        assert_eq!(line_of(DiffSide::Modified), Some(2));
+    }
+
+    #[test]
+    fn a_comment_on_several_lines_starts_on_the_same_side() {
+        let line = |side, number| DiffLinePosition::new("a", side, number);
+        let starting_at = |first| {
+            let last = CommentedLine::at(line(DiffSide::Modified, 5), &[]);
+            last.starting_at(&first).place().lines_above
+        };
+
+        assert_eq!(starting_at(line(DiffSide::Modified, 3)), 2);
+        assert_eq!(starting_at(line(DiffSide::Original, 3)), 0);
+    }
 
     #[test]
     fn a_comment_moves_along_with_its_line() {
@@ -173,10 +237,13 @@ mod tests {
         let mut line = CommentedLine::at(position(3), &shown);
 
         line.follow_code(&shown, &[]);
-        assert_eq!(line.annotation("id".into()).position(), None);
+        assert_eq!(line.annotation("id".into(), as_it_is).position(), None);
 
         line.follow_code(&[], &files("one\n+new\n+two\n+three"));
-        assert_eq!(line.annotation("id".into()).position(), Some(&position(4)));
+        assert_eq!(
+            line.annotation("id".into(), as_it_is).position(),
+            Some(&position(4))
+        );
     }
 
     #[test]
@@ -185,7 +252,10 @@ mod tests {
 
         line.find_again(&files("one\n+changed"));
 
-        assert_eq!(line.annotation("id".into()).position(), Some(&position(2)));
+        assert_eq!(
+            line.annotation("id".into(), as_it_is).position(),
+            Some(&position(2))
+        );
     }
 
     /// Where a comment on a line of the new code ends up. Null when it is at the top of the file.
@@ -194,9 +264,13 @@ mod tests {
         let mut commented = CommentedLine::at(position(line), &before);
         commented.follow_code(&before, &files(now));
         commented
-            .annotation("id".into())
+            .annotation("id".into(), as_it_is)
             .position()
             .map(DiffLinePosition::line)
+    }
+
+    fn as_it_is(line: &DiffLinePosition) -> Option<DiffLinePosition> {
+        Some(line.clone())
     }
 
     fn position(line: usize) -> DiffLinePosition {

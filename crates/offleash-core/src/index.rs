@@ -8,8 +8,9 @@ use rayon::prelude::*;
 
 use crate::files::list_files;
 use crate::git::GitError;
-use crate::language::Languages;
+use crate::language::{Language, Languages};
 use crate::symbols::{Call, Inheritance, Method, Receiver, Symbols, read_symbols};
+use crate::version::Version;
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,6 +20,7 @@ pub struct Place {
 }
 
 /// Knows by name which files declare and call what, and works out which method a call goes to.
+#[derive(Clone)]
 pub struct Index {
     languages: Arc<Languages>,
     files: BTreeMap<String, Symbols>,
@@ -35,6 +37,27 @@ pub struct IndexUpdate {
     files: Vec<(String, Symbols)>,
 }
 
+struct Target {
+    places: Vec<Place>,
+    is_guess: bool,
+}
+
+impl Target {
+    fn sure(places: Vec<Place>) -> Self {
+        Self {
+            places,
+            is_guess: false,
+        }
+    }
+
+    fn guess(places: Vec<Place>) -> Self {
+        Self {
+            places,
+            is_guess: true,
+        }
+    }
+}
+
 impl Index {
     pub fn new(languages: impl Into<Arc<Languages>>) -> Self {
         Self {
@@ -49,15 +72,18 @@ impl Index {
     /// Reads every file git knows or would add, so ignored folders stay out.
     pub fn of_repository(
         root: &Path,
+        version: &Version,
         languages: impl Into<Arc<Languages>>,
     ) -> Result<Self, GitError> {
         let languages = languages.into();
-        let paths = list_files(root)?;
-        let read_files: Vec<(String, Symbols)> = paths
+        let mut paths = version.list_files(root)?;
+        paths.retain(|path| languages.for_file(Path::new(path)).is_some());
+        let read_files: Vec<(String, Symbols)> = version
+            .read_files(root, paths)?
             .into_par_iter()
-            // Git still lists a file that was deleted but not committed.
-            .filter_map(|path| {
-                let symbols = read_file(root, &path, &languages)?;
+            .filter_map(|(path, content)| {
+                let language = languages.for_file(Path::new(&path))?;
+                let symbols = read_symbols(language, &String::from_utf8_lossy(&content));
                 Some((path, symbols))
             })
             .collect();
@@ -121,12 +147,14 @@ impl Index {
         &self.files
     }
 
-    /// The columns of the name at a position, when there is somewhere to go from it.
-    pub fn find_link(&self, path: &str, line: usize, column: usize) -> Option<Range<usize>> {
-        match self.name_at(path, line, column)? {
-            Name::Called(call) if self.find_definitions(path, call).is_empty() => None,
-            name => Some(name.columns()),
-        }
+    /// The columns of every name in a line that there is somewhere to go from.
+    pub fn find_links(&self, path: &str, line: usize) -> impl Iterator<Item = Range<usize>> {
+        self.names_in(path, line)
+            .filter(move |name| match name {
+                Name::Called(call) => !self.find_definitions(path, call).is_empty(),
+                Name::Declared(_) => true,
+            })
+            .map(|name| name.columns())
     }
 
     /// Where the name at a position leads: from a call to its method, from a method to its callers.
@@ -139,21 +167,45 @@ impl Index {
     }
 
     fn name_at(&self, path: &str, line: usize, column: usize) -> Option<Name<'_>> {
-        let symbols = self.files.get(path)?;
-        let calls = symbols.calls.iter().filter(|call| call.line == line);
-        let methods = symbols.methods.iter().filter(|method| method.line == line);
-        calls
-            .map(Name::Called)
-            .chain(methods.map(Name::Declared))
+        self.names_in(path, line)
             .find(|name| name.columns().contains(&column))
+    }
+
+    fn names_in(&self, path: &str, line: usize) -> impl Iterator<Item = Name<'_>> {
+        self.files.get(path).into_iter().flat_map(move |symbols| {
+            let calls = symbols.calls.iter().filter(move |call| call.line == line);
+            let methods = symbols.methods.iter();
+            let methods = methods.filter(move |method| method.line == line);
+            calls.map(Name::Called).chain(methods.map(Name::Declared))
+        })
     }
 
     /// Where the called method may be. More than one place means the name alone can't decide.
     /// Empty when it is not in this repository.
     pub fn find_definitions(&self, path: &str, call: &Call) -> Vec<Place> {
-        let mut places = self.find_places(path, call);
-        places.retain(|place| self.can_call(path, &place.path));
-        places
+        self.find_target(path, call).places
+    }
+
+    /// The one place a call surely goes to. Null when only its name fits, or more than one place does.
+    pub fn find_sure_definition(&self, path: &str, call: &Call) -> Option<Place> {
+        let target = self.find_target(path, call);
+        match target.places.as_slice() {
+            [place] if !target.is_guess => Some(place.clone()),
+            _ => None,
+        }
+    }
+
+    /// Null for a file in a language without a description.
+    pub(crate) fn language_of(&self, path: &str) -> Option<&Language> {
+        self.languages.for_file(Path::new(path))
+    }
+
+    fn find_target(&self, path: &str, call: &Call) -> Target {
+        let mut target = self.find_places(path, call);
+        target
+            .places
+            .retain(|place| self.can_call(path, &place.path));
+        target
     }
 
     fn can_call(&self, from: &str, to: &str) -> bool {
@@ -165,24 +217,25 @@ impl Index {
         family_of(from) == family_of(to)
     }
 
-    fn find_places(&self, path: &str, call: &Call) -> Vec<Place> {
+    fn find_places(&self, path: &str, call: &Call) -> Target {
         let Some(symbols) = self.files.get(path) else {
-            return Vec::new();
+            return Target::sure(Vec::new());
         };
 
         let same_name = self.methods_where(&call.name, |_| true);
         match &call.receiver {
             Receiver::NewObject => {
-                let constructors = self.methods_owned_by(&call.name, &call.name);
-                if constructors.is_empty() {
+                let name = self.constructor_name(path, &call.name);
+                let constructors = self.methods_owned_by(&call.name, name);
+                Target::sure(if constructors.is_empty() {
                     self.find_type(&call.name)
                 } else {
                     constructors
-                }
+                })
             }
-            Receiver::OwnObject => self.on_own_object(path, symbols, call, same_name),
+            Receiver::OwnObject => Target::sure(self.on_own_object(path, symbols, call, same_name)),
             Receiver::Named(receiver) => self.on_named(path, symbols, call, receiver, same_name),
-            Receiver::Expression => same_name,
+            Receiver::Expression => Target::guess(same_name),
         }
     }
 
@@ -192,26 +245,29 @@ impl Index {
             path: path.to_owned(),
             line: method.line,
         }];
-        // A constructor belongs to its own type only.
-        if let Some(owner) = method
+        let constructed = method
             .owner
             .as_deref()
-            .filter(|owner| *owner != method.name)
+            .filter(|owner| self.constructor_name(path, owner) == method.name);
+        // A constructor belongs to its own type only.
+        if let Some(owner) = method.owner.as_deref()
+            && constructed.is_none()
         {
             let related = self.all_related(owner, Self::parents_of).into_iter();
             for relative in related.chain(self.all_related(owner, Self::children_of)) {
                 wanted.extend(self.methods_owned_by(&relative, &method.name));
             }
         }
+        let called_name = constructed.unwrap_or(&method.name);
         self.called_in
-            .get(&method.name)
+            .get(called_name)
             .into_iter()
             .flatten()
             .flat_map(|calling_path| {
                 self.files[calling_path]
                     .calls
                     .iter()
-                    .filter(|call| call.name == method.name)
+                    .filter(|call| call.name == called_name)
                     .filter(|call| {
                         self.find_definitions(calling_path, call)
                             .iter()
@@ -223,6 +279,12 @@ impl Index {
                     })
             })
             .collect()
+    }
+
+    pub fn is_test_file(&self, path: &str) -> bool {
+        self.languages
+            .for_file(Path::new(path))
+            .is_some_and(|language| language.test_files.is_match(path))
     }
 
     fn on_own_object(
@@ -261,39 +323,93 @@ impl Index {
         call: &Call,
         receiver: &str,
         same_name: Vec<Place>,
-    ) -> Vec<Place> {
-        let last_name = receiver.rsplit(['.', ':']).next().unwrap_or(receiver);
-        let mut types: Vec<&str> = symbols
-            .variables
-            .iter()
-            .filter(|variable| variable.name == last_name)
-            .map(|variable| variable.type_name.as_str())
-            .collect();
-        types.push(last_name);
-        types.retain(|name| !self.find_type(name).is_empty());
-        let is_typed = symbols
-            .variables
-            .iter()
-            .any(|variable| variable.name == last_name);
-        let is_library_type = last_name.starts_with(char::is_uppercase)
-            && self
-                .languages
-                .for_file(Path::new(path))
-                .is_some_and(|language| language.types_start_uppercase);
+    ) -> Target {
+        let declared = self.declared_types(symbols, receiver);
+        let types = self.known_types(&declared, receiver);
         if types.is_empty() {
-            return if is_typed || is_library_type {
-                Vec::new()
+            let is_from_library =
+                !declared.is_empty() || self.is_library_type(path, symbols, receiver);
+            return if is_from_library {
+                Target::sure(Vec::new())
             } else {
-                same_name
+                Target::guess(same_name)
             };
         }
 
         let on_type = self.methods_on_types(&types, &call.name);
         if !on_type.is_empty() {
-            return on_type;
+            return Target::sure(on_type);
         }
         let fields = self.fields_behind(path, &types, &call.name);
-        if fields.is_empty() { same_name } else { fields }
+        if fields.is_empty() {
+            Target::guess(same_name)
+        } else {
+            Target::sure(fields)
+        }
+    }
+
+    /// The types a variable is declared with, or the property at the end of names with dots between them.
+    fn declared_types<'a>(&'a self, symbols: &'a Symbols, receiver: &'a str) -> Vec<&'a str> {
+        let (before, last_name) = split_receiver(receiver);
+        let own: Vec<&str> = symbols
+            .variables
+            .iter()
+            .filter(|variable| variable.name == last_name)
+            .map(|variable| variable.type_name.as_str())
+            .collect();
+        let Some(before) = before.filter(|_| own.is_empty()) else {
+            return own;
+        };
+        let owners = self.known_types(&self.declared_types(symbols, before), before);
+        let inherited = owners
+            .iter()
+            .flat_map(|owner| self.all_related(owner, Self::parents_of));
+        let owners: BTreeSet<String> = owners
+            .iter()
+            .map(|owner| (*owner).to_owned())
+            .chain(inherited)
+            .collect();
+        owners
+            .iter()
+            .filter_map(|owner| self.declared_in.get(owner))
+            .flatten()
+            .flat_map(|path| &self.files[path].variables)
+            .filter(|variable| variable.name == last_name)
+            .filter(|variable| {
+                let owner = variable.owner.as_ref();
+                owner.is_some_and(|owner| owners.contains(owner))
+            })
+            .map(|variable| variable.type_name.as_str())
+            .collect()
+    }
+
+    /// The types from this repository a receiver can have. It can also be the name of a type itself.
+    fn known_types<'a>(&self, declared: &[&'a str], receiver: &'a str) -> Vec<&'a str> {
+        let (_, last_name) = split_receiver(receiver);
+        let mut types: Vec<&str> = declared.iter().copied().chain([last_name]).collect();
+        types.sort_unstable();
+        types.dedup();
+        types.retain(|name| !self.find_type(name).is_empty());
+        types
+    }
+
+    fn is_library_type(&self, path: &str, symbols: &Symbols, receiver: &str) -> bool {
+        let Some(language) = self.language_of(path) else {
+            return false;
+        };
+        let (before, last_name) = split_receiver(receiver);
+        if !language.types_start_uppercase || !last_name.starts_with(char::is_uppercase) {
+            return false;
+        }
+        // `order.Lines` is a property, `System.Math` a type.
+        let is_property = before.is_some_and(|before| {
+            language.properties_start_uppercase
+                && (!before.starts_with(char::is_uppercase)
+                    || !self
+                        .known_types(&self.declared_types(symbols, before), before)
+                        .is_empty())
+        });
+        !is_property
     }
 
     /// Generated getters and setters are not in the source, so they lead to their field.
@@ -352,7 +468,8 @@ impl Index {
     /// The method as these types have it: their own, or else the closest one they inherit.
     fn methods_on_types(&self, types: &[&str], name: &str) -> Vec<Place> {
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut level: Vec<String> = types.iter().map(|name| (*name).to_owned()).collect();
+        // Without doubles, or a type that is inherited along many ways would be looked up for each of them.
+        let mut level: BTreeSet<String> = types.iter().map(|name| (*name).to_owned()).collect();
         while !level.is_empty() {
             let found: Vec<Place> = level
                 .iter()
@@ -361,12 +478,12 @@ impl Index {
             if !found.is_empty() {
                 return found;
             }
-            seen.extend(level.iter().cloned());
-            level = level
+            let parents: BTreeSet<String> = level
                 .iter()
                 .flat_map(|child| self.parents_of(child))
-                .filter(|parent| !seen.contains(parent))
                 .collect();
+            seen.append(&mut level);
+            level = parents.difference(&seen).cloned().collect();
         }
         Vec::new()
     }
@@ -407,6 +524,12 @@ impl Index {
             .flat_map(|path| &self.files[path].inheritances)
     }
 
+    fn constructor_name<'a>(&'a self, path: &str, type_name: &'a str) -> &'a str {
+        self.language_of(path)
+            .and_then(|language| language.constructor_name.as_deref())
+            .unwrap_or(type_name)
+    }
+
     fn methods_owned_by(&self, owner: &str, name: &str) -> Vec<Place> {
         self.methods_where(name, |method| method.owner.as_deref() == Some(owner))
     }
@@ -427,6 +550,13 @@ impl Index {
                     })
             })
             .collect()
+    }
+
+    /// Whether any file in the repository declares something with this name.
+    pub fn declares(&self, name: &str) -> bool {
+        self.declared_in
+            .get(name)
+            .is_some_and(|files| !files.is_empty())
     }
 
     fn insert(&mut self, path: &str, symbols: Symbols) {
@@ -475,6 +605,15 @@ impl IndexUpdate {
             gone: changed.iter().cloned().collect(),
             files,
         }
+    }
+}
+
+/// The last name, and what is before it.
+fn split_receiver(receiver: &str) -> (Option<&str>, &str) {
+    match receiver.rsplit_once(['.', ':']) {
+        // `::` is two of them, and `?.` has a question mark.
+        Some((before, last_name)) => (Some(before.trim_end_matches([':', '?'])), last_name),
+        None => (None, receiver),
     }
 }
 

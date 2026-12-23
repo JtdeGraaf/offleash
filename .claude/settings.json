@@ -20,6 +20,17 @@
     ]
   },
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolBatch": [
       {
         "hooks": [
@@ -32,6 +43,45 @@
       }
     ],
     "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" wait",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
       {
         "hooks": [
           {

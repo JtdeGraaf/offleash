@@ -1,11 +1,19 @@
+mod grouping;
+
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use thiserror::Error;
+
+use crate::screen_thread::expect_slow_work_allowed;
+pub use crate::settings::grouping::{
+    DatabaseScripts, GroupNames, GroupSize, GroupingSettings, Likeness, MentionSettings,
+    RepeatedEdits, TestSettings,
+};
 
 const DEFAULTS: &str = include_str!("../default-settings.json");
 const FILE_NAME: &str = "settings.json";
@@ -38,21 +46,106 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
+    /// How soon a change on GitHub shows.
+    pub pull_request_refresh_seconds: u64,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
+    /// Unchanged lines shown above and below a change.
+    pub lines_around_change: usize,
+    /// How much further the code can be unfolded.
+    pub hidden_lines_around_change: usize,
+    pub lines_to_unfold: usize,
+    /// More hits than this in a search are not shown.
+    pub most_search_hits: usize,
     /// How soon the window notices what an AI tool did.
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
     pub longest_hook_text: usize,
     /// Whether the old and new code are next to each other instead of below each other.
     pub side_by_side: bool,
+    /// Whether lines that changed only in spaces are shown as unchanged.
+    pub hide_spaces: bool,
     /// In a narrower window the file list is hidden at first.
     pub side_panel_from_width: u32,
     pub side_panel_width: u32,
+    /// Of the code that opens under a line.
+    pub opened_code_height: u32,
+    /// At most, for the commits that open under a line.
+    pub opened_commit_height: u32,
+    /// How many changed lines of each easy to miss file the start page of a review shows.
+    pub settings_lines_on_overview: usize,
+    /// Lines that start like this are left out there, as long as there are others.
+    pub comment_starts: Vec<String>,
+    /// What opens a line of code outside Offleash.
+    pub editor: EditorSettings,
+    /// Opens an AI session in its own program. `{session}` is filled in.
+    pub session_link: String,
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
+    pub file_kinds: FileKinds,
+    pub grouping: GroupingSettings,
+    pub history: HistorySettings,
+    pub moved_code: MovedCodeSettings,
     pub watch: WatchSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EditorSettings {
+    /// A name to find on `PATH`, or a full path.
+    pub program: String,
+    /// `{path}` and `{line}` are filled in.
+    pub arguments: Vec<String>,
+}
+
+/// How much of git's history is read, and when a file counts as one that usually changes along with another.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HistorySettings {
+    /// How many commits to look back.
+    pub commits: usize,
+    /// In files. A larger commit says nothing about what belongs together.
+    pub largest_commit: usize,
+    /// At least this often.
+    pub times_together: usize,
+    /// At least this part of the times the other file changed, where 1 is always.
+    pub share_together: f64,
+    /// Older commits of a line are not shown.
+    pub most_line_commits: usize,
+}
+
+/// When removed code that was added somewhere else counts as moved.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MovedCodeSettings {
+    /// At least this many lines that are not empty.
+    pub lines: usize,
+    /// At least this many letters and digits in those lines.
+    pub letters: usize,
+    /// At most this many changed lines between two pieces that moved together.
+    pub lines_between: usize,
+    /// A line that was added in more places than this doesn't tell where code went.
+    pub most_places: usize,
+}
+
+/// Patterns that tell what files without code are for. What fits none of them is a settings file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileKinds {
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub translations: GlobSet,
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub docs: GlobSet,
+    /// Belongs next to code, such as database scripts, style sheets, and code in a language the index can't read.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub beside_code: GlobSet,
+    /// Changes to a database, which can't be undone by going back to the old code.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub migrations: GlobSet,
+    /// Top folders with what the user sees, which are read before the rest.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub screen_folders: GlobSet,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,7 +155,8 @@ pub struct WatchSettings {
     pub quiet_milliseconds: u64,
     /// Edits that keep coming are shown after this long anyway.
     pub longest_wait_milliseconds: u64,
-    pub gone_check_milliseconds: u64,
+    /// How often to look for a commit, another branch or a deleted worktree.
+    pub check_milliseconds: u64,
 }
 
 /// `OFFLEASH_DATA` points to another data folder, for trying things out.
@@ -88,8 +182,7 @@ impl SettingsFile {
     }
 
     pub fn read(&self) -> Result<Settings, SettingsError> {
-        let mut values = read_defaults();
-        values.extend(self.read_own_values()?);
+        let values = merge(read_defaults(), self.read_own_values()?);
         serde_json::from_value(Value::Object(values)).map_err(|error| self.invalid(error))
     }
 
@@ -99,13 +192,28 @@ impl SettingsFile {
         if !repositories.iter().any(|known| known == repository) {
             repositories.push(repository.to_owned());
         }
-        let listed = serde_json::to_value(&repositories).map_err(|error| self.invalid(error))?;
-        self.save("repositories", listed)?;
+        self.save_repositories(&repositories)?;
         self.read()
+    }
+
+    /// Only takes it out of the list. The repository itself stays as it is.
+    pub fn remove_repository(&self, repository: &Path) -> Result<(), SettingsError> {
+        let mut repositories = self.read()?.repositories;
+        repositories.retain(|known| known != repository);
+        self.save_repositories(&repositories)
+    }
+
+    fn save_repositories(&self, repositories: &[PathBuf]) -> Result<(), SettingsError> {
+        let listed = serde_json::to_value(repositories).map_err(|error| self.invalid(error))?;
+        self.save("repositories", listed)
     }
 
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("sideBySide", Value::Bool(is_on))
+    }
+
+    pub fn set_hide_spaces(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save("hideSpaces", Value::Bool(is_on))
     }
 
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {
@@ -115,6 +223,7 @@ impl SettingsFile {
     }
 
     fn read_own_values(&self) -> Result<Map<String, Value>, SettingsError> {
+        expect_slow_work_allowed();
         match fs::read_to_string(&self.0) {
             Ok(text) => serde_json::from_str(&text).map_err(|error| self.invalid(error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
@@ -143,6 +252,20 @@ impl SettingsFile {
     }
 }
 
+/// A group of settings keeps its other defaults when the user's file has only some of them.
+fn merge(mut defaults: Map<String, Value>, own: Map<String, Value>) -> Map<String, Value> {
+    for (name, value) in own {
+        let merged = match (defaults.remove(&name), value) {
+            (Some(Value::Object(defaults)), Value::Object(own)) => {
+                Value::Object(merge(defaults, own))
+            }
+            (_, value) => value,
+        };
+        defaults.insert(name, merged);
+    }
+    defaults
+}
+
 fn read_defaults() -> Map<String, Value> {
     serde_json::from_str(DEFAULTS).expect("the default settings are valid")
 }
@@ -153,7 +276,22 @@ fn read_pattern<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Regex, D::
 }
 
 /// A pattern without a slash is about the file name, in any folder.
+/// `locales` is also for a folder that is called `Locales`.
 fn read_file_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GlobSet, D::Error> {
+    read_globs(deserializer, true)
+}
+
+/// Capitals count, or `*Test.java` would be for `Latest.java` too.
+pub(crate) fn read_exact_file_patterns<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<GlobSet, D::Error> {
+    read_globs(deserializer, false)
+}
+
+fn read_globs<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    ignores_case: bool,
+) -> Result<GlobSet, D::Error> {
     let mut patterns = GlobSetBuilder::new();
     for pattern in Vec::<String>::deserialize(deserializer)? {
         let full_pattern = if pattern.contains('/') {
@@ -161,7 +299,10 @@ fn read_file_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Glob
         } else {
             format!("**/{pattern}")
         };
-        patterns.add(Glob::new(&full_pattern).map_err(serde::de::Error::custom)?);
+        let glob = GlobBuilder::new(&full_pattern)
+            .case_insensitive(ignores_case)
+            .build();
+        patterns.add(glob.map_err(serde::de::Error::custom)?);
     }
     patterns.build().map_err(serde::de::Error::custom)
 }

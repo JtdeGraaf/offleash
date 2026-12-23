@@ -2,16 +2,18 @@ mod repository;
 
 use std::fs;
 
-use offleash_core::agent::answer_hook;
+use offleash_core::agent::describe;
 use offleash_core::comments::{
-    Comment, CommentError, CommentPlace, CommentStore, Side, WorktreeKey,
+    Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewComment, Side,
+    WorktreeKey,
 };
-use serde_json::{Value, json};
+use offleash_core::database::DatabaseError;
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 use repository::worktree_with_one_commit;
 
-const LONG_ENOUGH: usize = 8000;
+const LINK: &str = "https://example.com/pull/7";
 
 #[test]
 fn a_comment_is_still_there_after_opening_the_store_again() {
@@ -19,19 +21,40 @@ fn a_comment_is_still_there_after_opening_the_store_again() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     add(&open(&data), &key, "Why?");
 
-    let comments = open(&data).read(&key).unwrap();
+    let comment = open(&data).read(&key).unwrap().remove(0);
 
-    assert_eq!(
-        comments,
-        [Comment {
-            id: 1,
-            commit: "abc123".to_owned(),
-            place: place(),
-            text: "Why?".to_owned(),
-            is_sent: false,
-            answer: None,
-        }]
-    );
+    assert_eq!((comment.id, comment.commit.as_str()), (1, "abc123"));
+    assert_eq!((comment.place, comment.text.as_str()), (place(), "Why?"));
+    assert_eq!((comment.sent_at, comment.answer), (None, None));
+}
+
+#[test]
+fn a_comment_on_another_branch_says_so() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let store = open(&data);
+    store
+        .add(
+            &key,
+            &NewComment {
+                branch: Some("step-2"),
+                ..comment("Why?", &place())
+            },
+        )
+        .unwrap();
+    add(&store, &key, "And this?");
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!(comments[0].branch.as_deref(), Some("step-2"));
+    assert_eq!(comments[1].branch, None);
+    let mentions = |checked_out| {
+        let text = describe(&comments, checked_out, None);
+        text.matches("in branch step-2").count()
+    };
+    assert_eq!(mentions(Some("main")), 1);
+    assert_eq!(mentions(None), 1);
+    assert_eq!(mentions(Some("step-2")), 0);
 }
 
 #[test]
@@ -56,11 +79,11 @@ fn an_agent_resolves_a_comment_once_and_only_in_its_own_worktree() {
     let other_key = WorktreeKey::find(other.path()).unwrap();
     add(&store, &key, "Rename this");
 
-    let elsewhere = store.resolve(&other_key, 1, "Done");
+    let elsewhere = store.resolve(&other_key, 1, "Done", false);
     assert!(matches!(elsewhere, Err(CommentError::NotFound(1))));
-    store.resolve(&key, 1, "Renamed").unwrap();
+    store.resolve(&key, 1, "Renamed", false).unwrap();
     assert!(matches!(
-        store.resolve(&key, 1, "Again"),
+        store.resolve(&key, 1, "Again", false),
         Err(CommentError::NotFound(1))
     ));
 
@@ -72,7 +95,7 @@ fn an_agent_resolves_a_comment_once_and_only_in_its_own_worktree() {
 }
 
 #[test]
-fn a_closed_comment_is_gone_and_a_reopened_one_is_sent_again() {
+fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let mut store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
@@ -81,12 +104,172 @@ fn a_closed_comment_is_gone_and_a_reopened_one_is_sent_again() {
     assert_eq!(store.take_unsent(&key, <[_]>::len).unwrap().len(), 2);
 
     store.close(1).unwrap();
-    store.resolve(&key, 2, "Done").unwrap();
-    store.reopen(2).unwrap();
+    store.resolve(&key, 2, "Done", false).unwrap();
+    store.reply(2, "Not like that", false).unwrap();
 
     let sent_again = store.take_unsent(&key, <[_]>::len).unwrap();
-    assert_eq!(texts(&sent_again), ["second"]);
-    assert_eq!(texts(&store.read(&key).unwrap()), ["second"]);
+    assert_eq!(texts(&sent_again), ["Not like that"]);
+    let earlier = Exchange {
+        text: "second".to_owned(),
+        answer: "Done".to_owned(),
+    };
+    assert_eq!(sent_again[0].earlier, [earlier]);
+    assert!(describe(&sent_again, None, None).ends_with(
+        "The user said earlier: second\nThe answer was: Done\nThe user says: Not like that\n\n"
+    ));
+}
+
+#[test]
+fn a_comment_can_be_edited_until_an_agent_sees_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = place();
+    let held = NewComment {
+        is_held: true,
+        ..comment("first", &place)
+    };
+    store.add(&key, &held).unwrap();
+
+    store.edit(1, "Second try").unwrap();
+    let edited = store.read(&key).unwrap().remove(0);
+    assert_eq!((edited.text.as_str(), edited.is_held), ("Second try", true));
+    assert!(edited.can_be_edited());
+
+    store.send_held(&key).unwrap();
+    store.take_unsent(&key, <[_]>::len).unwrap();
+    let too_late = store.edit(1, "Third try");
+    assert!(matches!(too_late, Err(CommentError::AlreadySeen(1))));
+    let seen = store.read(&key).unwrap().remove(0);
+    assert_eq!(seen.text, "Second try");
+    assert!(!seen.can_be_edited());
+}
+
+#[test]
+fn an_answer_that_needs_the_user_counts_as_such_until_the_reply() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    for text in ["first", "second", "third"] {
+        add(&store, &key, text);
+    }
+    store.resolve(&key, 1, "I doubt it", true).unwrap();
+    store.resolve(&key, 2, "Done", false).unwrap();
+
+    let doubted = CommentCounts {
+        waiting: 1,
+        answered: 2,
+        needs_user: 1,
+        held: 0,
+    };
+    assert_eq!(store.count_by_worktree().unwrap()[&key], doubted);
+    assert_eq!(CommentCounts::of(&store.read(&key).unwrap()), doubted);
+
+    store.reply(1, "Do it anyway", false).unwrap();
+
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.waiting, counts.needs_user), (2, 0));
+    assert!(!store.read(&key).unwrap()[0].needs_user);
+}
+
+#[test]
+fn only_an_answered_comment_gets_a_reply() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    add(&store, &key, "first");
+
+    let reply = store.reply(1, "More", false);
+
+    assert!(matches!(reply, Err(CommentError::NotFound(1))));
+    assert_eq!(texts(&store.read(&key).unwrap()), ["first"]);
+}
+
+#[test]
+fn an_agent_gets_a_held_comment_only_after_the_user_sends_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = place();
+    for text in ["first", "second"] {
+        let held = NewComment {
+            is_held: true,
+            ..comment(text, &place)
+        };
+        store.add(&key, &held).unwrap();
+    }
+
+    assert_eq!(store.read_open(&key).unwrap(), []);
+    assert_eq!(store.take_unsent(&key, <[_]>::len).unwrap(), []);
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.held, counts.waiting), (2, 0));
+
+    store.send_held(&key).unwrap();
+
+    let sent = store.take_unsent(&key, <[_]>::len).unwrap();
+    assert_eq!(texts(&sent), ["first", "second"]);
+}
+
+#[test]
+fn comments_on_someone_elses_pull_request_are_always_held() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let held = |store: &CommentStore| {
+        let comments = store.read(&key).unwrap();
+        let held = comments.into_iter().filter(|comment| comment.is_held);
+        held.map(|comment| comment.text).collect::<Vec<_>>()
+    };
+    add(&store, &key, "before");
+    store.start_pull_request_review(&key, LINK).unwrap();
+    assert_eq!(store.pull_request_of(&key).unwrap().as_deref(), Some(LINK));
+
+    add(&store, &key, "after");
+    assert_eq!(held(&store), ["before", "after"]);
+    assert_eq!(store.read_open(&key).unwrap(), []);
+
+    // Another look at it doesn't take back what was sent.
+    store.send_held(&key).unwrap();
+    store.start_pull_request_review(&key, LINK).unwrap();
+    assert_eq!(held(&store), [""; 0]);
+
+    store.resolve(&key, 1, "I doubt it", false).unwrap();
+    store.reply(1, "post it anyway", false).unwrap();
+    assert_eq!(held(&store), ["post it anyway"]);
+}
+
+#[test]
+fn comments_that_were_for_a_pull_request_do_not_become_work_by_themselves() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    store.start_pull_request_review(&key, LINK).unwrap();
+    add(&store, &key, "for the author");
+    store.send_held(&key).unwrap();
+
+    store.end_pull_request_review(&key).unwrap();
+    add(&store, &key, "for the agent");
+
+    assert_eq!(store.pull_request_of(&key).unwrap(), None);
+    let sent = store.take_unsent(&key, <[_]>::len).unwrap();
+    assert_eq!(texts(&sent), ["for the agent"]);
+}
+
+#[test]
+fn a_comment_on_several_lines_says_which() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = CommentPlace {
+        lines_above: 2,
+        ..place()
+    };
+    store.add(&key, &comment("Shorter", &place)).unwrap();
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!(comments[0].place, place);
+    assert!(describe(&comments, None, None).starts_with("Comment 1 on src/Page.java:10-12\n"));
 }
 
 #[test]
@@ -95,7 +278,7 @@ fn closing_a_comment_can_be_undone() {
     let store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
     add(&store, &key, "Why?");
-    store.resolve(&key, 1, "Because").unwrap();
+    store.resolve(&key, 1, "Because", false).unwrap();
     let before = store.read(&key).unwrap();
 
     store.close(1).unwrap();
@@ -103,6 +286,27 @@ fn closing_a_comment_can_be_undone() {
     store.undo_close(1).unwrap();
 
     assert_eq!(store.read(&key).unwrap(), before);
+}
+
+#[test]
+fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    for text in ["closed", "answered", "waiting"] {
+        add(&store, &key, text);
+    }
+    store.resolve(&key, 1, "Done", false).unwrap();
+    store.close(1).unwrap();
+    store.resolve(&key, 2, "Also done", false).unwrap();
+
+    let history = store.read_all(&key).unwrap();
+
+    assert_eq!(texts(&history), ["closed", "answered", "waiting"]);
+    assert_eq!(history[0].answer.as_deref(), Some("Done"));
+    assert!(history[0].is_closed && history[0].handled_at.is_some());
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.waiting, counts.answered), (1, 1));
 }
 
 #[test]
@@ -119,62 +323,19 @@ fn the_version_changes_when_someone_else_saves() {
 }
 
 #[test]
-fn a_hook_gets_each_comment_once() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, "Use the clock");
-    let input = json!({ "cwd": worktree.path(), "hook_event_name": "Stop", "session_id": "1" });
+fn nothing_is_saved_when_a_newer_offleash_changed_the_database() {
+    let (repository, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let worktree = WorktreeKey::find(repository.path()).unwrap();
+    let store = open(&data);
+    let newer = Connection::open(data.path().join("offleash.db")).unwrap();
+    newer.pragma_update(None, "user_version", 1000).unwrap();
 
-    let answer = answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap();
-    let answer: Value = serde_json::from_str(&answer.unwrap()).unwrap();
+    let saved = store.add(&worktree, &comment("Why?", &place()));
 
-    assert_eq!(answer["hookSpecificOutput"]["hookEventName"], "Stop");
-    let text = answer["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(text.ends_with(
-        "Comment 1 on src/Page.java:12\nCode: save();\nThe user says: Use the clock\n\n"
+    assert!(matches!(
+        saved,
+        Err(CommentError::Database(DatabaseError::TooNew))
     ));
-    assert_eq!(
-        answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap(),
-        None
-    );
-}
-
-#[test]
-fn a_hook_leaves_comments_for_the_main_conversation() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, "Not for a subagent");
-    let input =
-        json!({ "cwd": worktree.path(), "hook_event_name": "PostToolBatch", "agent_id": "a" });
-
-    assert_eq!(
-        answer_hook(&input.to_string(), &mut store, LONG_ENOUGH).unwrap(),
-        None
-    );
-    assert!(!store.read(&key).unwrap()[0].is_sent);
-}
-
-#[test]
-fn comments_that_do_not_fit_wait_for_the_next_hook() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let mut store = open(&data);
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    add(&store, &key, &"long ".repeat(1000));
-    add(&store, &key, &"longer ".repeat(1000));
-    let input = json!({ "cwd": worktree.path(), "hook_event_name": "Stop" }).to_string();
-
-    let first = answer_hook(&input, &mut store, LONG_ENOUGH)
-        .unwrap()
-        .unwrap();
-    assert!(first.contains("Comment 1 ") && !first.contains("Comment 2 "));
-    let second = answer_hook(&input, &mut store, LONG_ENOUGH)
-        .unwrap()
-        .unwrap();
-    assert!(second.contains("Comment 2 "));
 }
 
 fn open(data: &TempDir) -> CommentStore {
@@ -182,7 +343,17 @@ fn open(data: &TempDir) -> CommentStore {
 }
 
 fn add(store: &CommentStore, worktree: &WorktreeKey, text: &str) {
-    store.add(worktree, "abc123", &place(), text).unwrap();
+    store.add(worktree, &comment(text, &place())).unwrap();
+}
+
+fn comment<'a>(text: &'a str, place: &'a CommentPlace) -> NewComment<'a> {
+    NewComment {
+        commit: "abc123",
+        branch: None,
+        place,
+        text,
+        is_held: false,
+    }
 }
 
 fn place() -> CommentPlace {
@@ -190,6 +361,7 @@ fn place() -> CommentPlace {
         path: "src/Page.java".to_owned(),
         side: Side::New,
         line: 12,
+        lines_above: 0,
         code: "  save();".to_owned(),
     }
 }

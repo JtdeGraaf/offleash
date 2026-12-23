@@ -1,19 +1,36 @@
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use thiserror::Error;
+
+use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 15] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
+    include_str!("../database/4-reviewed-patches.sql"),
+    include_str!("../database/5-arranged-groups.sql"),
+    include_str!("../database/6-comparisons.sql"),
+    include_str!("../database/7-replies.sql"),
+    include_str!("../database/8-sessions.sql"),
+    include_str!("../database/9-session-status.sql"),
+    include_str!("../database/10-waiting-process.sql"),
+    include_str!("../database/11-request-queue.sql"),
+    include_str!("../database/12-pull-request-reviews.sql"),
+    include_str!("../database/13-open-tabs.sql"),
+    include_str!("../database/14-needs-user.sql"),
+    include_str!("../database/15-discussions.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
-const LONGEST_WAIT: Duration = Duration::from_secs(5);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+const PAUSE_BETWEEN_TRIES: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -25,12 +42,45 @@ pub enum DatabaseError {
     TooNew,
 }
 
+impl DatabaseError {
+    /// Whether another program was writing all the time.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Sqlite(error)
+            if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+    }
+}
+
+/// The only way to the data, so nothing uses it on the thread that draws the window.
+pub(crate) struct Database(Connection);
+
+impl Deref for Database {
+    type Target = Connection;
+
+    #[track_caller]
+    fn deref(&self) -> &Connection {
+        expect_slow_work_allowed();
+        &self.0
+    }
+}
+
+impl DerefMut for Database {
+    #[track_caller]
+    fn deref_mut(&mut self) -> &mut Connection {
+        expect_slow_work_allowed();
+        &mut self.0
+    }
+}
+
 /// Opens the database in the app's own data folder, and makes it when it isn't there.
-pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseError> {
+pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseError> {
+    expect_slow_work_allowed();
     fs::create_dir_all(data_folder).map_err(DatabaseError::Folder)?;
     let mut connection = Connection::open(data_folder.join(FILE_NAME))?;
     connection.busy_timeout(LONGEST_WAIT)?;
-    connection.pragma_update(None, "journal_mode", "wal")?;
+    if is_newest(&connection)? {
+        return Ok(Database(connection));
+    }
+    let_others_read_while_writing(&connection)?;
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -42,10 +92,222 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseEr
         transaction.pragma_update(None, "user_version", STEPS.len() as u32)?;
     }
     transaction.commit()?;
-    Ok(connection)
+    Ok(Database(connection))
+}
+
+/// SQLite doesn't wait for this one by itself when another program opens the same new database.
+fn let_others_read_while_writing(connection: &Connection) -> Result<(), DatabaseError> {
+    let end = Instant::now() + LONGEST_WAIT;
+    loop {
+        let switched = connection
+            .pragma_update(None, "journal_mode", "wal")
+            .map_err(DatabaseError::from);
+        match switched {
+            Err(error) if error.is_busy() && Instant::now() < end => sleep(PAUSE_BETWEEN_TRIES),
+            switched => return switched,
+        }
+    }
+}
+
+/// A newer Offleash can have changed the database while this one was open.
+pub(crate) fn check_version(connection: &Connection) -> Result<(), DatabaseError> {
+    if is_newest(connection)? {
+        Ok(())
+    } else {
+        Err(DatabaseError::TooNew)
+    }
+}
+
+fn is_newest(connection: &Connection) -> Result<bool, DatabaseError> {
+    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version as usize == STEPS.len())
 }
 
 /// A number that changes when another connection saved something.
 pub(crate) fn read_version(connection: &Connection) -> Result<i64, DatabaseError> {
     Ok(connection.pragma_query_value(None, "data_version", |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use sha2::{Digest as _, Sha256};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// The start of the SHA-256 of each step. Add one for a new step, and never change one: databases that already took a
+    /// step don't take it again.
+    const FINGERPRINTS: [&str; STEPS.len()] = [
+        "246c9e92c5482f77",
+        "532386ffb1cb7fb4",
+        "d34ec86dfb5b51db",
+        "236f120f90918d3a",
+        "bb1f13cf75b59627",
+        "6a9464185c80eed0",
+        "bb376b2484eeb628",
+        "ce974947596d0b0a",
+        "b62583151511da29",
+        "2d80ea4c33b0eeaa",
+        "63c566aec71ef651",
+        "b2b829fad8325b4d",
+        "87ab544d2ece823d",
+        "b83c29a5111709ab",
+        "362cb8370469ab86",
+    ];
+
+    /// Something the user would miss, saved by the version that first had room for it.
+    struct Saved {
+        version: usize,
+        insert: &'static str,
+        read: &'static str,
+        expected: &'static str,
+    }
+
+    const SAVED: [Saved; 9] = [
+        Saved {
+            version: 1,
+            insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
+                     VALUES ('shop', 'abc', 'a.rs', 'new', 3, 'code', 'Why?', 1)",
+            read: "SELECT text || line || is_held || lines_above || needs_user FROM comments",
+            expected: "Why?3000",
+        },
+        Saved {
+            version: 3,
+            insert: "INSERT INTO reviewed_files (worktree, path, fingerprint) VALUES ('shop', 'a.rs', 'f1')",
+            read: "SELECT worktree || comparison || path || fingerprint FROM reviewed_files",
+            expected: "shopa.rsf1",
+        },
+        Saved {
+            version: 5,
+            insert: "INSERT INTO arranged_groups (worktree, position, title) VALUES ('shop', 0, 'Login');
+                     INSERT INTO arranged_files (worktree, path, group_position, position)
+                     VALUES ('shop', 'a.rs', 0, 0)",
+            read: "SELECT title || path FROM arranged_groups JOIN arranged_files USING (worktree)",
+            expected: "Logina.rs",
+        },
+        Saved {
+            version: 7,
+            insert: "INSERT INTO exchanges (comment, text, answer) VALUES (1, 'Why?', 'Because')",
+            read: "SELECT exchanges.answer FROM exchanges JOIN comments ON comments.id = comment",
+            expected: "Because",
+        },
+        Saved {
+            version: 7,
+            insert: "INSERT INTO review_progress (worktree, branch, reviewed, files, seen_at)
+                     VALUES ('shop', 'login', 2, 5, 1)",
+            read: "SELECT branch || reviewed || files FROM review_progress",
+            expected: "login25",
+        },
+        Saved {
+            version: 8,
+            insert: "INSERT INTO sessions (id, name) VALUES ('s1', 'Fix login');
+                     INSERT INTO review_sessions (worktree, session) VALUES ('shop', 's1')",
+            read: "SELECT name || worktree FROM sessions JOIN review_sessions ON session = id",
+            expected: "Fix loginshop",
+        },
+        Saved {
+            version: 12,
+            insert: "INSERT INTO pull_request_reviews (worktree, link) VALUES ('shop', 'https://a/1')",
+            read: "SELECT worktree || link FROM pull_request_reviews",
+            expected: "shophttps://a/1",
+        },
+        Saved {
+            version: 13,
+            insert: "INSERT INTO open_tabs (position, worktree, branch, is_checked_out, base, is_shown)
+                     VALUES (0, 'shop', 'login', 1, 'main', 1)",
+            read: "SELECT worktree || branch || base FROM open_tabs",
+            expected: "shoploginmain",
+        },
+        Saved {
+            version: 15,
+            insert: "INSERT INTO discussions (id, worktree, is_resolved) VALUES (1, 'shop', 0);
+                     INSERT INTO discussion_messages (discussion, position, author, text, link, written_at)
+                     VALUES (1, 0, 'jan', 'Why?', 'https://a/1', 1)",
+            read: "SELECT worktree || author || text FROM discussions JOIN discussion_messages ON discussion = id",
+            expected: "shopjanWhy?",
+        },
+    ];
+
+    #[test]
+    fn everything_saved_by_an_older_version_is_still_there() {
+        for version in 1..=STEPS.len() {
+            let folder = TempDir::new().unwrap();
+            save_with_version(folder.path(), version);
+
+            let database = open_database(folder.path()).unwrap();
+
+            assert!(is_newest(&database).unwrap(), "from version {version}");
+            for saved in SAVED.iter().filter(|saved| saved.version <= version) {
+                let found: String = database
+                    .query_row(saved.read, [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(found, saved.expected, "from version {version}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_database_gets_the_same_tables_as_a_new_one() {
+        let new_folder = TempDir::new().unwrap();
+        let new_tables = read_tables(&open_database(new_folder.path()).unwrap());
+        for version in 1..STEPS.len() {
+            let folder = TempDir::new().unwrap();
+            save_with_version(folder.path(), version);
+
+            let database = open_database(folder.path()).unwrap();
+
+            assert_eq!(read_tables(&database), new_tables, "from version {version}");
+        }
+    }
+
+    #[test]
+    fn many_can_open_a_new_database_at_once() {
+        for _ in 0..20 {
+            let folder = TempDir::new().unwrap();
+            thread::scope(|scope| {
+                let opening: Vec<_> = (0..8)
+                    .map(|_| scope.spawn(|| open_database(folder.path()).map(|_| ())))
+                    .collect();
+                for opened in opening {
+                    opened.join().unwrap().unwrap();
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn no_step_ever_changes() {
+        let fingerprints = STEPS.map(|step| {
+            let hash = Sha256::digest(step.as_bytes());
+            hash[..8]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+
+        assert_eq!(fingerprints, FINGERPRINTS);
+    }
+
+    fn save_with_version(folder: &Path, version: usize) {
+        let connection = Connection::open(folder.join(FILE_NAME)).unwrap();
+        for (number, step) in (1..).zip(&STEPS[..version]) {
+            connection.execute_batch(step).unwrap();
+            for saved in SAVED.iter().filter(|saved| saved.version == number) {
+                connection.execute_batch(saved.insert).unwrap();
+            }
+        }
+        connection
+            .pragma_update(None, "user_version", version as u32)
+            .unwrap();
+    }
+
+    fn read_tables(connection: &Connection) -> Vec<String> {
+        let mut tables = connection
+            .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap();
+        let rows = tables.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
 }

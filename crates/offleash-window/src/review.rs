@@ -1,80 +1,109 @@
+mod arranging;
+mod bar;
+mod comparing;
+mod groups;
+mod links;
 mod live;
+mod loaded;
+mod marks;
+mod moved;
 mod navigation;
+mod overview;
+mod past;
+mod searching;
+mod stepping;
 mod view;
 
-use std::collections::HashSet;
-use std::ops::Range;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    SharedString, Task,
 };
-use offleash_core::inbox::Worktree;
-use offleash_core::reviewed::ReviewState;
-use offleash_core::settings::SettingsFile;
-use offleash_core::watch::WatchEvent;
+use offleash_core::branches::{BranchPlace, Branches, find_branch};
+use offleash_core::comments::CommentCounts;
+use offleash_core::git::GitError;
+use offleash_core::inbox::{Worktree, find_worktree};
+use offleash_core::look::Comparison;
+use offleash_core::open_tabs::SavedTab;
+use offleash_core::sessions::LinkedSession;
+use offleash_core::settings::Settings;
+use offleash_core::version::Version;
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
 
-use crate::comments::{Comments, SavedIn};
+use crate::background::run_in_background;
+use crate::comments::Comments;
 use crate::error_text::ErrorText as _;
-use crate::history::History;
 use crate::inbox::worktree_name;
-use crate::peek::Peek;
-use crate::review::live::{
-    FirstLook, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order, jump_to_line,
-    look_first,
-};
-use crate::review::navigation::Spot;
-use crate::side_panel::{PanelEvent, SidePanel};
+use crate::review::comparing::Pickers;
+use crate::review::links::Links;
+use crate::review::live::{Opening, ReviewError, read_first};
+use crate::review::loaded::LoadedEvent;
 
+pub use crate::review::comparing::ComparisonChosen;
+pub use crate::review::loaded::LoadedReview;
+pub use crate::review::stepping::Step;
+use crate::review::view::KEY_CONTEXT;
 pub use crate::review::view::bind_keys;
 
-/// Everything a worktree changed since it left its base, kept up to date while someone works in it.
+/// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
 pub struct Review {
-    folder: PathBuf,
-    title: SharedString,
-    base: String,
+    data_folder: Arc<Path>,
+    about: Opened,
     content: Content,
-    comments: Entity<Comments>,
-    peek: Option<Peek>,
-    /// The name under the pointer while Ctrl is down.
-    link: Option<(DiffLinePosition, Range<usize>)>,
-    /// Jumps to every new edit, until the reader takes over.
-    is_following: bool,
+    /// Waits here until the lists to choose from are made.
+    branches: Option<Branches>,
+    pickers: Option<Pickers>,
+    /// The branch that is built right on top of this one.
+    next_in_stack: Option<String>,
+    choosing: Option<Task<()>>,
+    links: Links,
     notice: Option<SharedString>,
-    /// The reader tried to leave with a comment that is not saved.
-    has_tried_to_leave: bool,
-    history: History<Spot>,
-    /// Null until the reader decides. Until then the width of the window does.
-    shows_files: Option<bool>,
+    is_on_screen: bool,
     focus: FocusHandle,
-    _updates: Task<()>,
-}
-
-pub struct ReviewClosed;
-
-impl EventEmitter<ReviewClosed> for Review {}
-
-/// The worktree to show.
-pub struct Opened {
-    folder: PathBuf,
-    base: String,
-    pub title: SharedString,
-    pub place: Option<ShownPlace>,
-}
-
-/// A file to go to, and a line in it.
-pub struct ShownPlace {
-    path: String,
-    line: Option<usize>,
+    _reading: Task<()>,
 }
 
 enum Content {
+    /// That it is being read, or why it can't be.
     Message(SharedString),
-    Changes(Box<LiveChanges>),
+    Changes(Entity<LoadedReview>),
+}
+
+impl EventEmitter<ComparisonChosen> for Review {}
+impl EventEmitter<WorktreeMoved> for Review {}
+
+/// Another branch is checked out than the review is about, or its base is gone. This is what the worktree is now.
+pub struct WorktreeMoved(pub Opened);
+
+/// The branch to show.
+#[derive(Clone)]
+pub struct Opened {
+    /// The worktree it was opened from, also when the branch is not checked out there.
+    folder: PathBuf,
+    repository: SharedString,
+    /// The branch, or the folder when a commit is checked out.
+    name: SharedString,
+    branch: Option<String>,
+    version: Version,
+    base: String,
+    pub place: Option<ShownPlace>,
+}
+
+/// The worktree a review is about. With another branch checked out it is about something else.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OpenedFrom {
+    pub folder: PathBuf,
+    pub branch: Option<String>,
+}
+
+/// A file to go to, and a line in it.
+#[derive(Clone)]
+pub struct ShownPlace {
+    path: String,
+    line: Option<usize>,
 }
 
 impl Opened {
@@ -90,6 +119,63 @@ impl Opened {
             ..opened
         }
     }
+
+    /// What was open before a restart, with the worktree it was opened from.
+    pub fn find_again(
+        saved: SavedTab,
+        settings: &Settings,
+    ) -> Result<(OpenedFrom, Self), GitError> {
+        let worktree = find_worktree(&saved.folder, settings)?;
+        let from = OpenedFrom::from(&worktree);
+        let there = Self::from(&worktree);
+        let opened = match saved.branch {
+            Some(name) if !saved.is_checked_out => {
+                match find_branch(&saved.folder, Some(&name), settings)? {
+                    BranchPlace::Worktree(worktree) => Self::from(&worktree),
+                    BranchPlace::Git { version, .. } => Self {
+                        name: name.clone().into(),
+                        branch: Some(name),
+                        version,
+                        ..there
+                    },
+                }
+            }
+            // Another branch is checked out by now, which has a base of its own.
+            branch if branch != there.branch => return Ok((from, there)),
+            _ => there,
+        };
+        let opened = Self {
+            base: saved.base,
+            ..opened
+        };
+        Ok((opened.checked_out().unwrap_or(from), opened))
+    }
+
+    fn comparison(&self) -> Comparison {
+        Comparison {
+            folder: self.folder.clone(),
+            version: self.version.clone(),
+            branch: self.branch.clone(),
+            base: self.base.clone(),
+        }
+    }
+
+    /// The worktree with this branch. Null when it is not checked out.
+    pub fn checked_out(&self) -> Option<OpenedFrom> {
+        (self.version == Version::Worktree).then(|| OpenedFrom {
+            folder: self.folder.clone(),
+            branch: self.branch.clone(),
+        })
+    }
+}
+
+impl From<&Worktree> for OpenedFrom {
+    fn from(worktree: &Worktree) -> Self {
+        Self {
+            folder: worktree.path.clone(),
+            branch: worktree.branch.clone(),
+        }
+    }
 }
 
 impl From<&Worktree> for Opened {
@@ -97,306 +183,222 @@ impl From<&Worktree> for Opened {
         Self {
             folder: worktree.path.clone(),
             base: worktree.base.clone(),
-            title: t!(
-                "review.title",
-                repository = worktree.repository,
-                name = worktree_name(worktree)
-            )
-            .to_string()
-            .into(),
+            repository: SharedString::from(&worktree.repository),
+            name: worktree_name(worktree),
+            branch: worktree.branch.clone(),
+            version: Version::Worktree,
             place: None,
         }
     }
 }
 
 impl Review {
-    pub fn open(opened: Opened, cx: &mut Context<Self>) -> Self {
-        let Opened {
-            folder,
-            base,
-            title,
-            place,
-        } = opened;
-        let opened_folder = folder.clone();
-        let compared_with = base.clone();
-        let updates = cx.spawn(async move |review, cx| {
-            let first_base = compared_with.clone();
-            let first_look = cx
-                .background_spawn(async move { look_first(&folder, &first_base) })
-                .await;
-            let started = review.update(cx, |review, cx| {
-                let started = review.start(first_look, cx);
-                review.show_place(place, cx);
-                started
-            });
-            let Ok(Some(watched)) = started else {
-                return;
-            };
-            while let Ok(event) = watched.events.recv().await {
-                let WatchEvent::Edited(paths) = event else {
-                    let _ = review.update(cx, |review, cx| {
-                        review.notice = Some(t!("review.gone").to_string().into());
-                        cx.notify();
-                    });
-                    return;
-                };
-                let source = watched.source.clone();
-                let latest = cx
-                    .background_spawn(async move { source.look_again(&paths) })
-                    .await;
-                let updated = review.update(cx, |review, cx| review.take_over(latest, cx));
-                if updated.is_err() {
-                    return;
-                }
-            }
+    pub fn open(opened: Opened, data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
+        let (read_from, comparison) = (data_folder.clone(), opened.comparison());
+        let reading = cx.spawn(async move |review, cx| {
+            let read = run_in_background(cx, move || read_first(read_from, &comparison)).await;
+            let _ = review.update(cx, |review, cx| review.start(read, cx));
         });
+        let (folder, branch) = (opened.folder.clone(), opened.branch.clone());
+        let review = Self {
+            links: Links::keep_reading(&data_folder, folder, branch, cx),
+            data_folder,
+            about: opened,
+            content: Content::Message(t!("review.loading").to_string().into()),
+            branches: None,
+            pickers: None,
+            next_in_stack: None,
+            choosing: None,
+            notice: None,
+            is_on_screen: false,
+            focus: cx.focus_handle(),
+            _reading: reading,
+        };
+        review.read_branches(cx);
+        review
+    }
 
-        let comments = cx.new(|_| Comments::default());
-        cx.observe(&comments, |review: &mut Self, _, cx| {
-            review.has_tried_to_leave &= review.is_writing(cx);
-            cx.notify();
+    fn start(&mut self, read: Result<Opening, ReviewError>, cx: &mut Context<Self>) {
+        cx.notify();
+        let place = self.about.place.take();
+        let (read, files, events) = match read {
+            Ok(Opening::Read(read, files, events)) => (*read, files, events),
+            Ok(Opening::Moved(worktree)) => {
+                let opened = Opened::from(&worktree);
+                cx.emit(WorktreeMoved(Opened { place, ..opened }));
+                return;
+            }
+            Err(error) => {
+                self.content = Content::Message(error.text().into());
+                return;
+            }
+        };
+        let focus = self.focus.clone();
+        let loaded = cx.new(|cx| LoadedReview::new(read, files, events, focus, cx));
+        // The bar shows what is possible now, and the tab how many answers there are.
+        cx.observe(&loaded, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&loaded, |review, _, event, cx| match event {
+            LoadedEvent::Moved(worktree) => cx.emit(WorktreeMoved(Opened::from(worktree))),
+            LoadedEvent::BranchChosen(name, place) => {
+                review.choose_branch(name.clone(), place.clone(), cx);
+            }
         })
         .detach();
-        Self {
-            folder: opened_folder,
-            title,
-            base,
-            content: Content::Message(t!("review.loading").to_string().into()),
-            comments,
-            peek: None,
-            link: None,
-            is_following: true,
-            notice: None,
-            has_tried_to_leave: false,
-            history: History::default(),
-            shows_files: None,
-            focus: cx.focus_handle(),
-            _updates: updates,
+        loaded.update(cx, |loaded, cx| {
+            loaded.next_in_stack = self.next_in_stack.clone();
+            loaded.set_on_screen(self.is_on_screen, cx);
+            if let Some(place) = place {
+                loaded.show_place(place, cx);
+            }
+        });
+        self.content = Content::Changes(loaded);
+        self.tell_comments_about_session(cx);
+    }
+
+    fn loaded(&self) -> Option<&Entity<LoadedReview>> {
+        match &self.content {
+            Content::Message(_) => None,
+            Content::Changes(loaded) => Some(loaded),
         }
+    }
+
+    pub fn comments<'a>(&self, cx: &'a App) -> Option<&'a Comments> {
+        Some(self.loaded()?.read(cx).comments().read(cx))
+    }
+
+    /// Goes to a line, or to the changes in a file. Without a place the review stays as it is.
+    pub fn show_place(&mut self, place: Option<ShownPlace>, cx: &mut Context<Self>) {
+        match (self.loaded(), place) {
+            (_, None) => {}
+            (None, place) => self.about.place = place,
+            (Some(loaded), Some(place)) => {
+                loaded.update(cx, |loaded, cx| loaded.show_place(place, cx));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_notice(&self, cx: &App) -> bool {
+        let loaded = self.loaded();
+        self.notice.is_some() || loaded.is_some_and(|loaded| loaded.read(cx).notice.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn has_problem_with_comments(&self, cx: &App) -> bool {
+        self.comments(cx)
+            .is_some_and(|comments| comments.problem().is_some())
+    }
+
+    /// In all changes together, as they are on screen.
+    #[cfg(test)]
+    pub fn count_added_lines(&self, cx: &App) -> usize {
+        let files = self
+            .loaded()
+            .map(|loaded| loaded.read(cx).live.shown_files());
+        files.iter().flatten().map(|file| file.additions()).sum()
+    }
+
+    #[cfg(test)]
+    pub fn shown_paths(&self, cx: &App) -> Vec<String> {
+        let diff = self
+            .loaded()
+            .and_then(|loaded| loaded.read(cx).live.shown_diff());
+        let files = diff.map(|diff| diff.read(cx).files());
+        let files = files.into_iter().flatten();
+        files.map(|file| file.path().to_string()).collect()
+    }
+
+    #[cfg(test)]
+    pub fn has_failed(&self) -> bool {
+        let loading = t!("review.loading");
+        matches!(&self.content, Content::Message(text) if *text != loading.as_ref())
+    }
+
+    #[cfg(test)]
+    pub fn count_files(&self, cx: &App) -> usize {
+        let loaded = self.loaded();
+        loaded.map_or(0, |loaded| loaded.read(cx).live.files.len())
     }
 
     pub fn shows(&self, opened: &Opened) -> bool {
-        self.folder == opened.folder && self.base == opened.base
+        self.shows_branch(opened) && self.about.base == opened.base
     }
 
-    /// Goes back to the inbox, but never with a comment that isn't saved.
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        if self.is_writing(cx) {
-            self.ask_to_save(cx);
-        } else {
-            cx.emit(ReviewClosed);
+    /// Whatever it is compared with.
+    pub fn shows_branch(&self, opened: &Opened) -> bool {
+        self.about.folder == opened.folder
+            && self.about.version == opened.version
+            && self.about.branch == opened.branch
+    }
+
+    pub fn as_saved_tab(&self) -> SavedTab {
+        SavedTab {
+            folder: self.about.folder.clone(),
+            branch: self.about.branch.clone(),
+            is_checked_out: self.about.version == Version::Worktree,
+            base: self.about.base.clone(),
         }
     }
 
-    pub fn ask_to_save(&mut self, cx: &mut Context<Self>) {
-        self.has_tried_to_leave = true;
+    pub fn repository(&self) -> &SharedString {
+        &self.about.repository
+    }
+
+    /// The branch, or the folder when a commit is checked out.
+    pub fn name(&self) -> &SharedString {
+        &self.about.name
+    }
+
+    /// The AI session the comments go to.
+    pub fn session(&self) -> Option<&LinkedSession> {
+        self.links.session.as_ref()
+    }
+
+    pub fn count_comments(&self, cx: &App) -> CommentCounts {
+        self.comments(cx).map(Comments::counts).unwrap_or_default()
+    }
+
+    /// To open it again after it was closed.
+    pub fn opened(&self) -> &Opened {
+        &self.about
+    }
+
+    pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
+        self.is_on_screen = is_on_screen;
+        if let Some(loaded) = self.loaded() {
+            loaded.update(cx, |loaded, cx| loaded.set_on_screen(is_on_screen, cx));
+        }
         cx.notify();
+    }
+
+    /// Makes the keys work for everything in `around`, so also while the focus is on a tab.
+    pub fn with_keys(&self, around: Div, cx: &mut App) -> Div {
+        let around = around.key_context(KEY_CONTEXT);
+        match self.loaded() {
+            Some(loaded) => loaded.update(cx, |_, cx| LoadedReview::with_keys(around, cx)),
+            None => around,
+        }
+    }
+
+    pub fn is_someone_elses(&self, cx: &App) -> bool {
+        let comments = self.comments(cx);
+        comments.is_some_and(|comments| comments.pull_request().is_some())
+    }
+
+    pub fn ask_to_save(&self, cx: &mut Context<Self>) {
+        if let Some(loaded) = self.loaded() {
+            let comments = loaded.read(cx).comments().clone();
+            comments.update(cx, |comments, cx| comments.ask_to_save(cx));
+        }
+    }
+
+    /// Whether the reader was asked to save the text as it is now.
+    pub fn has_tried_to_leave(&self, cx: &App) -> bool {
+        self.comments(cx).is_some_and(Comments::has_tried_to_leave)
     }
 
     pub fn is_writing(&self, cx: &App) -> bool {
-        self.comments.read(cx).is_writing(cx)
-    }
-
-    /// Gives back what to wait for, when new edits can be noticed.
-    fn start(
-        &mut self,
-        first_look: Result<FirstLook, ReviewError>,
-        cx: &mut Context<Self>,
-    ) -> Option<Watched> {
-        cx.notify();
-        let look = match first_look {
-            Ok(look) => look,
-            Err(error) => {
-                self.content = Content::Message(error.text().into());
-                return None;
-            }
-        };
-        let shown = in_order(&look.changes, &look.files);
-        let saved_in = SavedIn {
-            store: look.comments,
-            worktree: look.worktree,
-            root: look.source.root.clone(),
-        };
-        let files = shown.clone();
-        let refresh_time = Duration::from_millis(look.settings.refresh_milliseconds);
-        self.comments.update(cx, |comments, cx| {
-            comments.connect(saved_in, files, refresh_time, cx);
-        });
-        let mode = diff_mode(look.settings.side_by_side);
-        let diff = cx.new(|cx| DiffState::new(shown, cx).with_mode(mode));
-        cx.subscribe(&diff, |review, _, event, cx| {
-            if matches!(event, DiffEvent::Scrolled) {
-                review.pause_following(cx);
-            }
-        })
-        .detach();
-        let side_panel = cx.new(|_| SidePanel::new(look.source.root.clone()));
-        cx.subscribe(&side_panel, |review, _, event, cx| match event {
-            PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
-            PanelEvent::FileChosen(path) => review.open_file(path, cx),
-            PanelEvent::ReviewToggled(path) => review.toggle_reviewed(path, cx),
-        })
-        .detach();
-        let mut live = LiveChanges {
-            root: look.source.root.clone(),
-            index: look.index,
-            changes: look.changes,
-            files: look.files,
-            diff,
-            side_panel,
-            reviewed: look.reviewed,
-            reviewed_paths: Default::default(),
-            latest_edit: None,
-            settings: look.settings,
-        };
-        for change in live.changes.files() {
-            live.fold(change, cx);
-        }
-        live.list_changes(cx);
-        // Folding moves the view.
-        live.scroll_to_top(cx);
-        self.content = Content::Changes(Box::new(live));
-        match look.watch {
-            Ok((watch, events)) => Some(Watched {
-                source: look.source,
-                events,
-                _watch: watch,
-            }),
-            Err(reason) => {
-                self.notice = Some(t!("review.not_watched", reason = reason).to_string().into());
-                None
-            }
-        }
-    }
-
-    fn take_over(&mut self, latest: Result<LatestLook, ReviewError>, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &mut self.content else {
-            return;
-        };
-        cx.notify();
-        let edits = match latest.and_then(|latest| live.take_over(latest)) {
-            Ok(edits) => edits,
-            // What is on screen stays; the next edit tries again.
-            Err(error) => {
-                self.notice = Some(error.text().into());
-                return;
-            }
-        };
-        self.notice = None;
-        if edits.is_empty() {
-            return;
-        }
-
-        let generated: HashSet<&str> = live
-            .changes
-            .files()
-            .iter()
-            .filter(|change| change.is_generated)
-            .map(|change| change.path.as_str())
-            .collect();
-        // An edit in a generated file is nothing to jump to.
-        let new_edit = edits.iter().find_map(|edit| {
-            let line = edit
-                .line
-                .filter(|_| !generated.contains(edit.path.as_str()))?;
-            Some(DiffLinePosition::new(
-                edit.path.clone(),
-                DiffSide::Modified,
-                line,
-            ))
-        });
-        let known: HashSet<SharedString> = live
-            .diff
-            .read(cx)
-            .files()
-            .iter()
-            .map(|file| file.path().clone())
-            .collect();
-        let shown = in_order(&live.changes, &live.files);
-        self.comments
-            .update(cx, |comments, _| comments.follow_code(shown.clone()));
-        let followed_edit = new_edit.clone().filter(|_| self.is_following);
-        live.latest_edit = new_edit.or(live.latest_edit.take());
-        let lines_above = live.settings.lines_above_edit;
-        let place = live.diff.read(cx).top_visible_line(DiffSide::Modified);
-        live.diff.update(cx, |diff, cx| diff.set_files(shown, cx));
-        let edited: HashSet<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
-        for change in live.changes.files() {
-            // A generated file the reader unfolded stays that way.
-            let is_new = !known.contains(change.path.as_str());
-            if edited.contains(change.path.as_str()) && (is_new || !change.is_generated) {
-                live.fold(change, cx);
-            }
-        }
-        // Folding moves the view, so this comes last.
-        live.diff.update(cx, |diff, cx| {
-            if let Some(edit) = followed_edit {
-                jump_to_line(diff, &edit, lines_above, cx);
-            } else if let Some(place) = place
-                && !diff.is_file_collapsed(place.path())
-            {
-                diff.scroll_to_line(place, cx);
-            }
-        });
-        live.list_changes(cx);
-        self.link = None;
-    }
-
-    fn pause_following(&mut self, cx: &mut Context<Self>) {
-        if self.is_following {
-            self.is_following = false;
-            cx.notify();
-        }
-    }
-
-    fn set_following(&mut self, is_following: bool, cx: &mut Context<Self>) {
-        self.is_following = is_following;
-        if let Content::Changes(live) = &self.content
-            && let Some(latest_edit) = live.latest_edit.clone().filter(|_| is_following)
-        {
-            live.diff.update(cx, |diff, cx| {
-                jump_to_line(diff, &latest_edit, live.settings.lines_above_edit, cx);
-            });
-        }
-        cx.notify();
-    }
-
-    fn set_side_by_side(&mut self, is_on: bool, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &mut self.content else {
-            return;
-        };
-        live.settings.side_by_side = is_on;
-        live.diff
-            .update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
-        let saved = SettingsFile::find().and_then(|file| file.set_side_by_side(is_on));
-        if let Err(error) = saved {
-            let text = t!("review.not_remembered", reason = error.text()).to_string();
-            self.notice = Some(text.into());
-        }
-        cx.notify();
-    }
-
-    fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Content::Changes(live) = &mut self.content else {
-            return;
-        };
-        let Some(change) = live.changes.files().iter().find(|one| one.path == path) else {
-            return;
-        };
-        let result = match live.reviewed.state_of(change) {
-            ReviewState::Reviewed => live.reviewed.unmark(path),
-            ReviewState::ToReview | ReviewState::ChangedSince => live.reviewed.mark(change),
-        };
-        if let Err(error) = result {
-            self.notice = Some(
-                t!("review.not_marked", reason = error.text())
-                    .to_string()
-                    .into(),
-            );
-        }
-        live.fold(change, cx);
-        live.list_changes(cx);
-        self.pause_following(cx);
-        cx.notify();
+        self.comments(cx)
+            .is_some_and(|comments| comments.is_writing(cx))
     }
 }

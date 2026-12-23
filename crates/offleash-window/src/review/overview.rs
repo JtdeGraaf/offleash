@@ -1,0 +1,355 @@
+//! The start page of a review.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
+};
+use offleash_core::groups::GroupKind;
+use rust_i18n::t;
+
+use crate::review::groups::EasyToMiss;
+use crate::review::live::LiveChanges;
+use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
+
+/// Longer lines are hard to follow from the name to the counts.
+const WIDEST_REMS: f32 = 60.;
+
+impl LoadedReview {
+    pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
+        let groups = || live.listed_groups.iter().enumerate();
+        let of_kind = |is_wanted: fn(GroupKind) -> bool| {
+            groups()
+                .filter(move |(_, group)| is_wanted(group.kind))
+                .map(|(number, group)| show_group(number, group, cx))
+                .collect::<Vec<_>>()
+        };
+        let files = |is_setting: bool| {
+            live.easy_to_miss
+                .iter()
+                .filter(move |change| change.is_setting == is_setting)
+                .map(|change| show_easy_to_miss(change, cx))
+        };
+        let easy_to_miss = (!live.easy_to_miss.is_empty()).then(|| {
+            show_section(t!("overview.easy_to_miss").to_string(), cx)
+                .children(files(false))
+                .children(of_kind(|kind| kind == GroupKind::Settings))
+                .children(files(true))
+        });
+        let arranged = of_kind(|kind| kind == GroupKind::Arranged);
+        let code = of_kind(|kind| kind == GroupKind::Code);
+        let code_title = if arranged.is_empty() {
+            t!("overview.code")
+        } else {
+            t!("overview.other_code")
+        };
+        let rest = of_kind(|kind| {
+            !matches!(
+                kind,
+                GroupKind::Code | GroupKind::Settings | GroupKind::Arranged
+            )
+        });
+        let section = |title: String, rows: Vec<AnyElement>| {
+            (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
+        };
+
+        div()
+            .id("overview")
+            .size_full()
+            .overflow_y_scroll()
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .w_full()
+                    .max_w(rems(WIDEST_REMS))
+                    .p_4()
+                    .child(self.show_progress(live, cx))
+                    .children(easy_to_miss)
+                    .children(section(t!("overview.arranged").to_string(), arranged))
+                    .children(section(code_title.to_string(), code))
+                    .children(section(t!("overview.rest").to_string(), rest)),
+            )
+            .into_any_element()
+    }
+
+    /// How much is reviewed, with the buttons to go on.
+    fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
+        let groups = || live.listed_groups.iter();
+        let reviewed: usize = groups().map(ListedGroup::reviewed).sum();
+        let count: usize = groups().map(ListedGroup::count).sum();
+        let generated = groups().map(|group| group.files.len()).sum::<usize>() - count;
+        let start = Button::new("start-review")
+            .primary()
+            .small()
+            .label(if reviewed == 0 {
+                t!("overview.start").to_string()
+            } else {
+                t!("overview.continue").to_string()
+            })
+            .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
+        let is_finished = count > 0 && reviewed == count;
+        let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
+        let next = next.map(|name| {
+            let chosen = name.clone();
+            Button::new("next-in-stack")
+                .primary()
+                .small()
+                .label(t!("overview.next_in_stack", name = name).to_string())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
+                }))
+        });
+        let (mut progress, color) = if is_finished {
+            (t!("overview.finished").to_string(), cx.theme().success)
+        } else {
+            let text = t!("overview.progress", reviewed = reviewed, count = count);
+            (text.to_string(), cx.theme().muted_foreground)
+        };
+        if generated > 0 && !is_finished {
+            progress += &t!("overview.generated", count = generated);
+        }
+        let left = is_finished.then(|| self.show_what_is_left(cx)).flatten();
+        let choice = live.has_arranged_groups().then(|| {
+            let text = if live.shows_own_groups {
+                t!("overview.show_arranged")
+            } else {
+                t!("overview.show_own")
+            };
+            Button::new("toggle-own-groups")
+                .link()
+                .small()
+                .label(text.to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
+        });
+        let discussions = self.comments.read(cx).discussions().len();
+        let discussions = (discussions > 0).then(|| {
+            Button::new("list-discussions")
+                .link()
+                .small()
+                .label(t!("overview.discussions", count = discussions).to_string())
+                .on_click(cx.listener(|review, _, window, cx| review.list_comments(window, cx)))
+        });
+        let progress = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .children((reviewed < count).then_some(start))
+            .child(div().text_color(color).child(progress))
+            .children(next)
+            .children(choice)
+            .children(discussions);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(progress)
+            .children(left)
+    }
+
+    /// The comments that still need something. Null when there are none.
+    fn show_what_is_left(&self, cx: &Context<Self>) -> Option<Div> {
+        let counts = self.comments.read(cx).counts();
+        let left = [
+            (
+                counts.answered,
+                t!("overview.answers", count = counts.answered),
+            ),
+            (counts.held, t!("overview.held", count = counts.held)),
+            (
+                counts.waiting,
+                t!("overview.waiting", count = counts.waiting),
+            ),
+        ];
+        let buttons = left
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (count, _))| *count > 0);
+        let buttons: Vec<Button> = buttons
+            .map(|(number, (_, text))| {
+                Button::new(("comments-left", number))
+                    .outline()
+                    .small()
+                    .label(text.to_string())
+                    .on_click(cx.listener(|review, _, window, cx| {
+                        review.list_comments(window, cx);
+                    }))
+            })
+            .collect();
+        (!buttons.is_empty()).then(|| div().flex().gap_2().children(buttons))
+    }
+
+    fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_files = Some(true);
+        self.live
+            .side_panel
+            .update(cx, |panel, cx| panel.choose_comments(window, cx));
+        cx.notify();
+    }
+}
+
+fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
+    div().flex().flex_col().w_full().child(
+        div()
+            .pb_1()
+            .mb_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_color(cx.theme().muted_foreground)
+            .child(title),
+    )
+}
+
+fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
+    let quiet = cx.theme().muted_foreground;
+    let is_reviewed = group.is_reviewed();
+    let note = group.note.clone().map(|note| {
+        div()
+            .w_full()
+            .whitespace_normal()
+            .text_color(quiet)
+            .child(note)
+    });
+    let checkbox = Checkbox::new(("group reviewed", number))
+        .small()
+        .checked(is_reviewed)
+        .accessibility_label(t!("review.reviewed").to_string())
+        .on_change(cx.listener(move |review, _: &bool, _, cx| {
+            review.toggle_group_reviewed(number, cx);
+        }));
+    let row = Button::new(("group", number))
+        .ghost()
+        .flex_1()
+        .min_w_0()
+        .h_auto()
+        .py_1()
+        .overflow_hidden()
+        .accessibility_label(group.title.clone())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .line_height(relative(LINE_HEIGHT))
+                .child(show_group_title(group, cx))
+                .children(note),
+        )
+        .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
+    div()
+        .flex()
+        .w_full()
+        .items_center()
+        .child(checkbox)
+        .child(row)
+        .into_any_element()
+}
+
+/// The number, name, folder and size of a group, on one line.
+fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let title_color = if group.is_reviewed() {
+        quiet
+    } else {
+        cx.theme().foreground
+    };
+    let small = |text: String| div().flex_none().text_color(quiet).child(text);
+    let changed_again = group.has_changed_since().then(|| {
+        div()
+            .flex_none()
+            .text_color(cx.theme().warning)
+            .child(t!("panel.changed_since").to_string())
+    });
+    div()
+        .flex()
+        .w_full()
+        .gap_2()
+        .children(group.number.map(|number| small(number.to_string())))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(title_color)
+                .child(group.title.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(quiet)
+                .child(group.folder.clone()),
+        )
+        .children(changed_again)
+        .child(small(match group.count() {
+            0 => t!("overview.generated_files", count = group.files.len()).to_string(),
+            count => t!("overview.files", reviewed = group.reviewed(), count = count).to_string(),
+        }))
+        .child(show_counts(group.added(), group.removed(), cx.theme()))
+}
+
+fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<LoadedReview>) -> impl IntoElement {
+    let path = change.path.clone();
+    let open = Button::new(SharedString::from(format!("easy to miss {path}")))
+        .link()
+        .small()
+        .label(path.clone())
+        .on_click(cx.listener(move |review, _, _, cx| review.show_file_in_group(&path, cx)));
+    let lines = change.lines.iter().map(|line| {
+        let color = if line.starts_with('+') {
+            cx.theme().success
+        } else {
+            cx.theme().danger
+        };
+        div()
+            .w_full()
+            .truncate()
+            .text_color(color)
+            .child(line.clone())
+    });
+    let has_lines = !change.lines.is_empty();
+    let no_lines = (!has_lines).then(|| {
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .child(t!("overview.no_lines").to_string())
+    });
+    let hidden = (change.hidden_lines > 0).then(|| {
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .child(match change.hidden_lines {
+                1 => t!("overview.hidden_line").to_string(),
+                count => t!("overview.hidden_lines", count = count).to_string(),
+            })
+    });
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pl_6()
+        .pt_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(open)
+                .children(no_lines),
+        )
+        .children(has_lines.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().muted)
+                .font_family(cx.theme().mono_font_family.clone())
+                .children(lines)
+                .children(hidden)
+        }))
+}

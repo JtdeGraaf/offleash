@@ -3,7 +3,12 @@
   "family": "rust",
   "fileExtensions": ["rs"],
   "queries": ["rust/symbols.scm"],
+  "quietQuery": "rust/quiet.scm",
   "typesStartUppercase": true,
+  "propertiesStartUppercase": false,
   "ownObjectWords": ["self", "Self"],
-  "accessorPrefixes": []
+  "constructorName": null,
+  "emptyTypes": [],
+  "accessorPrefixes": [],
+  "testFiles": ["**/tests/**"]
 }

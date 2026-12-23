@@ -3,7 +3,12 @@
   "family": "javascript",
   "fileExtensions": ["tsx", "jsx", "js", "mjs"],
   "queries": ["typescript/symbols.scm", "tsx/components.scm"],
+  "quietQuery": "typescript/quiet.scm",
   "typesStartUppercase": false,
+  "propertiesStartUppercase": false,
   "ownObjectWords": ["this"],
-  "accessorPrefixes": []
+  "constructorName": "constructor",
+  "emptyTypes": ["null", "undefined"],
+  "accessorPrefixes": [],
+  "testFiles": ["*.test.*", "*.spec.*", "**/__tests__/**"]
 }

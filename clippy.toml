@@ -1,0 +1,4 @@
+too-many-lines-threshold = 80
+disallowed-methods = [
+    { path = "gpui::AppContext::background_spawn", reason = "use `background::run_in_background` or a `BackgroundStore`, so the tests notice slow work on the screen thread" },
+]

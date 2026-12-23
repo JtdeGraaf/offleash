@@ -13,14 +13,96 @@ inbox:
     en: Add a repository to see its worktrees, wherever they are on this PC.
   add_repository:
     en: Add repository
+  remove_repository:
+    en: Remove a repository
+  remove:
+    en: "Remove %{path}"
   choose_repository:
     en: Choose a repository
+  answered:
+    en: "answers for you: %{count}"
+  needs_user:
+    en: "needs you: %{count}"
+  held:
+    en: "comments to send: %{count}"
+  progress:
+    en: "%{reviewed}/%{count} reviewed"
+  reviewed:
+    en: Reviewed
+  changed:
+    en: New changes
+  search:
+    en: Search a ticket, branch or repository
+  not_found:
+    en: Nothing found
+  reading:
+    en: "Reading %{path}…"
+  waiting:
+    en: "waiting for an agent: %{count}"
   show_older:
     en: "Show %{count} without recent changes"
   hide_older:
     en: Hide the ones without recent changes
   repository_not_read:
     en: "%{path} could not be read: %{reason}"
+  pull_requests_not_read:
+    en: "The pull requests of %{path} could not be read: %{reason}"
+pull_request:
+  merged:
+    en: merged
+  closed:
+    en: closed
+  checks_failed:
+    en: checks failed
+  changes_requested:
+    en: changes requested
+  draft:
+    en: draft
+  checks_running:
+    en: checks running
+  approved:
+    en: approved
+  open:
+    en: open
+  open_in_browser:
+    en: Open the pull request in your browser
+  of_someone_else:
+    en: "Someone else's pull request"
+  of_someone_else_hint:
+    en: An agent gets your comments when you finish the review, to check and post them. Click to open the pull request.
+  own:
+    en: This is my own work
+  really_own:
+    en: Agents will then change this code. Click again to confirm.
+session:
+  open:
+    en: Open in Claude
+  open_hint:
+    en: Click to open the session in Claude.
+  not_opened:
+    en: "The session could not be opened: %{reason}"
+  working:
+    en: working
+  waiting:
+    en: ready
+  stopped:
+    en: stopped
+  closed:
+    en: closed
+  working_hint:
+    en: The agent is working. It gets your comments at its next step.
+  waiting_hint:
+    en: The agent is done for now. A comment wakes it up.
+  stopped_hint:
+    en: The agent stopped, and a comment doesn't wake it up. It gets your comments when you tell it to go on.
+  closed_hint:
+    en: The session is closed. Your comments wait until it is opened again, or another agent opens this review.
+  review_hint:
+    en: Your comments wait here until you finish the review.
+  unknown_hint:
+    en: The agent that opened this review gets your comments.
+  none_hint:
+    en: No agent opened this review. Your comments go to the next one that works in this worktree.
 time:
   unknown:
     en: unknown
@@ -35,16 +117,42 @@ time:
 comment:
   placeholder:
     en: Write a comment
+  send:
+    en: Send
+  send_reason:
+    en: An agent gets it the next time it looks (Enter)
+  hold:
+    en: Hold
+  hold_reason:
+    en: Keeps it until you send all your comments together (Ctrl+Enter)
   save:
     en: Save
+  save_reason:
+    en: Stays here until you finish the review (Enter)
+  save_edit_reason:
+    en: Saves your new text (Enter)
+  edit:
+    en: Edit
+  open_link:
+    en: Open
+  held:
+    en: Not sent yet
+  lines:
+    en: "Lines %{first} to %{last}"
   cancel:
     en: Cancel
   not_seen:
     en: Not seen by an agent yet
   seen:
-    en: Seen by the agent
+    en: "Seen %{age}, no answer yet"
   handled:
-    en: "Handled: %{answer}"
+    en: "Handled %{age}"
+  needs_user:
+    en: "Needs you, answered %{age}"
+  agent_stopped:
+    en: Not seen yet. The agent stopped, so tell it to go on.
+  session_closed:
+    en: Not seen yet. The session is closed, so open it again.
   close:
     en: Close
   discard:
@@ -53,19 +161,150 @@ comment:
     en: Comment closed
   undo:
     en: Undo
-  reopen:
-    en: Reopen
+  reply:
+    en: Reply
   not_saved:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
+group:
+  position:
+    en: "%{number} of %{count}"
+  names_and_more:
+    en: "%{names} and %{count} more"
+  settings:
+    en: Settings
+  other_tests:
+    en: Other tests
+  docs:
+    en: Documentation
+  translations:
+    en: Translations
+  repeated_edit:
+    en: The same small edit in many files
+  no_code:
+    en: Only comments, imports or layout
+  generated:
+    en: Generated files
+  previous:
+    en: Previous group (Alt+Up)
+  next:
+    en: Next group (Alt+Down)
+  finish_key:
+    en: Marks these files as reviewed and goes on (Alt+Enter)
+  finish:
+    en: "Reviewed, next"
+  missing:
+    en: "Usually changes along, but not this time:"
+  missing_reason:
+    en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
+discussion:
+  on_pull_request:
+    en: On the pull request
+  no_line:
+    en: its line is not among the changes
+  resolved:
+    en: resolved
+  replies:
+    en: "replies: %{count}"
+  open:
+    en: Read it all
+  close:
+    en: Hide
+moved:
+  from:
+    en: "Moved from %{path}:%{line}"
+  from_changed:
+    en: "Moved from %{path}:%{line}, with changes"
+  to:
+    en: "Moved to %{path}:%{line}"
+  to_changed:
+    en: "Moved to %{path}:%{line}, with changes"
+  count:
+    en: "%{count} lines moved"
+origin:
+  not_committed:
+    en: This line is not committed yet.
+  only_in_review:
+    en: This line was removed since your last review. It was never in the code you compare with.
+  details:
+    en: "%{author} · %{age} · %{id}"
+  all:
+    en: Commits that changed this line
+  more:
+    en: "Only the latest %{count} are shown"
+  other_path:
+    en: "It was in %{path} then"
+overview:
+  start:
+    en: Start reviewing
+  continue:
+    en: Continue reviewing
+  next_in_stack:
+    en: "Next in the stack: %{name}"
+  progress:
+    en: "%{reviewed} of %{count} files reviewed"
+  generated:
+    en: ", and %{count} generated that you can skip"
+  generated_files:
+    en: "%{count} files"
+  finished:
+    en: Everything is reviewed
+  answers:
+    en: "Answers to read: %{count}"
+  held:
+    en: "Not sent yet: %{count}"
+  waiting:
+    en: "Waiting for an agent: %{count}"
+  discussions:
+    en: "On the pull request: %{count}"
+  easy_to_miss:
+    en: Easy to miss
+  code:
+    en: Code, in the order to read it
+  arranged:
+    en: Grouped by your AI tool
+  other_code:
+    en: Code outside those groups
+  show_own:
+    en: Show Offleash's own groups
+  show_arranged:
+    en: Show the groups of your AI tool
+  rest:
+    en: Also changed
+  files:
+    en: "%{reviewed}/%{count} files"
+  no_lines:
+    en: Changed without lines to show, such as an image or a new name
+  hidden_line:
+    en: 1 more line
+  hidden_lines:
+    en: "%{count} more lines"
 panel:
+  in_branch:
+    en: "in %{branch}"
+  review:
+    en: "Review %{reviewed}/%{count}"
+  overview:
+    en: Overview
   changes:
     en: "Changes %{reviewed}/%{count}"
+  comments:
+    en: "Comments %{count}"
+  comments_answered:
+    en: "Answered %{count}"
+  comments_need_user:
+    en: "Needs you %{count}"
+  no_comments:
+    en: No comments yet. Point at a line and click the plus button.
+  closed_comments:
+    en: Closed
   all_files:
     en: All files
   search:
     en: Search files
+  search_comments:
+    en: Search comments
   generated:
     en: Generated files
   changed_since:
@@ -74,30 +313,85 @@ panel:
     en: No files found
   toggle:
     en: Show or hide the files
+search:
+  placeholder:
+    en: Search all changes
+  in_opened_code:
+    en: Search this code
+  previous:
+    en: Previous (Shift+Enter)
+  next:
+    en: Next (Enter)
+  close:
+    en: Close the search (Escape)
+  nothing:
+    en: Nothing found
+  found:
+    en: "%{count} found"
+  found_many:
+    en: "More than %{count} found"
+  position:
+    en: "%{number} of %{count}"
+  position_of_many:
+    en: "%{number} of more than %{count}"
 window:
   not_reachable:
     en: "AI tools can't open worktrees here: %{reason}"
   not_shown:
     en: "The worktree could not be opened: %{reason}"
-  waiting:
-    en: "An AI tool wants to show %{title}. Your comment is not saved yet."
-  show:
-    en: Discard my comment and show it
+  tabs_not_restored:
+    en: "The tabs of the last time could not be opened: %{reason}"
+  new:
+    en: new
+  answered:
+    en: "answered: %{count}"
+  needs_user:
+    en: "needs you: %{count}"
+  close:
+    en: Close
+  title_and_more:
+    en: "%{title} (%{more})"
+  close_tab:
+    en: "Close %{title}"
 review:
   loading:
     en: Reading the changes…
   empty:
     en: "No changes since %{base} yet"
-  title:
-    en: "%{repository} · %{name}"
-  since:
-    en: "since %{base}"
-  back:
-    en: Inbox
+  branch:
+    en: Branch to review
+  compared_with:
+    en: compared with
+  stack:
+    en: This stack
+  other_branches:
+    en: Other branches
+  search_branches:
+    en: Search branches
+  branches_not_read:
+    en: "The branches could not be read: %{reason}"
   follow:
     en: Follow
+  follow_hint:
+    en: Jump to every edit while the agent makes it
+  edit:
+    en: Edit
+  edit_reason:
+    en: Open in your editor (F4)
+  not_opened:
+    en: "The file was not opened: %{reason}"
+  finish:
+    en: "Finish review: %{count}"
+  send_comments:
+    en: "Send comments: %{count}"
+  not_live:
+    en: Not live
+  not_live_reason:
+    en: This branch has no worktree, so you see it as it is in git. Choose it again to see newer commits.
   side_by_side:
     en: Side by side
+  hide_spaces:
+    en: Hide changes in spaces only
   not_remembered:
     en: "Your choice was not saved: %{reason}"
   reviewed:
@@ -107,17 +401,33 @@ review:
   not_marked:
     en: "The file could not be marked: %{reason}"
   go_back:
-    en: Back
+    en: Back (Alt+Left)
   go_forward:
-    en: Forward
+    en: Forward (Alt+Right)
+  previous_change:
+    en: Previous change (Shift+F7)
+  next_change:
+    en: Next change (F7)
   no_text:
     en: "%{path} has no text to show"
   gone:
     en: This worktree was deleted. You still see its last changes.
+  moved:
+    en: "This worktree is now %{name}, compared with %{base}. Save or cancel your comment to go there."
+  groups_not_read:
+    en: "The groups of your AI tool could not be read: %{reason}"
   not_watched:
     en: "New edits will not show up: %{reason}"
   no_usages:
     en: No usages found in this repository. A framework can still call it.
+  since_review:
+    en: Since your review
+  show_whole_change:
+    en: Show the whole change
+  show_since_review:
+    en: Show only what is new since your review
+  go_to_change:
+    en: Go to this change
   places:
     en: "%{count} places"
   close:
@@ -125,12 +435,30 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  no_editor:
+    en: "%{program} is not on this PC. Choose your editor in the settings."
+  no_file:
+    en: "%{path} does not exist any more."
+  editor_not_started:
+    en: "The editor could not be started: %{reason}"
+  github_not_started:
+    en: "The GitHub CLI could not be started: %{reason}"
+  github_failed:
+    en: "The GitHub CLI says: %{reason}"
+  github_no_answer:
+    en: "GitHub gave no answer in %{seconds} seconds."
+  github_not_understood:
+    en: "The GitHub CLI gave an answer Offleash doesn't understand: %{reason}"
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:
     en: "Git says: %{reason}"
+  git_not_understood:
+    en: "Git gave an answer that Offleash can't read: %{answer}"
   git_not_utf8:
     en: Git answered with text that could not be read.
+  branch_not_found:
+    en: "There is no branch or commit %{name} any more."
   not_a_worktree:
     en: "%{folder} is not a git worktree."
   no_data_folder:
@@ -143,10 +471,14 @@ error:
     en: "The data folder could not be made: %{reason}"
   database:
     en: "The saved data could not be read or written: %{reason}"
+  git_no_answer:
+    en: "Git gave no answer in %{seconds} seconds"
   database_too_new:
-    en: Your data was saved by a newer version of Offleash.
+    en: Your data was saved by a newer version of Offleash. Close this window and open Offleash again.
   comment_not_found:
     en: "Comment %{id} is not open any more."
+  comment_already_seen:
+    en: An agent has seen it in the meantime. Copy your text into a new comment.
   window_lock:
     en: "Could not find out whether Offleash is open: %{reason}"
   changes_not_understood:

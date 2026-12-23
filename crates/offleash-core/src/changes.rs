@@ -1,14 +1,17 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
+use std::{fs, io};
 
 use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
-use crate::git::{GitError, read_git, run_git};
+use crate::comments::Side;
+use crate::git::{GitError, read_git, run_git, run_git_with_input};
+use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
+use crate::version::Version;
 
 /// One changed file, with its change as a git patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,48 +24,112 @@ pub struct FileChange {
     pub is_generated: bool,
 }
 
+/// A change in which lines with only other spaces count as unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeWithoutSpaces {
+    pub change: FileChange,
+    /// For each old line that is no longer shown as removed, the new line that has its code.
+    pub new_lines: HashMap<usize, usize>,
+}
+
+/// Where a piece of changed code starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeStart {
+    pub side: Side,
+    pub line: usize,
+    /// For removed code, the new line that took its place.
+    pub new_line: usize,
+}
+
 impl FileChange {
+    /// Null when no line changed only in spaces. Only for showing: a review is about the whole change.
+    pub fn without_spaces(&self) -> Option<ChangeWithoutSpaces> {
+        let PatchWithoutSpaces { patch, new_lines } = leave_out_spaces(&self.patch)?;
+        let change = Self {
+            patch,
+            ..self.clone()
+        };
+        Some(ChangeWithoutSpaces { change, new_lines })
+    }
+
+    /// One for all changed lines that touch each other.
+    pub fn change_starts(&self) -> Vec<ChangeStart> {
+        Patch::read(&self.patch)
+            .blocks()
+            .map(|block| {
+                let first = block[0];
+                let (side, line) = match first.kind {
+                    LineKind::Removed => (Side::Old, first.old),
+                    LineKind::Added | LineKind::Same => (Side::New, first.new),
+                };
+                ChangeStart {
+                    side,
+                    line,
+                    new_line: first.new,
+                }
+            })
+            .collect()
+    }
+
+    /// The path before the change.
+    pub fn old_path(&self) -> String {
+        Patch::read(&self.patch)
+            .renamed_from()
+            .unwrap_or_else(|| self.path.clone())
+    }
+
     /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
     pub fn new_line_of(&self, old_line: usize) -> Option<usize> {
-        let (mut next_old, mut next_new) = (None, None);
-        for text in self.patch.lines() {
-            if text.starts_with("@@") {
-                next_old = start_after(text, '-');
-                next_new = start_after(text, '+');
-                continue;
-            }
-            let (Some(old), Some(new)) = (&mut next_old, &mut next_new) else {
-                continue;
-            };
-            match text.chars().next() {
-                Some(' ') if *old == old_line => return Some(*new),
-                Some(' ') => {
-                    *old += 1;
-                    *new += 1;
-                }
-                Some('-') => *old += 1,
-                Some('+') => *new += 1,
-                _ => {}
-            }
-        }
-        None
+        let patch = Patch::read(&self.patch);
+        let mut lines = patch.lines();
+        let line = lines.find(|line| line.kind == LineKind::Same && line.old == old_line)?;
+        Some(line.new)
+    }
+
+    /// Where the code of an old line is now, or what came in its place.
+    pub fn closest_new_line_of(&self, old_line: usize) -> Option<usize> {
+        let patch = Patch::read(&self.patch);
+        let last = patch
+            .lines()
+            .filter(|line| line.kind != LineKind::Removed)
+            .last()?;
+        let mut lines = patch.lines();
+        let line = lines.find(|line| line.kind != LineKind::Added && line.old == old_line)?;
+        Some(line.new.min(last.new))
+    }
+
+    /// Added and removed lines, with their sign in front.
+    pub fn changed_lines(&self) -> Vec<&str> {
+        Patch::read(&self.patch)
+            .changed_lines()
+            .map(|line| line.text.trim_end())
+            .collect()
+    }
+
+    /// The first changed lines that say something: no comments or empty lines, unless there is nothing else.
+    pub fn telling_lines(&self, most: usize, comment_starts: &[String]) -> Vec<&str> {
+        let lines = self.changed_lines();
+        let is_telling = |line: &&str| {
+            let code = line.get(1..).unwrap_or_default().trim_start();
+            !code.is_empty() && !comment_starts.iter().any(|start| code.starts_with(start))
+        };
+        let telling: Vec<&str> = lines.iter().copied().filter(is_telling).collect();
+        let mut shown = if telling.is_empty() { lines } else { telling };
+        shown.truncate(most);
+        shown
     }
 
     /// The same as long as the change itself is the same, also when code around it moves.
     pub fn fingerprint(&self) -> String {
-        let mut changed_lines = self
-            .patch
-            .lines()
-            .skip_while(|line| !line.starts_with("@@"))
-            .filter(|line| line.starts_with(['+', '-']))
-            .peekable();
+        let patch = Patch::read(&self.patch);
+        let mut changed_lines = patch.changed_lines().peekable();
         let mut hash = Sha256::new();
         if changed_lines.peek().is_none() {
             // Such as a binary file, which git describes without its content.
             hash.update(&self.patch);
         }
         for line in changed_lines {
-            hash.update(line);
+            hash.update(line.text.trim_end_matches(['\r', '\n']));
             hash.update("\n");
         }
         hash.finalize()
@@ -131,57 +198,96 @@ impl Changes {
     }
 }
 
-/// Everything in the worktree that changed since it left `base`: committed, edited and new files.
+/// Everything that changed since this version left `base`. In a worktree that is committed, edited and new files.
 pub fn read_changes(
     root: &Path,
+    version: &Version,
     base: &str,
+    lines_around_change: usize,
     generated_files: &GlobSet,
 ) -> Result<Vec<FileChange>, GitError> {
-    let patch = run_git(
-        root,
-        &[
-            // Paths are written as they are, also with accents in them.
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            // The user's own git settings must not change how the patch is written.
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--merge-base",
-            "--end-of-options",
-            base,
-            "--",
-        ],
-    )?;
+    let start = match version.find_start(root, base)? {
+        Some(start) => start,
+        // Everything in it is new, as if it started from nothing.
+        None => find_empty_tree(root)?,
+    };
+    let around = format!("--unified={lines_around_change}");
+    let mut arguments = vec![
+        // Paths are written as they are, also with accents in them.
+        "-c",
+        "core.quotePath=false",
+        // The user's own git settings must not change how the patch is written.
+        "-c",
+        "diff.suppressBlankEmpty=false",
+        "diff",
+        "--submodule=short",
+        "--no-color",
+        &around,
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        &start,
+    ];
+    if let Version::Branch { commit, .. } = version {
+        arguments.push(commit);
+    }
+    arguments.push("--");
+    let patch = run_git(root, &arguments)?;
+    let is_on_disk = *version == Version::Worktree;
     // One file in an old encoding should not hide all other changes.
     let patch = String::from_utf8_lossy(&patch);
     let mut files: Vec<FileChange> = split_by_file(&patch)
-        .filter_map(|patch| {
-            let path = path_in(patch)?;
-            Some(FileChange {
-                changed_at: read_edit_time(root, &path),
+        .map(|patch| {
+            let path = path_in(patch).ok_or_else(|| {
+                let heading = patch.lines().next().unwrap_or_default();
+                GitError::NotUnderstood(heading.to_owned())
+            })?;
+            Ok(FileChange {
+                changed_at: is_on_disk.then(|| read_edit_time(root, &path)).flatten(),
                 is_generated: generated_files.is_match(&path),
                 patch: patch.to_owned(),
                 path,
             })
         })
-        .collect();
+        .collect::<Result<_, GitError>>()?;
+    if !is_on_disk {
+        return Ok(files);
+    }
 
     let new_files = read_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    // A file can be gone again by now, and another repository inside this one is no file.
-    files.extend(new_files.split_terminator('\0').filter_map(|path| {
-        let content = fs::read(root.join(path)).ok()?;
+    let tracked: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+    // After `git rm --cached` a file is in both lists.
+    let new_files = new_files
+        .split_terminator('\0')
+        .filter(|path| !tracked.contains(*path))
+        // Another repository inside this one, which is no file.
+        .filter(|path| !path.ends_with('/'));
+    files.extend(new_files.filter_map(|path| {
+        let content = match fs::read(root.join(path)) {
+            Ok(content) => Some(content),
+            // It is gone again by now.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            // Such as a file that another program keeps to itself. It still has to be in the list.
+            Err(_) => None,
+        };
         Some(FileChange {
             path: path.to_owned(),
-            patch: as_new_file_patch(path, &content),
+            patch: as_new_file_patch(path, content.as_deref()),
             changed_at: read_edit_time(root, path),
             is_generated: generated_files.is_match(path),
         })
     }));
     Ok(files)
+}
+
+fn find_empty_tree(root: &Path) -> Result<String, GitError> {
+    let id = run_git_with_input(
+        root,
+        &["hash-object", "-t", "tree", "--stdin"],
+        String::new(),
+    )?;
+    Ok(String::from_utf8_lossy(&id).trim_end().to_owned())
 }
 
 fn sort_latest_first(files: &mut [FileChange]) {
@@ -218,30 +324,35 @@ fn split_by_file(patch: &str) -> impl Iterator<Item = &str> {
 
 fn path_in(patch: &str) -> Option<String> {
     let headers = || patch.lines().take_while(|line| !line.starts_with("@@"));
-    let after = |start: &str| headers().find_map(|line| line.strip_prefix(start));
-    let named = after("+++ b/")
-        .or_else(|| after("--- a/"))
-        .or_else(|| after("rename to "))
+    let after = |start: &str, folder: &str| {
+        let written = headers().find_map(|line| line.strip_prefix(start))?;
         // Git ends a path with a tab when there is a space in it.
-        .map(|path| path.trim_end_matches('\t'));
-    if let Some(path) = named {
-        return Some(path.to_owned());
+        let path = read_path(written.trim_end_matches('\t'));
+        path.strip_prefix(folder).map(str::to_owned)
+    };
+    let named = after("+++ ", "b/")
+        .or_else(|| after("--- ", "a/"))
+        .or_else(|| after("rename to ", ""));
+    if named.is_some() {
+        return named;
     }
     // Without changed text only the first line has the path, twice: `a/logo.png b/logo.png`.
     let both = patch.lines().next()?.strip_prefix("diff --git ")?;
     let (_, second) = both.split_at_checked(both.len() / 2 + 1)?;
-    second.strip_prefix("b/").map(str::to_owned)
+    read_path(second).strip_prefix("b/").map(str::to_owned)
 }
 
-fn as_new_file_patch(path: &str, content: &[u8]) -> String {
+/// Without `content` it is a file that can't be read.
+fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
     let mut patch = format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
-    if content.is_empty() {
-        return patch;
-    }
-    if content.contains(&0) {
-        patch.push_str(&format!("Binary files /dev/null and b/{path} differ\n"));
-        return patch;
-    }
+    let content = match content {
+        Some([]) => return patch,
+        Some(content) if !content.contains(&0) => content,
+        _ => {
+            patch.push_str(&format!("Binary files /dev/null and b/{path} differ\n"));
+            return patch;
+        }
+    };
 
     let source = String::from_utf8_lossy(content);
     let count = source.split_inclusive('\n').count();
@@ -262,42 +373,18 @@ fn as_new_file_patch(path: &str, content: &[u8]) -> String {
 
 /// The first added or removed line, in the new code, from where two patches of one file differ.
 fn first_difference(old: &str, new: &str) -> Option<usize> {
-    let new_lines = lines_with_numbers(new);
-    let same = lines_with_numbers(old)
-        .iter()
+    let (old, new) = (Patch::read(old), Patch::read(new));
+    let new_lines: Vec<&PatchLine> = new.lines().collect();
+    let same = old
+        .lines()
         .zip(&new_lines)
-        .take_while(|((_, old_text), (_, new_text))| old_text == new_text)
+        .take_while(|(old_line, new_line)| old_line.text == new_line.text)
         .count();
-    let is_changed = |(_, text): &&(usize, &str)| !text.starts_with(' ');
+    let is_changed = |line: &&&PatchLine| line.kind != LineKind::Same;
     new_lines[same..]
         .iter()
         .find(is_changed)
         // When a change was undone, the last one left is the closest.
         .or_else(|| new_lines.iter().rfind(is_changed))
-        .map(|(line, _)| *line)
-}
-
-/// The code lines of a patch with their line number in the new code.
-fn lines_with_numbers(patch: &str) -> Vec<(usize, &str)> {
-    let mut next_line = None;
-    let mut lines = Vec::new();
-    for text in patch.lines() {
-        if text.starts_with("@@") {
-            next_line = start_after(text, '+');
-        } else if let Some(line) = next_line {
-            if text.starts_with(['+', ' ']) {
-                lines.push((line, text));
-                next_line = Some(line + 1);
-            } else if text.starts_with('-') {
-                lines.push((line.max(1), text));
-            }
-        }
-    }
-    lines
-}
-
-/// `@@ -3,2 +5,4 @@` starts at line 3 of the old code, after the minus, and line 5 of the new.
-fn start_after(hunk: &str, sign: char) -> Option<usize> {
-    let (_, after_sign) = hunk.split_once(sign)?;
-    after_sign.split([',', ' ']).next()?.parse().ok()
+        .map(|line| line.new)
 }

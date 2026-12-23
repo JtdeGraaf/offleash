@@ -4,10 +4,10 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Row, params};
 use thiserror::Error;
 
-use crate::database::{DatabaseError, open_database, read_version};
+use crate::database::{Database, DatabaseError, open_database, read_version};
 
 const LOCK_NAME: &str = "window.lock";
 
@@ -46,7 +46,7 @@ pub fn claim_window(data_folder: &Path) -> Result<Option<WindowLock>, WindowErro
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowRequest {
     pub worktree: Option<PathBuf>,
-    /// What to compare with. Null means the main branch of the repository.
+    /// What to compare with. Null means the branch it is stacked on, or else the main branch.
     pub base: Option<String>,
     /// A file in the worktree, with slashes, and a line in it.
     pub path: Option<String>,
@@ -54,19 +54,17 @@ pub struct WindowRequest {
 }
 
 /// Where requests wait until the window takes them.
-pub struct WindowRequests(Connection);
+pub struct WindowRequests(Database);
 
 impl WindowRequests {
     pub fn open(data_folder: &Path) -> Result<Self, WindowError> {
         Ok(Self(open_database(data_folder)?))
     }
 
-    /// A newer request replaces one that is still waiting.
     pub fn ask(&self, request: &WindowRequest) -> Result<(), WindowError> {
         let worktree = request.worktree.as_deref().map(Path::to_string_lossy);
         self.0.execute(
-            "INSERT OR REPLACE INTO window_request (id, worktree, base, path, line)
-             VALUES (1, ?1, ?2, ?3, ?4)",
+            "INSERT INTO window_requests (worktree, base, path, line) VALUES (?1, ?2, ?3, ?4)",
             params![
                 worktree,
                 request.base,
@@ -77,12 +75,16 @@ impl WindowRequests {
         Ok(())
     }
 
-    pub fn take(&self) -> Result<Option<WindowRequest>, WindowError> {
-        let mut statement = self
+    /// Everything that was asked for since the last time, the oldest first.
+    pub fn take(&self) -> Result<Vec<WindowRequest>, WindowError> {
+        let mut requests: Vec<(i64, WindowRequest)> = self
             .0
-            .prepare("DELETE FROM window_request RETURNING worktree, base, path, line")?;
-        let request = statement.query_map([], read_request)?.next().transpose()?;
-        Ok(request)
+            .prepare("DELETE FROM window_requests RETURNING worktree, base, path, line, id")?
+            .query_map([], |row| Ok((row.get(4)?, read_request(row)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // SQLite gives back deleted rows in any order.
+        requests.sort_by_key(|(id, _)| *id);
+        Ok(requests.into_iter().map(|(_, request)| request).collect())
     }
 
     /// A number that changes when another program asked for something.

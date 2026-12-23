@@ -4,6 +4,7 @@ use std::process::Command;
 
 use offleash_core::index::{Index, IndexUpdate, Place};
 use offleash_core::language::Languages;
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
 const SERVICE: &str = "class ViewerService {
@@ -112,6 +113,52 @@ fn a_new_object_leads_to_its_class_when_it_has_no_constructor() {
 }
 
 #[test]
+fn a_new_object_leads_to_its_constructor_in_every_language() {
+    for (file, class, call) in [
+        (
+            "Viewer.java",
+            "class Viewer {\n  Viewer() {}\n}",
+            "class Page { void show() { new Viewer(); } }",
+        ),
+        (
+            "Viewer.cs",
+            "class Viewer {\n  Viewer() {}\n}",
+            "class Page { void Show() { new Viewer(); } }",
+        ),
+        (
+            "viewer.ts",
+            "class Viewer {\n  constructor() {}\n}",
+            "function show() { new Viewer(); }",
+        ),
+    ] {
+        let mut index = Index::new(Languages::load().unwrap());
+        let page = file.replace("iewer", "iewerPage");
+        index.update_file(file, class);
+        index.update_file(&page, call);
+
+        assert_eq!(definitions_in(&index, &page, 1), [format!("{file}:2")]);
+        let constructor = &index.files()[file].methods[0];
+        assert_eq!(
+            shown(index.find_callers(file, constructor)),
+            [format!("{page}:1")]
+        );
+    }
+}
+
+#[test]
+fn a_type_that_can_be_empty_still_counts() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("viewer.ts", "class Viewer {\n  close() {}\n}");
+    index.update_file("plan.ts", "class Plan {\n  close() {}\n}");
+    index.update_file(
+        "page.ts",
+        "function show(viewer: Viewer | null | undefined) { viewer.close(); }",
+    );
+
+    assert_eq!(definitions_in(&index, "page.ts", 1), ["viewer.ts:2"]);
+}
+
+#[test]
 fn an_unknown_receiver_gives_every_method_with_that_name() {
     assert_eq!(
         definitions(9),
@@ -146,12 +193,12 @@ fn a_call_links_to_its_method_and_a_method_to_its_callers() {
     let index = viewer_index();
 
     // `    viewers.save();` and `  void save();`
-    assert_eq!(index.find_link("ViewerService.java", 5, 12), Some(12..16));
+    assert_eq!(links(&index, "ViewerService.java", 5), [(12, 16)]);
     assert_eq!(
         shown(index.follow_link("ViewerService.java", 5, 15)),
         ["ViewerRepository.java:2"]
     );
-    assert_eq!(index.find_link("ViewerRepository.java", 2, 7), Some(7..11));
+    assert_eq!(links(&index, "ViewerRepository.java", 2), [(7, 11)]);
     assert_eq!(
         shown(index.follow_link("ViewerRepository.java", 2, 7)),
         ["ViewerService.java:5", "ViewerService.java:9"]
@@ -162,9 +209,13 @@ fn a_call_links_to_its_method_and_a_method_to_its_callers() {
 fn there_is_no_link_beside_a_name_or_on_a_call_into_a_library() {
     let index = viewer_index();
 
-    assert_eq!(index.find_link("ViewerService.java", 5, 11), None);
-    assert_eq!(index.find_link("ViewerService.java", 5, 16), None);
-    assert_eq!(index.find_link("ViewerService.java", 6, 11), None);
+    for beside in [11, 16] {
+        assert_eq!(
+            shown(index.follow_link("ViewerService.java", 5, beside)),
+            [""; 0]
+        );
+    }
+    assert_eq!(links(&index, "ViewerService.java", 6), []);
     assert_eq!(
         shown(index.follow_link("ViewerService.java", 6, 11)),
         [""; 0]
@@ -273,6 +324,47 @@ fn a_call_on_one_class_is_no_usage_of_its_sibling() {
 }
 
 #[test]
+fn a_call_on_a_property_of_another_object_leads_to_the_type_of_the_property() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("Stock.cs", "class Stock {\n void Count() {}\n}");
+    index.update_file("Desk.cs", "class Desk {\n void Count() {}\n}");
+    index.update_file("Room.cs", "class Room { public Stock Stock { get; } }");
+    index.update_file(
+        "Shop.cs",
+        "class Shop : Room { public string Name { get; } }",
+    );
+    index.update_file(
+        "Use.cs",
+        "class Use { void A(Shop shop) {
+ shop.Stock.Count();
+ shop.Name.Count();
+ other.Stock2.Count();
+ System.Math.Count();
+} }",
+    );
+
+    assert_eq!(definitions_in(&index, "Use.cs", 2), ["Stock.cs:2"]);
+    // A string is from a library.
+    assert_eq!(definitions_in(&index, "Use.cs", 3), [""; 0]);
+    // Nothing is known about this one, so it can be both.
+    let both = ["Desk.cs:2", "Stock.cs:2"];
+    assert_eq!(definitions_in(&index, "Use.cs", 4), both);
+    assert_eq!(definitions_in(&index, "Use.cs", 5), [""; 0]);
+}
+
+#[test]
+fn a_place_is_listed_once_when_a_variable_is_named_like_its_type() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("Stock.cs", "class Stock {\n void Count() {}\n}");
+    index.update_file(
+        "Use.cs",
+        "class Use { Stock Stock;\n void A() { Stock.Count(); }\n}",
+    );
+
+    assert_eq!(definitions_in(&index, "Use.cs", 2), ["Stock.cs:2"]);
+}
+
+#[test]
 fn types_that_inherit_from_each_other_do_not_go_round_forever() {
     let mut index = Index::new(Languages::load().unwrap());
     index.update_file(
@@ -299,7 +391,8 @@ fn takes_over_moved_folders_new_and_deleted_files() {
     fs::write(root.join("old/Viewer.java"), VIEWER).unwrap();
     fs::write(root.join("old.java"), "class Old {}").unwrap();
     fs::write(root.join("Gone.java"), "class Gone {}").unwrap();
-    let mut index = Index::of_repository(root, Languages::load().unwrap()).unwrap();
+    let mut index =
+        Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
 
     fs::rename(root.join("old"), root.join("moved")).unwrap();
     fs::remove_file(root.join("Gone.java")).unwrap();
@@ -348,7 +441,12 @@ fn reads_a_repository_without_its_ignored_files() {
         .success();
     assert!(is_created);
 
-    let index = Index::of_repository(folder.path(), Languages::load().unwrap()).unwrap();
+    let index = Index::of_repository(
+        folder.path(),
+        &Version::Worktree,
+        Languages::load().unwrap(),
+    )
+    .unwrap();
 
     assert_eq!(index.files().keys().collect::<Vec<_>>(), ["Viewer.java"]);
 }
@@ -381,4 +479,10 @@ fn shown(places: Vec<Place>) -> Vec<String> {
         .iter()
         .map(|place| format!("{}:{}", place.path, place.line))
         .collect()
+}
+
+/// The first column of each link, and the one after its last.
+fn links(index: &Index, path: &str, line: usize) -> Vec<(usize, usize)> {
+    let links = index.find_links(path, line);
+    links.map(|columns| (columns.start, columns.end)).collect()
 }

@@ -11,10 +11,19 @@ use rmcp::transport::stdio;
 use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::agent::{describe, describe_worktrees};
+use crate::agent::{describe, describe_groups, describe_worktrees, read_comments};
+use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
+use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
-use crate::inbox::{find_worktree, read_all_worktrees};
-use crate::settings::SettingsFile;
+use crate::discussions::{Discussions, read_discussions};
+use crate::git::find_commit;
+use crate::groups::group_changes;
+use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
+use crate::index::Index;
+use crate::language::Languages;
+use crate::sessions::{Sessions, current_session};
+use crate::settings::{Settings, SettingsFile};
+use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
@@ -59,6 +68,9 @@ struct ResolveComment {
     id: i64,
     /// What you did about it, or the answer to the question, in one or two sentences for the user.
     answer: String,
+    /// True when you did not do what it asks, when you doubt it, or when the user has to decide something. The answer
+    /// then stands out.
+    needs_user: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -73,10 +85,82 @@ struct ListWorktrees {
 struct OpenReview {
     /// The absolute path of the worktree to show.
     folder: PathBuf,
+    /// A short name for what you do in this conversation, in at most five words. The user sees it next to the review,
+    /// to tell your session from others.
+    session_name: String,
     /// A file to jump to, relative to the worktree, such as src/Page.java.
     file: Option<String>,
     /// A line in that file.
     line: Option<usize>,
+    /// The branch to compare with, such as the one a pull request goes into. Leave out to let Offleash find it.
+    base: Option<String>,
+    /// The link to the pull request, when it is not the user's own. Its comments then stay in Offleash until the user
+    /// finishes the review, and are for you to check and post, not to work on. Only the user can undo this.
+    pull_request: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct GetGroups {
+    /// The absolute path of the worktree.
+    folder: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SetGroups {
+    /// The absolute path of the worktree.
+    folder: PathBuf,
+    /// All your groups, in the order to review them. An empty list goes back to the groups Offleash makes itself.
+    groups: Vec<NewGroup>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct NewGroup {
+    /// What the files do together, in a few words.
+    title: String,
+    /// What the user should know before reading it, in one or two sentences. Leave out when the title says enough.
+    note: Option<String>,
+    /// Changed files, relative to the worktree, in the order to read them. A file can be in one group only.
+    files: Vec<String>,
+}
+
+impl From<NewGroup> for ArrangedGroup {
+    fn from(group: NewGroup) -> Self {
+        let on_one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let note = group.note.as_deref().map(on_one_line);
+        Self {
+            title: on_one_line(&group.title),
+            note: note.filter(|note| !note.is_empty()),
+            paths: group
+                .files
+                .iter()
+                .map(|file| file.replace('\\', "/"))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SetPullRequestComments {
+    /// The absolute path of the worktree with the code of the pull request.
+    folder: PathBuf,
+    /// The absolute path of a file with one JSON object for each discussion:
+    /// {"file", "side": "old" or "new", "line", "first_line", "code", "is_resolved", "messages": [{"author", "text",
+    /// "link", "written_at"}]}. Leave out `line` when that line is gone, and `file` too when it is about the pull
+    /// request as a whole. `code` is the text of the line, and `written_at` is in seconds since 1970.
+    file: PathBuf,
+}
+
+/// The changes of a worktree since its base.
+struct ChangedWorktree {
+    root: PathBuf,
+    base: String,
+    key: WorktreeKey,
+    settings: Settings,
+    changes: Vec<FileChange>,
 }
 
 #[tool_router]
@@ -89,26 +173,40 @@ impl OffleashTools {
         Parameters(GetComments { folder }): Parameters<GetComments>,
     ) -> Result<String, String> {
         let worktree = find_key(&folder)?;
-        let mut store = CommentStore::open(&self.data_folder).map_err(as_text)?;
-        store.take_unsent(&worktree, <[_]>::len).map_err(as_text)?;
-        let comments = store.read_open(&worktree).map_err(as_text)?;
+        let comments = read_comments(&self.data_folder, &worktree, current_session().as_deref())
+            .map_err(as_text)?;
         if comments.is_empty() {
             return Ok("There are no open comments.".to_owned());
         }
-        Ok(describe(&comments))
+        let pull_request = CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .pull_request_of(&worktree)
+            .map_err(as_text)?;
+        let branch = read_branch(&folder);
+        Ok(describe(
+            &comments,
+            branch.as_deref(),
+            pull_request.as_deref(),
+        ))
     }
 
     #[tool(
-        description = "Marks a review comment as handled, after you did what it asks. The user sees your answer."
+        description = "Marks a review comment as handled, after you did what it asks, or to say why you didn't. The user sees your answer."
     )]
     fn resolve_comment(
         &self,
-        Parameters(ResolveComment { folder, id, answer }): Parameters<ResolveComment>,
+        Parameters(asked): Parameters<ResolveComment>,
     ) -> Result<String, String> {
+        let ResolveComment {
+            folder,
+            id,
+            answer,
+            needs_user,
+        } = asked;
         let worktree = find_key(&folder)?;
         CommentStore::open(&self.data_folder)
             .map_err(as_text)?
-            .resolve(&worktree, id, answer.trim())
+            .resolve(&worktree, id, answer.trim(), needs_user)
             .map_err(as_text)?;
         Ok(format!("Comment {id} is marked as handled."))
     }
@@ -134,25 +232,139 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Shows a worktree to the user in Offleash, with its changes since the main branch. Starts Offleash when it is closed."
+        description = "Shows a worktree to the user in Offleash, with its changes since the branch it is stacked on, or else the main branch. Starts Offleash when it is closed."
     )]
-    fn open_review(
-        &self,
-        Parameters(OpenReview { folder, file, line }): Parameters<OpenReview>,
-    ) -> Result<String, String> {
+    fn open_review(&self, Parameters(asked): Parameters<OpenReview>) -> Result<String, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()
             .map_err(as_text)?;
-        let worktree = find_worktree(&folder, &settings).map_err(as_text)?;
+        let worktree = find_worktree(&asked.folder, &settings).map_err(as_text)?;
         let shown = worktree.path.display().to_string();
+        if let Some(base) = &asked.base {
+            find_commit(&worktree.path, base).map_err(as_text)?;
+        }
+        // Before the user can see it and write a comment.
+        if let Some(link) = &asked.pull_request {
+            self.start_pull_request_review(&worktree.path, link)?;
+        }
+        // The hook does this as well, and knows it better after Claude Code continued an older session. But not every
+        // project has the hook.
+        if let Some(session) = current_session() {
+            let key = find_key(&worktree.path)?;
+            Sessions::open(&self.data_folder)
+                .and_then(|mut sessions| sessions.link(&session, Some(&asked.session_name), &key))
+                .map_err(as_text)?;
+        }
         let request = WindowRequest {
             worktree: Some(worktree.path),
-            base: None,
-            path: file.map(|file| file.replace('\\', "/")),
-            line,
+            base: asked.base,
+            path: asked.file.map(|file| file.replace('\\', "/")),
+            line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
         Ok(format!("Offleash shows {shown}."))
+    }
+
+    #[tool(
+        description = "Reads the groups the user reviews the changes of a worktree in, with every changed file."
+    )]
+    fn get_groups(
+        &self,
+        Parameters(GetGroups { folder }): Parameters<GetGroups>,
+    ) -> Result<String, String> {
+        let worktree = self.read_changed_worktree(&folder)?;
+        if worktree.changes.is_empty() {
+            return Ok(format!("There are no changes since {}.", worktree.base));
+        }
+        let arranged = Arrangements::open(&self.data_folder)
+            .and_then(|arrangements| arrangements.read(&worktree.key))
+            .map_err(as_text)?;
+        let languages = Languages::load().expect("the built-in language files are valid");
+        let index =
+            Index::of_repository(&worktree.root, &Version::Worktree, languages).map_err(as_text)?;
+        let grouping = group_changes(&index, &worktree.changes, &worktree.settings, &arranged);
+        Ok(describe_groups(&grouping.groups))
+    }
+
+    #[tool(
+        description = "Makes, renames, reorders or removes the groups the user reviews the changes of a worktree in. Your list takes the place of all earlier groups from an AI tool. Changed files you leave out stay in groups Offleash makes itself, after yours."
+    )]
+    fn set_groups(
+        &self,
+        Parameters(SetGroups { folder, groups }): Parameters<SetGroups>,
+    ) -> Result<String, String> {
+        let worktree = self.read_changed_worktree(&folder)?;
+        let groups: Vec<ArrangedGroup> = groups.into_iter().map(ArrangedGroup::from).collect();
+        check_arrangement(&groups, &worktree.changes).map_err(as_text)?;
+        Arrangements::open(&self.data_folder)
+            .and_then(|mut arrangements| arrangements.save(&worktree.key, &groups))
+            .map_err(as_text)?;
+        if groups.is_empty() {
+            return Ok("Offleash uses its own groups again.".to_owned());
+        }
+        let grouped: usize = groups.iter().map(|group| group.paths.len()).sum();
+        Ok(format!(
+            "Groups saved: {}. Changed files that are not in them: {}.",
+            groups.len(),
+            worktree.changes.len() - grouped
+        ))
+    }
+
+    #[tool(
+        description = "Puts the comments that are already on a pull request into its review as notes, for the user to read. They are never work for you. The file takes the place of all earlier notes, and an empty one removes them."
+    )]
+    fn set_pull_request_comments(
+        &self,
+        Parameters(asked): Parameters<SetPullRequestComments>,
+    ) -> Result<String, String> {
+        let SetPullRequestComments { folder, file } = asked;
+        let worktree = find_key(&folder)?;
+        let discussions = read_discussions(&file).map_err(as_text)?;
+        Discussions::open(&self.data_folder)
+            .and_then(|mut saved| {
+                saved.save(&worktree, read_branch(&folder).as_deref(), &discussions)
+            })
+            .map_err(as_text)?;
+        let resolved = discussions.iter().filter(|one| one.is_resolved).count();
+        Ok(format!(
+            "Discussions in the review: {}. Resolved ones among them: {resolved}.",
+            discussions.len()
+        ))
+    }
+}
+
+impl OffleashTools {
+    fn start_pull_request_review(&self, folder: &Path, link: &str) -> Result<(), String> {
+        // The window opens it in the browser.
+        if !link.starts_with("https://") {
+            return Err(format!("{link} is not a link that starts with https://."));
+        }
+        CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .start_pull_request_review(&find_key(folder)?, link)
+            .map_err(as_text)
+    }
+
+    fn read_changed_worktree(&self, folder: &Path) -> Result<ChangedWorktree, String> {
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let worktree = find_worktree(folder, &settings).map_err(as_text)?;
+        let changes = read_changes(
+            &worktree.path,
+            &Version::Worktree,
+            &worktree.base,
+            settings.hidden_lines_around_change,
+            &settings.generated_files,
+        )
+        .map_err(as_text)?;
+        Ok(ChangedWorktree {
+            key: find_key(&worktree.path)?,
+            root: worktree.path,
+            base: worktree.base,
+            settings,
+            changes,
+        })
     }
 }
 
@@ -170,6 +382,10 @@ pub fn ask_for_window(
     request: &WindowRequest,
     start_window: StartWindow,
 ) -> Result<(), Box<dyn error::Error>> {
+    if let Some(worktree) = &request.worktree {
+        // The review opens just as well without it.
+        let _ = add_to_inbox(worktree, &SettingsFile::in_folder(data_folder));
+    }
     WindowRequests::open(data_folder)?.ask(request)?;
     // Let go of again right away, so the new window can have it.
     let is_closed = claim_window(data_folder)?.is_some();

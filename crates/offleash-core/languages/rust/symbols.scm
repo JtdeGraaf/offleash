@@ -36,3 +36,6 @@
 (trait_item
   name: (type_identifier) @child.name
   bounds: (trait_bounds [(type_identifier) (generic_type) (scoped_type_identifier)] @child.parent))
+
+(const_item name: (identifier) @constant.name)
+(static_item name: (identifier) @constant.name)

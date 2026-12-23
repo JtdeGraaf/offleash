@@ -1,93 +1,106 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_channel::{Receiver, unbounded};
-use globset::GlobSet;
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffState};
-use gpui_kit::{App, Context, Entity};
-use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
-use offleash_core::comments::{CommentStore, WorktreeKey};
-use offleash_core::database::DatabaseError;
-use offleash_core::git::{GitError, find_worktree_root};
-use offleash_core::index::{Index, IndexUpdate};
-use offleash_core::language::Languages;
-use offleash_core::reviewed::{ReviewState, ReviewedFiles};
-use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
-use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
+use gpui_kit::component::diff::{
+    DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
+};
+use gpui_kit::{App, Context, Entity, Window, px};
+use offleash_core::arrangement::ArrangedGroup;
+use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
+use offleash_core::comments::WorktreeKey;
+use offleash_core::companions::MissingFile;
+use offleash_core::groups::Group;
+use offleash_core::inbox::Worktree;
+use offleash_core::index::Index;
+use offleash_core::look::{
+    Comparison, FirstLook, LatestCode, LatestLook, LookError, ReadChanges, ReadReview, Source,
+    look_first,
+};
+use offleash_core::moved::MovedCode;
+use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
+use offleash_core::settings::Settings;
+use offleash_core::watch::WatchEvent;
 use rust_i18n::t;
 use thiserror::Error;
 
+use crate::comments::follow_line;
 use crate::error_text::ErrorText;
-use crate::side_panel::{ListedChange, SidePanel};
+use crate::review::groups::{EasyToMiss, Page};
+use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 
 /// The changes on screen, and everything known about them.
 pub(super) struct LiveChanges {
-    pub(super) root: PathBuf,
-    pub(super) index: Index,
+    pub(super) source: Source,
+    /// Shared with the work in the background.
+    pub(super) index: Arc<Index>,
     pub(super) changes: Changes,
     /// Every changed file as the diff shows it, by path.
     pub(super) files: HashMap<String, DiffFile>,
+    /// All changes at once.
     pub(super) diff: Entity<DiffState>,
+    /// The same changes in the order to review them. For a moment after an edit they are from before it.
+    pub(super) groups: Vec<Group>,
+    pub(super) listed_groups: Rc<[ListedGroup]>,
+    pub(super) worktree: WorktreeKey,
+    /// What an AI tool arranged, also while our own groups are shown.
+    pub(super) arranged: Vec<ArrangedGroup>,
+    pub(super) shows_own_groups: bool,
+    pub(super) easy_to_miss_paths: Vec<String>,
+    /// Files that usually change along with one that did.
+    pub(super) missing: Vec<MissingFile>,
+    pub(super) moved: Vec<MovedCode>,
+    pub(super) easy_to_miss: Vec<EasyToMiss>,
+    pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
+    /// Files that changed again after their review, with only what is new.
+    pub(super) since_review: HashMap<String, SinceReview>,
+    /// Files with lines that changed only in spaces, without those. Empty while the reader wants to see them.
+    pub(super) without_spaces: HashMap<String, WithoutSpaces>,
+    /// The files since their review that the reader wants to see whole.
+    pub(super) shown_whole: HashSet<String>,
     pub(super) latest_edit: Option<DiffLinePosition>,
+    /// Higher after every change of what is on the pages.
+    pub(super) code_version: Cell<usize>,
     pub(super) settings: Settings,
 }
 
-/// Everything read when a worktree opens.
-pub(super) struct FirstLook {
-    pub(super) source: Source,
-    pub(super) index: Index,
-    pub(super) changes: Changes,
-    pub(super) files: HashMap<String, DiffFile>,
-    pub(super) settings: Settings,
-    pub(super) comments: CommentStore,
-    pub(super) worktree: WorktreeKey,
-    pub(super) reviewed: ReviewedFiles,
-    /// Null with the reason when new edits can't be noticed.
-    pub(super) watch: Result<(WorktreeWatch, Receiver<WatchEvent>), String>,
+/// A file with only what is new since its review. Its old lines are from the review, not from the base.
+pub(super) struct SinceReview {
+    pub(super) change: FileChange,
+    pub(super) file: DiffFile,
 }
 
-/// Where the changes come from.
-#[derive(Clone)]
-pub(super) struct Source {
-    pub(super) root: PathBuf,
-    base: String,
-    generated_files: GlobSet,
-    languages: Arc<Languages>,
+/// A file in which lines with only other spaces are shown as unchanged.
+pub(super) struct WithoutSpaces {
+    change: FileChange,
+    file: DiffFile,
+    /// For each old line that is no longer shown as removed, the new line that has its code.
+    new_lines: HashMap<usize, usize>,
 }
 
-/// What a worktree looks like after an edit.
-pub(super) struct LatestLook {
-    changes: Vec<FileChange>,
-    code: Code,
-}
-
-enum Code {
-    Changed(IndexUpdate),
-    All(Index),
-}
-
-/// A worktree that is being watched. Watching stops when this is dropped.
-pub(super) struct Watched {
-    pub(super) source: Source,
-    pub(super) events: Receiver<WatchEvent>,
-    pub(super) _watch: WorktreeWatch,
+/// What there is to show when a review opens.
+pub(super) enum Opening {
+    Read(
+        Box<ReadReview>,
+        HashMap<String, DiffFile>,
+        Receiver<WatchEvent>,
+    ),
+    /// Another branch is checked out by now. This is what the worktree is.
+    Moved(Worktree),
 }
 
 #[derive(Debug, Error)]
 pub(super) enum ReviewError {
     #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Settings(#[from] SettingsError),
-    #[error(transparent)]
-    Comments(#[from] DatabaseError),
+    Look(#[from] LookError),
     #[error(transparent)]
     NotUnderstood(#[from] DiffParseError),
 }
@@ -95,9 +108,7 @@ pub(super) enum ReviewError {
 impl ErrorText for ReviewError {
     fn text(&self) -> String {
         match self {
-            Self::Git(error) => error.text(),
-            Self::Settings(error) => error.text(),
-            Self::Comments(error) => error.text(),
+            Self::Look(error) => error.text(),
             Self::NotUnderstood(error) => t!(
                 "error.changes_not_understood",
                 line = error.line(),
@@ -108,37 +119,233 @@ impl ErrorText for ReviewError {
     }
 }
 
-impl Source {
-    /// Files outside the changes count too: a merge brings in code that links lead to.
-    pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<LatestLook, ReviewError> {
-        let changes = read_changes(&self.root, &self.base, &self.generated_files)?;
-        let code = match edited {
-            EditedPaths::Known(paths) => {
-                Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
-            }
-            EditedPaths::Unknown => {
-                Code::All(Index::of_repository(&self.root, self.languages.clone())?)
-            }
-        };
-        Ok(LatestLook { changes, code })
-    }
-}
-
 impl LiveChanges {
+    pub(super) fn new(
+        read: ReadChanges,
+        files: HashMap<String, DiffFile>,
+        diff: Entity<DiffState>,
+        side_panel: Entity<SidePanel>,
+    ) -> Self {
+        Self {
+            source: read.source,
+            index: Arc::new(read.index),
+            changes: read.changes,
+            files,
+            diff,
+            groups: read.grouped.grouping.groups,
+            listed_groups: Rc::new([]),
+            worktree: read.worktree,
+            arranged: read.arranged,
+            shows_own_groups: false,
+            easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
+            missing: read.grouped.missing,
+            moved: read.grouped.moved,
+            easy_to_miss: Vec::new(),
+            page: Page::Overview,
+            side_panel,
+            reviewed: read.reviewed,
+            reviewed_paths: Rc::default(),
+            since_review: HashMap::new(),
+            without_spaces: HashMap::new(),
+            shown_whole: HashSet::new(),
+            latest_edit: None,
+            code_version: Cell::default(),
+            settings: read.settings,
+        }
+    }
+
+    pub(super) fn show_first(&mut self, cx: &mut App) {
+        self.find_without_spaces();
+        self.find_since_review();
+        if self.settings.hide_spaces {
+            self.refresh_diffs(cx);
+        }
+        for change in self.changes.files() {
+            self.fold(change, cx);
+        }
+        self.list_changes(cx);
+        // Folding moves the view.
+        scroll_to_top(&self.diff, cx);
+    }
+
+    /// For the side panel and long names.
+    pub(super) fn has_room(&self, window: &Window) -> bool {
+        window.viewport_size().width >= px(self.settings.side_panel_from_width as f32)
+    }
+
     /// Folds what doesn't need attention, and unfolds what does again.
     pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
+        for diff in self.diffs() {
+            self.fold_in(diff, change, cx);
+        }
+    }
+
+    /// Shows the files after an edit, with the same code in sight.
+    pub(super) fn replace_files(
+        &self,
+        diff: &Entity<DiffState>,
+        files: Vec<DiffFile>,
+        edited: &HashSet<String>,
+        cx: &mut App,
+    ) {
+        let before = diff.read(cx).files().to_vec();
+        let paths_before: HashSet<&str> = before.iter().map(|file| file.path().as_str()).collect();
+        let is_new = |path: &str| !paths_before.contains(path);
+        let has_changed = files.len() != before.len()
+            || files.iter().zip(&before).any(|(now, before)| {
+                now.path() != before.path() || edited.contains(now.path().as_str())
+            });
+        if !has_changed {
+            return;
+        }
+        // A generated file the reader unfolded stays that way.
+        let needs_folding = |change: &FileChange| {
+            is_new(&change.path) || (edited.contains(&change.path) && !change.is_generated)
+        };
+        self.show_files(diff, files, needs_folding, cx);
+    }
+
+    /// Shows everything again after the reader chose another way to look, with the same code in sight.
+    pub(super) fn refresh_diffs(&self, cx: &mut App) {
+        self.show_files(&self.diff, self.shown_files(), |_| false, cx);
+        if let Page::Group(shown) = &self.page {
+            let files = self.files_of(&self.groups[shown.number]);
+            self.show_files(&shown.diff, files, |_| false, cx);
+        }
+    }
+
+    fn show_files(
+        &self,
+        diff: &Entity<DiffState>,
+        files: Vec<DiffFile>,
+        needs_folding: impl Fn(&FileChange) -> bool,
+        cx: &mut App,
+    ) {
+        let before = diff.read(cx).files().to_vec();
+        self.count_change();
+        let top = diff.read(cx).top_visible_line(DiffSide::Modified);
+        let top = top.and_then(|top| follow_line(&top, &before, &files));
+        diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
+        for file in &files {
+            let change = self.find_change(file.path());
+            if let Some(change) = change.filter(|change| needs_folding(change)) {
+                self.fold_in(diff, change, cx);
+            }
+        }
+        // Folding moves the view, so this comes last.
+        diff.update(cx, |diff, cx| {
+            if let Some(top) = top
+                && !diff.is_file_collapsed(top.path())
+            {
+                diff.scroll_to_line(top, cx);
+            }
+        });
+    }
+
+    /// Something else is on the pages now.
+    pub(super) fn count_change(&self) {
+        self.code_version.set(self.code_version.get() + 1);
+    }
+
+    fn fold_in(&self, diff: &Entity<DiffState>, change: &FileChange, cx: &mut App) {
         let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
-        self.diff.update(cx, |diff, cx| {
+        diff.update(cx, |diff, cx| {
             diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
         });
     }
 
-    pub(super) fn scroll_to_top(&self, cx: &mut App) {
-        self.diff.update(cx, |diff, cx| {
-            if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
-                diff.scroll_to_file(&first, cx);
+    pub(super) fn find_change(&self, path: &str) -> Option<&FileChange> {
+        self.changes
+            .files()
+            .iter()
+            .find(|change| change.path == path)
+    }
+
+    /// As the reader sees it when the whole change is shown.
+    pub(super) fn find_shown_change(&self, path: &str) -> Option<&FileChange> {
+        match self.without_spaces.get(path) {
+            Some(without) => Some(&without.change),
+            None => self.find_change(path),
+        }
+    }
+
+    pub(super) fn find_shown_file(&self, path: &str) -> Option<&DiffFile> {
+        match self.without_spaces.get(path) {
+            Some(without) => Some(&without.file),
+            None => self.files.get(path),
+        }
+    }
+
+    /// All files, in the order of the changes.
+    pub(super) fn shown_files(&self) -> Vec<DiffFile> {
+        let changes = self.changes.files().iter();
+        changes
+            .filter_map(|change| self.find_shown_file(&change.path).cloned())
+            .collect()
+    }
+
+    /// The new line in place of an old one that is not shown as removed, because only its spaces changed.
+    pub(super) fn as_shown_line(&self, line: &DiffLinePosition) -> DiffLinePosition {
+        let without = self.without_spaces.get(line.path().as_str());
+        let new_line = without
+            .filter(|_| line.side() == DiffSide::Original)
+            .and_then(|without| without.new_lines.get(&line.line()));
+        match new_line {
+            Some(&new_line) => {
+                DiffLinePosition::new(line.path().clone(), DiffSide::Modified, new_line)
             }
+            None => line.clone(),
+        }
+    }
+
+    /// The line of the newest edit. One in a generated file is nothing to jump to.
+    pub(super) fn find_edit_to_jump_to(&self, edits: &[Edit]) -> Option<DiffLinePosition> {
+        edits.iter().find_map(|edit| {
+            let change = self.find_change(&edit.path);
+            if change.is_some_and(|change| change.is_generated) {
+                return None;
+            }
+            let path = edit.path.clone();
+            Some(DiffLinePosition::new(path, DiffSide::Modified, edit.line?))
+        })
+    }
+
+    pub(super) fn find_without_spaces(&mut self) {
+        self.without_spaces.clear();
+        if !self.settings.hide_spaces {
+            return;
+        }
+        let changes = self.changes.files().iter();
+        let without_spaces = changes.filter_map(|change| {
+            let ChangeWithoutSpaces { change, new_lines } = change.without_spaces()?;
+            let without = WithoutSpaces {
+                // If it can't be shown, the whole change is.
+                file: read_diff_file(&change).ok()?,
+                change,
+                new_lines,
+            };
+            Some((without.change.path.clone(), without))
         });
+        self.without_spaces = without_spaces.collect();
+    }
+
+    pub(super) fn find_since_review(&mut self) {
+        self.count_change();
+        let lines_around = self.settings.hidden_lines_around_change;
+        let hides_spaces = self.settings.hide_spaces;
+        self.since_review = self
+            .changes
+            .files()
+            .iter()
+            .filter_map(|change| {
+                let change = self.reviewed.since_review(change, lines_around)?;
+                let without = hides_spaces.then(|| change.without_spaces()).flatten();
+                let change = without.map_or(change, |without| without.change);
+                // If it can't be shown, the whole change is.
+                let file = read_diff_file(&change).ok()?;
+                Some((change.path.clone(), SinceReview { change, file }))
+            })
+            .collect();
     }
 
     pub(super) fn list_changes(&mut self, cx: &mut App) {
@@ -147,11 +354,11 @@ impl LiveChanges {
             .files()
             .iter()
             .map(|change| {
-                let file = &self.files[&change.path];
+                let file = self.find_shown_file(&change.path);
                 ListedChange {
                     path: change.path.clone().into(),
-                    added: file.additions(),
-                    removed: file.deletions(),
+                    added: file.map_or(0, DiffFile::additions),
+                    removed: file.map_or(0, DiffFile::deletions),
                     state: self.reviewed.state_of(change),
                     is_generated: change.is_generated,
                 }
@@ -162,71 +369,78 @@ impl LiveChanges {
             .filter(|change| change.state == ReviewState::Reviewed)
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
-        self.side_panel
-            .update(cx, |panel, cx| panel.show_changes(listed, cx));
+        self.listed_groups = self.list_groups(&listed);
+        self.easy_to_miss = self.list_easy_to_miss();
+        let (groups, page) = (self.listed_groups.clone(), self.page.listed());
+        self.side_panel.update(cx, |panel, cx| {
+            panel.show_changes(listed, cx);
+            panel.show_groups(groups, page, cx);
+        });
+    }
+
+    pub(super) fn progress(&self) -> Progress {
+        let changes = self.changes.files().iter();
+        let to_review = || changes.clone().filter(|change| !change.is_generated);
+        let is_reviewed = |change: &&FileChange| self.reviewed_paths.contains(&change.path);
+        Progress {
+            reviewed: to_review().filter(is_reviewed).count(),
+            files: to_review().count(),
+        }
     }
 
     pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {
+        // First what can fail, so an error leaves everything as it was.
+        let mut files = HashMap::new();
+        for change in &latest.changes {
+            let is_same = |known: &&FileChange| known.patch == change.patch;
+            let known = self
+                .find_change(&change.path)
+                .filter(is_same)
+                .and_then(|known| self.files.get(&known.path));
+            let file = match known {
+                Some(file) => file.clone(),
+                None => read_diff_file(change)?,
+            };
+            files.insert(change.path.clone(), file);
+        }
         match latest.code {
-            Code::Changed(update) => self.index.take_over(update),
-            Code::All(index) => self.index = index,
+            LatestCode::Changed(update) => Arc::make_mut(&mut self.index).take_over(update),
+            LatestCode::All(index) => self.index = Arc::new(index),
         }
+        self.files = files;
         let edits = self.changes.update(latest.changes, SystemTime::now());
-        for edit in &edits {
-            self.files.remove(&edit.path);
-        }
-        for change in self.changes.files() {
-            if !self.files.contains_key(&change.path) {
-                self.files
-                    .insert(change.path.clone(), read_diff_file(change)?);
-            }
-        }
+        self.find_without_spaces();
+        self.find_since_review();
         Ok(edits)
     }
 }
 
-pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
-    let data_folder = find_data_folder()?;
-    let settings = SettingsFile::in_folder(&data_folder).read()?;
-    let root = find_worktree_root(folder)?;
-    // Watching starts before reading, so no edit falls in between.
+pub(super) fn read_first(
+    data_folder: Arc<Path>,
+    comparison: &Comparison,
+) -> Result<Opening, ReviewError> {
     let (sender, events) = unbounded();
-    let watch = watch_worktree(root.clone(), &settings.watch, move |event| {
+    let first_look = look_first(data_folder, comparison, move |event| {
         // Nobody listens any more once the review is closed.
         let _ = sender.try_send(event);
-    })
-    .map(|watch| (watch, events))
-    .map_err(|error| error.to_string());
-
-    let changes = Changes::new(read_changes(&root, base, &settings.generated_files)?);
-    let files = changes
-        .files()
-        .iter()
-        .map(|change| Ok((change.path.clone(), read_diff_file(change)?)))
-        .collect::<Result<_, DiffParseError>>()?;
-    let languages = Languages::load().expect("the built-in language files are valid");
-    let index = Index::of_repository(&root, languages)?;
-    let source = Source {
-        languages: index.languages(),
-        generated_files: settings.generated_files.clone(),
-        base: base.to_owned(),
-        root: root.clone(),
-    };
-    let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
-    Ok(FirstLook {
-        source,
-        index,
-        changes,
-        files,
-        comments: CommentStore::open(&data_folder)?,
-        reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
-        worktree,
-        settings,
-        watch,
-    })
+    })?;
+    match first_look {
+        FirstLook::Moved(worktree) => Ok(Opening::Moved(worktree)),
+        FirstLook::Read(read) => {
+            let files = read_diff_files(read.changes.changes.files())?;
+            Ok(Opening::Read(read, files, events))
+        }
+    }
 }
 
-fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
+fn read_diff_files(changes: &[FileChange]) -> Result<HashMap<String, DiffFile>, DiffParseError> {
+    let files = changes.iter();
+    files
+        .map(|change| Ok((change.path.clone(), read_diff_file(change)?)))
+        .collect()
+}
+
+pub(super) fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
     let file = DiffFile::parse(&change.patch)?.into_iter().next();
     Ok(file.expect("a patch that can be read has a file in it"))
 }
@@ -239,6 +453,18 @@ pub(super) fn in_order(changes: &Changes, files: &HashMap<String, DiffFile>) -> 
         .collect()
 }
 
+/// A new diff, set up the way the user likes to read.
+pub(super) fn new_diff(
+    files: Vec<DiffFile>,
+    settings: &Settings,
+    cx: &mut Context<DiffState>,
+) -> DiffState {
+    DiffState::new(files, cx)
+        .with_mode(diff_mode(settings.side_by_side))
+        .with_context_lines(Some(settings.lines_around_change))
+        .with_expansion_lines(settings.lines_to_unfold)
+}
+
 pub(super) fn diff_mode(side_by_side: bool) -> DiffMode {
     if side_by_side {
         DiffMode::Split
@@ -247,20 +473,12 @@ pub(super) fn diff_mode(side_by_side: bool) -> DiffMode {
     }
 }
 
-/// Shows some code above the line as well, as far as the diff has it.
-pub(super) fn jump_to_line(
-    diff: &mut DiffState,
-    line: &DiffLinePosition,
-    lines_above: usize,
-    cx: &mut Context<DiffState>,
-) {
-    let first_line = line.line().saturating_sub(lines_above).max(1);
-    let top = (first_line..=line.line())
-        .map(|number| DiffLinePosition::new(line.path().clone(), line.side(), number))
-        .find(|position| diff.has_line(position));
-    if let Some(top) = top {
-        diff.scroll_to_line(top, cx);
-    }
+pub(super) fn scroll_to_top(diff: &Entity<DiffState>, cx: &mut App) {
+    diff.update(cx, |diff, cx| {
+        if let Some(first) = diff.files().first().map(|file| file.path().clone()) {
+            diff.scroll_to_file(&first, cx);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -283,6 +501,11 @@ mod tests {
                 "a new file.txt",
                 "diff --git a/a new file.txt b/a new file.txt\nnew file mode 100644\n\
                  --- /dev/null\n+++ b/a new file.txt\n@@ -0,0 +1,1 @@\n+one\n",
+            ),
+            // Only what is new since a review, which Offleash writes itself.
+            (
+                "again.txt",
+                "--- a/again.txt\n+++ b/again.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n",
             ),
             (
                 "new name.txt",

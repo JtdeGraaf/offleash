@@ -3,6 +3,91 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · Architecture rules are checks that fail the build
+
+Module circles, slow work on the thread that draws, limits in code, unused settings, long functions and changed database
+steps all fail a test or the linter. The list is in [architecture.md](architecture.md#rules-that-are-checked).
+**Why:** Jan asked for rules that make violations less likely to happen again. Most code here is written by agents, and
+a written rule alone was broken more than once.
+
+## 2026-12-23 · One window, with a tab for each review
+
+Not a window for each AI session. A review an agent opens never takes the place of what Jan is reading.
+**Why:** several agents work at the same time. Tabs with the name and status of each session show all of them in one
+place, while windows have to be searched for. The price: every open tab keeps its worktree up to date in the background.
+
+## 2026-12-23 · A comment wakes the session that opened the review, and no other
+
+A review belongs to the last AI session that opened it, and shows its name. Only that session gets the comments, also
+after it stopped. Offleash still never starts a session or chats with one. Replaces the part of "Offleash passes on
+comments, and never chats" that said it never prompts one.
+**Why:** Jan had to tell a stopped session to look at the comments, and with several sessions the wrong one could take
+them. Claude Code's own hook wakes a session that is still open. Continuing one from outside could give two copies of it
+that both edit the worktree.
+
+## 2026-12-23 · GitHub goes through the GitHub CLI
+
+Offleash runs `gh`, and only to read. It has no login of its own and never sees a token. Replaces the plan in the idea
+to keep GitHub tokens in Windows Credential Manager; Bitbucket has no such program, so that is still open.
+**Why:** Jan is logged in there already, and doesn't want to manage credentials in Offleash.
+
+## 2026-12-23 · Claude sets up pull requests and posts the comments, not Offleash
+
+Jan gives Claude a link. A skill fetches it into a worktree without a branch, and opens it. On someone else's pull
+request, comments are held until Jan finishes the review. Claude then checks them, posts the right ones as they were
+written, and comes back with the ones it doubts. Offleash has no list of pull requests, and no code for hosts beyond the
+status of a branch.
+**Why:** Claude can fetch, and works with every host, while a list repeats what the host's own page does. A comment on
+someone else's work must never turn into a change to it.
+
+## 2026-12-23 · An answered comment gets a reply, and is not reopened
+
+A reply goes back to the agent with everything that was said before. There is no button that only reopens a comment.
+**Why:** reopening threw the answer away and didn't tell the agent what was still wrong, so it could only guess.
+
+## 2026-12-23 · Comments and marks belong to a branch, and the review moves along
+
+A comment is about the branch it was written on, and shows only there. When a worktree gets another branch while it is
+open, the review goes to that branch, after unsaved text is saved or cancelled.
+**Why:** agents switch branches in one worktree while they build a stack. Before, comments ended up on code they were not
+about, and the review kept showing a branch that was gone.
+
+## 2026-12-23 · A branch is compared with the one it is stacked on
+
+Not with the main branch, unless there is nothing in between. Which one that is comes from git alone, and the reader can
+pick another one. A branch without a worktree can be reviewed too, read from git.
+**Why:** Jan reviews stacks of pull requests, and wants to see each one as GitHub shows it. For a stack of ten in
+slop-overflow, every changed file count was the same as on GitHub. Asking GitHub itself would need a login and a
+connection. The price: a branch left behind on an older commit of the same work also counts as a step in the stack.
+
+## 2026-12-23 · Git's history only speaks up when it has something to say
+
+A line's commit shows after a click on its number, and a group page names files that usually change along but didn't
+this time. There are no marks for files that changed often, and no review commit by commit.
+**Why:** Jan wants to use the history without it being in your face. A file that changes often is not a problem by
+itself, while a forgotten companion can be. On 243 past commits of slop-overflow and huusplat, 54 would have had such a
+line, and 42 of the 108 named files did change shortly after.
+
+## 2026-12-23 · An AI tool may arrange the groups, but not hide anything
+
+Through MCP it can make, name, reorder and explain groups. Files it leaves out keep a group of Offleash's own, "Easy to
+miss" stays Offleash's own choice, and one click shows Offleash's groups instead. There is still no AI in the program.
+**Why:** Jan wants Claude to be able to create and reorder groups. The agent that made a change knows its story, but
+must not decide what Jan gets to see.
+
+## 2026-12-23 · No "uses" lines between groups
+
+The start page no longer says what a group uses from another one. The order of the groups still follows from it.
+**Why:** a reviewer found some of them wrong, because names in comments and attributes counted too, and Jan agreed.
+
+## 2026-12-23 · Review groups of whole files, not one method at a time
+
+A review starts with a page that shows changed settings and 5 to 12 groups of files. A group is one page with its whole
+files, tests beside their code and callers first. Files with only small repeated edits, comments or imports are apart.
+Replaces the flow order from [idea.md](idea.md#flow-order-without-ai), including the marks for callers and missing tests.
+**Why:** on a real change of 59 files the flow gave 90 steps and 23 leftover files, so the reader saw each file in
+pieces and never the whole. Grouping gave 7 groups and 5 small ones. Jan did not find the marks useful.
+
 ## 2026-12-22 · AI tools start their own MCP helper, no local web server
 
 `offleash mcp` talks over standard input and output, and shares the database with the window. Replaces the MCP server

@@ -48,18 +48,42 @@ fn a_merge_reports_what_it_brought_in_and_a_moved_folder() {
 }
 
 #[test]
-fn ignored_files_and_commits_are_not_edits() {
+fn ignored_files_are_not_edits() {
     let worktree = worktree_with_one_commit();
     let folder = worktree.path();
-    fs::write(folder.join(".gitignore"), "build/\n").unwrap();
+    fs::write(folder.join(".gitignore"), "build/\n*.log\n").unwrap();
     fs::create_dir(folder.join("build")).unwrap();
     fs::write(folder.join("build/output.txt"), "first").unwrap();
     let (_watch, events) = watch(folder);
 
     fs::write(folder.join("build/output.txt"), "second").unwrap();
-    commit(folder);
+    // This one is new, so it isn't known yet that git ignores it.
+    fs::write(folder.join("server.log"), "started").unwrap();
 
     assert!(events.recv_timeout(SILENCE).is_err());
+}
+
+#[test]
+fn another_commit_or_branch_is_reported_without_files() {
+    let repository = worktree_with_one_commit();
+    let elsewhere = TempDir::new().unwrap();
+    let path = elsewhere.path().join("work");
+    let add = ["worktree", "add", "--quiet", "-b", "work"];
+    let arguments = [&add[..], &[path.to_str().unwrap()]].concat();
+    run_git(repository.path(), &arguments);
+    fs::write(path.join("notes.txt"), "second").unwrap();
+    let (_watch, events) = watch(&path);
+
+    commit(&path);
+    assert_eq!(edited_paths(&events), [""; 0]);
+
+    run_git(&path, &["switch", "--quiet", "--create", "other"]);
+    assert_eq!(edited_paths(&events), [""; 0]);
+
+    // The branch it is compared with.
+    fs::write(repository.path().join("notes.txt"), "third").unwrap();
+    commit(repository.path());
+    assert_eq!(edited_paths(&events), [""; 0]);
 }
 
 #[test]
@@ -94,7 +118,7 @@ fn watch(folder: &Path) -> (WorktreeWatch, Receiver<WatchEvent>) {
         .read()
         .unwrap();
     let (sender, events) = channel();
-    let watch = watch_worktree(folder.to_owned(), &settings.watch, move |event| {
+    let watch = watch_worktree(folder.to_owned(), "main", &settings.watch, move |event| {
         let _ = sender.send(event);
     })
     .unwrap();

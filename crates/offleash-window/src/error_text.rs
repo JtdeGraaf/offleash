@@ -1,6 +1,9 @@
 use offleash_core::comments::CommentError;
 use offleash_core::database::DatabaseError;
+use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
+use offleash_core::look::LookError;
+use offleash_core::pull_requests::PullRequestError;
 use offleash_core::settings::SettingsError;
 use offleash_core::window::WindowError;
 use rust_i18n::t;
@@ -15,10 +18,35 @@ impl ErrorText for GitError {
         match self {
             Self::NotStarted(reason) => t!("error.git_not_started", reason = reason),
             Self::Failed(reason) => t!("error.git_failed", reason = reason),
+            Self::NoAnswer(seconds) => t!("error.git_no_answer", seconds = seconds),
             Self::NotUtf8 => t!("error.git_not_utf8"),
+            Self::NotUnderstood(answer) => t!("error.git_not_understood", answer = answer),
+            Self::NotFound(name) => t!("error.branch_not_found", name = name),
             Self::NotAWorktree(folder) => {
                 t!("error.not_a_worktree", folder = folder.display())
             }
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for LookError {
+    fn text(&self) -> String {
+        match self {
+            Self::Git(error) => error.text(),
+            Self::Settings(error) => error.text(),
+            Self::Database(error) => error.text(),
+        }
+    }
+}
+
+impl ErrorText for PullRequestError {
+    fn text(&self) -> String {
+        match self {
+            Self::NotStarted(reason) => t!("error.github_not_started", reason = reason),
+            Self::Failed(reason) => t!("error.github_failed", reason = reason),
+            Self::NoAnswer(seconds) => t!("error.github_no_answer", seconds = seconds),
+            Self::NotUnderstood(reason) => t!("error.github_not_understood", reason = reason),
         }
         .to_string()
     }
@@ -58,11 +86,23 @@ impl ErrorText for DatabaseError {
     }
 }
 
+impl ErrorText for EditorError {
+    fn text(&self) -> String {
+        match self {
+            Self::ProgramNotFound(program) => t!("error.no_editor", program = program),
+            Self::NoFile(path) => t!("error.no_file", path = path.display()),
+            Self::NotStarted(reason) => t!("error.editor_not_started", reason = reason),
+        }
+        .to_string()
+    }
+}
+
 impl ErrorText for CommentError {
     fn text(&self) -> String {
         match self {
             Self::Database(error) => error.text(),
             Self::NotFound(id) => t!("error.comment_not_found", id = id).to_string(),
+            Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
         }
     }
 }
