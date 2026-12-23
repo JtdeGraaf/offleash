@@ -29,7 +29,7 @@ impl Shell {
         let tabs = TabBar::new("tabs")
             .max_width(px(WIDEST_TAB))
             .track_scroll(&self.tab_scroll)
-            .prefix(div().px_1().child(inbox))
+            .prefix(div().flex().items_center().h_8().px_1().child(inbox))
             .children(reviews.map(|(index, open)| show_tab(index, open, cx)))
             .on_click(move |&clicked, _, cx| {
                 // The shell is gone when the window closed in the meantime.
