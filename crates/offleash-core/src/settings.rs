@@ -58,7 +58,7 @@ pub struct Settings {
     pub side_panel_width: u32,
     /// Of the code that opens under a line.
     pub opened_code_height: u32,
-    /// At most, for the commit that opens under a line.
+    /// At most, for the commits that open under a line.
     pub opened_commit_height: u32,
     /// How many changed lines of each easy to miss file the start page of a review shows.
     pub settings_lines_on_overview: usize,
@@ -73,7 +73,7 @@ pub struct Settings {
     pub watch: WatchSettings,
 }
 
-/// When a file counts as one that usually changes along with another.
+/// How much of git's history is read, and when a file counts as one that usually changes along with another.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HistorySettings {
@@ -85,6 +85,8 @@ pub struct HistorySettings {
     pub times_together: usize,
     /// At least this part of the times the other file changed, where 1 is always.
     pub share_together: f64,
+    /// Older commits of a line are not shown.
+    pub most_line_commits: usize,
 }
 
 /// When removed code that was added somewhere else counts as moved.

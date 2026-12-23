@@ -62,11 +62,34 @@ impl Review {
         }
     }
 
-    pub(super) fn point_at(&mut self, position: Option<&DiffTextPosition>, cx: &mut Context<Self>) {
-        let link = position.and_then(|position| self.find_link(position));
+    /// Underlines the names in the line under the pointer that lead somewhere, and lights up the one that a click opens.
+    pub(super) fn point_at(
+        &mut self,
+        position: Option<&DiffTextPosition>,
+        can_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let line = position.map(|position| position.position());
+        if self.hovered_links.as_ref().map(|(line, _)| line) != line {
+            self.hovered_links = line.map(|line| (line.clone(), self.find_links(line)));
+            cx.notify();
+        }
+        let link = position
+            .filter(|_| can_open)
+            .and_then(|position| self.find_link(position));
         if self.link != link {
             self.link = link;
             cx.notify();
+        }
+    }
+
+    fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {
+        match &self.content {
+            // The index knows the code as it is now, not the removed lines.
+            Content::Changes(live) if line.side() == DiffSide::Modified => {
+                live.index.find_links(line.path(), line.line()).collect()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -75,16 +98,8 @@ impl Review {
         position: &DiffTextPosition,
     ) -> Option<(DiffLinePosition, Range<usize>)> {
         let line = position.position();
-        // The index knows the code as it is now, not the removed lines.
-        if line.side() != DiffSide::Modified {
-            return None;
-        }
-        let Content::Changes(live) = &self.content else {
-            return None;
-        };
-        let columns = live
-            .index
-            .find_link(line.path(), line.line(), position.offset())?;
+        let mut links = self.find_links(line).into_iter();
+        let columns = links.find(|columns| columns.contains(&position.offset()))?;
         Some((line.clone(), columns))
     }
 

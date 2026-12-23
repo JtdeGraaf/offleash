@@ -143,12 +143,14 @@ impl Index {
         &self.files
     }
 
-    /// The columns of the name at a position, when there is somewhere to go from it.
-    pub fn find_link(&self, path: &str, line: usize, column: usize) -> Option<Range<usize>> {
-        match self.name_at(path, line, column)? {
-            Name::Called(call) if self.find_definitions(path, call).is_empty() => None,
-            name => Some(name.columns()),
-        }
+    /// The columns of every name in a line that there is somewhere to go from.
+    pub fn find_links(&self, path: &str, line: usize) -> impl Iterator<Item = Range<usize>> {
+        self.names_in(path, line)
+            .filter(move |name| match name {
+                Name::Called(call) => !self.find_definitions(path, call).is_empty(),
+                Name::Declared(_) => true,
+            })
+            .map(|name| name.columns())
     }
 
     /// Where the name at a position leads: from a call to its method, from a method to its callers.
@@ -161,13 +163,17 @@ impl Index {
     }
 
     fn name_at(&self, path: &str, line: usize, column: usize) -> Option<Name<'_>> {
-        let symbols = self.files.get(path)?;
-        let calls = symbols.calls.iter().filter(|call| call.line == line);
-        let methods = symbols.methods.iter().filter(|method| method.line == line);
-        calls
-            .map(Name::Called)
-            .chain(methods.map(Name::Declared))
+        self.names_in(path, line)
             .find(|name| name.columns().contains(&column))
+    }
+
+    fn names_in(&self, path: &str, line: usize) -> impl Iterator<Item = Name<'_>> {
+        self.files.get(path).into_iter().flat_map(move |symbols| {
+            let calls = symbols.calls.iter().filter(move |call| call.line == line);
+            let methods = symbols.methods.iter();
+            let methods = methods.filter(move |method| method.line == line);
+            calls.map(Name::Called).chain(methods.map(Name::Declared))
+        })
     }
 
     /// Where the called method may be. More than one place means the name alone can't decide.

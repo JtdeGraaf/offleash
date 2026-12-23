@@ -16,7 +16,7 @@
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 380,
   "openedCodeHeight": 340,
-  "openedCommitHeight": 180,
+  "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "generatedFiles": [
@@ -57,7 +57,8 @@
     "commits": 1000,
     "largestCommit": 30,
     "timesTogether": 5,
-    "shareTogether": 0.8
+    "shareTogether": 0.8,
+    "mostLineCommits": 20
   },
   "movedCode": {
     "lines": 3,

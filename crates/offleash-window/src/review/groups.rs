@@ -287,6 +287,7 @@ impl Review {
         live.list_changes(cx);
         self.peek = None;
         self.link = None;
+        self.hovered_links = None;
         self.current_change = None;
         self.finding_origin = None;
         self.pause_following(cx);

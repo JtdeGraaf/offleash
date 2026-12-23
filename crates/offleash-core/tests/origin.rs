@@ -28,13 +28,14 @@ fn a_line_comes_from_the_commit_that_wrote_it() {
 
     let removed = find(folder, "café.txt", Side::Old, 2);
 
-    let LineOrigin::Commit(found) = removed else {
+    let LineOrigin::Committed(history) = removed else {
         panic!("the removed line was committed");
     };
+    let found = &history.commits[0];
     let age = SystemTime::now().duration_since(found.written_at).unwrap();
     assert!(age < Duration::from_secs(60));
     assert_eq!(
-        found,
+        *found,
         Commit {
             id: found.id.clone(),
             author: "Test".to_owned(),
@@ -85,9 +86,50 @@ fn an_old_line_of_a_renamed_file_is_found_under_its_old_name() {
     );
 }
 
+#[test]
+fn older_commits_of_a_line_follow_it_through_the_file_up_to_the_most_asked_for() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    let path = folder.join("rooms.txt");
+    let titles = || match find(folder, "rooms.txt", Side::Old, 3) {
+        LineOrigin::Committed(history) => {
+            let titles = history.commits.into_iter().map(|commit| commit.title);
+            (titles.collect::<Vec<_>>(), history.has_more)
+        }
+        LineOrigin::NotCommitted => panic!("the line was committed"),
+    };
+    fs::write(&path, "kitchen\nhall = 1\n").unwrap();
+    commit_with_message(folder, "feat: hall");
+    fs::write(&path, "attic\nkitchen\nhall = 1\n").unwrap();
+    commit_with_message(folder, "feat: attic");
+    fs::write(&path, "attic\nkitchen\nhall = 2\n").unwrap();
+    commit_with_message(folder, "fix: hall\n\nIt is wider.");
+    run_git(folder, &["branch", "base"]);
+    fs::write(&path, "attic\nkitchen\n").unwrap();
+
+    assert_eq!(
+        titles(),
+        (vec!["fix: hall".to_owned(), "feat: hall".to_owned()], false)
+    );
+
+    run_git(folder, &["checkout", "--quiet", "--", "."]);
+    fs::write(&path, "attic\nkitchen\nhall = 3\n").unwrap();
+    commit_with_message(folder, "fix: hall again");
+    run_git(folder, &["branch", "--force", "base"]);
+    fs::write(&path, "attic\nkitchen\n").unwrap();
+
+    assert_eq!(
+        titles(),
+        (
+            vec!["fix: hall again".to_owned(), "fix: hall".to_owned()],
+            true
+        )
+    );
+}
+
 fn title(origin: LineOrigin) -> String {
     match origin {
-        LineOrigin::Commit(commit) => commit.title,
+        LineOrigin::Committed(history) => history.commits[0].title.clone(),
         LineOrigin::NotCommitted => panic!("the line was committed"),
     }
 }
@@ -99,5 +141,5 @@ fn find(folder: &Path, path: &str, side: Side, line: usize) -> LineOrigin {
     let changes = read_changes(folder, "base", 3, &settings.generated_files).unwrap();
     let is_wanted = |change: &&FileChange| change.path == path;
     let change = changes.iter().find(is_wanted).unwrap();
-    find_line_origin(folder, "base", change, side, line).unwrap()
+    find_line_origin(folder, "base", change, side, line, 2).unwrap()
 }

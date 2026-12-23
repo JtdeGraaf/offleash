@@ -120,7 +120,7 @@ impl Review {
     fn opened_code(&self) -> Option<&Entity<DiffState>> {
         match &self.peek.as_ref()?.content {
             PeekContent::File(code) => Some(code),
-            PeekContent::Message(_) | PeekContent::Choice(_) | PeekContent::Commit(_) => None,
+            PeekContent::Message(_) | PeekContent::Choice(_) | PeekContent::Commits(_) => None,
         }
     }
 

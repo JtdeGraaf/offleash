@@ -57,7 +57,7 @@ after that.
 | F7, Shift+F7 | Next and previous change |
 | Ctrl+F, then Enter or F3 | Search in the code |
 | Ctrl+click | Open the code a name leads to |
-| Click on a line number | Show the commit the line comes from |
+| Click on a line number | Show the commits that changed the line |
 | Escape | Close what is open |
 
 ## From a terminal

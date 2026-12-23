@@ -110,6 +110,10 @@ origin:
     en: This line was removed since your last review. It was never in the code you compare with.
   details:
     en: "%{author} · %{age} · %{id}"
+  all:
+    en: Commits that changed this line
+  more:
+    en: "Only the latest %{count} are shown"
   other_path:
     en: "It was in %{path} then"
 overview:

@@ -55,6 +55,8 @@ pub struct Review {
     peek: Option<Peek>,
     /// The name under the pointer while Ctrl is down.
     link: Option<(DiffLinePosition, Range<usize>)>,
+    /// The line under the pointer, with every name in it that leads somewhere.
+    hovered_links: Option<(DiffLinePosition, Vec<Range<usize>>)>,
     current_change: Option<CurrentChange>,
     search: Option<Search>,
     /// Jumps to every new edit, until the reader takes over.
@@ -192,6 +194,7 @@ impl Review {
             comments,
             peek: None,
             link: None,
+            hovered_links: None,
             current_change: None,
             search: None,
             is_following: false,
@@ -400,6 +403,7 @@ impl Review {
         }
         live.list_changes(cx);
         self.link = None;
+        self.hovered_links = None;
         self.regroup(cx);
     }
 

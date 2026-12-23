@@ -7,8 +7,9 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::comments::Side;
@@ -17,11 +18,14 @@ use offleash_core::origin::{Commit, LineOrigin, find_line_origin};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::peek::{Peek, PeekContent};
+use crate::peek::{Peek, PeekContent, ShownCommits};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::{Content, Review};
 use crate::time::text_for_age;
+
+/// The message and the list of commits go below each other when they can't both have this.
+const MESSAGE_WIDTH_REMS: f32 = 20.;
 
 /// A line as git knows it.
 struct LineInGit {
@@ -66,7 +70,7 @@ impl LiveChanges {
 }
 
 impl Review {
-    /// Shows under a line which commit it comes from, or hides it again. Several lines are selected to copy or to
+    /// Shows under a line which commits it comes from, or hides it again. Several lines are selected to copy or to
     /// comment on.
     pub(super) fn toggle_origin(&mut self, lines: &DiffLineRange, cx: &mut Context<Self>) {
         let is_one_line = lines.start() == lines.end() && lines.side() == lines.end_side();
@@ -96,14 +100,18 @@ impl Review {
             return;
         };
         let (root, base) = (live.root.clone(), self.base.clone());
+        let most_commits = live.settings.history.most_line_commits;
         self.finding_origin = Some(cx.spawn(async move |review, cx| {
             let origin = cx
                 .background_spawn(async move {
-                    find_line_origin(&root, &base, &found.change, found.side, found.line)
+                    let LineInGit { change, side, line } = found;
+                    find_line_origin(&root, &base, &change, side, line, most_commits)
                 })
                 .await;
             let content = match origin {
-                Ok(LineOrigin::Commit(commit)) => PeekContent::Commit(Box::new(commit)),
+                Ok(LineOrigin::Committed(history)) => {
+                    PeekContent::Commits(ShownCommits { history, opened: 0 })
+                }
                 Ok(LineOrigin::NotCommitted) => {
                     PeekContent::Message(t!("origin.not_committed").to_string().into())
                 }
@@ -131,6 +139,17 @@ impl Review {
         cx.notify();
     }
 
+    fn open_commit(&mut self, number: usize, cx: &mut Context<Self>) {
+        if let Some(Peek {
+            content: PeekContent::Commits(shown),
+            ..
+        }) = &mut self.peek
+        {
+            shown.opened = number;
+            cx.notify();
+        }
+    }
+
     fn close_origin(&mut self, cx: &mut Context<Self>) {
         if self.shown_origin().is_some() {
             self.peek = None;
@@ -142,19 +161,31 @@ impl Review {
         self.peek.as_ref().filter(|peek| {
             matches!(
                 peek.content,
-                PeekContent::Commit(_) | PeekContent::Message(_)
+                PeekContent::Commits(_) | PeekContent::Message(_)
             )
         })
     }
 }
 
-pub(super) fn show_commit(commit: &Commit, cx: &App) -> AnyElement {
+/// The opened commit, and beside it all commits of the line to choose from.
+pub(super) fn show_commits(shown: &ShownCommits, cx: &Context<Review>) -> AnyElement {
+    let commits = &shown.history.commits;
+    let list = (commits.len() > 1).then(|| show_commit_list(shown, cx));
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_4()
+        .child(show_commit(&commits[shown.opened], cx))
+        .children(list)
+        .into_any_element()
+}
+
+fn show_commit(commit: &Commit, cx: &App) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
-    let age = text_for_age(Some(commit.written_at), SystemTime::now());
     let details = t!(
         "origin.details",
         author = commit.author,
-        age = age,
+        age = age_of(commit),
         id = commit.id
     );
     let other_path = commit
@@ -167,12 +198,56 @@ pub(super) fn show_commit(commit: &Commit, cx: &App) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .min_w_0()
+        .flex_1()
+        .min_w(rems(MESSAGE_WIDTH_REMS))
         .child(SharedString::from(&commit.title))
         .child(line(details.to_string()))
         .children(other_path.map(line))
         .children(explanation)
-        .into_any_element()
+}
+
+fn show_commit_list(shown: &ShownCommits, cx: &Context<Review>) -> impl IntoElement {
+    let theme = cx.theme();
+    let quiet = theme.muted_foreground;
+    let (active, hovered) = (theme.accent, theme.list_hover);
+    let history = &shown.history;
+    let rows = history.commits.iter().enumerate().map(|(number, commit)| {
+        div()
+            .id(number)
+            .flex()
+            .gap_2()
+            .px_2()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .hover(|row| row.bg(hovered))
+            .when(number == shown.opened, |row| row.bg(active))
+            .on_click(cx.listener(move |review, _, _, cx| review.open_commit(number, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(&commit.title)),
+            )
+            .child(div().flex_none().text_color(quiet).child(age_of(commit)))
+    });
+    let count = history.commits.len();
+    let more = history
+        .has_more
+        .then(|| t!("origin.more", count = count).to_string());
+    let line = |text: String| div().px_2().text_color(quiet).child(text);
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(rems(MESSAGE_WIDTH_REMS))
+        .child(line(t!("origin.all").to_string()))
+        .children(rows)
+        .children(more.map(line))
+}
+
+fn age_of(commit: &Commit) -> SharedString {
+    text_for_age(Some(commit.written_at), SystemTime::now())
 }
 
 /// Files that usually change together with one in the group on screen, but are the same as before.

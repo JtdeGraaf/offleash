@@ -26,7 +26,7 @@ use crate::peek::{Peek, PeekContent, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
 use crate::review::moved::show_ways_to_moved;
-use crate::review::past::{show_commit, show_missing};
+use crate::review::past::{show_commits, show_missing};
 use crate::review::stepping::Step;
 use crate::review::{Content, Review};
 
@@ -179,6 +179,14 @@ impl Review {
     fn show_code(&self, state: &Entity<DiffState>, link_in: LinkIn, cx: &Context<Self>) -> Diff {
         let review = cx.entity();
         let clicked_review = review.clone();
+        // Quieter than the one under the pointer: only a line, in the colour the name has already.
+        let hovered_links = self.hovered_links.iter().flat_map(|(line, links)| {
+            links.iter().map(|columns| {
+                DiffSpanHighlight::new(line.clone(), columns.clone())
+                    .with_underline()
+                    .with_background(transparent_black())
+            })
+        });
         let link = self.link.iter().map(|(line, columns)| {
             DiffSpanHighlight::new(line.clone(), columns.clone())
                 .with_underline()
@@ -190,13 +198,13 @@ impl Review {
             .size_full()
             // Git's own `@@` lines say nothing now the code around a change can be unfolded.
             .hunk_separator(DiffHunkSeparator::Simple)
-            .span_highlights(hits.into_iter().chain(link))
+            .span_highlights(hits.into_iter().chain(hovered_links).chain(link))
             .when(self.link.is_some(), |diff| {
                 diff.text_cursor(CursorStyle::PointingHand)
             })
             .on_text_hover(move |position, modifiers, _, cx| {
-                let position = position.filter(|_| modifiers.secondary(cx));
-                review.update(cx, |review, cx| review.point_at(position, cx));
+                let can_open = modifiers.secondary(cx);
+                review.update(cx, |review, cx| review.point_at(position, can_open, cx));
             })
             .on_text_click(move |position, click, window, cx| {
                 if !click.modifiers().secondary(cx) {
@@ -251,14 +259,14 @@ impl Review {
                 div().child(text.clone()).into_any_element(),
                 div().into_any_element(),
             ),
-            PeekContent::Commit(commit) => (
+            PeekContent::Commits(shown) => (
                 div()
-                    .id("commit")
+                    .id("commits")
                     .flex_1()
                     .min_w_0()
                     .max_h(px(live.settings.opened_commit_height as f32))
                     .overflow_y_scroll()
-                    .child(show_commit(commit, cx))
+                    .child(show_commits(shown, cx))
                     .into_any_element(),
                 div().into_any_element(),
             ),
@@ -294,7 +302,7 @@ impl Review {
         let height = px(live.settings.opened_code_height as f32);
         let has_body = !matches!(
             peek.content,
-            PeekContent::Message(_) | PeekContent::Commit(_)
+            PeekContent::Message(_) | PeekContent::Commits(_)
         );
 
         div()

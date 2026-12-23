@@ -146,12 +146,12 @@ fn a_call_links_to_its_method_and_a_method_to_its_callers() {
     let index = viewer_index();
 
     // `    viewers.save();` and `  void save();`
-    assert_eq!(index.find_link("ViewerService.java", 5, 12), Some(12..16));
+    assert_eq!(links(&index, "ViewerService.java", 5), [(12, 16)]);
     assert_eq!(
         shown(index.follow_link("ViewerService.java", 5, 15)),
         ["ViewerRepository.java:2"]
     );
-    assert_eq!(index.find_link("ViewerRepository.java", 2, 7), Some(7..11));
+    assert_eq!(links(&index, "ViewerRepository.java", 2), [(7, 11)]);
     assert_eq!(
         shown(index.follow_link("ViewerRepository.java", 2, 7)),
         ["ViewerService.java:5", "ViewerService.java:9"]
@@ -162,9 +162,13 @@ fn a_call_links_to_its_method_and_a_method_to_its_callers() {
 fn there_is_no_link_beside_a_name_or_on_a_call_into_a_library() {
     let index = viewer_index();
 
-    assert_eq!(index.find_link("ViewerService.java", 5, 11), None);
-    assert_eq!(index.find_link("ViewerService.java", 5, 16), None);
-    assert_eq!(index.find_link("ViewerService.java", 6, 11), None);
+    for beside in [11, 16] {
+        assert_eq!(
+            shown(index.follow_link("ViewerService.java", 5, beside)),
+            [""; 0]
+        );
+    }
+    assert_eq!(links(&index, "ViewerService.java", 6), []);
     assert_eq!(
         shown(index.follow_link("ViewerService.java", 6, 11)),
         [""; 0]
@@ -381,4 +385,10 @@ fn shown(places: Vec<Place>) -> Vec<String> {
         .iter()
         .map(|place| format!("{}:{}", place.path, place.line))
         .collect()
+}
+
+/// The first column of each link, and the one after its last.
+fn links(index: &Index, path: &str, line: usize) -> Vec<(usize, usize)> {
+    let links = index.find_links(path, line);
+    links.map(|columns| (columns.start, columns.end)).collect()
 }

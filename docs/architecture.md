@@ -114,7 +114,8 @@ files, not groups, because an edit can change the groups. Groups are worked out 
 
 ## What is told about a change
 
-- `origin.rs` finds the commit a line comes from with `git blame`, only when the reader clicks its number. Removed lines
+- `origin.rs` finds the commit a line comes from with `git blame`, and the older ones with `git log -L`, only when the
+  reader clicks its number. Removed lines
   are looked up where the worktree left its base.
 - `companions.rs` reads which files changed together in the last commits, once when a worktree opens. A file is named
   when it nearly always changes along with a changed one and didn't this time. Generated files, documentation and very

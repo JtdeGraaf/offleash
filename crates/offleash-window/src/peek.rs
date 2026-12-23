@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString};
 use offleash_core::index::Place;
-use offleash_core::origin::Commit;
+use offleash_core::origin::LineHistory;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
@@ -22,9 +22,15 @@ pub enum PeekContent {
     Message(SharedString),
     Choice(Vec<Place>),
     /// Where the line above it comes from.
-    Commit(Box<Commit>),
+    Commits(ShownCommits),
     /// A whole file.
     File(Entity<DiffState>),
+}
+
+/// The commits of a line, one of them with its whole message.
+pub struct ShownCommits {
+    pub history: LineHistory,
+    pub opened: usize,
 }
 
 impl PeekContent {
