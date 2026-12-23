@@ -107,3 +107,145 @@ fn is_newest(connection: &Connection) -> Result<bool, DatabaseError> {
 pub(crate) fn read_version(connection: &Connection) -> Result<i64, DatabaseError> {
     Ok(connection.pragma_query_value(None, "data_version", |row| row.get(0))?)
 }
+
+#[cfg(test)]
+mod tests {
+    use sha2::{Digest as _, Sha256};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// The start of the SHA-256 of each step. Add one for a new step, and never change one: databases that already took a
+    /// step don't take it again.
+    const FINGERPRINTS: [&str; STEPS.len()] = [
+        "246c9e92c5482f77",
+        "532386ffb1cb7fb4",
+        "d34ec86dfb5b51db",
+        "236f120f90918d3a",
+        "bb1f13cf75b59627",
+        "6a9464185c80eed0",
+        "bb376b2484eeb628",
+        "ce974947596d0b0a",
+        "b62583151511da29",
+        "2d80ea4c33b0eeaa",
+        "63c566aec71ef651",
+    ];
+
+    /// Something the user would miss, saved by the version that first had room for it.
+    struct Saved {
+        version: usize,
+        insert: &'static str,
+        read: &'static str,
+        expected: &'static str,
+    }
+
+    const SAVED: [Saved; 6] = [
+        Saved {
+            version: 1,
+            insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
+                     VALUES ('shop', 'abc', 'a.rs', 'new', 3, 'code', 'Why?', 1)",
+            read: "SELECT text || line || is_held || lines_above FROM comments",
+            expected: "Why?300",
+        },
+        Saved {
+            version: 3,
+            insert: "INSERT INTO reviewed_files (worktree, path, fingerprint) VALUES ('shop', 'a.rs', 'f1')",
+            read: "SELECT worktree || comparison || path || fingerprint FROM reviewed_files",
+            expected: "shopa.rsf1",
+        },
+        Saved {
+            version: 5,
+            insert: "INSERT INTO arranged_groups (worktree, position, title) VALUES ('shop', 0, 'Login');
+                     INSERT INTO arranged_files (worktree, path, group_position, position)
+                     VALUES ('shop', 'a.rs', 0, 0)",
+            read: "SELECT title || path FROM arranged_groups JOIN arranged_files USING (worktree)",
+            expected: "Logina.rs",
+        },
+        Saved {
+            version: 7,
+            insert: "INSERT INTO exchanges (comment, text, answer) VALUES (1, 'Why?', 'Because')",
+            read: "SELECT exchanges.answer FROM exchanges JOIN comments ON comments.id = comment",
+            expected: "Because",
+        },
+        Saved {
+            version: 7,
+            insert: "INSERT INTO review_progress (worktree, branch, reviewed, files, seen_at)
+                     VALUES ('shop', 'login', 2, 5, 1)",
+            read: "SELECT branch || reviewed || files FROM review_progress",
+            expected: "login25",
+        },
+        Saved {
+            version: 8,
+            insert: "INSERT INTO sessions (id, name) VALUES ('s1', 'Fix login');
+                     INSERT INTO review_sessions (worktree, session) VALUES ('shop', 's1')",
+            read: "SELECT name || worktree FROM sessions JOIN review_sessions ON session = id",
+            expected: "Fix loginshop",
+        },
+    ];
+
+    #[test]
+    fn everything_saved_by_an_older_version_is_still_there() {
+        for version in 1..=STEPS.len() {
+            let folder = TempDir::new().unwrap();
+            save_with_version(folder.path(), version);
+
+            let database = open_database(folder.path()).unwrap();
+
+            assert!(is_newest(&database).unwrap(), "from version {version}");
+            for saved in SAVED.iter().filter(|saved| saved.version <= version) {
+                let found: String = database
+                    .query_row(saved.read, [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(found, saved.expected, "from version {version}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_database_gets_the_same_tables_as_a_new_one() {
+        let new_folder = TempDir::new().unwrap();
+        let new_tables = read_tables(&open_database(new_folder.path()).unwrap());
+        for version in 1..STEPS.len() {
+            let folder = TempDir::new().unwrap();
+            save_with_version(folder.path(), version);
+
+            let database = open_database(folder.path()).unwrap();
+
+            assert_eq!(read_tables(&database), new_tables, "from version {version}");
+        }
+    }
+
+    #[test]
+    fn no_step_ever_changes() {
+        let fingerprints = STEPS.map(|step| {
+            let hash = Sha256::digest(step.as_bytes());
+            hash[..8]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+
+        assert_eq!(fingerprints, FINGERPRINTS);
+    }
+
+    fn save_with_version(folder: &Path, version: usize) {
+        let connection = Connection::open(folder.join(FILE_NAME)).unwrap();
+        for (number, step) in (1..).zip(&STEPS[..version]) {
+            connection.execute_batch(step).unwrap();
+            for saved in SAVED.iter().filter(|saved| saved.version == number) {
+                connection.execute_batch(saved.insert).unwrap();
+            }
+        }
+        connection
+            .pragma_update(None, "user_version", version as u32)
+            .unwrap();
+    }
+
+    fn read_tables(connection: &Connection) -> Vec<String> {
+        let mut tables = connection
+            .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap();
+        let rows = tables.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+}
