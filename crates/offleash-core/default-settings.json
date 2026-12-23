@@ -16,6 +16,7 @@
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 380,
   "openedCodeHeight": 340,
+  "openedCommitHeight": 180,
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "generatedFiles": [
@@ -51,6 +52,12 @@
     ],
     "migrations": ["**/migration/**", "**/migrations/**", "**/changelog/**"],
     "screenFolders": ["*front*", "*client*", "*web*", "*app*", "*ui*", "*game*"]
+  },
+  "history": {
+    "commits": 1000,
+    "largestCommit": 30,
+    "timesTogether": 5,
+    "shareTogether": 0.8
   },
   "watch": {
     "quietMilliseconds": 300,

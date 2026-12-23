@@ -97,6 +97,12 @@ impl<'a> Patch<'a> {
         self.has_header("deleted file mode")
     }
 
+    /// Null when the file kept its name.
+    pub fn renamed_from(&self) -> Option<&'a str> {
+        let mut lines = self.header.lines();
+        lines.find_map(|line| line.strip_prefix("rename from "))
+    }
+
     fn has_header(&self, start: &str) -> bool {
         self.header.lines().any(|line| line.starts_with(start))
     }

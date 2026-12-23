@@ -3,11 +3,12 @@ use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
-use offleash_core::groups::{Group, GroupKind, Grouping};
+use offleash_core::changes::FileChange;
+use offleash_core::groups::{Group, GroupKind};
 use rust_i18n::t;
 
 use crate::peek::Peek;
-use crate::review::live::{LiveChanges, SinceReview, new_diff, scroll_to_top};
+use crate::review::live::{GroupedChanges, LiveChanges, SinceReview, new_diff, scroll_to_top};
 use crate::review::{Content, Review};
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 
@@ -129,12 +130,13 @@ impl LiveChanges {
     /// Takes over new groups, and keeps showing the code the reader comments on or looks at if it still exists.
     pub(super) fn replace_groups(
         &mut self,
-        grouping: Grouping,
+        grouped: GroupedChanges,
         commented: Option<SharedString>,
         cx: &mut App,
     ) {
-        let before = std::mem::replace(&mut self.groups, grouping.groups);
-        self.easy_to_miss_paths = grouping.easy_to_miss;
+        let before = std::mem::replace(&mut self.groups, grouped.grouping.groups);
+        self.easy_to_miss_paths = grouped.grouping.easy_to_miss;
+        self.missing = grouped.missing;
         if let Page::Group(shown) = &self.page {
             let paths = &before[shown.number].paths;
             let top = shown.diff.read(cx).top_visible_line(DiffSide::Modified);
@@ -176,9 +178,17 @@ impl LiveChanges {
     }
 
     /// Null when a group shows the whole change of the file.
-    pub(super) fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
+    fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
         let since = self.since_review.get(path);
         since.filter(|_| !self.shown_whole.contains(path))
+    }
+
+    /// What is new since the review of a file, when the page shows only that.
+    pub(super) fn since_review_on_page(&self, path: &str) -> Option<&FileChange> {
+        if !matches!(self.page, Page::Group(_)) {
+            return None;
+        }
+        self.shown_since_review(path).map(|since| &since.change)
     }
 
     /// The files on this page that show only what is new since their review.
@@ -195,11 +205,8 @@ impl LiveChanges {
 
     /// The new line for an old one of a file that shows only what is new since its review.
     pub(super) fn new_line_since_review(&self, line: &DiffLinePosition) -> Option<usize> {
-        if !matches!(self.page, Page::Group(_)) {
-            return None;
-        }
-        let since = self.shown_since_review(line.path())?;
-        since.change.closest_new_line_of(line.line())
+        self.since_review_on_page(line.path())?
+            .closest_new_line_of(line.line())
     }
 
     /// The group with the first of these files that is still there.
@@ -253,6 +260,7 @@ impl Review {
         let files = live.files_of(group);
         let settings = live.settings.clone();
         let diff = cx.new(|cx| new_diff(files, &settings, cx));
+        Self::listen_to(&diff, cx);
         self.show_page(
             Page::Group(ShownGroup {
                 number,
@@ -279,6 +287,7 @@ impl Review {
         self.peek = None;
         self.link = None;
         self.current_change = None;
+        self.finding_origin = None;
         self.pause_following(cx);
         cx.notify();
     }

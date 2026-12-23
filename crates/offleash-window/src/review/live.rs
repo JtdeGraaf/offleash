@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread;
 use std::time::SystemTime;
 
 use async_channel::{Receiver, unbounded};
@@ -14,13 +15,16 @@ use gpui_kit::{App, Context, Entity};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::companions::{MissingFile, PastChanges};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::groups::{Group, Grouping, group_changes};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::reviewed::{ReviewState, ReviewedFiles};
-use offleash_core::settings::{FileKinds, Settings, SettingsError, SettingsFile, find_data_folder};
+use offleash_core::settings::{
+    FileKinds, HistorySettings, Settings, SettingsError, SettingsFile, find_data_folder,
+};
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 use rust_i18n::t;
 use thiserror::Error;
@@ -50,6 +54,8 @@ pub(super) struct LiveChanges {
     pub(super) arranged: Vec<ArrangedGroup>,
     pub(super) shows_own_groups: bool,
     pub(super) easy_to_miss_paths: Vec<String>,
+    /// Files that usually change along with one that did.
+    pub(super) missing: Vec<MissingFile>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
@@ -79,7 +85,7 @@ pub(super) struct FirstLook {
     pub(super) changes: Changes,
     pub(super) files: HashMap<String, DiffFile>,
     pub(super) settings: Settings,
-    pub(super) grouping: Grouping,
+    pub(super) grouped: GroupedChanges,
     pub(super) arrangements: Arrangements,
     pub(super) arranged: Vec<ArrangedGroup>,
     pub(super) comments: CommentStore,
@@ -98,6 +104,13 @@ pub(super) struct Source {
     generated_files: GlobSet,
     file_kinds: FileKinds,
     languages: Arc<Languages>,
+    past: Arc<PastChanges>,
+    history: HistorySettings,
+}
+
+pub(super) struct GroupedChanges {
+    pub(super) grouping: Grouping,
+    pub(super) missing: Vec<MissingFile>,
 }
 
 /// What a worktree looks like after an edit.
@@ -171,8 +184,11 @@ impl Source {
         index: &Index,
         changes: &[FileChange],
         arranged: &[ArrangedGroup],
-    ) -> Grouping {
-        group_changes(index, changes, &self.file_kinds, arranged)
+    ) -> GroupedChanges {
+        GroupedChanges {
+            grouping: group_changes(index, changes, &self.file_kinds, arranged),
+            missing: self.past.find_missing(&self.root, changes, &self.history),
+        }
     }
 }
 
@@ -336,7 +352,15 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         .map(|change| Ok((change.path.clone(), read_diff_file(change)?)))
         .collect::<Result<_, DiffParseError>>()?;
     let languages = Languages::load().expect("the built-in language files are valid");
-    let index = Index::of_repository(&root, languages)?;
+    let (index, past) = thread::scope(|scope| {
+        let past = scope.spawn(|| PastChanges::read(&root, base, &settings));
+        let index = Index::of_repository(&root, languages);
+        (
+            index,
+            past.join().expect("reading the history never panics"),
+        )
+    });
+    let (index, past) = (index?, past?);
     let source = Source {
         languages: index.languages(),
         generated_files: settings.generated_files.clone(),
@@ -344,17 +368,19 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         lines_around_change: settings.hidden_lines_around_change,
         base: base.to_owned(),
         root: root.clone(),
+        past: Arc::new(past),
+        history: settings.history.clone(),
     };
     let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
     let arrangements = Arrangements::open(&data_folder)?;
     let arranged = arrangements.read(&worktree)?;
-    let grouping = source.group(&index, changes.files(), &arranged);
+    let grouped = source.group(&index, changes.files(), &arranged);
     Ok(FirstLook {
         source,
         index,
         changes,
         files,
-        grouping,
+        grouped,
         arrangements,
         arranged,
         comments: CommentStore::open(&data_folder)?,

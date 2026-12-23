@@ -13,9 +13,10 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, CursorStyle, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, Window, actions, div, px, transparent_black,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
+    NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
+    transparent_black,
 };
 use offleash_core::index::Place;
 use rust_i18n::t;
@@ -24,6 +25,7 @@ use crate::comments::{Comments, OpenedUnder};
 use crate::peek::{Peek, PeekContent, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::past::{show_commit, show_missing};
 use crate::review::stepping::Step;
 use crate::review::{Content, Review};
 
@@ -203,7 +205,7 @@ impl Review {
                 clicked_review.update(cx, |review, cx| match link_in {
                     LinkIn::Changes => {
                         review.follow_link(position, Some(position.position().clone()), cx);
-                        review.make_room(position.position(), room, cx);
+                        review.make_room_for_code(position.position(), room, cx);
                     }
                     LinkIn::Peek => {
                         let under = review.peek.as_ref().and_then(|peek| peek.under.clone());
@@ -214,12 +216,24 @@ impl Review {
             })
     }
 
+    fn make_room_for_code(&self, line: &DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
+        if let Content::Changes(live) = &self.content {
+            let needed = px(live.settings.opened_code_height as f32);
+            self.make_room(line, room, needed, cx);
+        }
+    }
+
     /// Moves a line up when what opened under it would fall off the screen.
-    fn make_room(&self, line: &DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
+    pub(super) fn make_room(
+        &self,
+        line: &DiffLinePosition,
+        room: Pixels,
+        needed: Pixels,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(peek), Content::Changes(live)) = (&self.peek, &self.content) else {
             return;
         };
-        let needed = px(live.settings.opened_code_height as f32);
         if room > needed || !live.has_room_under(peek, cx) {
             return;
         }
@@ -234,6 +248,17 @@ impl Review {
         let (title, body) = match &peek.content {
             PeekContent::Message(text) => (
                 div().child(text.clone()).into_any_element(),
+                div().into_any_element(),
+            ),
+            PeekContent::Commit(commit) => (
+                div()
+                    .id("commit")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(live.settings.opened_commit_height as f32))
+                    .overflow_y_scroll()
+                    .child(show_commit(commit, cx))
+                    .into_any_element(),
                 div().into_any_element(),
             ),
             PeekContent::Choice(places) => (
@@ -266,7 +291,10 @@ impl Review {
                 cx.notify();
             }));
         let height = px(live.settings.opened_code_height as f32);
-        let has_body = !matches!(peek.content, PeekContent::Message(_));
+        let has_body = !matches!(
+            peek.content,
+            PeekContent::Message(_) | PeekContent::Commit(_)
+        );
 
         div()
             .flex()
@@ -522,6 +550,7 @@ impl Review {
             .size_full()
             .children(self.show_group_bar(live, cx))
             .children(show_group_note(live, cx))
+            .children(show_missing(live, cx))
             .children(self.show_search(cx))
             .child(div().flex_1().min_h_0().child(page));
         let panels = v_resizable("review").child(resizable_panel().child(page));
@@ -610,7 +639,10 @@ impl Review {
         div()
             .size_full()
             // Any way of moving through the code means the reader takes over.
-            .capture_any_mouse_down(cx.listener(|review, _, _, cx| review.pause_following(cx)))
+            .capture_any_mouse_down(cx.listener(|review, click: &MouseDownEvent, window, cx| {
+                review.room_below_click = window.viewport_size().height - click.position.y;
+                review.pause_following(cx);
+            }))
             .capture_key_down(cx.listener(|review, _, _, cx| review.pause_following(cx)))
             .child(Comments::show_in(
                 &self.comments,

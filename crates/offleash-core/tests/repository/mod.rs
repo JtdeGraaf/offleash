@@ -17,6 +17,10 @@ pub fn worktree_with_one_commit() -> TempDir {
 }
 
 pub fn commit(folder: &Path) {
+    commit_with_message(folder, "change");
+}
+
+pub fn commit_with_message(folder: &Path, message: &str) {
     run_git(folder, &["add", "--all"]);
     run_git(
         folder,
@@ -30,7 +34,7 @@ pub fn commit(folder: &Path) {
             "commit",
             "--quiet",
             "--message",
-            "change",
+            message,
         ],
     );
 }

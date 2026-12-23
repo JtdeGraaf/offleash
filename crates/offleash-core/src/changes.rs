@@ -52,6 +52,13 @@ impl FileChange {
             .collect()
     }
 
+    /// The path before the change.
+    pub fn old_path(&self) -> &str {
+        Patch::read(&self.patch)
+            .renamed_from()
+            .unwrap_or(&self.path)
+    }
+
     /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
     pub fn new_line_of(&self, old_line: usize) -> Option<usize> {
         let patch = Patch::read(&self.patch);

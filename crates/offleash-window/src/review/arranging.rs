@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context};
-use offleash_core::groups::{GroupKind, Grouping};
+use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live::LiveChanges;
+use crate::review::live::{GroupedChanges, LiveChanges};
 use crate::review::{Content, Review};
 
 impl LiveChanges {
@@ -32,21 +32,21 @@ impl Review {
             live.arranged.clone()
         };
         self.regrouping = Some(cx.spawn(async move |review, cx| {
-            let grouping = cx
+            let grouped = cx
                 .background_spawn(async move { source.group(&index, &changes, &arranged) })
                 .await;
-            let _ = review.update(cx, |review, cx| review.take_over_groups(grouping, cx));
+            let _ = review.update(cx, |review, cx| review.take_over_groups(grouped, cx));
         }));
     }
 
-    fn take_over_groups(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
+    fn take_over_groups(&mut self, grouped: GroupedChanges, cx: &mut Context<Self>) {
         let commented = self
             .comments
             .read(cx)
             .draft_line()
             .map(|line| line.path().clone());
         if let Content::Changes(live) = &mut self.content {
-            live.replace_groups(grouping, commented, cx);
+            live.replace_groups(grouped, commented, cx);
             cx.notify();
         }
     }

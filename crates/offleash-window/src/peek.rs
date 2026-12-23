@@ -5,12 +5,13 @@ use std::path::Path;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString};
 use offleash_core::index::Place;
+use offleash_core::origin::Commit;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
 use crate::review::Review;
 
-/// What a link leads to, shown while the reader keeps their place.
+/// What a link leads to, or where a line comes from, shown while the reader keeps their place.
 pub struct Peek {
     pub content: PeekContent,
     /// The line with the link. Null for code that opens below the changes.
@@ -20,6 +21,8 @@ pub struct Peek {
 pub enum PeekContent {
     Message(SharedString),
     Choice(Vec<Place>),
+    /// Where the line above it comes from.
+    Commit(Box<Commit>),
     /// A whole file.
     File(Entity<DiffState>),
 }

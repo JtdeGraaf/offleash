@@ -3,6 +3,7 @@ mod groups;
 mod live;
 mod navigation;
 mod overview;
+mod past;
 mod searching;
 mod stepping;
 mod view;
@@ -14,9 +15,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide};
+use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::inbox::Worktree;
@@ -67,6 +68,9 @@ pub struct Review {
     /// So Page Down works right after opening a group.
     wants_focus_on_code: bool,
     regrouping: Option<Task<()>>,
+    finding_origin: Option<Task<()>>,
+    /// How much of the window is below the last click, to see whether something fits there.
+    room_below_click: Pixels,
     _arrangements: Option<Task<()>>,
     _updates: Task<()>,
 }
@@ -197,6 +201,8 @@ impl Review {
             focus: cx.focus_handle(),
             wants_focus_on_code: false,
             regrouping: None,
+            finding_origin: None,
+            room_below_click: Pixels::ZERO,
             _arrangements: None,
             _updates: updates,
         }
@@ -250,12 +256,7 @@ impl Review {
             comments.connect(saved_in, files, refresh_time, cx);
         });
         let diff = cx.new(|cx| new_diff(shown, &look.settings, cx));
-        cx.subscribe(&diff, |review, _, event, cx| {
-            if matches!(event, DiffEvent::Scrolled) {
-                review.pause_following(cx);
-            }
-        })
-        .detach();
+        Self::listen_to(&diff, cx);
         let side_panel = cx.new(|_| SidePanel::new(look.source.root.clone()));
         cx.subscribe(&side_panel, |review, _, event, cx| match event {
             PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
@@ -279,8 +280,9 @@ impl Review {
             index: Arc::new(look.index),
             changes: look.changes,
             files: look.files,
-            groups: look.grouping.groups,
-            easy_to_miss_paths: look.grouping.easy_to_miss,
+            groups: look.grouped.grouping.groups,
+            easy_to_miss_paths: look.grouped.grouping.easy_to_miss,
+            missing: look.grouped.missing,
             arrangements: look.arrangements,
             worktree: look.worktree,
             arranged: look.arranged,
@@ -321,6 +323,15 @@ impl Review {
                 None
             }
         }
+    }
+
+    fn listen_to(diff: &Entity<DiffState>, cx: &mut Context<Self>) {
+        cx.subscribe(diff, |review, _, event, cx| match event {
+            DiffEvent::Scrolled => review.pause_following(cx),
+            DiffEvent::SelectionEnded(lines) => review.toggle_origin(lines, cx),
+            _ => {}
+        })
+        .detach();
     }
 
     fn take_over(&mut self, latest: Result<LatestLook, ReviewError>, cx: &mut Context<Self>) {

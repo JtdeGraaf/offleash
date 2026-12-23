@@ -87,12 +87,7 @@ impl LiveChanges {
     }
 
     fn change_on_page(&self, path: &str) -> Option<&FileChange> {
-        let since = match self.page {
-            Page::Group(_) => self.shown_since_review(path),
-            Page::Overview | Page::AllChanges => None,
-        };
-        since
-            .map(|since| &since.change)
+        self.since_review_on_page(path)
             .or_else(|| self.find_change(path))
     }
 

@@ -58,6 +58,8 @@ pub struct Settings {
     pub side_panel_width: u32,
     /// Of the code that opens under a line.
     pub opened_code_height: u32,
+    /// At most, for the commit that opens under a line.
+    pub opened_commit_height: u32,
     /// How many changed lines of each easy to miss file the start page of a review shows.
     pub settings_lines_on_overview: usize,
     /// Lines that start like this are left out there, as long as there are others.
@@ -66,7 +68,22 @@ pub struct Settings {
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
     pub file_kinds: FileKinds,
+    pub history: HistorySettings,
     pub watch: WatchSettings,
+}
+
+/// When a file counts as one that usually changes along with another.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HistorySettings {
+    /// How many commits to look back.
+    pub commits: usize,
+    /// In files. A larger commit says nothing about what belongs together.
+    pub largest_commit: usize,
+    /// At least this often.
+    pub times_together: usize,
+    /// At least this part of the times the other file changed, where 1 is always.
+    pub share_together: f64,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.
