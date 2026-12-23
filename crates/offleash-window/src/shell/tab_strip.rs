@@ -3,7 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -18,21 +18,27 @@ const WIDEST_TAB: f32 = 300.;
 impl Shell {
     pub(super) fn show_tabs(&self, cx: &Context<Self>) -> impl IntoElement {
         let shell = cx.weak_entity();
-        let inbox = Tab::new().label(t!("inbox.title").to_string());
+        // Not a tab, because it has to stay in sight when the tabs scroll.
+        let inbox = Button::new("inbox")
+            .ghost()
+            .small()
+            .label(t!("inbox.title").to_string())
+            .selected(self.shown.is_none())
+            .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
         let reviews = self.reviews.iter().enumerate();
-        TabBar::new("tabs")
+        let tabs = TabBar::new("tabs")
             .max_width(px(WIDEST_TAB))
             .track_scroll(&self.tab_scroll)
-            .selected_index(self.shown.map_or(0, |shown| shown + 1))
-            .child(inbox)
+            .prefix(div().px_1().child(inbox))
             .children(reviews.map(|(index, open)| show_tab(index, open, cx)))
             .on_click(move |&clicked, _, cx| {
                 // The shell is gone when the window closed in the meantime.
-                let _ = shell.update(cx, |shell, cx| match clicked.checked_sub(1) {
-                    Some(review) => shell.show_review(review, cx),
-                    None => shell.show_inbox(cx),
-                });
-            })
+                let _ = shell.update(cx, |shell, cx| shell.show_review(clicked, cx));
+            });
+        match self.shown {
+            Some(shown) => tabs.selected_index(shown),
+            None => tabs,
+        }
     }
 }
 
@@ -43,8 +49,13 @@ fn show_tab(index: usize, open: &OpenReview, cx: &Context<Shell>) -> Tab {
         .and_then(|session| session.name.as_ref())
         .map_or(review.name().clone(), SharedString::from);
     let status = session.and_then(|session| session.status);
+    let answered = review.count_answered(cx);
+    // What the user can do something about comes first.
     let mark = if open.is_unseen {
         Some((t!("window.new").to_string().into(), cx.theme().link))
+    } else if answered > 0 {
+        let text = t!("window.answered", count = answered).to_string();
+        Some((text.into(), cx.theme().success))
     } else {
         status.map(|status| (status_text(status), status_color(status, cx)))
     };

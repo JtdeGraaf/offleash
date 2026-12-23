@@ -29,6 +29,8 @@ use crate::session::{status_color, status_text};
 use crate::time::text_for_age;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
+/// Without this much, the branch needs the room of what the tabs and the ticket tell too.
+const ALL_COLUMNS_FROM_REMS: f32 = 60.;
 
 /// All worktrees of the known repositories, grouped by ticket.
 pub struct Inbox {
@@ -305,7 +307,7 @@ impl Inbox {
         search
     }
 
-    fn show_found(&self, found: &Found, cx: &Context<Self>) -> AnyElement {
+    fn show_found(&self, found: &Found, has_room: bool, cx: &Context<Self>) -> AnyElement {
         let now = SystemTime::now();
         let search = self.search.as_ref();
         let search = search.map_or(String::new(), |search| {
@@ -332,7 +334,7 @@ impl Inbox {
         let entries = active
             .into_iter()
             .chain(shown_older)
-            .map(|entry| self.show_entry(entry, found, now, cx));
+            .map(|entry| self.show_entry(entry, found, now, has_room, cx));
         let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
             let problem = self.pull_requests.get(folder)?.problem.clone()?;
             Some(Label::new(problem).text_color(cx.theme().muted_foreground))
@@ -380,12 +382,20 @@ impl Inbox {
         entry: &Entry,
         found: &Found,
         now: SystemTime,
+        has_room: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let ticket = ticket_text(entry);
         let rows = entry.worktrees.iter().map(|worktree| {
             let pull_request = self.pull_request_of(worktree, found);
-            show_worktree(worktree, found.review_of(worktree), pull_request, now, cx)
+            show_worktree(
+                worktree,
+                found.review_of(worktree),
+                pull_request,
+                now,
+                has_room,
+                cx,
+            )
         });
         div()
             .flex()
@@ -416,7 +426,6 @@ impl Render for Inbox {
             .py_2()
             .bg(cx.theme().sidebar)
             .gap_4()
-            .child(Label::new(t!("inbox.title").to_string()))
             .child(
                 div()
                     .flex_1()
@@ -424,6 +433,8 @@ impl Render for Inbox {
                     .child(Input::new(&search).small().cleanable(true)),
             )
             .child(add);
+        let has_room = window.viewport_size().width
+            >= rems(ALL_COLUMNS_FROM_REMS).to_pixels(window.rem_size());
         let body = match &self.found {
             None => show_message(t!("inbox.loading").to_string(), None, cx),
             Some(Err(problem)) => show_message(problem.to_string(), None, cx),
@@ -434,7 +445,7 @@ impl Render for Inbox {
                 let hint = t!("inbox.empty_hint").to_string();
                 show_message(t!("inbox.empty").to_string(), Some(hint), cx)
             }
-            Some(Ok(found)) => self.show_found(found, cx),
+            Some(Ok(found)) => self.show_found(found, has_room, cx),
         };
         let notice = self.notice.iter().map(|notice| {
             let text = Label::new(notice.clone()).text_color(cx.theme().danger);
@@ -473,10 +484,14 @@ fn show_worktree(
     review: Option<&ReviewSoFar>,
     pull_request: Option<&PullRequest>,
     now: SystemTime,
+    has_room: bool,
     cx: &Context<Inbox>,
 ) -> AnyElement {
     let opened = worktree.clone();
     let session = review.and_then(|review| review.session.as_ref());
+    let status = session
+        .and_then(|session| session.status)
+        .filter(|_| has_room);
     let quiet = cx.theme().muted_foreground;
     let row = div()
         .flex()
@@ -488,7 +503,7 @@ fn show_worktree(
                 .flex_1()
                 .min_w_0()
                 .gap_3()
-                .child(div().flex_none().child(worktree_name(worktree)))
+                .child(div().min_w_0().truncate().child(worktree_name(worktree)))
                 .child(
                     div()
                         .flex_1()
@@ -497,7 +512,7 @@ fn show_worktree(
                         .text_color(quiet)
                         .children(session.and_then(|session| session.name.clone())),
                 )
-                .children(session.and_then(|session| session.status).map(|status| {
+                .children(status.map(|status| {
                     div()
                         .flex_none()
                         .text_color(status_color(status, cx))
@@ -507,8 +522,8 @@ fn show_worktree(
         .children(review.and_then(|review| show_comment_counts(review.comments, cx)))
         .child(
             div()
-                .w_48()
-                .flex_none()
+                .w(relative(0.13))
+                .truncate()
                 .children(pull_request.map(|pull_request| {
                     div()
                         .text_color(pull_request_color(pull_request.status, cx))
@@ -522,13 +537,13 @@ fn show_worktree(
                     .unwrap_or_default(),
             ),
         )
-        .child(
+        .children(has_room.then(|| {
             div()
-                .w(relative(0.2))
+                .w(relative(0.13))
                 .truncate()
                 .text_color(quiet)
-                .child(worktree.repository.clone()),
-        )
+                .child(worktree.repository.clone())
+        }))
         .child(
             div()
                 .w_24()

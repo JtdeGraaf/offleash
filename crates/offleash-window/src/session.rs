@@ -17,9 +17,10 @@ pub fn status_text(status: SessionStatus) -> SharedString {
 
 pub fn status_color(status: SessionStatus, cx: &App) -> Hsla {
     match status {
-        SessionStatus::Working => cx.theme().link,
         SessionStatus::Waiting => cx.theme().success,
-        SessionStatus::Stopped | SessionStatus::Closed => cx.theme().muted_foreground,
+        SessionStatus::Working | SessionStatus::Stopped | SessionStatus::Closed => {
+            cx.theme().muted_foreground
+        }
     }
 }
 

@@ -5,6 +5,7 @@ mod command;
 mod comments;
 mod error_text;
 mod history;
+mod icons;
 mod inbox;
 mod peek;
 mod pull_request;
@@ -20,13 +21,13 @@ use std::error::Error;
 use std::process::exit;
 
 use gpui_kit::{
-    AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, assets, init,
-    open_window,
+    AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
 };
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
+use crate::icons::Icons;
 use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
@@ -60,7 +61,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
 
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(Icons).run(|cx| {
         init(cx);
         theme::apply(cx);
         review::bind_keys(cx);

@@ -244,9 +244,21 @@ impl Review {
         }));
     }
 
-    pub(super) fn show_comparison(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn show_comparison(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
-        let bar = div().flex().flex_1().min_w_0().items_center().gap_2();
+        let bar = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            // Without enough room the branches need it more. The tab has the repository too.
+            .children(self.has_wide_window(window).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(quiet)
+                    .child(self.repository.clone())
+            }));
         let compared_with = t!("review.compared_with").to_string();
         let Some(pickers) = &self.pickers else {
             return bar
@@ -257,6 +269,7 @@ impl Review {
         let picker = |state: &Entity<SelectState<BranchList>>, label: String| {
             let select = Select::new(state)
                 .small()
+                .appearance(false)
                 .menu_width(rems(LIST_WIDTH_REMS))
                 .placeholder(self.name.clone())
                 .search_placeholder(t!("review.search_branches").to_string())

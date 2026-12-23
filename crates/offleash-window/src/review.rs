@@ -342,6 +342,10 @@ impl Review {
         self.links.session.as_ref()
     }
 
+    pub fn count_answered(&self, cx: &App) -> usize {
+        self.comments.read(cx).count_answered()
+    }
+
     /// So the keys work right after it came on screen.
     pub fn take_focus(&mut self, cx: &mut Context<Self>) {
         self.wants_focus_on_code = !self.is_writing(cx);

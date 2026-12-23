@@ -270,6 +270,8 @@ window:
     en: "The worktree could not be opened: %{reason}"
   new:
     en: new
+  answered:
+    en: "answered: %{count}"
   close_tab:
     en: "Close %{title}"
 review:
@@ -291,6 +293,8 @@ review:
     en: "The branches could not be read: %{reason}"
   follow:
     en: Follow
+  follow_hint:
+    en: Jump to every edit while the agent makes it
   edit:
     en: Edit
   edit_reason:

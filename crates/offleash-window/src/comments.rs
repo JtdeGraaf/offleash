@@ -374,6 +374,12 @@ impl Comments {
         open.filter(|comment| comment.is_held).count()
     }
 
+    /// How many answers the user has not closed or replied to yet.
+    pub fn count_answered(&self) -> usize {
+        let open = self.history.iter().filter(|comment| !comment.is_closed);
+        open.filter(|comment| comment.answer.is_some()).count()
+    }
+
     fn has_held(&self) -> bool {
         self.count_held() > 0
     }

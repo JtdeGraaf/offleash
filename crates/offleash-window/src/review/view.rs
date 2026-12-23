@@ -9,16 +9,17 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, CursorStyle, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
     NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
-    transparent_black,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, assets, div,
+    px, transparent_black,
 };
 use offleash_core::index::Place;
 use rust_i18n::t;
@@ -175,7 +176,7 @@ impl Render for Review {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|review, _, _, cx| review.go_forward(cx)),
             )
-            .child(self.show_bar(cx))
+            .child(self.show_bar(window, cx))
             .children(notices)
             .children(loose_draft.flatten())
             .child(div().flex_1().min_h_0().child(body))
@@ -423,23 +424,37 @@ impl Review {
             .into_any_element()
     }
 
-    fn show_bar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let follow = Switch::new("follow")
+    fn show_bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let follow = Button::new("follow")
+            .ghost()
             .small()
-            .label(t!("review.follow").to_string())
-            .checked(self.is_following)
-            .on_click(cx.listener(|review, is_on, _, cx| review.set_following(*is_on, cx)));
+            .icon(assets::IconName::Radio)
+            .when(self.has_wide_window(window), |button| {
+                button.label(t!("review.follow").to_string())
+            })
+            .accessibility_label(t!("review.follow").to_string())
+            .selected(self.is_following)
+            .tooltip(t!("review.follow_hint").to_string())
+            .on_click(cx.listener(|review, _, _, cx| {
+                review.set_following(!review.is_following, cx);
+            }));
         let side_by_side = match &self.content {
             Content::Message(_) => None,
-            Content::Changes(live) => Some(
-                Switch::new("side-by-side")
-                    .small()
-                    .label(t!("review.side_by_side").to_string())
-                    .checked(live.settings.side_by_side)
-                    .on_click(cx.listener(|review, is_on, _, cx| {
-                        review.set_side_by_side(*is_on, cx);
-                    })),
-            ),
+            Content::Changes(live) => {
+                let is_on = live.settings.side_by_side;
+                Some(
+                    Button::new("side-by-side")
+                        .ghost()
+                        .small()
+                        .icon(assets::IconName::Columns2)
+                        .selected(is_on)
+                        .tooltip(t!("review.side_by_side").to_string())
+                        .accessibility_label(t!("review.side_by_side").to_string())
+                        .on_click(cx.listener(move |review, _, _, cx| {
+                            review.set_side_by_side(!is_on, cx);
+                        })),
+                )
+            }
         };
         let go_back = Button::new("go-back")
             .ghost()
@@ -497,22 +512,35 @@ impl Review {
                 review.shows_files = Some(!review.is_showing_files(window));
                 cx.notify();
             }));
+        // Where you are is on the left, and how to look at it on the right.
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_3()
+            .gap_2()
             .px_2()
             .py_1()
+            .text_sm()
             .bg(cx.theme().sidebar)
-            .child(files)
-            .child(div().flex().child(go_back).child(go_forward))
-            .child(div().flex().child(previous_change).child(next_change))
-            .child(div().flex_none().child(self.repository.clone()))
-            .child(self.show_comparison(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(files)
+                    .child(go_back)
+                    .child(go_forward),
+            )
+            .child(self.show_comparison(window, cx))
             .children(self.show_pull_request(cx))
             .children(send)
-            .children(side_by_side)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(previous_change)
+                    .child(next_change)
+                    .children(side_by_side),
+            )
             .children(self.is_live().then_some(follow))
             .children(self.version.branch().map(|_| {
                 div()
@@ -530,9 +558,14 @@ impl Review {
         let Content::Changes(live) = &self.content else {
             return false;
         };
-        let wide_enough = px(live.settings.side_panel_from_width as f32);
-        self.shows_files
-            .unwrap_or_else(|| window.viewport_size().width >= wide_enough)
+        self.shows_files.unwrap_or_else(|| live.has_room(window))
+    }
+
+    pub(super) fn has_wide_window(&self, window: &Window) -> bool {
+        match &self.content {
+            Content::Changes(live) => live.has_room(window),
+            Content::Message(_) => true,
+        }
     }
 
     fn show_live(&self, live: &LiveChanges, window: &Window, cx: &Context<Self>) -> AnyElement {

@@ -117,6 +117,7 @@ impl Review {
             Button::new("pull-request")
                 .ghost()
                 .small()
+                .flex_none()
                 .tooltip(t!("pull_request.open_in_browser").to_string())
                 .accessibility_label(text.clone())
                 .child(div().text_color(color).child(text))

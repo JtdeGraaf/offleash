@@ -278,8 +278,7 @@ impl Shell {
         let open = &mut self.reviews[index];
         open.is_unseen = false;
         open.review.update(cx, |review, cx| review.take_focus(cx));
-        // The inbox has the first tab.
-        self.tab_scroll.scroll_to_item(index + 1);
+        self.tab_scroll.scroll_to_item(index);
         cx.notify();
     }
 
@@ -309,7 +308,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Past the last tab comes the first one, which is the inbox.
+    /// The inbox counts as the first tab, and comes after the last one again.
     fn step_tab(&mut self, step: Step, cx: &mut Context<Self>) {
         let tabs = self.reviews.len() + 1;
         let shown = self.shown.map_or(0, |shown| shown + 1);

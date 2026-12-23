@@ -11,7 +11,7 @@ use globset::GlobSet;
 use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity};
+use gpui_kit::{App, AppContext as _, Context, Entity, Window, px};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
@@ -227,6 +227,11 @@ impl Source {
 }
 
 impl LiveChanges {
+    /// For the side panel and long names.
+    pub(super) fn has_room(&self, window: &Window) -> bool {
+        window.viewport_size().width >= px(self.settings.side_panel_from_width as f32)
+    }
+
     /// Folds what doesn't need attention, and unfolds what does again.
     pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
         for diff in self.diffs() {

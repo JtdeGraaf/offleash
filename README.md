@@ -54,7 +54,7 @@ and goes on. No other session does.
 
 Every review has its own tab, with the name the AI session gave itself. The last session that opens a worktree gets its
 comments. A review that an agent opens while you are reading another one waits in a tab marked "new". With the hooks, a
-tab also shows what its session does:
+tab also shows what its session does, unless there are answers for you to read:
 
 | Status | What happens with a comment |
 | --- | --- |
