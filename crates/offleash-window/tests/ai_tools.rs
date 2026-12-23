@@ -3,6 +3,7 @@
 #[path = "../../offleash-core/tests/repository/mod.rs"]
 mod repository;
 
+use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -84,6 +85,57 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
             line: Some(3),
         })
     );
+}
+
+#[test]
+fn an_ai_tool_arranges_the_groups() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let mut tool = AiTool::start(data.path());
+    let place = json!({ "folder": folder });
+    assert_eq!(
+        tool.call("get_groups", &place),
+        "There are no changes since the main branch."
+    );
+
+    fs::create_dir(folder.join("src")).unwrap();
+    fs::write(folder.join("src/Page.java"), "class Page {}\n").unwrap();
+    fs::write(folder.join("src/Store.java"), "class Store {}\n").unwrap();
+    fs::write(folder.join("notes.txt"), "second").unwrap();
+    let own = tool.call("get_groups", &place);
+    assert!(
+        own.contains("src/Page.java") && !own.contains("AI tool"),
+        "{own}"
+    );
+
+    let arrange = |files: &[&str]| {
+        let group =
+            json!({ "title": " Pages\nfirst ", "note": "Look at the name", "files": files });
+        json!({ "folder": folder, "groups": [group] })
+    };
+    assert_eq!(
+        tool.call(
+            "set_groups",
+            &arrange(&["src\\Store.java", "src/Page.java"])
+        ),
+        "Groups saved: 1. Changed files that are not in them: 1."
+    );
+    let arranged = "1. (settings)\n   notes.txt\n2. Pages first (arranged by an AI tool)\n   Look at the name\n   src/Store.java\n   src/Page.java\n";
+    let shown = tool.call("get_groups", &place);
+    assert_eq!(shown, arranged);
+
+    assert_eq!(
+        tool.call("set_groups", &arrange(&["src/Gone.java"])),
+        "these files are not among the changes: src/Gone.java"
+    );
+    assert_eq!(tool.call("get_groups", &place), shown);
+
+    let none = json!({ "folder": folder, "groups": [] });
+    assert_eq!(
+        tool.call("set_groups", &none),
+        "Offleash uses its own groups again."
+    );
+    assert_eq!(tool.call("get_groups", &place), own);
 }
 
 #[test]

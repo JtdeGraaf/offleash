@@ -9,6 +9,7 @@ mod quiet;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::arrangement::ArrangedGroup;
 use crate::changes::FileChange;
 use crate::groups::changed_file::{ChangedFile, FileKind};
 use crate::groups::cluster::{Bundles, Sources, join_bundles};
@@ -28,8 +29,10 @@ const SHARE_OF_COMMON_FOLDER: f64 = 0.9;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub kind: GroupKind,
-    /// The files it is about, without their endings. Empty when it isn't code.
+    /// The files it is about, without their endings, or the title an AI tool gave it. Empty for anything but code.
     pub names: Vec<String>,
+    /// What an AI tool wrote about it.
+    pub note: Option<String>,
     /// How many files are not in the names. Tests don't count.
     pub unnamed_files: usize,
     /// Where most of it is.
@@ -42,6 +45,8 @@ pub struct Group {
 pub enum GroupKind {
     /// Small, and easy to miss between the code.
     Settings,
+    /// Put together by an AI tool.
+    Arranged,
     Code,
     OtherTests,
     Docs,
@@ -53,9 +58,70 @@ pub enum GroupKind {
     Generated,
 }
 
-pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -> Vec<Group> {
+/// Everything to review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grouping {
+    pub groups: Vec<Group>,
+    /// Files a reader should not overlook: changes to the database, wherever they are grouped, and settings. Never up to
+    /// an AI tool.
+    pub easy_to_miss: Vec<String>,
+}
+
+/// Uses the arranged groups as far as their files are still changed. All other files get groups of our own.
+pub fn group_changes(
+    index: &Index,
+    changes: &[FileChange],
+    kinds: &FileKinds,
+    arranged: &[ArrangedGroup],
+) -> Grouping {
+    let own_groups = group_by_code(index, changes.iter().collect(), kinds);
+    let easy_to_miss = find_easy_to_miss(&own_groups, kinds);
+    let changed: HashSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let arranged: Vec<Group> = arranged
+        .iter()
+        .filter_map(|group| keep_changed(group, &changed))
+        .collect();
+    if arranged.is_empty() {
+        return Grouping {
+            groups: own_groups,
+            easy_to_miss,
+        };
+    }
+
+    let taken: HashSet<&String> = arranged.iter().flat_map(|group| &group.paths).collect();
+    let rest = changes
+        .iter()
+        .filter(|change| !taken.contains(&change.path))
+        .collect();
+    let (settings, others): (Vec<Group>, Vec<Group>) = group_by_code(index, rest, kinds)
+        .into_iter()
+        .partition(|group| group.kind == GroupKind::Settings);
+    Grouping {
+        groups: settings.into_iter().chain(arranged).chain(others).collect(),
+        easy_to_miss,
+    }
+}
+
+/// Null when none of its files is changed any more.
+fn keep_changed(group: &ArrangedGroup, changed: &HashSet<&str>) -> Option<Group> {
+    let paths: Vec<String> = group
+        .paths
+        .iter()
+        .filter(|path| changed.contains(path.as_str()))
+        .cloned()
+        .collect();
+    (!paths.is_empty()).then(|| Group {
+        kind: GroupKind::Arranged,
+        names: vec![group.title.clone()],
+        note: group.note.clone(),
+        unnamed_files: 0,
+        folder: String::new(),
+        paths,
+    })
+}
+
+fn group_by_code(index: &Index, mut changes: Vec<&FileChange>, kinds: &FileKinds) -> Vec<Group> {
     // Not in the order of the last edit, or the groups would move while someone works.
-    let mut changes: Vec<&FileChange> = changes.iter().collect();
     changes.sort_by(|one, other| one.path.cmp(&other.path));
     let files: Vec<ChangedFile> = changes
         .iter()
@@ -95,18 +161,18 @@ pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -
     groups
 }
 
-/// Files a reader should not overlook: changes to the database, wherever they are grouped, and settings.
-pub fn find_easy_to_miss<'a>(groups: &'a [Group], kinds: &FileKinds) -> Vec<&'a str> {
-    let is_migration = |path: &&str| kinds.migrations.is_match(path);
+fn find_easy_to_miss(groups: &[Group], kinds: &FileKinds) -> Vec<String> {
+    let is_migration = |path: &&String| kinds.migrations.is_match(path);
     let paths_of = |is_wanted: fn(GroupKind) -> bool| {
         groups
             .iter()
             .filter(move |group| is_wanted(group.kind))
-            .flat_map(|group| group.paths.iter().map(String::as_str))
+            .flat_map(|group| &group.paths)
     };
     paths_of(|kind| !matches!(kind, GroupKind::Settings | GroupKind::Generated))
         .filter(is_migration)
         .chain(paths_of(|kind| kind == GroupKind::Settings))
+        .cloned()
         .collect()
 }
 
@@ -198,6 +264,7 @@ fn describe(members: &[usize], sources: &Sources) -> Group {
     Group {
         kind: GroupKind::Code,
         names: names.into_iter().map(|(name, _)| name.to_owned()).collect(),
+        note: None,
         unnamed_files,
         folder: find_folder(&code, sources),
         paths: members
@@ -293,6 +360,7 @@ fn group_the_rest(
         .map(|(kind, paths)| Group {
             kind,
             names: Vec::new(),
+            note: None,
             unnamed_files: 0,
             folder: String::new(),
             paths,

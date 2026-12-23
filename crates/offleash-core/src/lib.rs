@@ -1,6 +1,7 @@
 //! Everything Offleash knows and does, without a window.
 
 pub mod agent;
+pub mod arrangement;
 pub mod changes;
 pub mod comments;
 pub mod database;

@@ -99,6 +99,14 @@ overview:
     en: Easy to miss
   code:
     en: Code, in the order to read it
+  arranged:
+    en: Grouped by your AI tool
+  other_code:
+    en: Code outside those groups
+  show_own:
+    en: Show Offleash's own groups
+  show_arranged:
+    en: Show the groups of your AI tool
   rest:
     en: Also changed
   files:
@@ -174,6 +182,8 @@ review:
     en: "%{path} has no text to show"
   gone:
     en: This worktree was deleted. You still see its last changes.
+  groups_not_read:
+    en: "The groups of your AI tool could not be read: %{reason}"
   not_watched:
     en: "New edits will not show up: %{reason}"
   no_usages:

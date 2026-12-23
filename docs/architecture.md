@@ -16,8 +16,8 @@ crates/
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.
 
 - `review.rs` reads the changes and the index in the background and takes over new edits. In `review/`, `live.rs` has
-  the data, `groups.rs` which page is on screen, `overview.rs` the start page, `navigation.rs` links and going back,
-  and `view.rs` the drawing.
+  the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
+  page, `navigation.rs` links and going back, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
@@ -101,6 +101,10 @@ changed file is in exactly one group.
 
 The start page also shows the first changed lines of what is easy to miss: settings, and changes to a database, which
 stay in the group of their code.
+
+An AI tool can arrange the groups with `set_groups`; `arrangement.rs` checks and saves them. Files it left out, and files
+that changed later, still get groups of our own, so no change gets lost. What is easy to miss is always worked out by
+Offleash. The window shows new groups at once (`review/arranging.rs`), and the reader can switch to Offleash's own.
 
 Hiding a real change is worse than showing a dull one, so when in doubt a file counts as code. Reviewed marks belong to
 files, not groups, because an edit can change the groups. Groups are worked out in the background after every edit.

@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · An AI tool may arrange the groups, but not hide anything
+
+Through MCP it can make, name, reorder and explain groups. Files it leaves out keep a group of Offleash's own, "Easy to
+miss" stays Offleash's own choice, and one click shows Offleash's groups instead. There is still no AI in the program.
+**Why:** Jan wants Claude to be able to create and reorder groups. The agent that made a change knows its story, but
+must not decide what Jan gets to see.
+
 ## 2026-12-23 · No "uses" lines between groups
 
 The start page no longer says what a group uses from another one. The order of the groups still follows from it.

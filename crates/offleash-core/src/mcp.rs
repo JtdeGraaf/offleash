@@ -11,10 +11,15 @@ use rmcp::transport::stdio;
 use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::agent::{describe, describe_worktrees};
+use crate::agent::{describe, describe_groups, describe_worktrees};
+use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
+use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
+use crate::groups::group_changes;
 use crate::inbox::{find_worktree, read_all_worktrees};
-use crate::settings::SettingsFile;
+use crate::index::Index;
+use crate::language::Languages;
+use crate::settings::{Settings, SettingsFile};
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
@@ -77,6 +82,57 @@ struct OpenReview {
     file: Option<String>,
     /// A line in that file.
     line: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct GetGroups {
+    /// The absolute path of the worktree.
+    folder: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SetGroups {
+    /// The absolute path of the worktree.
+    folder: PathBuf,
+    /// All your groups, in the order to review them. An empty list goes back to the groups Offleash makes itself.
+    groups: Vec<NewGroup>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct NewGroup {
+    /// What the files do together, in a few words.
+    title: String,
+    /// What the user should know before reading it, in one or two sentences. Leave out when the title says enough.
+    note: Option<String>,
+    /// Changed files, relative to the worktree, in the order to read them. A file can be in one group only.
+    files: Vec<String>,
+}
+
+impl From<NewGroup> for ArrangedGroup {
+    fn from(group: NewGroup) -> Self {
+        let on_one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let note = group.note.as_deref().map(on_one_line);
+        Self {
+            title: on_one_line(&group.title),
+            note: note.filter(|note| !note.is_empty()),
+            paths: group
+                .files
+                .iter()
+                .map(|file| file.replace('\\', "/"))
+                .collect(),
+        }
+    }
+}
+
+/// The changes of a worktree since the main branch.
+struct ChangedWorktree {
+    root: PathBuf,
+    key: WorktreeKey,
+    settings: Settings,
+    changes: Vec<FileChange>,
 }
 
 #[tool_router]
@@ -153,6 +209,73 @@ impl OffleashTools {
         };
         ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
         Ok(format!("Offleash shows {shown}."))
+    }
+
+    #[tool(
+        description = "Reads the groups the user reviews the changes of a worktree in, with every changed file."
+    )]
+    fn get_groups(
+        &self,
+        Parameters(GetGroups { folder }): Parameters<GetGroups>,
+    ) -> Result<String, String> {
+        let worktree = self.read_changed_worktree(&folder)?;
+        if worktree.changes.is_empty() {
+            return Ok("There are no changes since the main branch.".to_owned());
+        }
+        let arranged = Arrangements::open(&self.data_folder)
+            .and_then(|arrangements| arrangements.read(&worktree.key))
+            .map_err(as_text)?;
+        let languages = Languages::load().expect("the built-in language files are valid");
+        let index = Index::of_repository(&worktree.root, languages).map_err(as_text)?;
+        let kinds = &worktree.settings.file_kinds;
+        let grouping = group_changes(&index, &worktree.changes, kinds, &arranged);
+        Ok(describe_groups(&grouping.groups))
+    }
+
+    #[tool(
+        description = "Makes, renames, reorders or removes the groups the user reviews the changes of a worktree in. Your list takes the place of all earlier groups from an AI tool. Changed files you leave out stay in groups Offleash makes itself, after yours."
+    )]
+    fn set_groups(
+        &self,
+        Parameters(SetGroups { folder, groups }): Parameters<SetGroups>,
+    ) -> Result<String, String> {
+        let worktree = self.read_changed_worktree(&folder)?;
+        let groups: Vec<ArrangedGroup> = groups.into_iter().map(ArrangedGroup::from).collect();
+        check_arrangement(&groups, &worktree.changes).map_err(as_text)?;
+        Arrangements::open(&self.data_folder)
+            .and_then(|mut arrangements| arrangements.save(&worktree.key, &groups))
+            .map_err(as_text)?;
+        if groups.is_empty() {
+            return Ok("Offleash uses its own groups again.".to_owned());
+        }
+        let grouped: usize = groups.iter().map(|group| group.paths.len()).sum();
+        Ok(format!(
+            "Groups saved: {}. Changed files that are not in them: {}.",
+            groups.len(),
+            worktree.changes.len() - grouped
+        ))
+    }
+}
+
+impl OffleashTools {
+    fn read_changed_worktree(&self, folder: &Path) -> Result<ChangedWorktree, String> {
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let worktree = find_worktree(folder, &settings).map_err(as_text)?;
+        let changes = read_changes(
+            &worktree.path,
+            &worktree.base,
+            settings.hidden_lines_around_change,
+            &settings.generated_files,
+        )
+        .map_err(as_text)?;
+        Ok(ChangedWorktree {
+            key: find_key(&worktree.path)?,
+            root: worktree.path,
+            settings,
+            changes,
+        })
     }
 }
 

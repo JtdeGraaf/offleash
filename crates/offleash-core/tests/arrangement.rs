@@ -1,0 +1,75 @@
+mod repository;
+
+use offleash_core::arrangement::{
+    ArrangedGroup, ArrangementMistake, Arrangements, check_arrangement,
+};
+use offleash_core::changes::FileChange;
+use offleash_core::comments::WorktreeKey;
+use tempfile::TempDir;
+
+use repository::worktree_with_one_commit;
+
+#[test]
+fn saved_groups_keep_their_order_and_take_the_place_of_earlier_ones() {
+    let (worktree, other) = (worktree_with_one_commit(), worktree_with_one_commit());
+    let data = TempDir::new().unwrap();
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let other_key = WorktreeKey::find(other.path()).unwrap();
+    let mut arrangements = Arrangements::open(data.path()).unwrap();
+    assert_eq!(arrangements.read(&key).unwrap(), []);
+
+    let first = [group("Old", &["a", "b", "c"])];
+    let noted = ArrangedGroup {
+        note: Some("Look at c".to_owned()),
+        ..group("Twin", &["c", "a"])
+    };
+    let second = [noted, group("Twin", &["b"])];
+    arrangements.save(&other_key, &first).unwrap();
+    arrangements.save(&key, &first).unwrap();
+    arrangements.save(&key, &second).unwrap();
+
+    let mut arrangements = Arrangements::open(data.path()).unwrap();
+    assert_eq!(arrangements.read(&key).unwrap(), second);
+    arrangements.save(&key, &[]).unwrap();
+    assert_eq!(arrangements.read(&key).unwrap(), []);
+    assert_eq!(arrangements.read(&other_key).unwrap(), first);
+}
+
+#[test]
+fn groups_with_a_mistake_are_refused() {
+    let changes = ["a", "b"].map(|path| FileChange {
+        path: path.to_owned(),
+        patch: String::new(),
+        changed_at: None,
+        is_generated: false,
+    });
+    let check = |groups: &[ArrangedGroup]| check_arrangement(groups, &changes);
+    let names = |paths: &[&str]| paths.iter().map(|path| (*path).to_owned()).collect();
+
+    assert_eq!(check(&[group("One", &["b"]), group("Two", &["a"])]), Ok(()));
+    assert_eq!(check(&[]), Ok(()));
+    assert_eq!(
+        check(&[group("One", &["a"]), group("", &["b"])]),
+        Err(ArrangementMistake::NoTitle(2))
+    );
+    assert_eq!(
+        check(&[group("One", &[])]),
+        Err(ArrangementMistake::NoFiles("One".to_owned()))
+    );
+    assert_eq!(
+        check(&[group("One", &["a", "x", "y"])]),
+        Err(ArrangementMistake::NotChanged(names(&["x", "y"])))
+    );
+    assert_eq!(
+        check(&[group("One", &["a", "b"]), group("Two", &["a"])]),
+        Err(ArrangementMistake::Repeated(names(&["a"])))
+    );
+}
+
+fn group(title: &str, paths: &[&str]) -> ArrangedGroup {
+    ArrangedGroup {
+        title: title.to_owned(),
+        note: None,
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    }
+}

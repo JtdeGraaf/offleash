@@ -1,5 +1,6 @@
+use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::changes::FileChange;
-use offleash_core::groups::{Group, GroupKind, find_easy_to_miss, group_changes};
+use offleash_core::groups::{Group, GroupKind, Grouping, group_changes};
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
 use offleash_core::settings::SettingsFile;
@@ -122,19 +123,17 @@ fn a_folder_with_capitals_and_a_language_without_an_index_are_still_known() {
 
 #[test]
 fn database_changes_and_settings_are_easy_to_miss() {
-    let data = TempDir::new().unwrap();
-    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    let groups = groups_of(&[
+    let changes = [
         new_file("app/Page.java", &java("Page", "")),
         new_file(
             "app/resources/db/migration/V2__rooms.sql",
             "DROP TABLE rooms;\n",
         ),
         edited("pom.xml", "-<version>3</version>\n+<version>2</version>\n"),
-    ]);
+    ];
 
     assert_eq!(
-        find_easy_to_miss(&groups, &settings.file_kinds),
+        arrange(&changes, &[]).easy_to_miss,
         ["app/resources/db/migration/V2__rooms.sql", "pom.xml"]
     );
 }
@@ -292,6 +291,48 @@ fn an_edit_that_changes_what_was_edited_last_moves_nothing() {
 }
 
 #[test]
+fn arranged_groups_keep_their_order_and_no_file_gets_lost() {
+    let changes = [
+        new_file("app/OnePage.java", &java("OnePage", "TwoPage two;")),
+        new_file("app/TwoPage.java", &java("TwoPage", "")),
+        new_file("app/Late.java", &java("Late", "")),
+        edited("pom.xml", "-<version>3</version>\n+<version>2</version>\n"),
+        edited("app.properties", "-a=1\n+a=2\n"),
+    ];
+    let group = |title: &str, paths: &[&str]| ArrangedGroup {
+        title: title.to_owned(),
+        note: Some(format!("About {title}")),
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    let own = arrange(&changes, &[]);
+
+    let grouping = arrange(
+        &changes,
+        &[
+            group("Second page", &["app/TwoPage.java", "pom.xml"]),
+            group("First page", &["app/Gone.java", "app/OnePage.java"]),
+            group("Reverted", &["app/Gone2.java"]),
+        ],
+    );
+
+    assert_eq!(
+        outline(&grouping.groups),
+        [
+            "Settings: app.properties",
+            "Arranged Second page: TwoPage.java pom.xml",
+            "Arranged First page: OnePage.java",
+            "Code Late: Late.java",
+        ]
+    );
+    assert_eq!(
+        grouping.groups[1].note.as_deref(),
+        Some("About Second page")
+    );
+    assert_eq!(grouping.easy_to_miss, ["app.properties", "pom.xml"]);
+    assert_eq!(own.easy_to_miss, grouping.easy_to_miss);
+}
+
+#[test]
 fn no_changes_give_no_groups() {
     assert_eq!(groups_of(&[]), []);
 }
@@ -301,6 +342,10 @@ fn kinds_of(changes: &[FileChange]) -> Vec<GroupKind> {
 }
 
 fn groups_of(changes: &[FileChange]) -> Vec<Group> {
+    arrange(changes, &[]).groups
+}
+
+fn arrange(changes: &[FileChange], arranged: &[ArrangedGroup]) -> Grouping {
     let mut index = Index::new(Languages::load().unwrap());
     for change in changes {
         let source: String = change
@@ -315,7 +360,7 @@ fn groups_of(changes: &[FileChange]) -> Vec<Group> {
     }
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    group_changes(&index, changes, &settings.file_kinds)
+    group_changes(&index, changes, &settings.file_kinds, arranged)
 }
 
 /// The kind, the names and the files without their folders.

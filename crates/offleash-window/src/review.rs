@@ -1,3 +1,4 @@
+mod arranging;
 mod groups;
 mod live;
 mod navigation;
@@ -17,7 +18,6 @@ use gpui_kit::{
 };
 use offleash_core::changes::FileChange;
 use offleash_core::inbox::Worktree;
-use offleash_core::index::Index;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::SettingsFile;
 use offleash_core::watch::WatchEvent;
@@ -60,6 +60,8 @@ pub struct Review {
     focus: FocusHandle,
     /// So Page Down works right after opening a group.
     wants_focus_on_code: bool,
+    regrouping: Option<Task<()>>,
+    _arrangements: Option<Task<()>>,
     _updates: Task<()>,
 }
 
@@ -79,13 +81,6 @@ pub struct Opened {
 pub struct ShownPlace {
     path: String,
     line: Option<usize>,
-}
-
-/// What the groups are worked out from after an edit.
-struct Updated {
-    edited: HashSet<String>,
-    index: Arc<Index>,
-    changes: Vec<FileChange>,
 }
 
 enum Content {
@@ -161,23 +156,7 @@ impl Review {
                     .background_spawn(async move { source.look_again(&paths) })
                     .await;
                 let updated = review.update(cx, |review, cx| review.take_over(latest, cx));
-                let Ok(updated) = updated else {
-                    return;
-                };
-                let Some(Updated { index, changes, .. }) = updated else {
-                    continue;
-                };
-                let source = watched.source.clone();
-                let groups = cx
-                    .background_spawn(async move { source.group(&index, &changes) })
-                    .await;
-                let regrouped = review.update(cx, |review, cx| {
-                    if let Content::Changes(live) = &mut review.content {
-                        live.replace_groups(groups, cx);
-                        cx.notify();
-                    }
-                });
-                if regrouped.is_err() {
+                if updated.is_err() {
                     return;
                 }
             }
@@ -209,6 +188,8 @@ impl Review {
             shows_files: None,
             focus: cx.focus_handle(),
             wants_focus_on_code: false,
+            regrouping: None,
+            _arrangements: None,
             _updates: updates,
         }
     }
@@ -252,7 +233,7 @@ impl Review {
         let shown = in_order(&look.changes, &look.files);
         let saved_in = SavedIn {
             store: look.comments,
-            worktree: look.worktree,
+            worktree: look.worktree.clone(),
             root: look.source.root.clone(),
         };
         let files = shown.clone();
@@ -286,10 +267,16 @@ impl Review {
         .detach();
         let mut live = LiveChanges {
             root: look.source.root.clone(),
+            source: look.source.clone(),
             index: Arc::new(look.index),
             changes: look.changes,
             files: look.files,
-            groups: look.groups,
+            groups: look.grouping.groups,
+            easy_to_miss_paths: look.grouping.easy_to_miss,
+            arrangements: look.arrangements,
+            worktree: look.worktree,
+            arranged: look.arranged,
+            shows_own_groups: false,
             listed_groups: Rc::new([]),
             easy_to_miss: Vec::new(),
             page: Page::Overview,
@@ -313,6 +300,7 @@ impl Review {
         live.side_panel
             .update(cx, |panel, cx| panel.show_comments(history, cx));
         self.content = Content::Changes(Box::new(live));
+        self.follow_arrangements(cx);
         match look.watch {
             Ok((watch, events)) => Some(Watched {
                 source: look.source,
@@ -326,14 +314,9 @@ impl Review {
         }
     }
 
-    /// Gives back what to group again. Also without an edit on screen, because a merge can change what uses what.
-    fn take_over(
-        &mut self,
-        latest: Result<LatestLook, ReviewError>,
-        cx: &mut Context<Self>,
-    ) -> Option<Updated> {
+    fn take_over(&mut self, latest: Result<LatestLook, ReviewError>, cx: &mut Context<Self>) {
         let Content::Changes(live) = &mut self.content else {
-            return None;
+            return;
         };
         cx.notify();
         let edits = match latest.and_then(|latest| live.take_over(latest)) {
@@ -341,21 +324,19 @@ impl Review {
             // What is on screen stays; the next edit tries again.
             Err(error) => {
                 self.notice = Some(error.text().into());
-                return None;
+                return;
             }
         };
         self.notice = None;
-        let updated = Updated {
-            edited: edits.iter().map(|edit| edit.path.clone()).collect(),
-            index: live.index.clone(),
-            changes: live.changes.files().to_vec(),
-        };
+        let edited: HashSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
         if let Some(peek) = &mut self.peek {
             peek.content.refresh(&live.root, cx);
         }
         if edits.is_empty() {
             live.list_changes(cx);
-            return Some(updated);
+            // A merge can change what uses what.
+            self.regroup(cx);
+            return;
         }
 
         let generated: HashSet<&str> = live
@@ -388,8 +369,8 @@ impl Review {
         }
         let followed_edit = new_edit.clone().filter(|_| self.is_following);
         live.latest_edit = new_edit.or(live.latest_edit.take());
-        live.replace_files(&live.diff, shown, &updated.edited, cx);
-        live.refresh_group(&updated.edited, cx);
+        live.replace_files(&live.diff, shown, &edited, cx);
+        live.refresh_group(&edited, cx);
         if let Some(edit) = followed_edit {
             let lines_above = live.settings.lines_above_edit;
             live.diff
@@ -397,7 +378,7 @@ impl Review {
         }
         live.list_changes(cx);
         self.link = None;
-        Some(updated)
+        self.regroup(cx);
     }
 
     fn pause_following(&mut self, cx: &mut Context<Self>) {

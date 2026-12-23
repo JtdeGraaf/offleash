@@ -39,8 +39,19 @@ impl Review {
                 .children(of_kind(|kind| kind == GroupKind::Settings))
                 .children(files(true))
         });
+        let arranged = of_kind(|kind| kind == GroupKind::Arranged);
         let code = of_kind(|kind| kind == GroupKind::Code);
-        let rest = of_kind(|kind| !matches!(kind, GroupKind::Code | GroupKind::Settings));
+        let code_title = if arranged.is_empty() {
+            t!("overview.code")
+        } else {
+            t!("overview.other_code")
+        };
+        let rest = of_kind(|kind| {
+            !matches!(
+                kind,
+                GroupKind::Code | GroupKind::Settings | GroupKind::Arranged
+            )
+        });
         let section = |title: String, rows: Vec<AnyElement>| {
             (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
         };
@@ -62,6 +73,18 @@ impl Review {
             })
             .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
         let progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
+        let choice = live.has_arranged_groups().then(|| {
+            let text = if live.shows_own_groups {
+                t!("overview.show_arranged")
+            } else {
+                t!("overview.show_own")
+            };
+            Button::new("toggle-own-groups")
+                .link()
+                .small()
+                .label(text.to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
+        });
         let top = div()
             .flex()
             .items_center()
@@ -71,7 +94,8 @@ impl Review {
                 div()
                     .text_color(cx.theme().muted_foreground)
                     .child(progress),
-            );
+            )
+            .children(choice);
 
         div()
             .id("overview")
@@ -88,7 +112,8 @@ impl Review {
                     .p_4()
                     .child(top)
                     .children(easy_to_miss)
-                    .children(section(t!("overview.code").to_string(), code))
+                    .children(section(t!("overview.arranged").to_string(), arranged))
+                    .children(section(code_title.to_string(), code))
                     .children(section(t!("overview.rest").to_string(), rest)),
             )
             .into_any_element()
@@ -152,6 +177,13 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
             .to_string(),
         ))
         .child(show_counts(group.added(), group.removed(), cx.theme()));
+    let note = group.note.clone().map(|note| {
+        div()
+            .w_full()
+            .whitespace_normal()
+            .text_color(quiet)
+            .child(note)
+    });
     let checkbox = Checkbox::new(("group reviewed", number))
         .small()
         .checked(is_reviewed)
@@ -173,7 +205,8 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
                 .flex_col()
                 .w_full()
                 .line_height(relative(LINE_HEIGHT))
-                .child(first_line),
+                .child(first_line)
+                .children(note),
         )
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
     div()

@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffState};
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
-use offleash_core::groups::{Group, GroupKind, find_easy_to_miss};
+use offleash_core::groups::{Group, GroupKind, Grouping};
 use rust_i18n::t;
 
 use crate::peek::Peek;
@@ -28,7 +28,7 @@ pub(super) struct ShownGroup {
 /// A file with what changed in it, shown on the overview because it is easy to miss.
 pub(super) struct EasyToMiss {
     pub(super) path: SharedString,
-    /// Settings have a group of their own there.
+    /// Whether it is in the group of settings, which has its own row there.
     pub(super) is_setting: bool,
     pub(super) lines: Vec<SharedString>,
     pub(super) hidden_lines: usize,
@@ -90,6 +90,7 @@ impl LiveChanges {
                 number: *number,
                 title: title_of(group).into(),
                 folder: group.folder.clone().into(),
+                note: group.note.clone().map(SharedString::from),
                 files: group
                     .paths
                     .iter()
@@ -107,13 +108,13 @@ impl LiveChanges {
             .filter(|group| group.kind == GroupKind::Settings)
             .flat_map(|group| &group.paths)
             .collect();
-        find_easy_to_miss(&self.groups, &self.settings.file_kinds)
-            .into_iter()
+        self.easy_to_miss_paths
+            .iter()
             .filter_map(|path| {
                 let change = self.find_change(path)?;
                 let lines = change.telling_lines(most_lines, &self.settings.comment_starts);
                 Some(EasyToMiss {
-                    path: path.to_owned().into(),
+                    path: path.clone().into(),
                     is_setting: settings.contains(&change.path),
                     hidden_lines: change.changed_lines().len() - lines.len(),
                     lines: lines
@@ -125,11 +126,25 @@ impl LiveChanges {
             .collect()
     }
 
-    /// Takes over the groups after an edit, and keeps showing the same code if it still exists.
-    pub(super) fn replace_groups(&mut self, groups: Vec<Group>, cx: &mut App) {
-        let before = std::mem::replace(&mut self.groups, groups);
+    /// Takes over new groups, and keeps showing the code the reader comments on or looks at if it still exists.
+    pub(super) fn replace_groups(
+        &mut self,
+        grouping: Grouping,
+        commented: Option<SharedString>,
+        cx: &mut App,
+    ) {
+        let before = std::mem::replace(&mut self.groups, grouping.groups);
+        self.easy_to_miss_paths = grouping.easy_to_miss;
         if let Page::Group(shown) = &self.page {
-            match self.find_group(&before[shown.number].paths) {
+            let paths = &before[shown.number].paths;
+            let top = shown.diff.read(cx).top_visible_line(DiffSide::Modified);
+            let seen = commented
+                .into_iter()
+                .chain(top.map(|line| line.path().clone()))
+                .map(String::from)
+                .filter(|path| paths.contains(path));
+            let in_sight: Vec<String> = seen.chain(paths.iter().cloned()).collect();
+            match self.find_group(&in_sight) {
                 Some(number) => {
                     let diff = shown.diff.clone();
                     self.page = Page::Group(ShownGroup { number, diff });
@@ -359,15 +374,15 @@ fn find_next_to_review(groups: &[ListedGroup], start: usize) -> Option<usize> {
         })
 }
 
-/// Counts from 1. Only code has an order to read it in, so the rest has no number.
+/// Counts from 1. Only code and arranged groups have an order to read it in, so the rest has no number.
 fn number_code_groups(groups: &[Group]) -> Vec<Option<usize>> {
     let mut count = 0;
     groups
         .iter()
         .map(|group| {
-            let is_code = group.kind == GroupKind::Code;
-            count += usize::from(is_code);
-            is_code.then_some(count)
+            let has_order = matches!(group.kind, GroupKind::Code | GroupKind::Arranged);
+            count += usize::from(has_order);
+            has_order.then_some(count)
         })
         .collect()
 }
@@ -375,7 +390,7 @@ fn number_code_groups(groups: &[Group]) -> Vec<Option<usize>> {
 fn title_of(group: &Group) -> String {
     match group.kind {
         GroupKind::Settings => t!("group.settings").to_string(),
-        GroupKind::Code => {
+        GroupKind::Code | GroupKind::Arranged => {
             let names = group.names.join(", ");
             match group.unnamed_files {
                 0 => names,
@@ -418,6 +433,7 @@ mod tests {
             number: None,
             title: "".into(),
             folder: "".into(),
+            note: None,
             files: vec![ListedChange {
                 path: "a".into(),
                 added: 1,

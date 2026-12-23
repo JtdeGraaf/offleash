@@ -464,6 +464,7 @@ impl Review {
             .flex_col()
             .size_full()
             .children(self.show_group_bar(live, cx))
+            .children(show_group_note(live, cx))
             .child(div().flex_1().min_h_0().child(page));
         let panels = v_resizable("review").child(resizable_panel().child(page));
         let below = self
@@ -563,6 +564,26 @@ impl Review {
             ))
             .into_any_element()
     }
+}
+
+/// What an AI tool wrote about the group on screen.
+fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
+    let Page::Group(shown) = &live.page else {
+        return None;
+    };
+    let note = live.listed_groups.get(shown.number)?.note.clone()?;
+    Some(
+        div()
+            .flex_none()
+            .w_full()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(note),
+    )
 }
 
 fn show_since_review_choice(

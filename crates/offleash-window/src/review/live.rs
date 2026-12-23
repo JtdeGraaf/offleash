@@ -10,11 +10,12 @@ use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
 use gpui_kit::{App, Context, Entity};
+use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::{GitError, find_worktree_root};
-use offleash_core::groups::{Group, group_changes};
+use offleash_core::groups::{Group, Grouping, group_changes};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::reviewed::{ReviewState, ReviewedFiles};
@@ -31,6 +32,7 @@ use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 /// The changes on screen, and everything known about them.
 pub(super) struct LiveChanges {
     pub(super) root: PathBuf,
+    pub(super) source: Source,
     /// Shared with the work in the background.
     pub(super) index: Arc<Index>,
     pub(super) changes: Changes,
@@ -41,6 +43,12 @@ pub(super) struct LiveChanges {
     /// The same changes in the order to review them. For a moment after an edit they are from before it.
     pub(super) groups: Vec<Group>,
     pub(super) listed_groups: Rc<[ListedGroup]>,
+    pub(super) arrangements: Arrangements,
+    pub(super) worktree: WorktreeKey,
+    /// What an AI tool arranged, also while our own groups are shown.
+    pub(super) arranged: Vec<ArrangedGroup>,
+    pub(super) shows_own_groups: bool,
+    pub(super) easy_to_miss_paths: Vec<String>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
@@ -68,7 +76,9 @@ pub(super) struct FirstLook {
     pub(super) changes: Changes,
     pub(super) files: HashMap<String, DiffFile>,
     pub(super) settings: Settings,
-    pub(super) groups: Vec<Group>,
+    pub(super) grouping: Grouping,
+    pub(super) arrangements: Arrangements,
+    pub(super) arranged: Vec<ArrangedGroup>,
     pub(super) comments: CommentStore,
     pub(super) worktree: WorktreeKey,
     pub(super) reviewed: ReviewedFiles,
@@ -153,8 +163,13 @@ impl Source {
         Ok(LatestLook { changes, code })
     }
 
-    pub(super) fn group(&self, index: &Index, changes: &[FileChange]) -> Vec<Group> {
-        group_changes(index, changes, &self.file_kinds)
+    pub(super) fn group(
+        &self,
+        index: &Index,
+        changes: &[FileChange],
+        arranged: &[ArrangedGroup],
+    ) -> Grouping {
+        group_changes(index, changes, &self.file_kinds, arranged)
     }
 }
 
@@ -326,14 +341,18 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         base: base.to_owned(),
         root: root.clone(),
     };
-    let groups = source.group(&index, changes.files());
     let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
+    let arrangements = Arrangements::open(&data_folder)?;
+    let arranged = arrangements.read(&worktree)?;
+    let grouping = source.group(&index, changes.files(), &arranged);
     Ok(FirstLook {
         source,
         index,
         changes,
         files,
-        groups,
+        grouping,
+        arrangements,
+        arranged,
         comments: CommentStore::open(&data_folder)?,
         reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
         worktree,

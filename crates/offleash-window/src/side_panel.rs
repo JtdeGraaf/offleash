@@ -68,10 +68,12 @@ pub struct ListedChange {
 #[derive(Debug, Clone)]
 pub struct ListedGroup {
     pub kind: GroupKind,
-    /// Its place in the order to read the code. Null for anything else.
+    /// Its place in the order to read them. Null when it has none, such as for documentation.
     pub number: Option<usize>,
     pub title: SharedString,
     pub folder: SharedString,
+    /// What an AI tool wrote about it.
+    pub note: Option<SharedString>,
     pub files: Vec<ListedChange>,
 }
 
@@ -833,6 +835,7 @@ mod tests {
             number: Some(1),
             title: title.into(),
             folder: "".into(),
+            note: None,
             files: paths.iter().map(|path| listed(path, false)).collect(),
         }
     }

@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use crate::comments::{Comment, CommentError, CommentStore, Side, WorktreeKey};
 use crate::git::GitError;
+use crate::groups::{Group, GroupKind};
 use crate::inbox::Worktree;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
@@ -124,6 +125,32 @@ pub fn describe_worktrees(
             repository.display()
         )
         .expect("writing to a string never fails");
+    }
+    text
+}
+
+/// Groups as an AI tool reads them, in the order the user reviews them.
+pub fn describe_groups(groups: &[Group]) -> String {
+    let mut text = String::new();
+    for (position, group) in groups.iter().enumerate() {
+        let kind = match group.kind {
+            GroupKind::Settings => "settings",
+            GroupKind::Arranged => "arranged by an AI tool",
+            GroupKind::Code => "code",
+            GroupKind::OtherTests => "tests without their code",
+            GroupKind::Docs => "documentation",
+            GroupKind::Translations => "translations",
+            GroupKind::RepeatedEdit => "the same small edit in many files",
+            GroupKind::NoCode => "only comments, imports or layout",
+            GroupKind::Generated => "generated",
+        };
+        let title = group.names.join(", ");
+        let separator = if title.is_empty() { "" } else { " " };
+        writeln!(text, "{}. {title}{separator}({kind})", position + 1)
+            .expect("writing to a string never fails");
+        for line in group.note.iter().chain(&group.paths) {
+            writeln!(text, "   {line}").expect("writing to a string never fails");
+        }
     }
     text
 }

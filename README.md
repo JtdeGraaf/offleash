@@ -43,7 +43,7 @@ claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe m
 
 Claude can now open Offleash on the worktree it works in, find and show another worktree, and read and handle your
 comments. This also works while Offleash is closed. Ask for example "open this in Offleash", "show me the worktree of
-HUUS-142" or "handle my Offleash comments".
+HUUS-142", "handle my Offleash comments" or "group this review by feature".
 
 Optional: hooks hand new comments to Claude by themselves while it is still working. This repository has them in
 `.claude/settings.json`; copy the `hooks` part to `~/.claude/settings.json` to have them everywhere. The first runs
