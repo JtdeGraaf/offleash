@@ -1,5 +1,5 @@
 use offleash_core::changes::FileChange;
-use offleash_core::groups::{Group, GroupKind, group_changes};
+use offleash_core::groups::{Group, GroupKind, find_easy_to_miss, group_changes};
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
 use offleash_core::settings::SettingsFile;
@@ -121,24 +121,22 @@ fn a_folder_with_capitals_and_a_language_without_an_index_are_still_known() {
 }
 
 #[test]
-fn says_what_a_group_uses_from_another() {
-    let long = |name: &str, body: &str| java(name, &format!("{body}\n{}", "int x;\n".repeat(200)));
+fn database_changes_and_settings_are_easy_to_miss() {
+    let data = TempDir::new().unwrap();
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
     let groups = groups_of(&[
+        new_file("app/Page.java", &java("Page", "")),
         new_file(
-            "app/screens/OrderScreen.java",
-            &long("OrderScreen", "PriceTable prices;"),
+            "app/resources/db/migration/V2__rooms.sql",
+            "DROP TABLE rooms;\n",
         ),
-        new_file("lib/money/PriceTable.java", &long("PriceTable", "")),
+        edited("pom.xml", "-<version>3</version>\n+<version>2</version>\n"),
     ]);
 
-    let uses: Vec<_> = groups[0]
-        .uses
-        .iter()
-        .map(|used| (used.group, used.names.join(" ")))
-        .collect();
-    assert_eq!(groups[0].names, ["OrderScreen"]);
-    assert_eq!(uses, [(1, "PriceTable".to_owned())]);
-    assert_eq!(groups[1].uses, []);
+    assert_eq!(
+        find_easy_to_miss(&groups, &settings.file_kinds),
+        ["app/resources/db/migration/V2__rooms.sql", "pom.xml"]
+    );
 }
 
 #[test]

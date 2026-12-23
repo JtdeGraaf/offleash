@@ -25,15 +25,10 @@ static TABLE_NAME: LazyLock<Regex> = LazyLock::new(|| {
 /// Who uses whom among the changed files, by their number in the list.
 #[derive(Default)]
 pub(super) struct Mentions {
-    links: BTreeMap<(usize, usize), Link>,
+    /// How strongly.
+    links: BTreeMap<(usize, usize), f64>,
     /// The code file with the class a database script is about.
     pub class_of_script: HashMap<usize, usize>,
-}
-
-#[derive(Default)]
-struct Link {
-    strength: f64,
-    names: BTreeMap<String, f64>,
 }
 
 impl Mentions {
@@ -52,26 +47,15 @@ impl Mentions {
     }
 
     pub fn strength(&self, from: usize, to: usize) -> f64 {
-        self.links.get(&(from, to)).map_or(0., |link| link.strength)
+        self.links.get(&(from, to)).copied().unwrap_or_default()
     }
 
     pub fn all(&self) -> impl Iterator<Item = ((usize, usize), f64)> {
-        self.links.iter().map(|(pair, link)| (*pair, link.strength))
+        self.links.iter().map(|(pair, strength)| (*pair, *strength))
     }
 
-    /// The most telling names one file uses from another.
-    pub fn names(&self, from: usize, to: usize) -> impl Iterator<Item = (&str, f64)> {
-        self.links
-            .get(&(from, to))
-            .into_iter()
-            .flat_map(|link| &link.names)
-            .map(|(name, weight)| (name.as_str(), *weight))
-    }
-
-    fn add(&mut self, from: usize, to: usize, name: &str, weight: f64) {
-        let link = self.links.entry((from, to)).or_default();
-        link.strength += weight;
-        *link.names.entry(name.to_owned()).or_default() += weight;
+    fn add(&mut self, from: usize, to: usize, weight: f64) {
+        *self.links.entry((from, to)).or_default() += weight;
     }
 
     fn add_names(&mut self, files: &[ChangedFile], declared_in: &HashMap<&str, BTreeSet<usize>>) {
@@ -106,7 +90,7 @@ impl Mentions {
                 };
                 for &owner in owners {
                     if can_mention(file, &files[owner]) {
-                        self.add(from, owner, word, weight / (users.max(1) as f64).sqrt());
+                        self.add(from, owner, weight / (users.max(1) as f64).sqrt());
                     }
                 }
             }
@@ -158,7 +142,7 @@ impl Mentions {
                     } else {
                         WEIGHT_IN_UNCHANGED_CODE
                     };
-                    self.add(from, to, &call.name, weight);
+                    self.add(from, to, weight);
                 }
             }
         }
@@ -197,7 +181,7 @@ impl Mentions {
                     let table = as_table_name(&found[1]);
                     for &class_file in class_files.get(&table).into_iter().flatten() {
                         *times_named.entry(class_file).or_default() += 1;
-                        self.add(class_file, script, &found[1], WEIGHT_OF_TABLE);
+                        self.add(class_file, script, WEIGHT_OF_TABLE);
                     }
                 }
             }

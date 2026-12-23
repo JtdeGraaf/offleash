@@ -1,5 +1,9 @@
 //! Takes git patches apart line by line.
 
+use std::fmt::Write as _;
+
+use similar::{Algorithm, ChangeTag, TextDiff};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineKind {
     Same,
@@ -102,6 +106,60 @@ impl<'a> Patch<'a> {
     }
 }
 
+/// A patch from the new code of one patch to the new code of another. Null when a patch leaves out part of the file,
+/// or when the new code is the same.
+pub(crate) fn patch_between(
+    path: &str,
+    before: &str,
+    now: &str,
+    lines_around_change: usize,
+) -> Option<String> {
+    let before = whole_new_code(&Patch::read(before), lines_around_change)?;
+    let now = whole_new_code(&Patch::read(now), lines_around_change)?;
+    if before == now {
+        return None;
+    }
+    let mut patch = format!(
+        "--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n",
+        before.len(),
+        now.len()
+    );
+    let lines = TextDiff::configure()
+        .algorithm(Algorithm::Patience)
+        .diff_slices(&before, &now);
+    for line in lines.iter_all_changes() {
+        let sign = match line.tag() {
+            ChangeTag::Equal => ' ',
+            ChangeTag::Delete => '-',
+            ChangeTag::Insert => '+',
+        };
+        writeln!(patch, "{sign}{}", line.value()).expect("writing to a string never fails");
+    }
+    Some(patch)
+}
+
+/// Null when the patch doesn't have every line, such as for a huge or deleted file.
+fn whole_new_code<'a>(patch: &Patch<'a>, lines_around_change: usize) -> Option<Vec<&'a str>> {
+    let [hunk] = patch.hunks.as_slice() else {
+        return None;
+    };
+    let lines: Vec<&PatchLine> = hunk
+        .iter()
+        .filter(|line| line.kind != LineKind::Removed)
+        .collect();
+    let starts_at_top = lines.first()?.new == 1;
+    let unchanged_at_end = hunk
+        .iter()
+        .rev()
+        .take_while(|line| line.kind == LineKind::Same)
+        .count();
+    if !starts_at_top || unchanged_at_end >= lines_around_change {
+        return None;
+    }
+    let code = |line: &&PatchLine<'a>| line.code().trim_end_matches(['\r', '\n']);
+    Some(lines.iter().map(code).collect())
+}
+
 /// `@@ -3,2 +5,4 @@` starts at line 3 of the old code, after the minus, and line 5 of the new.
 fn start_after(hunk: &str, sign: char) -> Option<usize> {
     let (_, after_sign) = hunk.split_once(sign)?;
@@ -126,6 +184,32 @@ mod tests {
 
         assert_eq!(lines, [("-two", 2, 2), ("+2", 3, 2), ("+extra", 4, 4)]);
         assert_eq!(blocks, [2, 1]);
+    }
+
+    #[test]
+    fn the_patch_between_two_patches_has_only_what_is_new() {
+        let reviewed = "+++ b/a\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+extra\n three\n";
+        let now = "+++ b/a\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+changed\n three\n";
+
+        let between = |before, now, around| patch_between("a", before, now, around);
+
+        assert_eq!(
+            between(reviewed, now, 9).unwrap(),
+            "--- a/a\n+++ b/a\n@@ -1,4 +1,4 @@\n one\n 2\n-extra\n+changed\n three\n"
+        );
+        assert_eq!(between(reviewed, reviewed, 9), None);
+        // One unchanged line at the end can mean that more was left out.
+        assert_eq!(between(reviewed, now, 1), None);
+        let starts_later = now.replace("@@ -1,3 +1,4 @@", "@@ -5,3 +5,4 @@");
+        assert_eq!(between(reviewed, &starts_later, 9), None);
+        assert_eq!(
+            between(
+                reviewed,
+                "deleted file mode 100644\n@@ -1 +0,0 @@\n-one\n",
+                9
+            ),
+            None
+        );
     }
 
     #[test]

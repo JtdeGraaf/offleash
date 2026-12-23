@@ -15,7 +15,8 @@
   "sidePanelFromWidth": 1000,
   "sidePanelWidth": 380,
   "openedCodeHeight": 340,
-  "settingsLinesOnOverview": 12,
+  "settingsLinesOnOverview": 3,
+  "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "generatedFiles": [
     "Cargo.lock",
     "package-lock.json",
@@ -47,6 +48,7 @@
       "*.swift", "*.sh", "*.ps1", "*.bat", "*.gd", "*.gdshader", "*.pks", "*.pkb",
       "**/resources/**/*.md", "**/resources/**/*.txt"
     ],
+    "migrations": ["**/migration/**", "**/migrations/**", "**/changelog/**"],
     "screenFolders": ["*front*", "*client*", "*web*", "*app*", "*ui*", "*game*"]
   },
   "watch": {

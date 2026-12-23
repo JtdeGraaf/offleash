@@ -25,7 +25,7 @@ use thiserror::Error;
 
 use crate::comments::follow_line;
 use crate::error_text::ErrorText;
-use crate::review::groups::{Page, SettingsChange};
+use crate::review::groups::{EasyToMiss, Page};
 use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 
 /// The changes on screen, and everything known about them.
@@ -41,14 +41,24 @@ pub(super) struct LiveChanges {
     /// The same changes in the order to review them. For a moment after an edit they are from before it.
     pub(super) groups: Vec<Group>,
     pub(super) listed_groups: Rc<[ListedGroup]>,
-    pub(super) settings_changes: Vec<SettingsChange>,
+    pub(super) easy_to_miss: Vec<EasyToMiss>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
+    /// Files that changed again after their review, with only what is new.
+    pub(super) since_review: HashMap<String, SinceReview>,
+    /// The ones of those the reader wants to see whole.
+    pub(super) shown_whole: HashSet<String>,
     pub(super) latest_edit: Option<DiffLinePosition>,
     pub(super) settings: Settings,
+}
+
+/// A file with only what is new since its review. Its old lines are from the review, not from the base.
+pub(super) struct SinceReview {
+    pub(super) change: FileChange,
+    pub(super) file: DiffFile,
 }
 
 /// Everything read when a worktree opens.
@@ -211,6 +221,21 @@ impl LiveChanges {
             .find(|change| change.path == path)
     }
 
+    pub(super) fn find_since_review(&mut self) {
+        let lines_around = self.settings.hidden_lines_around_change;
+        self.since_review = self
+            .changes
+            .files()
+            .iter()
+            .filter_map(|change| {
+                let change = self.reviewed.since_review(change, lines_around)?;
+                // If it can't be shown, the whole change is.
+                let file = read_diff_file(&change).ok()?;
+                Some((change.path.clone(), SinceReview { change, file }))
+            })
+            .collect();
+    }
+
     pub(super) fn list_changes(&mut self, cx: &mut App) {
         let listed: Vec<ListedChange> = self
             .changes
@@ -233,7 +258,7 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         self.listed_groups = self.list_groups(&listed);
-        self.settings_changes = self.find_settings_changes();
+        self.easy_to_miss = self.list_easy_to_miss();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
@@ -262,6 +287,7 @@ impl LiveChanges {
         }
         self.files = files;
         let edits = self.changes.update(latest.changes, SystemTime::now());
+        self.find_since_review();
         Ok(edits)
     }
 }
@@ -393,6 +419,11 @@ mod tests {
                 "a new file.txt",
                 "diff --git a/a new file.txt b/a new file.txt\nnew file mode 100644\n\
                  --- /dev/null\n+++ b/a new file.txt\n@@ -0,0 +1,1 @@\n+one\n",
+            ),
+            // Only what is new since a review, which Offleash writes itself.
+            (
+                "again.txt",
+                "--- a/again.txt\n+++ b/again.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n",
             ),
             (
                 "new name.txt",

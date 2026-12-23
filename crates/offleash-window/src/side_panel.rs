@@ -73,8 +73,6 @@ pub struct ListedGroup {
     pub title: SharedString,
     pub folder: SharedString,
     pub files: Vec<ListedChange>,
-    /// The number of another group, and what this one uses from it.
-    pub uses: Vec<(usize, SharedString)>,
 }
 
 /// What is on screen next to the panel.
@@ -836,7 +834,6 @@ mod tests {
             title: title.into(),
             folder: "".into(),
             files: paths.iter().map(|path| listed(path, false)).collect(),
-            uses: Vec::new(),
         }
     }
 

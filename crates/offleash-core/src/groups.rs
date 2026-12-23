@@ -23,7 +23,6 @@ const SHARE_TO_NAME_ALONE: f64 = 0.8;
 const SHARE_TO_NAME_FOLDER: f64 = 0.6;
 /// A folder that nearly every file is in says nothing.
 const SHARE_OF_COMMON_FOLDER: f64 = 0.9;
-const MOST_NAMES_USED: usize = 3;
 
 /// Files to read as one piece. Every changed file is in exactly one group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +36,6 @@ pub struct Group {
     pub folder: String,
     /// In the order to read them: what uses something before it, and tests after their code.
     pub paths: Vec<String>,
-    pub uses: Vec<GroupUse>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,13 +51,6 @@ pub enum GroupKind {
     /// Only comments, imports or layout.
     NoCode,
     Generated,
-}
-
-/// What a group uses from another one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GroupUse {
-    pub group: usize,
-    pub names: Vec<String>,
 }
 
 pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -> Vec<Group> {
@@ -88,7 +79,7 @@ pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -
     let mut code_groups = join_bundles(&sources, &bundles);
     code_groups.retain(|group| group.iter().any(|&number| !files[number].is_test()));
 
-    let (order, uses) = order_groups(&code_groups, &sources, kinds);
+    let order = order_groups(&code_groups, &sources, kinds);
     let mut groups: Vec<Group> = order
         .iter()
         .map(|&number| {
@@ -96,35 +87,35 @@ pub fn group_changes(index: &Index, changes: &[FileChange], kinds: &FileKinds) -
             describe(&members, &sources)
         })
         .collect();
-    for (position, &number) in order.iter().enumerate() {
-        groups[position].uses = describe_uses(number, &order, &uses);
-    }
 
     let grouped: HashSet<usize> = code_groups.into_iter().flatten().collect();
     groups.extend(group_the_rest(&files, &quiet, &grouped));
-    let settings_first = |group: &Group| group.kind != GroupKind::Settings;
-    let count_settings = groups.iter().filter(|group| !settings_first(group)).count();
-    groups.sort_by_key(settings_first);
-    for used in groups.iter_mut().flat_map(|group| &mut group.uses) {
-        used.group += count_settings;
-    }
+    // Settings first.
+    groups.sort_by_key(|group| group.kind != GroupKind::Settings);
     groups
 }
 
-/// The names each group uses from each other group, with how telling they are.
-type NamesUsed = BTreeMap<(usize, usize), BTreeMap<String, f64>>;
+/// Files a reader should not overlook: changes to the database, wherever they are grouped, and settings.
+pub fn find_easy_to_miss<'a>(groups: &'a [Group], kinds: &FileKinds) -> Vec<&'a str> {
+    let is_migration = |path: &&str| kinds.migrations.is_match(path);
+    let paths_of = |is_wanted: fn(GroupKind) -> bool| {
+        groups
+            .iter()
+            .filter(move |group| is_wanted(group.kind))
+            .flat_map(|group| group.paths.iter().map(String::as_str))
+    };
+    paths_of(|kind| !matches!(kind, GroupKind::Settings | GroupKind::Generated))
+        .filter(is_migration)
+        .chain(paths_of(|kind| kind == GroupKind::Settings))
+        .collect()
+}
 
-fn order_groups(
-    groups: &[Vec<usize>],
-    sources: &Sources,
-    kinds: &FileKinds,
-) -> (Vec<usize>, NamesUsed) {
+fn order_groups(groups: &[Vec<usize>], sources: &Sources, kinds: &FileKinds) -> Vec<usize> {
     let mut group_of = HashMap::new();
     for (number, group) in groups.iter().enumerate() {
         group_of.extend(group.iter().map(|&file| (file, number)));
     }
     let mut uses = Uses::new();
-    let mut names_used = NamesUsed::new();
     for ((from, to), strength) in sources.mentions.all() {
         let (Some(&one), Some(&other)) = (group_of.get(&from), group_of.get(&to)) else {
             continue;
@@ -133,10 +124,6 @@ fn order_groups(
             continue;
         }
         *uses.entry((one, other)).or_default() += strength;
-        let names = names_used.entry((one, other)).or_default();
-        for (name, weight) in sources.mentions.names(from, to) {
-            *names.entry(name.to_owned()).or_default() += weight;
-        }
     }
     let first_file = |group: &Vec<usize>| &sources.files[group[0]];
     let names: Vec<&str> = groups.iter().map(|group| first_file(group).path).collect();
@@ -145,8 +132,7 @@ fn order_groups(
         .map(|group| first_file(group).top_folder())
         .collect();
     let starts_first = |side: &str| kinds.screen_folders.is_match(side);
-    let order = put_in_order(&names, &sides, starts_first, &uses);
-    (order, names_used)
+    put_in_order(&names, &sides, starts_first, &uses)
 }
 
 fn order_files(group: &[usize], sources: &Sources, bundles: &Bundles) -> Vec<usize> {
@@ -218,7 +204,6 @@ fn describe(members: &[usize], sources: &Sources) -> Group {
             .iter()
             .map(|&number| sources.files[number].path.to_owned())
             .collect(),
-        uses: Vec::new(),
     }
 }
 
@@ -278,25 +263,6 @@ fn find_folder(code: &[usize], sources: &Sources) -> String {
         .unwrap_or_default()
 }
 
-fn describe_uses(group: usize, order: &[usize], uses: &NamesUsed) -> Vec<GroupUse> {
-    order
-        .iter()
-        .enumerate()
-        .filter_map(|(position, &other)| {
-            let mut names: Vec<(&String, &f64)> = uses.get(&(group, other))?.iter().collect();
-            names.sort_by(|one, other| other.1.total_cmp(one.1).then(one.0.cmp(other.0)));
-            Some(GroupUse {
-                group: position,
-                names: names
-                    .into_iter()
-                    .take(MOST_NAMES_USED)
-                    .map(|(name, _)| name.clone())
-                    .collect(),
-            })
-        })
-        .collect()
-}
-
 fn group_the_rest(
     files: &[ChangedFile],
     quiet: &QuietFiles,
@@ -330,7 +296,6 @@ fn group_the_rest(
             unnamed_files: 0,
             folder: String::new(),
             paths,
-            uses: Vec::new(),
         })
         .collect()
 }

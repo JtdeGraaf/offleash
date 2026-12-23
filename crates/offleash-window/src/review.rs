@@ -4,7 +4,7 @@ mod navigation;
 mod overview;
 mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -291,15 +291,18 @@ impl Review {
             files: look.files,
             groups: look.groups,
             listed_groups: Rc::new([]),
-            settings_changes: Vec::new(),
+            easy_to_miss: Vec::new(),
             page: Page::Overview,
             diff,
             side_panel,
             reviewed: look.reviewed,
             reviewed_paths: Default::default(),
+            since_review: HashMap::new(),
+            shown_whole: HashSet::new(),
             latest_edit: None,
             settings: look.settings,
         };
+        live.find_since_review();
         for change in live.changes.files() {
             live.fold(change, cx);
         }
@@ -465,10 +468,13 @@ impl Review {
             self.notice = Some(text.into());
         }
         for path in paths {
+            live.shown_whole.remove(path);
             if let Some(change) = live.find_change(path) {
                 live.fold(change, cx);
             }
         }
+        live.find_since_review();
+        live.refresh_group(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
         self.pause_following(cx);
         cx.notify();

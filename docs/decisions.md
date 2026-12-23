@@ -3,6 +3,11 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · No "uses" lines between groups
+
+The start page no longer says what a group uses from another one. The order of the groups still follows from it.
+**Why:** a reviewer found some of them wrong, because names in comments and attributes counted too, and Jan agreed.
+
 ## 2026-12-23 · Review groups of whole files, not one method at a time
 
 A review starts with a page that shows changed settings and 5 to 12 groups of files. A group is one page with its whole

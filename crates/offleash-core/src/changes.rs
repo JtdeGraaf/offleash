@@ -31,12 +31,37 @@ impl FileChange {
         Some(line.new)
     }
 
+    /// Where the code of an old line is now, or what came in its place.
+    pub fn closest_new_line_of(&self, old_line: usize) -> Option<usize> {
+        let patch = Patch::read(&self.patch);
+        let last = patch
+            .lines()
+            .filter(|line| line.kind != LineKind::Removed)
+            .last()?;
+        let mut lines = patch.lines();
+        let line = lines.find(|line| line.kind != LineKind::Added && line.old == old_line)?;
+        Some(line.new.min(last.new))
+    }
+
     /// Added and removed lines, with their sign in front.
     pub fn changed_lines(&self) -> Vec<&str> {
         Patch::read(&self.patch)
             .changed_lines()
             .map(|line| line.text.trim_end())
             .collect()
+    }
+
+    /// The first changed lines that say something: no comments or empty lines, unless there is nothing else.
+    pub fn telling_lines(&self, most: usize, comment_starts: &[String]) -> Vec<&str> {
+        let lines = self.changed_lines();
+        let is_telling = |line: &&str| {
+            let code = line.get(1..).unwrap_or_default().trim_start();
+            !code.is_empty() && !comment_starts.iter().any(|start| code.starts_with(start))
+        };
+        let telling: Vec<&str> = lines.iter().copied().filter(is_telling).collect();
+        let mut shown = if telling.is_empty() { lines } else { telling };
+        shown.truncate(most);
+        shown
     }
 
     /// The same as long as the change itself is the same, also when code around it moves.

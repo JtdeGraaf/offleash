@@ -55,7 +55,7 @@ For local worktrees.
 - [x] A list of changed files, and an explorer with all files of the repository. Both can be searched.
 - [x] Generated files come last and folded, by the patterns in the settings.
 - [x] Mark files as reviewed. A file comes back when its change is different.
-- [ ] Show only what changed since the last review of a file, instead of its whole change again.
+- [x] Show only what changed since the last review of a file, instead of its whole change again.
 - [ ] Closing the window leaves the app in the system tray.
 
 ## 2. Pull requests
@@ -67,7 +67,7 @@ Bitbucket first, then GitHub. Read only.
 Worked out from the index. It first showed one step for each method; see [docs/decisions.md](docs/decisions.md).
 
 - [x] Groups of whole files, with tests beside the code they cover, callers first, and nothing left out.
-- [x] A start page with changed settings, all groups and what they use from each other.
+- [x] A start page with changed settings, database changes and all groups.
 - [x] Review group by group. A file comes back when it changed.
 - [x] Small repeated edits, comments, translations and generated files apart, with one tick for each kind.
 - [x] Unfold the code above and below a change.

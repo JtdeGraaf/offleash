@@ -11,7 +11,7 @@ use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::review::Review;
-use crate::review::groups::SettingsChange;
+use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
@@ -27,17 +27,18 @@ impl Review {
                 .map(|(number, group)| show_group(number, group, cx))
                 .collect::<Vec<_>>()
         };
-        let settings = groups()
-            .find(|(_, group)| group.kind == GroupKind::Settings)
-            .map(|(number, group)| {
-                let files = live
-                    .settings_changes
-                    .iter()
-                    .map(|change| show_settings_change(change, cx));
-                show_section(t!("overview.settings").to_string(), cx)
-                    .child(show_group(number, group, cx))
-                    .children(files)
-            });
+        let files = |is_setting: bool| {
+            live.easy_to_miss
+                .iter()
+                .filter(move |change| change.is_setting == is_setting)
+                .map(|change| show_easy_to_miss(change, cx))
+        };
+        let easy_to_miss = (!live.easy_to_miss.is_empty()).then(|| {
+            show_section(t!("overview.easy_to_miss").to_string(), cx)
+                .children(files(false))
+                .children(of_kind(|kind| kind == GroupKind::Settings))
+                .children(files(true))
+        });
         let code = of_kind(|kind| kind == GroupKind::Code);
         let rest = of_kind(|kind| !matches!(kind, GroupKind::Code | GroupKind::Settings));
         let section = |title: String, rows: Vec<AnyElement>| {
@@ -86,7 +87,7 @@ impl Review {
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
                     .child(top)
-                    .children(settings)
+                    .children(easy_to_miss)
                     .children(section(t!("overview.code").to_string(), code))
                     .children(section(t!("overview.rest").to_string(), rest)),
             )
@@ -151,15 +152,6 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
             .to_string(),
         ))
         .child(show_counts(group.added(), group.removed(), cx.theme()));
-    let uses = (!group.uses.is_empty()).then(|| {
-        let uses: Vec<String> = group
-            .uses
-            .iter()
-            .map(|(number, names)| t!("overview.use", names = names, number = number).to_string())
-            .collect();
-        let text = t!("overview.uses", uses = uses.join(" · ")).to_string();
-        div().w_full().truncate().text_color(quiet).child(text)
-    });
     let checkbox = Checkbox::new(("group reviewed", number))
         .small()
         .checked(is_reviewed)
@@ -181,8 +173,7 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
                 .flex_col()
                 .w_full()
                 .line_height(relative(LINE_HEIGHT))
-                .child(first_line)
-                .children(uses),
+                .child(first_line),
         )
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
     div()
@@ -194,9 +185,9 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<Review>) -> AnyEl
         .into_any_element()
 }
 
-fn show_settings_change(change: &SettingsChange, cx: &Context<Review>) -> impl IntoElement {
+fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<Review>) -> impl IntoElement {
     let path = change.path.clone();
-    let open = Button::new(SharedString::from(format!("settings {path}")))
+    let open = Button::new(SharedString::from(format!("easy to miss {path}")))
         .link()
         .small()
         .label(path.clone())

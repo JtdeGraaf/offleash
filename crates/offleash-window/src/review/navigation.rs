@@ -52,10 +52,11 @@ impl Review {
             return position;
         }
         let path = position.path().clone();
-        match live
-            .find_change(&path)
-            .and_then(|change| change.new_line_of(position.line()))
-        {
+        let new_line = live.new_line_since_review(&position).or_else(|| {
+            let change = live.find_change(&path)?;
+            change.new_line_of(position.line())
+        });
+        match new_line {
             Some(line) => DiffLinePosition::new(path, DiffSide::Modified, line),
             None => position,
         }
@@ -148,6 +149,10 @@ impl Review {
         if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {
             if let Some(number) = group.filter(|_| !shows_all) {
                 self.open_group(number, cx);
+                // What is new since a review doesn't have the old lines of the base.
+                if position.side() == DiffSide::Original {
+                    self.show_whole_change(position.path(), true, cx);
+                }
             }
             if let Content::Changes(live) = &self.content
                 && let Some(diff) = live.shown_diff()

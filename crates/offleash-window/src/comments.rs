@@ -1,5 +1,6 @@
 mod line;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -207,6 +208,7 @@ impl Comments {
         state: &Entity<DiffState>,
         as_new_line: impl Fn(DiffLinePosition, &App) -> DiffLinePosition + 'static,
         opened: Option<OpenedUnder>,
+        since_review: &HashSet<SharedString>,
         cx: &App,
     ) -> Diff {
         let state = state.clone();
@@ -215,7 +217,7 @@ impl Comments {
         let place = opened
             .iter()
             .map(|opened| DiffAnnotation::line(OPENED_CODE, opened.line.clone()));
-        let places = place.chain(comments.read(cx).places());
+        let places = place.chain(comments.read(cx).places(since_review));
         diff.annotations(places)
             .on_add_annotation(move |range, window, cx| {
                 let position =
@@ -232,16 +234,16 @@ impl Comments {
             })
     }
 
-    fn places(&self) -> Vec<DiffAnnotation> {
-        let saved = self
-            .saved
-            .iter()
-            .enumerate()
-            .map(|(number, comment)| comment.line.annotation((SAVED_ID, number).into()));
+    fn places(&self, since_review: &HashSet<SharedString>) -> Vec<DiffAnnotation> {
+        let saved = self.saved.iter().enumerate().map(|(number, comment)| {
+            comment
+                .line
+                .annotation((SAVED_ID, number).into(), since_review)
+        });
         let draft = self
             .draft
             .iter()
-            .map(|draft| draft.line.annotation(DRAFT_ID.into()));
+            .map(|draft| draft.line.annotation(DRAFT_ID.into(), since_review));
         saved.chain(draft).collect()
     }
 

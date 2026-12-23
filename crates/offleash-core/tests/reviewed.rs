@@ -43,6 +43,24 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
 }
 
 #[test]
+fn a_file_that_changed_again_shows_only_what_is_new() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let open = || {
+        let key = WorktreeKey::find(worktree.path()).unwrap();
+        ReviewedFiles::open(data.path(), key).unwrap()
+    };
+    let edited = change(&PATCH.replace("+three", "+four"));
+    assert_eq!(open().since_review(&edited, 9), None);
+
+    open().mark(&[&change(PATCH)]).unwrap();
+
+    assert_eq!(open().since_review(&change(PATCH), 9), None);
+    let since = open().since_review(&edited, 9).unwrap();
+    assert_eq!(since.changed_lines(), ["-three", "+four"]);
+    assert_eq!(since.closest_new_line_of(2), Some(2));
+}
+
+#[test]
 fn a_binary_file_comes_back_when_its_content_is_different() {
     let binary = |id: &str| change(&format!("index 111..{id}\nBinary files a and b differ\n"));
 

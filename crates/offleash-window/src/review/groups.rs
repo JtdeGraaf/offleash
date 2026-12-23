@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
-use offleash_core::groups::{Group, GroupKind};
+use offleash_core::groups::{Group, GroupKind, find_easy_to_miss};
 use rust_i18n::t;
 
 use crate::peek::Peek;
-use crate::review::live::{LiveChanges, new_diff, scroll_to_top};
+use crate::review::live::{LiveChanges, SinceReview, new_diff, scroll_to_top};
 use crate::review::{Content, Review};
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 
@@ -25,9 +25,11 @@ pub(super) struct ShownGroup {
     pub(super) diff: Entity<DiffState>,
 }
 
-/// A settings file with what changed in it, shown on the overview because it is easy to miss.
-pub(super) struct SettingsChange {
+/// A file with what changed in it, shown on the overview because it is easy to miss.
+pub(super) struct EasyToMiss {
     pub(super) path: SharedString,
+    /// Settings have a group of their own there.
+    pub(super) is_setting: bool,
     pub(super) lines: Vec<SharedString>,
     pub(super) hidden_lines: usize,
 }
@@ -93,29 +95,29 @@ impl LiveChanges {
                     .iter()
                     .filter_map(|path| by_path.get(path.as_str()).copied().cloned())
                     .collect(),
-                uses: group
-                    .uses
-                    .iter()
-                    .filter_map(|used| Some((numbers[used.group]?, used.names.join(", ").into())))
-                    .collect(),
             })
             .collect()
     }
 
-    pub(super) fn find_settings_changes(&self) -> Vec<SettingsChange> {
+    pub(super) fn list_easy_to_miss(&self) -> Vec<EasyToMiss> {
         let most_lines = self.settings.settings_lines_on_overview;
-        self.groups
+        let settings: HashSet<&String> = self
+            .groups
             .iter()
             .filter(|group| group.kind == GroupKind::Settings)
             .flat_map(|group| &group.paths)
+            .collect();
+        find_easy_to_miss(&self.groups, &self.settings.file_kinds)
+            .into_iter()
             .filter_map(|path| {
-                let lines = self.find_change(path)?.changed_lines();
-                Some(SettingsChange {
-                    path: path.clone().into(),
-                    hidden_lines: lines.len().saturating_sub(most_lines),
+                let change = self.find_change(path)?;
+                let lines = change.telling_lines(most_lines, &self.settings.comment_starts);
+                Some(EasyToMiss {
+                    path: path.to_owned().into(),
+                    is_setting: settings.contains(&change.path),
+                    hidden_lines: change.changed_lines().len() - lines.len(),
                     lines: lines
                         .into_iter()
-                        .take(most_lines)
                         .map(|line| line.to_owned().into())
                         .collect(),
                 })
@@ -151,8 +153,38 @@ impl LiveChanges {
     fn files_of(&self, group: &Group) -> Vec<DiffFile> {
         let paths = group.paths.iter();
         paths
-            .filter_map(|path| self.files.get(path).cloned())
+            .filter_map(|path| match self.shown_since_review(path) {
+                Some(since) => Some(since.file.clone()),
+                None => self.files.get(path).cloned(),
+            })
             .collect()
+    }
+
+    /// Null when a group shows the whole change of the file.
+    fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
+        let since = self.since_review.get(path);
+        since.filter(|_| !self.shown_whole.contains(path))
+    }
+
+    /// The files on this page that show only what is new since their review.
+    pub(super) fn files_since_review(&self) -> HashSet<SharedString> {
+        let Page::Group(shown) = &self.page else {
+            return HashSet::new();
+        };
+        let paths = self.groups[shown.number].paths.iter();
+        paths
+            .filter(|path| self.shown_since_review(path).is_some())
+            .map(|path| path.clone().into())
+            .collect()
+    }
+
+    /// The new line for an old one of a file that shows only what is new since its review.
+    pub(super) fn new_line_since_review(&self, line: &DiffLinePosition) -> Option<usize> {
+        if !matches!(self.page, Page::Group(_)) {
+            return None;
+        }
+        let since = self.shown_since_review(line.path())?;
+        since.change.closest_new_line_of(line.line())
     }
 
     /// The group with the first of these files that is still there.
@@ -162,6 +194,19 @@ impl LiveChanges {
 }
 
 impl Review {
+    pub(super) fn show_whole_change(&mut self, path: &str, is_whole: bool, cx: &mut Context<Self>) {
+        let Content::Changes(live) = &mut self.content else {
+            return;
+        };
+        if is_whole {
+            live.shown_whole.insert(path.to_owned());
+        } else {
+            live.shown_whole.remove(path);
+        }
+        live.refresh_group(&HashSet::from([path.to_owned()]), cx);
+        cx.notify();
+    }
+
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
         self.show_page(Page::Overview, cx);
@@ -380,7 +425,6 @@ mod tests {
                 state,
                 is_generated: false,
             }],
-            uses: Vec::new(),
         }
     }
 }

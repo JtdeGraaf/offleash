@@ -37,9 +37,6 @@ fn main() {
             group.unnamed_files,
             group.folder
         );
-        for used in &group.uses {
-            println!("   uses {}: {}", used.group, used.names.join(", "));
-        }
         for path in &group.paths {
             println!("   - {path}");
         }

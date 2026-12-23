@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
@@ -498,6 +500,13 @@ impl Review {
             ))
         });
         let reviewed = live.reviewed_paths.clone();
+        let since_review = live.files_since_review();
+        let shown_whole = match live.page {
+            Page::Group(_) => live.shown_whole.clone(),
+            Page::Overview | Page::AllChanges => HashSet::new(),
+        };
+        let marked = since_review.clone();
+        let quiet = cx.theme().muted_foreground;
         let review = cx.entity();
         let commented = review.clone();
         let shown = review.clone();
@@ -515,14 +524,28 @@ impl Review {
             .decorations(latest_edit)
             .render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
+                let is_since_review = marked.contains(&path);
+                let choice = (is_since_review || shown_whole.contains(path.as_str()))
+                    .then(|| show_since_review_choice(path.clone(), is_since_review, &review));
                 let review = review.clone();
-                Checkbox::new(SharedString::from(format!("review {path}")))
+                let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
                     .label(t!("review.reviewed").to_string())
                     .checked(reviewed.contains(path.as_str()))
                     .on_change(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
-                    })
+                    });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(is_since_review.then(|| {
+                        div()
+                            .text_color(quiet)
+                            .child(t!("review.since_review").to_string())
+                    }))
+                    .children(choice)
+                    .child(checkbox)
             });
         div()
             .size_full()
@@ -535,10 +558,33 @@ impl Review {
                 state,
                 move |position, cx| commented.read(cx).as_new_line(position),
                 opened,
+                &since_review,
                 cx,
             ))
             .into_any_element()
     }
+}
+
+fn show_since_review_choice(
+    path: SharedString,
+    is_since_review: bool,
+    review: &Entity<Review>,
+) -> Button {
+    let review = review.clone();
+    let text = if is_since_review {
+        t!("review.show_whole_change")
+    } else {
+        t!("review.show_since_review")
+    };
+    Button::new(SharedString::from(format!("since review {path}")))
+        .link()
+        .small()
+        .label(text.to_string())
+        .on_click(move |_, _, cx| {
+            review.update(cx, |review, cx| {
+                review.show_whole_change(&path, is_since_review, cx);
+            });
+        })
 }
 
 fn show_message(text: SharedString) -> AnyElement {

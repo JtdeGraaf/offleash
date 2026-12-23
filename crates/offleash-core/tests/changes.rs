@@ -223,6 +223,22 @@ fn finds_an_unchanged_line_in_the_new_code() {
 }
 
 #[test]
+fn telling_lines_leave_out_comments_unless_there_is_nothing_else() {
+    let comments = ["--".to_owned()];
+    let lines = |patch: &str| -> Vec<String> {
+        let change = change("a.sql", &format!("@@ -1 +1,4 @@\n{patch}"), 1);
+        let shown = change.telling_lines(2, &comments);
+        shown.into_iter().map(str::to_owned).collect()
+    };
+
+    assert_eq!(
+        lines("+-- Why.\n+\n+DROP TABLE a;\n+  -- And.\n-SELECT 1;\n+SELECT 2;\n"),
+        ["+DROP TABLE a;", "-SELECT 1;"]
+    );
+    assert_eq!(lines("+-- Why.\n"), ["+-- Why."]);
+}
+
+#[test]
 fn an_update_without_a_difference_has_no_edits() {
     let same = || vec![change("first.txt", "@@ -1 +1 @@\n-a\n+b\n", 1)];
     let mut changes = Changes::new(same());

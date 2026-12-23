@@ -95,7 +95,7 @@ overview:
     en: Continue reviewing
   progress:
     en: "%{reviewed} of %{count} files reviewed"
-  settings:
+  easy_to_miss:
     en: Easy to miss
   code:
     en: Code, in the order to read it
@@ -103,10 +103,6 @@ overview:
     en: Also changed
   files:
     en: "%{reviewed}/%{count} files"
-  use:
-    en: "%{names} (%{number})"
-  uses:
-    en: "Uses %{uses}"
   no_lines:
     en: Changed without lines to show, such as an image or a new name
   hidden_lines:
@@ -182,6 +178,12 @@ review:
     en: "New edits will not show up: %{reason}"
   no_usages:
     en: No usages found in this repository. A framework can still call it.
+  since_review:
+    en: Since your review
+  show_whole_change:
+    en: Show the whole change
+  show_since_review:
+    en: Show only what is new since your review
   go_to_change:
     en: Go to this change
   places:

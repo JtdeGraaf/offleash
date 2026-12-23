@@ -56,8 +56,10 @@ pub struct Settings {
     pub side_panel_width: u32,
     /// Of the code that opens under a line.
     pub opened_code_height: u32,
-    /// How many changed lines of each settings file the start page of a review shows.
+    /// How many changed lines of each easy to miss file the start page of a review shows.
     pub settings_lines_on_overview: usize,
+    /// Lines that start like this are left out there, as long as there are others.
+    pub comment_starts: Vec<String>,
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
@@ -76,6 +78,9 @@ pub struct FileKinds {
     /// Belongs next to code, such as database scripts, style sheets, and code in a language the index can't read.
     #[serde(deserialize_with = "read_file_patterns")]
     pub beside_code: GlobSet,
+    /// Changes to a database, which can't be undone by going back to the old code.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub migrations: GlobSet,
     /// Top folders with what the user sees, which are read before the rest.
     #[serde(deserialize_with = "read_file_patterns")]
     pub screen_folders: GlobSet,

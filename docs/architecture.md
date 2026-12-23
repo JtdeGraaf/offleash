@@ -20,6 +20,8 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
+- A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
+  of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
@@ -96,6 +98,9 @@ changed file is in exactly one group.
    they are alike and the group stays small enough. Its limits come from 20 real changes in four languages.
 5. `groups/order.rs` puts what uses something before it, finishes the frontend before the backend, and does not depend
    on what was edited last.
+
+The start page also shows the first changed lines of what is easy to miss: settings, and changes to a database, which
+stay in the group of their code.
 
 Hiding a real change is worse than showing a dull one, so when in doubt a file counts as code. Reviewed marks belong to
 files, not groups, because an edit can change the groups. Groups are worked out in the background after every edit.
