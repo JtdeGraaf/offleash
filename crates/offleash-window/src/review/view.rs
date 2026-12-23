@@ -22,7 +22,7 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{Comments, OpenedUnder};
-use crate::peek::{Peek, PeekContent, position_of};
+use crate::peek::{Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
 use crate::review::moved::show_ways_to_moved;
@@ -203,23 +203,32 @@ impl Review {
             .when(self.link.is_some(), |diff| {
                 diff.text_cursor(CursorStyle::PointingHand)
             })
-            .on_text_hover(move |position, modifiers, _, cx| {
-                let can_open = modifiers.secondary(cx);
-                review.update(cx, |review, cx| review.point_at(position, can_open, cx));
+            .on_text_hover(move |position, _, _, cx| {
+                review.update(cx, |review, cx| review.point_at(position, cx));
             })
             .on_text_click(move |position, click, window, cx| {
-                if !click.modifiers().secondary(cx) {
+                // Such as a variable, or a call into a library.
+                if clicked_review.read(cx).find_link(position).is_none() {
                     return false;
                 }
+                // The second click of a double click is there to select the word.
+                if click.click_count() > 1 {
+                    return true;
+                }
+                let way = if click.modifiers().secondary(cx) {
+                    WayToOpen::GoThere
+                } else {
+                    WayToOpen::Inline
+                };
                 let room = window.viewport_size().height - click.position().y;
                 clicked_review.update(cx, |review, cx| match link_in {
                     LinkIn::Changes => {
-                        review.follow_link(position, Some(position.position().clone()), cx);
+                        review.follow_link(position, way, Some(position.position().clone()), cx);
                         review.make_room_for_code(position.position(), room, cx);
                     }
                     LinkIn::Peek => {
                         let under = review.peek.as_ref().and_then(|peek| peek.under.clone());
-                        review.follow_link(position, under, cx);
+                        review.follow_link(position, way, under, cx);
                     }
                 });
                 true
@@ -271,11 +280,11 @@ impl Review {
                     .into_any_element(),
                 div().into_any_element(),
             ),
-            PeekContent::Choice(places) => (
+            PeekContent::Choice(places, way) => (
                 div()
                     .child(t!("review.places", count = places.len()).to_string())
                     .into_any_element(),
-                show_choice(places, peek.under.clone(), cx).into_any_element(),
+                show_choice(places, *way, peek.under.clone(), cx).into_any_element(),
             ),
             PeekContent::File(state) => {
                 let path = state.read(cx).files()[0].path().clone();
@@ -722,6 +731,7 @@ fn show_message(text: SharedString) -> AnyElement {
 
 fn show_choice(
     places: &[Place],
+    way: WayToOpen,
     under: Option<DiffLinePosition>,
     cx: &Context<Review>,
 ) -> impl IntoElement {
@@ -731,9 +741,9 @@ fn show_choice(
             .ghost()
             .small()
             .label(format!("{}:{}", place.path, place.line))
-            .on_click(
-                cx.listener(move |review, _, _, cx| review.open_code(&chosen, under.clone(), cx)),
-            )
+            .on_click(cx.listener(move |review, _, _, cx| {
+                review.open_place(&chosen, way, under.clone(), cx)
+            }))
     });
     div()
         .id("places")

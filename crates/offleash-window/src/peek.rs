@@ -18,11 +18,20 @@ pub struct Peek {
 
 pub enum PeekContent {
     Message(SharedString),
-    Choice(Vec<Place>),
+    /// Several places, and what happens with the one the reader picks.
+    Choice(Vec<Place>, WayToOpen),
     /// Where the line above it comes from.
     Commits(ShownCommits),
     /// A whole file.
     File(Entity<DiffState>),
+}
+
+/// What a click on a name does with the code it leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WayToOpen {
+    /// Shows it under the line, so the reader keeps their place.
+    Inline,
+    GoThere,
 }
 
 /// The commits of a line, one of them with its whole message.

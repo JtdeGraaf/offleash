@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, Entity};
 use offleash_core::index::Place;
 use rust_i18n::t;
 
-use crate::peek::{Peek, PeekContent, position_of};
+use crate::peek::{Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{jump_to_line, scroll_to_top};
 use crate::review::{Content, Review, ShownPlace};
@@ -63,20 +63,13 @@ impl Review {
     }
 
     /// Underlines the names in the line under the pointer that lead somewhere, and lights up the one that a click opens.
-    pub(super) fn point_at(
-        &mut self,
-        position: Option<&DiffTextPosition>,
-        can_open: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn point_at(&mut self, position: Option<&DiffTextPosition>, cx: &mut Context<Self>) {
         let line = position.map(|position| position.position());
         if self.hovered_links.as_ref().map(|(line, _)| line) != line {
             self.hovered_links = line.map(|line| (line.clone(), self.find_links(line)));
             cx.notify();
         }
-        let link = position
-            .filter(|_| can_open)
-            .and_then(|position| self.find_link(position));
+        let link = position.and_then(|position| self.find_link(position));
         if self.link != link {
             self.link = link;
             cx.notify();
@@ -103,17 +96,14 @@ impl Review {
         Some((line.clone(), columns))
     }
 
-    /// Opens what a name leads to under the line, so the reader keeps their place.
+    /// Opens what a name leads to. Null `under` when there is no line to show it under.
     pub(super) fn follow_link(
         &mut self,
         position: &DiffTextPosition,
+        way: WayToOpen,
         under: Option<DiffLinePosition>,
         cx: &mut Context<Self>,
     ) {
-        // Such as a variable, or a call into a library.
-        if self.find_link(position).is_none() {
-            return;
-        }
         let Content::Changes(live) = &self.content else {
             return;
         };
@@ -124,17 +114,30 @@ impl Review {
         let content = match places.as_slice() {
             [] => PeekContent::Message(t!("review.no_usages").to_string().into()),
             [place] => {
-                self.open_code(place, under, cx);
+                self.open_place(place, way, under, cx);
                 return;
             }
-            _ => PeekContent::Choice(places),
+            _ => PeekContent::Choice(places, way),
         };
         self.peek = Some(Peek { content, under });
         self.pause_following(cx);
         cx.notify();
     }
 
-    pub(super) fn open_code(
+    pub(super) fn open_place(
+        &mut self,
+        place: &Place,
+        way: WayToOpen,
+        under: Option<DiffLinePosition>,
+        cx: &mut Context<Self>,
+    ) {
+        match way {
+            WayToOpen::Inline => self.open_code(place, under, cx),
+            WayToOpen::GoThere => self.show_line(position_of(place), cx),
+        }
+    }
+
+    fn open_code(
         &mut self,
         place: &Place,
         under: Option<DiffLinePosition>,

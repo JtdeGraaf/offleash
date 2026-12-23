@@ -61,7 +61,8 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 | --- | --- |
 | F7, Shift+F7 | Next and previous change |
 | Ctrl+F, then Enter or F3 | Search in the code |
-| Ctrl+click | Open the code a name leads to |
+| Click on an underlined name | Show the code it leads to under the line |
+| Ctrl+click on an underlined name | Go to that code |
 | Click on a line number | Show the commits that changed the line |
 | Escape | Close what is open |
 

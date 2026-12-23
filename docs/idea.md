@@ -54,7 +54,7 @@ The app works out the order from the code itself. It starts at changed methods t
 
 Navigation works as in IntelliJ, inside the diff and in unchanged code:
 
-- **Ctrl+click** a call to go to the method, or a method name to see its usages.
+- **Click** a call to see the method under the line, or a method name to see its usages. **Ctrl+click** goes there.
 - **Peek** at code without leaving the diff, with back and forward.
 - **Callers on each changed method,** such as “5 callers, 2 not in this diff”. This points to code the change might break.
 - **Missing tests:** a mark on changed methods that no test calls directly.

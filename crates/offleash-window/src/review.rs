@@ -67,7 +67,7 @@ pub struct Review {
     content: Content,
     comments: Entity<Comments>,
     peek: Option<Peek>,
-    /// The name under the pointer while Ctrl is down.
+    /// The name under the pointer, when a click on it leads somewhere.
     link: Option<(DiffLinePosition, Range<usize>)>,
     /// The line under the pointer, with every name in it that leads somewhere.
     hovered_links: Option<(DiffLinePosition, Vec<Range<usize>>)>,
