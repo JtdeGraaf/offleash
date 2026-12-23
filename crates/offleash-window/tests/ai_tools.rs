@@ -103,6 +103,49 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
 }
 
 #[test]
+fn an_ai_tool_gets_comments_on_someone_elses_pull_request_after_the_review() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let open = |base: &str, link: &str| json!({ "folder": folder, "session_name": "Review", "base": base, "pull_request": link });
+    let link = "https://example.com/pull/7";
+
+    let wrong_link = tool.call("open_review", &open("main", "file:///C:/a.exe"));
+    assert_eq!(
+        wrong_link,
+        "file:///C:/a.exe is not a link that starts with https://."
+    );
+    let wrong_base = tool.call("open_review", &open("nowhere", link));
+    assert_eq!(wrong_base, "there is no branch or commit nowhere");
+    let requests = WindowRequests::open(data.path()).unwrap();
+    assert_eq!(requests.take().unwrap(), []);
+
+    tool.call("open_review", &open("main", link));
+    let asked = requests.take().unwrap().remove(0);
+    assert_eq!(asked.base.as_deref(), Some("main"));
+
+    let key = add_comment(folder, data.path(), "Keep this");
+    let place = json!({ "folder": folder });
+    assert_eq!(
+        tool.call("get_comments", &place),
+        "There are no open comments."
+    );
+    let store = CommentStore::open(data.path()).unwrap();
+    store.send_held(&key).unwrap();
+    let comments = tool.call("get_comments", &place);
+    assert!(comments.contains(link), "{comments}");
+    assert!(
+        comments.contains("They are for its author, not work for you."),
+        "{comments}"
+    );
+    assert!(
+        comments.ends_with("The user says: Keep this\n\n"),
+        "{comments}"
+    );
+}
+
+#[test]
 fn an_ai_tool_arranges_the_groups() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let folder = worktree.path();

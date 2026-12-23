@@ -19,6 +19,7 @@ use rust_i18n::t;
 use crate::background::BackgroundStore;
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::follow_line;
+use crate::comments::saved_in::ReadComments;
 pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
 use crate::time::text_for_age;
@@ -33,6 +34,10 @@ pub struct Comments {
     saved: Vec<SavedComment>,
     /// Every comment ever written here.
     history: Vec<Comment>,
+    /// The page of someone else's pull request. Null for the user's own work.
+    pull_request: Option<SharedString>,
+    /// The next try makes it the user's own work.
+    has_tried_to_end_pull_request: bool,
     /// Closed on this screen, so it can still be undone.
     closed: Vec<i64>,
     draft: Option<Draft>,
@@ -109,6 +114,8 @@ impl Comments {
             store: BackgroundStore::new(saved_in, cx),
             saved: Vec::new(),
             history: Vec::new(),
+            pull_request: None,
+            has_tried_to_end_pull_request: false,
             closed: Vec::new(),
             draft: None,
             files,
@@ -173,20 +180,19 @@ impl Comments {
         self.problem.as_ref()
     }
 
-    fn show_history(
-        &mut self,
-        history: Result<Vec<Comment>, CommentError>,
-        cx: &mut Context<Self>,
-    ) {
+    fn show_history(&mut self, read: Result<ReadComments, CommentError>, cx: &mut Context<Self>) {
         cx.notify();
-        self.history = match history {
-            Ok(history) => history,
+        let read = match read {
+            Ok(read) => read,
             Err(error) => {
                 let text = t!("comment.not_read", reason = error.text()).to_string();
                 self.problem = Some(text.into());
                 return;
             }
         };
+        self.history = read.history;
+        self.pull_request = read.pull_request.map(SharedString::from);
+        self.has_tried_to_end_pull_request = false;
         self.problem = None;
         let shown = std::mem::take(&mut self.saved);
         let open = self
@@ -397,6 +403,28 @@ impl Comments {
         self.count_held() > 0
     }
 
+    pub fn pull_request(&self) -> Option<&SharedString> {
+        self.pull_request.as_ref()
+    }
+
+    pub fn has_tried_to_end_pull_request(&self) -> bool {
+        self.has_tried_to_end_pull_request
+    }
+
+    /// From then on an agent changes the code for a comment, so the first try only warns.
+    pub fn end_pull_request_review(&mut self, cx: &mut Context<Self>) {
+        if !self.has_tried_to_end_pull_request {
+            self.has_tried_to_end_pull_request = true;
+            cx.notify();
+            return;
+        }
+        self.change_saved(
+            |saved_in| saved_in.store.end_pull_request_review(&saved_in.worktree),
+            |_, _| {},
+            cx,
+        );
+    }
+
     pub fn send_held(&self, cx: &mut Context<Self>) {
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
@@ -535,19 +563,6 @@ impl Comments {
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
-        // After the first one is held back, the user is collecting them.
-        let has_held = self.has_held();
-        let send = Button::new("save-comment")
-            .small()
-            .label(t!("comment.send").to_string())
-            .tooltip(t!("comment.send_reason").to_string())
-            .on_click(cx.listener(|comments, _, _, cx| comments.save(false, cx)));
-        let hold = Button::new("hold-comment")
-            .small()
-            .label(t!("comment.hold").to_string())
-            .tooltip(t!("comment.hold_reason").to_string())
-            .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
-        let (first, second) = if has_held { (hold, send) } else { (send, hold) };
         let cancel_text = if draft.has_tried_to_cancel {
             t!("comment.discard")
         } else {
@@ -572,11 +587,40 @@ impl Comments {
                 div()
                     .flex()
                     .gap_2()
-                    .child(first.primary())
-                    .child(second.ghost())
+                    .children(self.show_ways_to_save(cx))
                     .child(cancel),
             )
             .into_any_element()
+    }
+
+    /// The first one is also what Enter does.
+    fn show_ways_to_save(&self, cx: &Context<Self>) -> Vec<Button> {
+        if self.pull_request.is_some() {
+            let save = Button::new("save-comment")
+                .primary()
+                .small()
+                .label(t!("comment.save").to_string())
+                .tooltip(t!("comment.save_reason").to_string())
+                .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
+            return vec![save];
+        }
+        let send = Button::new("save-comment")
+            .small()
+            .label(t!("comment.send").to_string())
+            .tooltip(t!("comment.send_reason").to_string())
+            .on_click(cx.listener(|comments, _, _, cx| comments.save(false, cx)));
+        let hold = Button::new("hold-comment")
+            .small()
+            .label(t!("comment.hold").to_string())
+            .tooltip(t!("comment.hold_reason").to_string())
+            .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
+        // After the first one is held back, the user is collecting them.
+        let (first, second) = if self.has_held() {
+            (hold, send)
+        } else {
+            (send, hold)
+        };
+        vec![first.primary(), second.ghost()]
     }
 }
 
@@ -613,6 +657,14 @@ fn show_answer(answer: String, cx: &App) -> impl IntoElement {
         .border_l_2()
         .border_color(cx.theme().success)
         .child(answer)
+}
+
+/// Where an agent posted a comment. Null when its answer has no link.
+fn find_link(answer: &str) -> Option<&str> {
+    let link = answer
+        .split_whitespace()
+        .find(|word| word.starts_with("https://"))?;
+    Some(link.trim_end_matches(['.', ',', ')']))
 }
 
 fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
@@ -654,6 +706,15 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
                 comments.reply(id, window, cx);
             }))
     });
+    let link = comment.answer.as_deref().and_then(find_link);
+    let open = link.map(|link| {
+        let link = link.to_owned();
+        Button::new(("open-link", number))
+            .ghost()
+            .small()
+            .label(t!("comment.open_link").to_string())
+            .on_click(move |_, _, cx| cx.open_url(&link))
+    });
     let place = &comment.place;
     let lines = (place.lines_above > 0).then(|| {
         let first = place.line.saturating_sub(place.lines_above).max(1);
@@ -680,6 +741,7 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
                         .text_color(cx.theme().muted_foreground)
                         .child(text_for_status(comment)),
                 )
+                .children(open)
                 .children(reply)
                 .child(close),
         )
@@ -729,6 +791,20 @@ mod tests {
             comments.cancel(cx);
             assert!(!comments.is_writing(cx));
         });
+    }
+
+    #[test]
+    fn finds_the_link_in_an_answer() {
+        for (answer, link) in [
+            (
+                "Posted: https://a.b/pull/7#r1",
+                Some("https://a.b/pull/7#r1"),
+            ),
+            ("See https://a.b/7, on line 3", Some("https://a.b/7")),
+            ("It is checked on line 40", None),
+        ] {
+            assert_eq!(find_link(answer), link, "{answer}");
+        }
     }
 
     #[gpui_kit::test]

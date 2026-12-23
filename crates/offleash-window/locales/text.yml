@@ -60,6 +60,14 @@ pull_request:
     en: open
   open_in_browser:
     en: Open the pull request in your browser
+  of_someone_else:
+    en: "Someone else's pull request"
+  of_someone_else_hint:
+    en: An agent gets your comments when you finish the review, to check and post them. Click to open the pull request.
+  own:
+    en: This is my own work
+  really_own:
+    en: Agents will then change this code. Click again to confirm.
 session:
   open:
     en: Open in Claude
@@ -109,6 +117,12 @@ comment:
     en: Hold
   hold_reason:
     en: Keeps it until you send all your comments together
+  save:
+    en: Save
+  save_reason:
+    en: Stays here until you finish the review
+  open_link:
+    en: Open
   held:
     en: Not sent yet
   lines:
@@ -309,6 +323,8 @@ review:
     en: Open in your editor (F4)
   not_opened:
     en: "The file was not opened: %{reason}"
+  finish:
+    en: "Finish review: %{count}"
   send_comments:
     en: "Send comments: %{count}"
   not_live:

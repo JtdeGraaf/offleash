@@ -15,6 +15,7 @@ use crate::agent::{describe, describe_groups, describe_worktrees, read_comments}
 use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
+use crate::git::find_commit;
 use crate::groups::group_changes;
 use crate::inbox::{find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
@@ -87,6 +88,11 @@ struct OpenReview {
     file: Option<String>,
     /// A line in that file.
     line: Option<usize>,
+    /// The branch to compare with, such as the one a pull request goes into. Leave out to let Offleash find it.
+    base: Option<String>,
+    /// The link to the pull request, when it is not the user's own. Its comments then stay in Offleash until the user
+    /// finishes the review, and are for you to check and post, not to work on. Only the user can undo this.
+    pull_request: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -156,7 +162,16 @@ impl OffleashTools {
         if comments.is_empty() {
             return Ok("There are no open comments.".to_owned());
         }
-        Ok(describe(&comments, read_branch(&folder).as_deref()))
+        let pull_request = CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .pull_request_of(&worktree)
+            .map_err(as_text)?;
+        let branch = read_branch(&folder);
+        Ok(describe(
+            &comments,
+            branch.as_deref(),
+            pull_request.as_deref(),
+        ))
     }
 
     #[tool(
@@ -203,6 +218,13 @@ impl OffleashTools {
             .map_err(as_text)?;
         let worktree = find_worktree(&asked.folder, &settings).map_err(as_text)?;
         let shown = worktree.path.display().to_string();
+        if let Some(base) = &asked.base {
+            find_commit(&worktree.path, base).map_err(as_text)?;
+        }
+        // Before the user can see it and write a comment.
+        if let Some(link) = &asked.pull_request {
+            self.start_pull_request_review(&worktree.path, link)?;
+        }
         // The hook does this as well, and knows it better after Claude Code continued an older session. But not every
         // project has the hook.
         if let Some(session) = current_session() {
@@ -213,7 +235,7 @@ impl OffleashTools {
         }
         let request = WindowRequest {
             worktree: Some(worktree.path),
-            base: None,
+            base: asked.base,
             path: asked.file.map(|file| file.replace('\\', "/")),
             line: asked.line,
         };
@@ -268,6 +290,17 @@ impl OffleashTools {
 }
 
 impl OffleashTools {
+    fn start_pull_request_review(&self, folder: &Path, link: &str) -> Result<(), String> {
+        // The window opens it in the browser.
+        if !link.starts_with("https://") {
+            return Err(format!("{link} is not a link that starts with https://."));
+        }
+        CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .start_pull_request_review(&find_key(folder)?, link)
+            .map_err(as_text)
+    }
+
     fn read_changed_worktree(&self, folder: &Path) -> Result<ChangedWorktree, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()

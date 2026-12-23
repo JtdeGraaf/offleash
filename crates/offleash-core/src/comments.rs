@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
 use thiserror::Error;
 
 use crate::database::{Database, DatabaseError, check_version, open_database, read_version};
@@ -55,6 +55,9 @@ impl CommentPlace {
         }
     }
 }
+
+/// Whether the comments of worktree `?1` are held, whatever the user chose.
+const IS_FOR_PULL_REQUEST: &str = "EXISTS (SELECT 1 FROM pull_request_reviews WHERE worktree = ?1)";
 
 /// What the user writes on a line.
 pub struct NewComment<'a> {
@@ -150,12 +153,63 @@ impl CommentStore {
         Ok(Self(open_database(data_folder)?))
     }
 
+    /// The worktree has someone else's pull request. From now on every comment is held until the user sends them all.
+    pub fn start_pull_request_review(
+        &mut self,
+        worktree: &WorktreeKey,
+        link: &str,
+    ) -> Result<(), CommentError> {
+        self.change_pull_request(worktree, Some(link))
+    }
+
+    /// The user says the work is their own after all. What an agent has not seen stays held.
+    pub fn end_pull_request_review(&mut self, worktree: &WorktreeKey) -> Result<(), CommentError> {
+        self.change_pull_request(worktree, None)
+    }
+
+    fn change_pull_request(
+        &mut self,
+        worktree: &WorktreeKey,
+        link: Option<&str>,
+    ) -> Result<(), CommentError> {
+        check_version(&self.0)?;
+        let transaction = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Opening it again doesn't take back what the user just sent.
+        if read_pull_request(&transaction, worktree)?.is_some() != link.is_some() {
+            transaction.execute(
+                &format!("UPDATE comments SET is_held = 1 WHERE worktree = ?1 AND {UNSENT}"),
+                [&worktree.0],
+            )?;
+        }
+        match link {
+            Some(link) => transaction.execute(
+                "INSERT OR REPLACE INTO pull_request_reviews (worktree, link) VALUES (?1, ?2)",
+                [&worktree.0, link],
+            )?,
+            None => transaction.execute(
+                "DELETE FROM pull_request_reviews WHERE worktree = ?1",
+                [&worktree.0],
+            )?,
+        };
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The page of someone else's pull request. Null for the user's own work.
+    pub fn pull_request_of(&self, worktree: &WorktreeKey) -> Result<Option<String>, CommentError> {
+        Ok(read_pull_request(&self.0, worktree)?)
+    }
+
     pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
         let place = comment.place;
         self.to_change()?.execute(
-            "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at, branch,
-                                   is_held, lines_above)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            &format!(
+                "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at,
+                                       branch, is_held, lines_above)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11)"
+            ),
             params![
                 worktree.0,
                 comment.commit,
@@ -271,8 +325,9 @@ impl CommentStore {
             return Err(CommentError::NotFound(id));
         }
         transaction.execute(
-            "UPDATE comments SET text = ?2, is_held = ?3, answer = NULL, sent_at = NULL,
-                                 handled_at = NULL, closed_at = NULL
+            "UPDATE comments SET text = ?2, answer = NULL, sent_at = NULL,
+                                 handled_at = NULL, closed_at = NULL,
+                                 is_held = ?3 OR worktree IN (SELECT worktree FROM pull_request_reviews)
              WHERE id = ?1",
             params![id, text, is_held],
         )?;
@@ -329,6 +384,19 @@ impl CommentStore {
     ) -> Result<Vec<Comment>, CommentError> {
         Ok(select(&self.0, worktree, condition)?)
     }
+}
+
+fn read_pull_request(
+    connection: &Connection,
+    worktree: &WorktreeKey,
+) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row(
+            "SELECT link FROM pull_request_reviews WHERE worktree = ?1",
+            [&worktree.0],
+            |row| row.get(0),
+        )
+        .optional()
 }
 
 fn select(

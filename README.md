@@ -50,6 +50,17 @@ Optional: hooks hand new comments to Claude by themselves. This repository has t
 stopped, `offleash wait` keeps waiting for a week at most: when you comment on a review that session opened, it wakes up
 and goes on. No other session does.
 
+## Review a pull request
+
+Give Claude the link: "review https://github.com/a/b/pull/7 in Offleash". `scripts/install.sh` also installs the skill
+for it, `offleash-pr`. Claude fetches the pull request into its own worktree, without a branch, and opens it.
+
+For someone else's pull request, the bar above the review says so. Your comments then stay in Offleash until you click
+"Finish review". Claude checks them, posts the ones that are right as one review from your account, and answers the ones
+it doubts. Reply "post it anyway" and finish the review again to have it posted. Claude never approves or requests
+changes. That it doesn't change the code is an instruction to Claude; that it gets no comment before you finish is not:
+Offleash keeps them. The cross next to the text makes it your own work, and only you can do that.
+
 ## Several sessions at once
 
 Every review has its own tab, with the name the AI session gave itself. The last session that opens a worktree gets its

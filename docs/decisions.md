@@ -31,6 +31,15 @@ Offleash runs `gh`, and only to read. It has no login of its own and never sees 
 to keep GitHub tokens in Windows Credential Manager; Bitbucket has no such program, so that is still open.
 **Why:** Jan is logged in there already, and doesn't want to manage credentials in Offleash.
 
+## 2026-12-23 · Claude sets up pull requests and posts the comments, not Offleash
+
+Jan gives Claude a link. A skill fetches it into a worktree without a branch, and opens it. On someone else's pull
+request, comments are held until Jan finishes the review. Claude then checks them, posts the right ones as they were
+written, and comes back with the ones it doubts. Offleash has no list of pull requests, and no code for hosts beyond the
+status of a branch.
+**Why:** Claude can fetch, and works with every host, while a list repeats what the host's own page does. A comment on
+someone else's work must never turn into a change to it.
+
 ## 2026-12-23 · An answered comment gets a reply, and is not reopened
 
 A reply goes back to the agent with everything that was said before. There is no button that only reopens a comment.

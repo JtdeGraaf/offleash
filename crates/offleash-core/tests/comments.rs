@@ -12,6 +12,8 @@ use tempfile::TempDir;
 
 use repository::worktree_with_one_commit;
 
+const LINK: &str = "https://example.com/pull/7";
+
 #[test]
 fn a_comment_is_still_there_after_opening_the_store_again() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
@@ -46,7 +48,7 @@ fn a_comment_on_another_branch_says_so() {
     assert_eq!(comments[0].branch.as_deref(), Some("step-2"));
     assert_eq!(comments[1].branch, None);
     let mentions = |checked_out| {
-        let text = describe(&comments, checked_out);
+        let text = describe(&comments, checked_out, None);
         text.matches("in branch step-2").count()
     };
     assert_eq!(mentions(Some("main")), 1);
@@ -111,7 +113,7 @@ fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
         answer: "Done".to_owned(),
     };
     assert_eq!(sent_again[0].earlier, [earlier]);
-    assert!(describe(&sent_again, None).ends_with(
+    assert!(describe(&sent_again, None, None).ends_with(
         "The user said earlier: second\nThe answer was: Done\nThe user says: Not like that\n\n"
     ));
 }
@@ -155,6 +157,51 @@ fn an_agent_gets_a_held_comment_only_after_the_user_sends_it() {
 }
 
 #[test]
+fn comments_on_someone_elses_pull_request_are_always_held() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let held = |store: &CommentStore| {
+        let comments = store.read(&key).unwrap();
+        let held = comments.into_iter().filter(|comment| comment.is_held);
+        held.map(|comment| comment.text).collect::<Vec<_>>()
+    };
+    add(&store, &key, "before");
+    store.start_pull_request_review(&key, LINK).unwrap();
+    assert_eq!(store.pull_request_of(&key).unwrap().as_deref(), Some(LINK));
+
+    add(&store, &key, "after");
+    assert_eq!(held(&store), ["before", "after"]);
+    assert_eq!(store.read_open(&key).unwrap(), []);
+
+    // Another look at it doesn't take back what was sent.
+    store.send_held(&key).unwrap();
+    store.start_pull_request_review(&key, LINK).unwrap();
+    assert_eq!(held(&store), [""; 0]);
+
+    store.resolve(&key, 1, "I doubt it").unwrap();
+    store.reply(1, "post it anyway", false).unwrap();
+    assert_eq!(held(&store), ["post it anyway"]);
+}
+
+#[test]
+fn comments_that_were_for_a_pull_request_do_not_become_work_by_themselves() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    store.start_pull_request_review(&key, LINK).unwrap();
+    add(&store, &key, "for the author");
+    store.send_held(&key).unwrap();
+
+    store.end_pull_request_review(&key).unwrap();
+    add(&store, &key, "for the agent");
+
+    assert_eq!(store.pull_request_of(&key).unwrap(), None);
+    let sent = store.take_unsent(&key, <[_]>::len).unwrap();
+    assert_eq!(texts(&sent), ["for the agent"]);
+}
+
+#[test]
 fn a_comment_on_several_lines_says_which() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let store = open(&data);
@@ -168,7 +215,7 @@ fn a_comment_on_several_lines_says_which() {
     let comments = store.read(&key).unwrap();
 
     assert_eq!(comments[0].place, place);
-    assert!(describe(&comments, None).starts_with("Comment 1 on src/Page.java:10-12\n"));
+    assert!(describe(&comments, None, None).starts_with("Comment 1 on src/Page.java:10-12\n"));
 }
 
 #[test]

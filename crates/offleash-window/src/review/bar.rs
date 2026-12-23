@@ -152,20 +152,62 @@ impl LoadedReview {
             .child(side_by_side);
         let send = self.show_send(cx).map(IntoElement::into_any_element);
         let follow = self.is_live().then(|| self.show_follow(has_room, cx));
-        send.into_iter()
+        self.show_whose_work(cx)
+            .into_iter()
+            .chain(send)
             .chain([how_to_look.into_any_element()])
             .chain(follow.map(IntoElement::into_any_element))
             .collect()
     }
 
+    /// Null for the user's own work.
+    fn show_whose_work(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let comments = self.comments.read(cx);
+        let link = comments.pull_request()?.clone();
+        let whose = Button::new("others-pull-request")
+            .ghost()
+            .small()
+            .label(t!("pull_request.of_someone_else").to_string())
+            .tooltip(t!("pull_request.of_someone_else_hint").to_string())
+            .on_click(move |_, _, cx| cx.open_url(&link));
+        let end = Button::new("end-pull-request").ghost().small();
+        let end = if comments.has_tried_to_end_pull_request() {
+            end.label(t!("pull_request.really_own").to_string())
+        } else {
+            let text = t!("pull_request.own").to_string();
+            end.icon(IconName::Close)
+                .tooltip(text.clone())
+                .accessibility_label(text)
+        };
+        let end = end.on_click(cx.listener(|review, _, _, cx| {
+            review.comments.update(cx, |comments, cx| {
+                comments.end_pull_request_review(cx);
+            });
+        }));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .child(whose)
+                .child(end)
+                .into_any_element(),
+        )
+    }
+
     /// Null when no comment is waiting.
     fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
-        let held = self.comments.read(cx).count_held();
+        let comments = self.comments.read(cx);
+        let held = comments.count_held();
+        let label = if comments.pull_request().is_some() {
+            t!("review.finish", count = held)
+        } else {
+            t!("review.send_comments", count = held)
+        };
         (held > 0).then(|| {
             Button::new("send-comments")
                 .primary()
                 .small()
-                .label(t!("review.send_comments", count = held).to_string())
+                .label(label.to_string())
                 .on_click(cx.listener(|review, _, _, cx| {
                     review
                         .comments

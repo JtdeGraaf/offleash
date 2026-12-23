@@ -64,6 +64,7 @@ For local worktrees.
 Bitbucket first, then GitHub. Read only.
 
 - [x] Show the status of a branch's pull request on GitHub, through the GitHub CLI.
+- [x] Review someone else's pull request from its link. Claude sets it up, and checks and posts the comments afterwards.
 
 ## 3. Review in groups
 

@@ -21,6 +21,7 @@ const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 /// What the tool is called in Claude Code, after a part that depends on how the server was added.
 const OPEN_REVIEW: &str = "offleash__open_review";
 const NEW_COMMENTS: &str = include_str!("../agent-texts/new-comments.md");
+const PULL_REQUEST_COMMENTS: &str = include_str!("../agent-texts/pull-request-comments.md");
 
 #[derive(Debug, Error)]
 pub enum HookError {
@@ -232,7 +233,18 @@ fn hand_over_new(
         }
         // Before the comments are taken, because nobody else can write until that is done.
         let branch = read_branch(worktree.folder());
-        let describe = |comments: &[Comment]| describe_new(comments, worktree, branch.as_deref());
+        let pull_request = store.pull_request_of(worktree)?;
+        let describe = |comments: &[Comment], count: usize| {
+            let link = pull_request.as_deref();
+            let text = describe_new(&comments[..count], worktree, branch.as_deref(), link);
+            match comments.len() - count {
+                // They are posted together.
+                left if left > 0 && link.is_some() => format!(
+                    "{text}There are more comments: {left}. Read them with `get_comments` before you post anything.\n"
+                ),
+                _ => text,
+            }
+        };
         let mut handed_over = Ok(());
         let taken = store.take_unsent(worktree, |comments| {
             if comments.is_empty() {
@@ -240,10 +252,10 @@ fn hand_over_new(
             }
             // One very long comment still has to arrive some time.
             let count = (1..=comments.len())
-                .take_while(|&count| describe(&comments[..count]).len() <= longest_text)
+                .take_while(|&count| describe(comments, count).len() <= longest_text)
                 .count()
                 .max(1);
-            handed_over = hand_over(&describe(&comments[..count]));
+            handed_over = hand_over(&describe(comments, count));
             if handed_over.is_ok() { count } else { 0 }
         })?;
         handed_over.map_err(HookError::SessionGone)?;
@@ -254,17 +266,35 @@ fn hand_over_new(
     Ok(false)
 }
 
-fn describe_new(comments: &[Comment], worktree: &WorktreeKey, branch: Option<&str>) -> String {
+fn describe_new(
+    comments: &[Comment],
+    worktree: &WorktreeKey,
+    branch: Option<&str>,
+    pull_request: Option<&str>,
+) -> String {
+    let introduction = match pull_request {
+        // It comes with the comments.
+        Some(_) => "",
+        None => NEW_COMMENTS,
+    };
     format!(
-        "{NEW_COMMENTS}\nThe comments are about the worktree {}.\n\n{}",
+        "{introduction}\nThe comments are about the worktree {}.\n\n{}",
         worktree.folder().display(),
-        describe(comments, branch)
+        describe(comments, branch, pull_request)
     )
 }
 
 /// Comments as an AI tool reads them. `checked_out` is the branch it works on, null when it is on none.
-pub fn describe(comments: &[Comment], checked_out: Option<&str>) -> String {
-    let mut text = String::new();
+/// `pull_request` is the page of someone else's, with what to do then.
+pub fn describe(
+    comments: &[Comment],
+    checked_out: Option<&str>,
+    pull_request: Option<&str>,
+) -> String {
+    let mut text = match pull_request {
+        Some(link) => format!("{}\n", PULL_REQUEST_COMMENTS.replace("{link}", link)),
+        None => String::new(),
+    };
     for comment in comments {
         let place = &comment.place;
         let removed = match place.side {
@@ -285,6 +315,9 @@ pub fn describe(comments: &[Comment], checked_out: Option<&str>) -> String {
             place.code.trim()
         )
         .expect("writing to a string never fails");
+        if pull_request.is_some() {
+            writeln!(text, "Commit: {}", comment.commit).expect("writing to a string never fails");
+        }
         for exchange in &comment.earlier {
             let Exchange { text: said, answer } = exchange;
             writeln!(

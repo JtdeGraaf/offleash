@@ -134,6 +134,52 @@ fn a_comment_that_can_not_be_saved_keeps_its_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
+    cx: &mut TestAppContext,
+) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("whose it is", |window, _| {
+        window.try_find("others-pull-request").is_some()
+    });
+
+    program.write_comment("Why?");
+    program.cx.update(|window, _| {
+        assert!(window.try_find("hold-comment").is_none());
+    });
+    program.press("enter");
+    program.wait_until("the held comment", |program| {
+        program.count_held(&worktree) == Some(1)
+    });
+
+    program.wait_for("the finish button", |window, _| {
+        window.try_find("send-comments").is_some()
+    });
+    program.click("send-comments");
+    program.wait_until("the sent comment", |program| {
+        program.count_held(&worktree) == Some(0)
+    });
+}
+
+#[gpui_kit::test]
+fn a_pull_request_only_becomes_own_work_after_a_second_click(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("whose it is", |window, _| {
+        window.try_find("end-pull-request").is_some()
+    });
+
+    program.click("end-pull-request");
+    assert!(program.is_pull_request(&worktree));
+    program.click("end-pull-request");
+    program.wait_until("own work", |program| !program.is_pull_request(&worktree));
+}
+
+#[gpui_kit::test]
 fn a_mark_that_can_not_be_saved_is_taken_back(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -375,6 +421,40 @@ impl<'a> Program<'a> {
         self.press("alt-c");
         self.cx.update(|window, cx| window.input(text, cx));
         assert!(self.is_writing());
+    }
+
+    fn click(&mut self, id: &'static str) {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn start_pull_request_review(&self, worktree: &TempDir) {
+        run_slow_work(|| {
+            let mut store = CommentStore::open(self.data.path()).unwrap();
+            let link = "https://example.com/pull/7";
+            store
+                .start_pull_request_review(&key_of(worktree), link)
+                .unwrap();
+        });
+    }
+
+    fn is_pull_request(&self, worktree: &TempDir) -> bool {
+        run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            store.pull_request_of(&key_of(worktree)).unwrap().is_some()
+        })
+    }
+
+    /// Null when the worktree has no open comments.
+    fn count_held(&self, worktree: &TempDir) -> Option<usize> {
+        run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            let counts = store.count_by_worktree().unwrap();
+            Some(counts.get(&key_of(worktree))?.held)
+        })
     }
 
     fn press(&mut self, keys: &str) {

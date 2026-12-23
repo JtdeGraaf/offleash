@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 12] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -23,6 +23,7 @@ const STEPS: [&str; 11] = [
     include_str!("../database/9-session-status.sql"),
     include_str!("../database/10-waiting-process.sql"),
     include_str!("../database/11-request-queue.sql"),
+    include_str!("../database/12-pull-request-reviews.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -147,6 +148,7 @@ mod tests {
         "b62583151511da29",
         "2d80ea4c33b0eeaa",
         "63c566aec71ef651",
+        "b2b829fad8325b4d",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -157,7 +159,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 6] = [
+    const SAVED: [Saved; 7] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -198,6 +200,12 @@ mod tests {
                      INSERT INTO review_sessions (worktree, session) VALUES ('shop', 's1')",
             read: "SELECT name || worktree FROM sessions JOIN review_sessions ON session = id",
             expected: "Fix loginshop",
+        },
+        Saved {
+            version: 12,
+            insert: "INSERT INTO pull_request_reviews (worktree, link) VALUES ('shop', 'https://a/1')",
+            read: "SELECT worktree || link FROM pull_request_reviews",
+            expected: "shophttps://a/1",
         },
     ];
 

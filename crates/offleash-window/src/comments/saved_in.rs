@@ -16,6 +16,13 @@ pub struct SavedIn {
     pub known_version: Option<i64>,
 }
 
+/// What is saved for a worktree.
+pub(super) struct ReadComments {
+    pub history: Vec<Comment>,
+    /// The page of someone else's pull request. Null for the user's own work.
+    pub pull_request: Option<String>,
+}
+
 /// The code that is on screen.
 #[derive(Clone)]
 pub struct ShownCode {
@@ -35,12 +42,15 @@ impl ShownCode {
 }
 
 impl SavedIn {
-    pub(super) fn read(&self) -> Result<Vec<Comment>, CommentError> {
-        self.store.read_all(&self.worktree)
+    pub(super) fn read(&self) -> Result<ReadComments, CommentError> {
+        Ok(ReadComments {
+            history: self.store.read_all(&self.worktree)?,
+            pull_request: self.store.pull_request_of(&self.worktree)?,
+        })
     }
 
     /// Null when nothing is different. After a mistake it reads everything again.
-    pub(super) fn read_changed(&mut self) -> Result<Option<Vec<Comment>>, CommentError> {
+    pub(super) fn read_changed(&mut self) -> Result<Option<ReadComments>, CommentError> {
         let known_version = self.known_version.take();
         let version = self.store.version()?;
         let changed = if known_version == Some(version) {

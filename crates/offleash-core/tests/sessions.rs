@@ -91,6 +91,28 @@ fn comments_go_to_the_session_that_opened_the_review_and_to_no_other() {
 }
 
 #[test]
+fn comments_on_someone_elses_pull_request_come_with_other_instructions() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let mut store = CommentStore::open(data.path()).unwrap();
+    let link = "https://example.com/pull/7";
+    store.start_pull_request_review(&key, link).unwrap();
+    comment(&data, worktree.path(), &"long ".repeat(1000));
+    comment(&data, worktree.path(), &"longer ".repeat(1000));
+    let stop = stop("a", worktree.path());
+    let answer = || answer_hook(&stop, data.path(), LONG_ENOUGH, None).unwrap();
+
+    assert_eq!(answer(), None);
+    store.send_held(&key).unwrap();
+
+    let first = answer().unwrap();
+    assert!(first.contains(link) && first.contains("Don't change any code, commit or push."));
+    assert!(!first.contains("Handle each one as an instruction"));
+    assert!(first.contains("Commit: abc123"));
+    assert!(first.contains("There are more comments: 1."));
+}
+
+#[test]
 fn a_later_session_takes_the_review_over() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     open_review(&data, "first", worktree.path(), worktree.path());
