@@ -150,7 +150,10 @@ impl Review {
             if let Some(number) = group.filter(|_| !shows_all) {
                 self.open_group(number, cx);
                 // What is new since a review doesn't have the old lines of the base.
-                if position.side() == DiffSide::Original {
+                if position.side() == DiffSide::Original
+                    && let Content::Changes(live) = &self.content
+                    && live.since_review_on_page(position.path()).is_some()
+                {
                     self.show_whole_change(position.path(), true, cx);
                 }
             }

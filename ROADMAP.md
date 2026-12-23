@@ -72,6 +72,12 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] Small repeated edits, comments, translations and generated files apart, with one tick for each kind.
 - [x] Unfold the code above and below a change.
 - [x] Open called code right under the line.
+- [x] Step from change to change with F7, through all groups.
+- [x] Search in the code on screen with Ctrl+F.
+- [x] See which commit a line comes from.
+- [x] Name files that usually change along with a changed one, but didn't this time.
+- [x] Show moved code as moved, also between files.
+- [ ] Hide changes of only spaces, comment on several lines at once, and open a line in the editor.
 - [ ] Code that was unfolded folds again when another file in the group is edited. GPUI Kit forgets it.
 - [ ] Links on constants. They only follow functions and classes now.
 - [ ] Jan judges it on a real ticket: does it review easier than the list of files?

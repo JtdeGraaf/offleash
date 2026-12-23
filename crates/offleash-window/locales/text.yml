@@ -92,6 +92,17 @@ group:
     en: "Usually changes along, but not this time:"
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
+moved:
+  from:
+    en: "Moved from %{path}:%{line}"
+  from_changed:
+    en: "Moved from %{path}:%{line}, with changes"
+  to:
+    en: "Moved to %{path}:%{line}"
+  to_changed:
+    en: "Moved to %{path}:%{line}, with changes"
+  count:
+    en: "%{count} lines moved"
 origin:
   not_committed:
     en: This line is not committed yet.

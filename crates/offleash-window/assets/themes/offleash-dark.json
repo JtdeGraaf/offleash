@@ -62,6 +62,8 @@
         "success.foreground": "#1c1d1f",
         "danger.background": "#e08078",
         "danger.foreground": "#1c1d1f",
+        "info.background": "#33304a",
+        "info.foreground": "#e3e4e6",
         "warning.background": "#e0b45c",
         "warning.foreground": "#1c1d1f"
       },

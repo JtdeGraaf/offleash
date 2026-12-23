@@ -1,6 +1,7 @@
 mod arranging;
 mod groups;
 mod live;
+mod moved;
 mod navigation;
 mod overview;
 mod past;
@@ -283,6 +284,7 @@ impl Review {
             groups: look.grouped.grouping.groups,
             easy_to_miss_paths: look.grouped.grouping.easy_to_miss,
             missing: look.grouped.missing,
+            moved: look.grouped.moved,
             arrangements: look.arrangements,
             worktree: look.worktree,
             arranged: look.arranged,

@@ -21,9 +21,11 @@ use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::groups::{Group, Grouping, group_changes};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
+use offleash_core::moved::{MovedCode, find_moved_code};
 use offleash_core::reviewed::{ReviewState, ReviewedFiles};
 use offleash_core::settings::{
-    FileKinds, HistorySettings, Settings, SettingsError, SettingsFile, find_data_folder,
+    FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
+    find_data_folder,
 };
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 use rust_i18n::t;
@@ -56,6 +58,7 @@ pub(super) struct LiveChanges {
     pub(super) easy_to_miss_paths: Vec<String>,
     /// Files that usually change along with one that did.
     pub(super) missing: Vec<MissingFile>,
+    pub(super) moved: Vec<MovedCode>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
@@ -106,11 +109,13 @@ pub(super) struct Source {
     languages: Arc<Languages>,
     past: Arc<PastChanges>,
     history: HistorySettings,
+    moved_code: MovedCodeSettings,
 }
 
 pub(super) struct GroupedChanges {
     pub(super) grouping: Grouping,
     pub(super) missing: Vec<MissingFile>,
+    pub(super) moved: Vec<MovedCode>,
 }
 
 /// What a worktree looks like after an edit.
@@ -188,6 +193,7 @@ impl Source {
         GroupedChanges {
             grouping: group_changes(index, changes, &self.file_kinds, arranged),
             missing: self.past.find_missing(&self.root, changes, &self.history),
+            moved: find_moved_code(changes, &self.moved_code),
         }
     }
 }
@@ -370,6 +376,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         root: root.clone(),
         past: Arc::new(past),
         history: settings.history.clone(),
+        moved_code: settings.moved_code.clone(),
     };
     let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
     let arrangements = Arrangements::open(&data_folder)?;

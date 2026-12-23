@@ -17,7 +17,8 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
 
 - `review.rs` reads the changes and the index in the background and takes over new edits. In `review/`, `live.rs` has
   the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page, `navigation.rs` links and going back, and `view.rs` the drawing.
+  page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
@@ -110,6 +111,19 @@ Hiding a real change is worse than showing a dull one, so when in doubt a file c
 files, not groups, because an edit can change the groups. Groups are worked out in the background after every edit.
 
 `cargo run -p offleash-core --release --example groups_trial -- <folder> <base>` prints the groups of a real change, to judge by hand.
+
+## What is told about a change
+
+- `origin.rs` finds the commit a line comes from with `git blame`, only when the reader clicks its number. Removed lines
+  are looked up where the worktree left its base.
+- `companions.rs` reads which files changed together in the last commits, once when a worktree opens. A file is named
+  when it nearly always changes along with a changed one and didn't this time. Generated files, documentation and very
+  large commits don't count.
+- `moved.rs` pairs removed lines with the same added lines, in all changed files at once and without looking at
+  indentation. Every line moves only once. Code that only got another indentation in its place doesn't count as moved.
+
+Their limits are in the settings, under `history` and `movedCode`.
+`cargo run -p offleash-core --release --example moved_trial -- <folder> <base>` prints the moved code of a real change.
 
 ## Reading worktrees
 

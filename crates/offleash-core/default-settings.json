@@ -59,6 +59,12 @@
     "timesTogether": 5,
     "shareTogether": 0.8
   },
+  "movedCode": {
+    "lines": 3,
+    "letters": 40,
+    "linesBetween": 3,
+    "mostPlaces": 50
+  },
   "watch": {
     "quietMilliseconds": 300,
     "longestWaitMilliseconds": 1000,

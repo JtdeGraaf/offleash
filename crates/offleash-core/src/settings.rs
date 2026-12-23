@@ -69,6 +69,7 @@ pub struct Settings {
     pub generated_files: GlobSet,
     pub file_kinds: FileKinds,
     pub history: HistorySettings,
+    pub moved_code: MovedCodeSettings,
     pub watch: WatchSettings,
 }
 
@@ -84,6 +85,20 @@ pub struct HistorySettings {
     pub times_together: usize,
     /// At least this part of the times the other file changed, where 1 is always.
     pub share_together: f64,
+}
+
+/// When removed code that was added somewhere else counts as moved.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MovedCodeSettings {
+    /// At least this many lines that are not empty.
+    pub lines: usize,
+    /// At least this many letters and digits in those lines.
+    pub letters: usize,
+    /// At most this many changed lines between two pieces that moved together.
+    pub lines_between: usize,
+    /// A line that was added in more places than this doesn't tell where code went.
+    pub most_places: usize,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.

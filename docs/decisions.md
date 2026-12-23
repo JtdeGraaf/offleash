@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · Git's history only speaks up when it has something to say
+
+A line's commit shows after a click on its number, and a group page names files that usually change along but didn't
+this time. There are no marks for files that changed often, and no review commit by commit.
+**Why:** Jan wants to use the history without it being in your face. A file that changes often is not a problem by
+itself, while a forgotten companion can be. On 243 past commits of slop-overflow and huusplat, 54 would have had such a
+line, and 42 of the 108 named files did change shortly after.
+
 ## 2026-12-23 · An AI tool may arrange the groups, but not hide anything
 
 Through MCP it can make, name, reorder and explain groups. Files it leaves out keep a group of Offleash's own, "Easy to

@@ -5,7 +5,7 @@ again when they are ready for review. It opens local worktrees and pull requests
 
 There is no AI in the program. AI tools can control it from outside through MCP.
 
-**Status:** foundation only. The app opens an empty window. Next is the feasibility test in [ROADMAP.md](ROADMAP.md).
+**Status:** a prototype for local worktrees. Pull requests come later. See [ROADMAP.md](ROADMAP.md).
 
 ## Build and run
 
@@ -49,6 +49,16 @@ Optional: hooks hand new comments to Claude by themselves while it is still work
 `.claude/settings.json`; copy the `hooks` part to `~/.claude/settings.json` to have them everywhere. The first runs
 after every step Claude takes, the second when it is about to stop. Claude does not wake up for a comment you write
 after that.
+
+## Keys in a review
+
+| Key | What it does |
+| --- | --- |
+| F7, Shift+F7 | Next and previous change |
+| Ctrl+F, then Enter or F3 | Search in the code |
+| Ctrl+click | Open the code a name leads to |
+| Click on a line number | Show the commit the line comes from |
+| Escape | Close what is open |
 
 ## From a terminal
 

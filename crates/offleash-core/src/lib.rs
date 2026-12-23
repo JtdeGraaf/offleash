@@ -13,6 +13,7 @@ pub mod inbox;
 pub mod index;
 pub mod language;
 pub mod mcp;
+pub mod moved;
 pub mod origin;
 mod patch;
 pub mod reviewed;

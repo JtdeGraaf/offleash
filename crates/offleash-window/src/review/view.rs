@@ -25,6 +25,7 @@ use crate::comments::{Comments, OpenedUnder};
 use crate::peek::{Peek, PeekContent, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::moved::show_ways_to_moved;
 use crate::review::past::{show_commit, show_missing};
 use crate::review::stepping::Step;
 use crate::review::{Content, Review};
@@ -580,7 +581,7 @@ impl Review {
         cx: &Context<Self>,
     ) -> AnyElement {
         let current_change = self.current_change.iter().map(|current| &current.line);
-        let marked_lines = live.latest_edit.iter().chain(current_change).map(|line| {
+        let current_lines = live.latest_edit.iter().chain(current_change).map(|line| {
             DiffDecoration::new(DiffLineRange::new(
                 line.path().clone(),
                 line.side(),
@@ -588,6 +589,9 @@ impl Review {
                 line.line(),
             ))
         });
+        // The last one on a line is shown, so the change the reader is at wins.
+        let marked_lines = live.mark_moved(cx).into_iter().chain(current_lines);
+        let moved_counts = live.count_moved();
         let reviewed = live.reviewed_paths.clone();
         let since_review = live.files_since_review();
         let shown_whole = match live.page {
@@ -616,6 +620,10 @@ impl Review {
                 let is_since_review = marked.contains(&path);
                 let choice = (is_since_review || shown_whole.contains(path.as_str()))
                     .then(|| show_since_review_choice(path.clone(), is_since_review, &review));
+                let moved = moved_counts.get(&path).map(|count| {
+                    let text = t!("moved.count", count = count).to_string();
+                    div().text_color(quiet).child(text)
+                });
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
@@ -628,6 +636,7 @@ impl Review {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .children(moved)
                     .children(is_since_review.then(|| {
                         div()
                             .text_color(quiet)
@@ -636,6 +645,7 @@ impl Review {
                     .children(choice)
                     .child(checkbox)
             });
+        let diff = show_ways_to_moved(diff, live, cx.entity());
         div()
             .size_full()
             // Any way of moving through the code means the reader takes over.

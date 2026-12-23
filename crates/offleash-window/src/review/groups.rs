@@ -137,6 +137,7 @@ impl LiveChanges {
         let before = std::mem::replace(&mut self.groups, grouped.grouping.groups);
         self.easy_to_miss_paths = grouped.grouping.easy_to_miss;
         self.missing = grouped.missing;
+        self.moved = grouped.moved;
         if let Page::Group(shown) = &self.page {
             let paths = &before[shown.number].paths;
             let top = shown.diff.read(cx).top_visible_line(DiffSide::Modified);
