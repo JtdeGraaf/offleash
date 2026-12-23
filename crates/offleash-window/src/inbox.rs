@@ -1,6 +1,4 @@
-mod open_pull_requests;
-
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -19,7 +17,7 @@ use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
-use offleash_core::pull_requests::PullRequest;
+use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
 use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
@@ -27,12 +25,9 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
-use crate::inbox::open_pull_requests::ReadPullRequests;
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::session::show_status;
 use crate::time::text_for_age;
-
-pub use crate::inbox::open_pull_requests::PullRequestOpened;
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
 /// Without this much, the branch needs the room of what the tabs and the ticket tell too.
@@ -43,16 +38,12 @@ pub struct Inbox {
     data_folder: Arc<Path>,
     found: Option<Result<Found, SharedString>>,
     shows_older: bool,
-    /// Why the last thing the user asked for did not happen.
+    /// Why the last chosen folder was not added.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
     /// By the folder of the repository.
     pull_requests: HashMap<PathBuf, ReadPullRequests>,
     reading_pull_requests: Option<Task<()>>,
-    /// Repositories with all their pull requests in sight.
-    unfolded: HashSet<PathBuf>,
-    /// Looks up the pull request the user clicked on.
-    opening: Option<Task<()>>,
     /// Made on the first draw, because it needs the window.
     search: Option<Entity<InputState>>,
 }
@@ -60,7 +51,6 @@ pub struct Inbox {
 pub struct WorktreeOpened(pub Worktree);
 
 impl EventEmitter<WorktreeOpened> for Inbox {}
-impl EventEmitter<PullRequestOpened> for Inbox {}
 
 struct Found {
     settings: Settings,
@@ -73,6 +63,14 @@ struct Found {
 struct ReadRepository {
     worktrees: Vec<Worktree>,
     reviews: HashMap<PathBuf, ReviewSoFar>,
+}
+
+/// What GitHub said the last time.
+#[derive(Default)]
+struct ReadPullRequests {
+    by_branch: PullRequestsByBranch,
+    /// Why there is nothing newer.
+    problem: Option<SharedString>,
 }
 
 /// What the user did with a worktree.
@@ -151,6 +149,17 @@ impl Found {
         })
     }
 
+    /// Work with open comments isn't done, however old it is.
+    fn is_active(&self, entry: &Entry, now: SystemTime) -> bool {
+        let days = self.settings.active_days;
+        entry.worktrees.iter().any(|one| {
+            let review = self.review_of(one);
+            let has_comments =
+                review.is_some_and(|review| review.comments != CommentCounts::default());
+            one.is_active(now, days) || has_comments
+        })
+    }
+
     fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.problems().next().is_none()
     }
@@ -166,45 +175,42 @@ impl Inbox {
             reading: None,
             pull_requests: HashMap::new(),
             reading_pull_requests: None,
-            unfolded: HashSet::new(),
-            opening: None,
             search: None,
         }
-    }
-
-    #[cfg(test)]
-    pub fn has_notice(&self) -> bool {
-        self.notice.is_some()
-    }
-
-    #[cfg(test)]
-    pub fn has_asked_about(&self, repository: &Path) -> bool {
-        self.pull_requests.contains_key(repository)
     }
 
     pub fn pause(&mut self) {
         self.reading = None;
         self.reading_pull_requests = None;
-        self.opening = None;
+    }
+
+    fn keep_reading_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let data_folder = self.data_folder.clone();
+        self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
+            loop {
+                let file = SettingsFile::in_folder(&data_folder);
+                let read = run_in_background(cx, move || file.read());
+                // Reading the worktrees tells about a mistake in the settings.
+                let Ok(settings) = read.await else {
+                    return;
+                };
+                let readings: Vec<Task<()>> = settings
+                    .repositories
+                    .iter()
+                    .map(|folder| read_pull_requests_aside(inbox.clone(), folder, cx))
+                    .collect();
+                for reading in readings {
+                    reading.await;
+                }
+                let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
+                cx.background_executor().timer(pause).await;
+            }
+        }));
     }
 
     fn pull_request_of(&self, worktree: &Worktree, found: &Found) -> Option<&PullRequest> {
         let read = self.pull_requests.get(found.repository_of(worktree)?)?;
-        read.found.by_branch.get(worktree.branch.as_ref()?)
-    }
-
-    /// Work with open comments or an open pull request isn't done, however old it is.
-    fn is_active(&self, entry: &Entry, found: &Found, now: SystemTime) -> bool {
-        let days = found.settings.active_days;
-        entry.worktrees.iter().any(|one| {
-            let review = found.review_of(one);
-            let has_comments =
-                review.is_some_and(|review| review.comments != CommentCounts::default());
-            let pull_request = self.pull_request_of(one, found);
-            one.is_active(now, days)
-                || has_comments
-                || pull_request.is_some_and(PullRequest::is_open)
-        })
+        read.by_branch.get(worktree.branch.as_ref()?)
     }
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
@@ -313,16 +319,14 @@ impl Inbox {
         let search = search.map_or(String::new(), |search| {
             search.read(cx).value().trim().to_lowercase()
         });
-        let pull_requests = self.show_pull_requests(found, &search, cx);
-        let is_nothing_found = !search.is_empty()
-            && pull_requests.is_empty()
-            && !found.entries.iter().any(|entry| is_found(entry, &search));
+        let is_nothing_found =
+            !search.is_empty() && !found.entries.iter().any(|entry| is_found(entry, &search));
         let (active, older): (Vec<&Entry>, Vec<&Entry>) = found
             .entries
             .iter()
             .filter(|entry| is_found(entry, &search))
             // Nobody searches for something to be told that it is old.
-            .partition(|entry| !search.is_empty() || self.is_active(entry, found, now));
+            .partition(|entry| !search.is_empty() || found.is_active(entry, now));
         let older_count = older.len();
         let shown_older = if self.shows_older { older } else { Vec::new() };
 
@@ -337,7 +341,7 @@ impl Inbox {
             .into_iter()
             .chain(shown_older)
             .map(|entry| self.show_entry(entry, found, now, has_room, cx));
-        let unread_pull_requests = found.repositories.iter().filter_map(|(folder, _)| {
+        let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
             let problem = self.pull_requests.get(folder)?.problem.clone()?;
             Some(Label::new(problem).text_color(cx.theme().muted_foreground))
         });
@@ -351,19 +355,17 @@ impl Inbox {
             .pb_4()
             .overflow_y_scroll()
             .children(problems)
-            .children(unread_pull_requests)
+            .children(github_problems)
             .children(unread)
             .children(entries)
             .children(is_nothing_found.then(|| {
                 Label::new(t!("inbox.not_found").to_string())
                     .text_color(cx.theme().muted_foreground)
             }));
-        list.children((older_count > 0).then(|| self.show_older_toggle(older_count, cx)))
-            .children(pull_requests)
-            .into_any_element()
-    }
+        if older_count == 0 {
+            return list.into_any_element();
+        }
 
-    fn show_older_toggle(&self, older_count: usize, cx: &Context<Self>) -> impl IntoElement {
         let label = if self.shows_older {
             t!("inbox.hide_older")
         } else {
@@ -377,7 +379,8 @@ impl Inbox {
                 inbox.shows_older = !inbox.shows_older;
                 cx.notify();
             }));
-        div().flex().flex_none().pt_2().child(toggle)
+        list.child(div().flex().pt_2().child(toggle))
+            .into_any_element()
     }
 
     fn show_entry(
@@ -666,6 +669,36 @@ fn read_aside(
                 found.take_over(&folder, read);
                 cx.notify();
             }
+        });
+    })
+}
+
+fn read_pull_requests_aside(inbox: WeakEntity<Inbox>, folder: &Path, cx: &AsyncApp) -> Task<()> {
+    let folder = folder.to_owned();
+    cx.spawn(async move |cx| {
+        let repository = folder.clone();
+        let read = run_in_background(cx, move || read_pull_requests(&repository)).await;
+        // The inbox is gone when the window closed in the meantime.
+        let _ = inbox.update(cx, |inbox, cx| {
+            let known = inbox.pull_requests.entry(folder.clone()).or_default();
+            match read {
+                Ok(by_branch) => {
+                    *known = ReadPullRequests {
+                        by_branch,
+                        problem: None,
+                    }
+                }
+                // What GitHub said before stays on screen.
+                Err(error) => {
+                    let text = t!(
+                        "inbox.pull_requests_not_read",
+                        path = folder.display(),
+                        reason = error.text()
+                    );
+                    known.problem = Some(text.to_string().into());
+                }
+            }
+            cx.notify();
         });
     })
 }

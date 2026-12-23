@@ -80,15 +80,6 @@ fn only_the_list_of_parsers_names_a_language() {
     assert_only_in(CORE, pattern, &["language.rs"]);
 }
 
-/// Another host then only needs its own module and a line in `HOSTS`.
-#[test]
-fn only_the_module_of_a_host_names_it() {
-    let pattern = r"(?i)github|bitbucket|gitlab";
-    let allowed = ["pull_requests.rs", "pull_requests/github.rs"];
-    assert_only_in(CORE, pattern, &allowed);
-    assert_only_in(WINDOW, pattern, &[]);
-}
-
 #[test]
 fn limits_and_weights_of_the_groups_are_in_the_settings() {
     for source in read_sources(CORE) {

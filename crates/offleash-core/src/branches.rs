@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use crate::git::{GitError, find_commit, find_missing_commits};
+use crate::git::{GitError, find_commit};
 use crate::inbox::{Worktree, find_checked_out, find_worktree};
-use crate::pull_requests::PullRequest;
 use crate::settings::Settings;
 use crate::stacks::Stacks;
 use crate::version::Version;
@@ -63,34 +62,6 @@ impl Branches {
             others,
         })
     }
-}
-
-/// Finds the code of a pull request, compared with the branch it goes into. Null when that isn't all on this PC yet.
-pub fn find_pull_request(
-    folder: &Path,
-    pull_request: &PullRequest,
-    settings: &Settings,
-) -> Result<Option<BranchPlace>, GitError> {
-    let branch = &pull_request.branch;
-    if let Some(worktree) = find_checked_out(folder, branch, settings)? {
-        return Ok(Some(BranchPlace::Worktree(worktree)));
-    }
-    let commit = &pull_request.commit;
-    if !find_missing_commits(folder, &[commit])?.is_empty() {
-        return Ok(None);
-    }
-    let stacks = Stacks::read(folder, &[], settings)?;
-    let Some(base) = stacks.find_pushed(&pull_request.base) else {
-        return Ok(None);
-    };
-    let version = Version::Branch {
-        name: stacks.find_pushed(branch).unwrap_or(branch).to_owned(),
-        commit: commit.clone(),
-    };
-    Ok(Some(BranchPlace::Git {
-        version,
-        base: base.to_owned(),
-    }))
 }
 
 /// Finds a branch, seen from the worktree that `folder` is in. Without a name it is that worktree.

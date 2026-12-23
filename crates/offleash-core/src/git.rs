@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -83,24 +82,6 @@ pub(crate) fn find_commit(root: &Path, name: &str) -> Result<String, GitError> {
         GitError::Failed(_) => GitError::NotFound(name.to_owned()),
         other => other,
     })
-}
-
-/// Which of these commits are not on this PC.
-pub(crate) fn find_missing_commits(
-    root: &Path,
-    commits: &[&str],
-) -> Result<HashSet<String>, GitError> {
-    if commits.is_empty() {
-        return Ok(HashSet::new());
-    }
-    // Git reads one for each line.
-    let asked: String = commits.iter().map(|commit| format!("{commit}\n")).collect();
-    let answer = run_git_with_input(root, &["cat-file", "--batch-check"], asked)?;
-    let answer = String::from_utf8(answer).map_err(|_| GitError::NotUtf8)?;
-    let missing = answer
-        .lines()
-        .filter_map(|line| line.strip_suffix(" missing"));
-    Ok(missing.map(str::to_owned).collect())
 }
 
 pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {

@@ -66,9 +66,7 @@ tab also shows what its session does, unless there are answers for you to read:
 ## Pull requests on GitHub
 
 The inbox and the review show the pull request of a branch: its number, and whether checks failed, someone asked for
-changes, and so on. Below the worktrees, the inbox lists the other open pull requests of each repository. A click opens
-one, compared with the branch it goes into. Its latest commits have to be on your PC, so run `git fetch` when it says
-"fetch first". Offleash asks the [GitHub CLI](https://cli.github.com) for it, so log in there once with
+changes, and so on. Offleash asks the [GitHub CLI](https://cli.github.com) for it, so log in there once with
 `gh auth login`. It never sees your password or token. Without the GitHub CLI, or for a repository that is not on GitHub,
 it shows nothing.
 

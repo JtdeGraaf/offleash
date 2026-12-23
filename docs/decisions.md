@@ -31,14 +31,6 @@ Offleash runs `gh`, and only to read. It has no login of its own and never sees 
 to keep GitHub tokens in Windows Credential Manager; Bitbucket has no such program, so that is still open.
 **Why:** Jan is logged in there already, and doesn't want to manage credentials in Offleash.
 
-## 2026-12-23 · The inbox lists open pull requests, from any host
-
-Those without a worktree are listed for each repository, with stacks together. One opens at the very commit the host has,
-compared with the branch it goes into. When that commit is not on this PC, the row says "fetch first"; Offleash doesn't
-fetch by itself. Every host is a module behind one shared interface, and GitHub is the first.
-**Why:** Jan wants to review pull requests nobody has checked out, and to add Bitbucket later without changing the rest.
-A fetch writes to the repository, and Offleash only reads those.
-
 ## 2026-12-23 · An answered comment gets a reply, and is not reopened
 
 A reply goes back to the agent with everything that was said before. There is no button that only reopens a comment.
