@@ -3,6 +3,7 @@ mod groups;
 mod live;
 mod navigation;
 mod overview;
+mod searching;
 mod stepping;
 mod view;
 
@@ -36,6 +37,7 @@ use crate::review::live::{
     look_first, new_diff, scroll_to_top,
 };
 use crate::review::navigation::Spot;
+use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
 
@@ -52,6 +54,7 @@ pub struct Review {
     /// The name under the pointer while Ctrl is down.
     link: Option<(DiffLinePosition, Range<usize>)>,
     current_change: Option<CurrentChange>,
+    search: Option<Search>,
     /// Jumps to every new edit, until the reader takes over.
     is_following: bool,
     notice: Option<SharedString>,
@@ -185,6 +188,7 @@ impl Review {
             peek: None,
             link: None,
             current_change: None,
+            search: None,
             is_following: false,
             notice: None,
             has_tried_to_leave: false,
@@ -291,6 +295,7 @@ impl Review {
             since_review: HashMap::new(),
             shown_whole: HashSet::new(),
             latest_edit: None,
+            code_version: Default::default(),
             settings: look.settings,
         };
         live.find_since_review();

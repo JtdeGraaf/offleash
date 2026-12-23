@@ -9,6 +9,7 @@
   "linesAroundChange": 3,
   "hiddenLinesAroundChange": 2000,
   "linesToUnfold": 20,
+  "mostSearchHits": 2000,
   "refreshMilliseconds": 500,
   "longestHookText": 8000,
   "sideBySide": false,

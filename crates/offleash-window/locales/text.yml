@@ -142,6 +142,25 @@ panel:
     en: No files found
   toggle:
     en: Show or hide the files
+search:
+  placeholder:
+    en: Search this code
+  previous:
+    en: Previous (Shift+Enter)
+  next:
+    en: Next (Enter)
+  close:
+    en: Close the search (Escape)
+  nothing:
+    en: Nothing found
+  found:
+    en: "%{count} found"
+  found_many:
+    en: "More than %{count} found"
+  position:
+    en: "%{number} of %{count}"
+  position_of_many:
+    en: "%{number} of more than %{count}"
 window:
   not_reachable:
     en: "AI tools can't open worktrees here: %{reason}"

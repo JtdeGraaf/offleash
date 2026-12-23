@@ -42,13 +42,13 @@ enum Start {
 /// The file and the line of the first new and the first old code on screen. Inside a long piece of removed code, only
 /// the old line tells how far the reader is.
 #[derive(Clone, Copy, Default)]
-struct TopOfScreen {
-    new: (usize, usize),
-    old: (usize, usize),
+pub(super) struct TopOfScreen {
+    pub(super) new: (usize, usize),
+    pub(super) old: (usize, usize),
 }
 
 impl TopOfScreen {
-    fn find(diff: &DiffState) -> Self {
+    pub(super) fn find(diff: &DiffState) -> Self {
         let place_of = |side| {
             let top = diff.top_visible_line(side)?;
             let mut files = diff.files().iter();
@@ -61,9 +61,15 @@ impl TopOfScreen {
         }
     }
 
-    fn is_below(&self, stop: &Stop) -> bool {
-        let is_removed = stop.line.side() == DiffSide::Original;
-        stop.order < self.new || (is_removed && (stop.order.0, stop.line.line()) < self.old)
+    pub(super) fn is_below(&self, file: usize, line: &DiffLinePosition) -> bool {
+        match line.side() {
+            DiffSide::Original => (file, line.line()) < self.old,
+            DiffSide::Modified => (file, line.line()) < self.new,
+        }
+    }
+
+    fn is_below_stop(&self, stop: &Stop) -> bool {
+        stop.order < self.new || self.is_below(stop.order.0, &stop.line)
     }
 }
 
@@ -213,8 +219,10 @@ fn find_next(stops: &[Stop], start: Start, step: Step) -> Option<&Stop> {
     match (step, start) {
         (Step::Next, Start::At(place)) => stops.iter().find(|stop| stop.order > place),
         (Step::Previous, Start::At(place)) => stops.iter().rfind(|stop| stop.order < place),
-        (Step::Next, Start::Elsewhere(top)) => stops.iter().find(|stop| !top.is_below(stop)),
-        (Step::Previous, Start::Elsewhere(top)) => stops.iter().rfind(|stop| top.is_below(stop)),
+        (Step::Next, Start::Elsewhere(top)) => stops.iter().find(|stop| !top.is_below_stop(stop)),
+        (Step::Previous, Start::Elsewhere(top)) => {
+            stops.iter().rfind(|stop| top.is_below_stop(stop))
+        }
     }
 }
 

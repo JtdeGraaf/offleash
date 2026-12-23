@@ -45,6 +45,8 @@ pub struct Settings {
     /// How much further the code can be unfolded.
     pub hidden_lines_around_change: usize,
     pub lines_to_unfold: usize,
+    /// More hits than this in a search are not shown.
+    pub most_search_hits: usize,
     /// How soon the window notices what an AI tool did.
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.

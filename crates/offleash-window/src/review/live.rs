@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -60,6 +61,8 @@ pub(super) struct LiveChanges {
     /// The ones of those the reader wants to see whole.
     pub(super) shown_whole: HashSet<String>,
     pub(super) latest_edit: Option<DiffLinePosition>,
+    /// Higher after every change of the code on screen.
+    pub(super) code_version: Cell<usize>,
     pub(super) settings: Settings,
 }
 
@@ -199,6 +202,7 @@ impl LiveChanges {
         if !has_changed {
             return;
         }
+        self.code_version.set(self.code_version.get() + 1);
         let top = diff.read(cx).top_visible_line(DiffSide::Modified);
         let top = top.and_then(|top| follow_line(&top, &before, &files));
         diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
@@ -414,6 +418,8 @@ pub(super) fn jump_to_line(
         .map(|number| DiffLinePosition::new(line.path().clone(), line.side(), number))
         .find(|position| diff.has_line(position));
     if let Some(top) = top {
+        // Unfolds the line itself. The lines above it can be in sight while it is not.
+        diff.scroll_to_line(line.clone(), cx);
         diff.scroll_to_line(top, cx);
     }
 }

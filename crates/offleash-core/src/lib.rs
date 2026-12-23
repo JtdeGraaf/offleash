@@ -14,6 +14,7 @@ pub mod language;
 pub mod mcp;
 mod patch;
 pub mod reviewed;
+pub mod search;
 pub mod settings;
 pub mod symbols;
 pub mod watch;

@@ -36,6 +36,9 @@ actions!(
         PreviousGroup,
         NextChange,
         PreviousChange,
+        FindInCode,
+        NextHit,
+        PreviousHit,
         CloseOpened
     ]
 );
@@ -57,6 +60,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-up", PreviousGroup, Some(KEY_CONTEXT)),
         KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-f", FindInCode, Some(KEY_CONTEXT)),
+        KeyBinding::new("f3", NextHit, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
     ]);
 }
@@ -67,6 +73,7 @@ impl Render for Review {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.update_search(cx);
         if std::mem::take(&mut self.wants_focus_on_code)
             && let Content::Changes(live) = &self.content
             && let Some(diff) = live.shown_diff()
@@ -100,7 +107,20 @@ impl Render for Review {
             .size_full()
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
-            .on_action(cx.listener(|review, _: &CloseOpened, _, cx| {
+            .on_action(cx.listener(|review, _: &FindInCode, window, cx| {
+                review.open_search(window, cx);
+            }))
+            .on_action(cx.listener(|review, _: &NextHit, window, cx| {
+                review.go_to_hit(Step::Next, window, cx);
+            }))
+            .on_action(cx.listener(|review, _: &PreviousHit, window, cx| {
+                review.go_to_hit(Step::Previous, window, cx);
+            }))
+            .on_action(cx.listener(|review, _: &CloseOpened, window, cx| {
+                if review.is_typing_search(window, cx) {
+                    review.close_search(cx);
+                    return;
+                }
                 // Escape is for the comment first.
                 if review.comments.read(cx).draft_line().is_some() || review.peek.take().is_none() {
                     cx.propagate();
@@ -162,11 +182,12 @@ impl Review {
                 .with_foreground(cx.theme().link)
                 .with_background(transparent_black())
         });
+        let hits = self.mark_hits(state, cx);
         Diff::new(state)
             .size_full()
             // Git's own `@@` lines say nothing now the code around a change can be unfolded.
             .hunk_separator(DiffHunkSeparator::Simple)
-            .span_highlights(link)
+            .span_highlights(hits.into_iter().chain(link))
             .when(self.link.is_some(), |diff| {
                 diff.text_cursor(CursorStyle::PointingHand)
             })
@@ -501,6 +522,7 @@ impl Review {
             .size_full()
             .children(self.show_group_bar(live, cx))
             .children(show_group_note(live, cx))
+            .children(self.show_search(cx))
             .child(div().flex_1().min_h_0().child(page));
         let panels = v_resizable("review").child(resizable_panel().child(page));
         let below = self
