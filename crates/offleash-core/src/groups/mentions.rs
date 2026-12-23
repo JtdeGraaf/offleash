@@ -1,26 +1,12 @@
 //! Finds out which changed files use each other, by the names in them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::changes::FileChange;
 use crate::groups::changed_file::{ChangedFile, FileKind};
 use crate::index::Index;
 use crate::patch::{LineKind, Patch};
-
-/// A name in unchanged code says less about the change.
-const WEIGHT_IN_UNCHANGED_CODE: f64 = 0.35;
-const WEIGHT_OF_TABLE: f64 = 1.5;
-const SHORTEST_TELLING_NAME: usize = 4;
-/// A name declared in more files says nothing about which one is meant.
-const MOST_DECLARING_FILES: usize = 2;
-
-static TABLE_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:\w+\.)?(\w+)")
-        .expect("the pattern is valid")
-});
+use crate::settings::{DatabaseScripts, GroupingSettings, MentionSettings};
 
 /// Who uses whom among the changed files, by their number in the list.
 #[derive(Default)]
@@ -37,12 +23,14 @@ impl Mentions {
         changes: &[&FileChange],
         is_quiet: &[bool],
         index: &Index,
+        settings: &GroupingSettings,
     ) -> Self {
+        let (names, scripts) = (&settings.mentions, &settings.database_scripts);
         let mut mentions = Self::default();
-        let declared_in = find_declared_names(files, index);
-        mentions.add_names(files, &declared_in);
-        mentions.add_calls(files, changes, &declared_in, index);
-        mentions.add_tables(files, changes, is_quiet, index);
+        let declared_in = find_declared_names(files, index, names);
+        mentions.add_names(files, &declared_in, names);
+        mentions.add_calls(files, changes, &declared_in, index, names);
+        mentions.add_tables(files, changes, is_quiet, index, scripts);
         mentions
     }
 
@@ -58,7 +46,12 @@ impl Mentions {
         *self.links.entry((from, to)).or_default() += weight;
     }
 
-    fn add_names(&mut self, files: &[ChangedFile], declared_in: &HashMap<&str, BTreeSet<usize>>) {
+    fn add_names(
+        &mut self,
+        files: &[ChangedFile],
+        declared_in: &HashMap<&str, BTreeSet<usize>>,
+        settings: &MentionSettings,
+    ) {
         let mut mentioned_in: HashMap<&str, HashSet<usize>> = HashMap::new();
         for (number, file) in files.iter().enumerate() {
             for word in file
@@ -77,7 +70,7 @@ impl Mentions {
                 let Some(owners) = declared_in.get(word) else {
                     continue;
                 };
-                if owners.contains(&from) || owners.len() > MOST_DECLARING_FILES {
+                if owners.contains(&from) || owners.len() > settings.most_declaring_files {
                     continue;
                 }
                 let users = mentioned_in.get(word).map_or(0, |users| {
@@ -86,7 +79,7 @@ impl Mentions {
                 let weight = if file.changed_words.contains(word) {
                     1.
                 } else {
-                    WEIGHT_IN_UNCHANGED_CODE
+                    settings.weight_in_unchanged_code
                 };
                 for &owner in owners {
                     if can_mention(file, &files[owner]) {
@@ -104,6 +97,7 @@ impl Mentions {
         changes: &[&FileChange],
         declared_in: &HashMap<&str, BTreeSet<usize>>,
         index: &Index,
+        settings: &MentionSettings,
     ) {
         let number_of: HashMap<&str, usize> = files
             .iter()
@@ -140,7 +134,7 @@ impl Mentions {
                     let weight = if added.contains(&call.line) {
                         1.
                     } else {
-                        WEIGHT_IN_UNCHANGED_CODE
+                        settings.weight_in_unchanged_code
                     };
                     self.add(from, to, weight);
                 }
@@ -155,6 +149,7 @@ impl Mentions {
         changes: &[&FileChange],
         is_quiet: &[bool],
         index: &Index,
+        settings: &DatabaseScripts,
     ) {
         let mut class_files: HashMap<String, BTreeSet<usize>> = HashMap::new();
         for (number, file) in files.iter().enumerate() {
@@ -170,18 +165,22 @@ impl Mentions {
             }
         }
         for (script, file) in files.iter().enumerate() {
-            if !file.path.ends_with(".sql") {
+            if !settings.files.is_match(file.path) {
                 continue;
             }
             let mut times_named: BTreeMap<usize, usize> = BTreeMap::new();
             let patch = Patch::read(&changes[script].patch);
             for line in patch.lines().filter(|line| line.kind != LineKind::Removed) {
-                let code = line.code().split("--").next().unwrap_or_default();
-                for found in TABLE_NAME.captures_iter(code) {
+                let code = line
+                    .code()
+                    .split(settings.comment_start.as_str())
+                    .next()
+                    .unwrap_or_default();
+                for found in settings.table_pattern.captures_iter(code) {
                     let table = as_table_name(&found[1]);
                     for &class_file in class_files.get(&table).into_iter().flatten() {
                         *times_named.entry(class_file).or_default() += 1;
-                        self.add(class_file, script, WEIGHT_OF_TABLE);
+                        self.add(class_file, script, settings.weight_of_table);
                     }
                 }
             }
@@ -197,6 +196,7 @@ impl Mentions {
 fn find_declared_names<'a>(
     files: &[ChangedFile<'a>],
     index: &'a Index,
+    settings: &MentionSettings,
 ) -> HashMap<&'a str, BTreeSet<usize>> {
     let mut declared_in: HashMap<&str, BTreeSet<usize>> = HashMap::new();
     for (number, file) in files.iter().enumerate() {
@@ -216,7 +216,10 @@ fn find_declared_names<'a>(
         if matches!(file.kind, FileKind::Code | FileKind::BesideCode) {
             names.push(file.stem());
         }
-        for name in names.into_iter().filter(|name| is_telling(name)) {
+        for name in names
+            .into_iter()
+            .filter(|name| is_telling(name, settings.shortest_name))
+        {
             declared_in.entry(name).or_default().insert(number);
         }
     }
@@ -224,10 +227,10 @@ fn find_declared_names<'a>(
 }
 
 /// Plain words like `close` are in every file and prove nothing.
-fn is_telling(name: &str) -> bool {
+fn is_telling(name: &str, shortest: usize) -> bool {
     let starts_uppercase = name.starts_with(char::is_uppercase);
     let has_more_words = name.contains('_') || name.chars().skip(1).any(char::is_uppercase);
-    name.len() >= SHORTEST_TELLING_NAME && (starts_uppercase || has_more_words)
+    name.len() >= shortest && (starts_uppercase || has_more_words)
 }
 
 /// Code only names code in its own language family. What is beside code can go with any.

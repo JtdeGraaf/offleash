@@ -5,16 +5,15 @@ use std::collections::BTreeMap;
 /// How strongly each one uses each other one, by number.
 pub(super) type Uses = BTreeMap<(usize, usize), f64>;
 
-/// How much rather to go on with something the last one uses.
-const PULL_OF_LAST: f64 = 0.25;
-
 /// Takes the one the waiting ones use least, again and again. Stays on one side, such as the frontend, until it
-/// is done, and starts with a side that `starts_first` picks.
+/// is done, and starts with a side that `starts_first` picks. `pull_of_last` is how much rather it goes on with something
+/// the last one uses.
 pub(super) fn put_in_order(
     names: &[&str],
     sides: &[&str],
     starts_first: impl Fn(&str) -> bool,
     uses: &Uses,
+    pull_of_last: f64,
 ) -> Vec<usize> {
     let strength = |from: usize, to: usize| uses.get(&(from, to)).copied().unwrap_or_default();
     let mut waiting: Vec<usize> = (0..names.len()).collect();
@@ -39,7 +38,7 @@ pub(super) fn put_in_order(
                 0.
             };
             let is_next = last.is_some_and(|last| strength(last, number) > 0.);
-            is_used_more - if is_next { PULL_OF_LAST } else { 0. }
+            is_used_more - if is_next { pull_of_last } else { 0. }
         };
         let has_preferred = waiting.iter().any(|&number| is_preferred(number));
         let next = waiting
@@ -70,7 +69,7 @@ mod tests {
         let sides = ["frontend", "frontend", "backend", "frontend"];
         let uses = Uses::from([((1, 0), 1.), ((1, 3), 1.), ((3, 0), 1.), ((0, 2), 1.)]);
 
-        let order = put_in_order(&names, &sides, |side| side == "frontend", &uses);
+        let order = put_in_order(&names, &sides, |side| side == "frontend", &uses, 0.25);
 
         assert_eq!(order, [1, 3, 0, 2]);
     }
@@ -79,7 +78,7 @@ mod tests {
     fn a_circle_still_gets_an_order() {
         let uses = Uses::from([((0, 1), 1.), ((1, 0), 1.)]);
 
-        let order = put_in_order(&["b", "a"], &["", ""], |_| false, &uses);
+        let order = put_in_order(&["b", "a"], &["", ""], |_| false, &uses, 0.25);
 
         assert_eq!(order, [1, 0]);
     }

@@ -10,12 +10,7 @@ use crate::groups::changed_file::{ChangedFile, FileKind};
 use crate::index::Index;
 use crate::language::Language;
 use crate::patch::{LineKind, Patch, PatchLine};
-
-/// In how many files the same edit has to be before it counts as repeated.
-const FILES_FOR_REPEATED: usize = 4;
-/// A longer edit is always worth reading.
-const LONGEST_SMALL_EDIT: usize = 40;
-const QUOTES: [char; 3] = ['"', '\'', '`'];
+use crate::settings::RepeatedEdits;
 
 /// Changed lines that touch each other.
 pub(super) struct Edit {
@@ -52,7 +47,12 @@ pub(super) struct QuietFiles {
     pub quiet_lines: Vec<usize>,
 }
 
-pub(super) fn read_edits(patch: &Patch, language: Option<&Language>) -> Vec<Edit> {
+pub(super) fn read_edits(
+    patch: &Patch,
+    language: Option<&Language>,
+    settings: &RepeatedEdits,
+) -> Vec<Edit> {
+    let quotes = settings.quotes.as_slice();
     let old_code = code_by_line(patch, language, LineKind::Added);
     let new_code = code_by_line(patch, language, LineKind::Removed);
     patch
@@ -73,24 +73,26 @@ pub(super) fn read_edits(patch: &Patch, language: Option<&Language>) -> Vec<Edit
             let (before, after) = (code(LineKind::Removed), code(LineKind::Added));
             // Without a known language, white space can mean something, as in Python.
             let is_same = match language {
-                Some(_) => without_layout(&before) == without_layout(&after),
+                Some(_) => without_layout(&before, quotes) == without_layout(&after, quotes),
                 None => before == after,
             };
             Edit {
                 line_count: lines.len(),
                 content: if is_same {
                     EditContent::Quiet
+                } else if lines.len() > settings.longest {
+                    EditContent::Replaced(HashSet::new())
                 } else {
-                    find_replacements(&split_tokens(&before), &split_tokens(&after), lines.len())
+                    find_replacements(&split_tokens(&before), &split_tokens(&after))
                 },
-                renames: find_renames(&before, &after),
+                renames: find_renames(&before, &after, quotes),
             }
         })
         .collect()
 }
 
 impl QuietFiles {
-    pub fn find(files: &[ChangedFile], index: &Index) -> Self {
+    pub fn find(files: &[ChangedFile], index: &Index, settings: &RepeatedEdits) -> Self {
         let mut files_with: HashMap<&Replacement, usize> = HashMap::new();
         for file in files {
             let own: HashSet<&Replacement> =
@@ -100,7 +102,7 @@ impl QuietFiles {
             }
         }
         let is_repeated = |replacement: &Replacement| {
-            files_with[replacement] >= FILES_FOR_REPEATED && replacement.has_letters()
+            files_with[replacement] >= settings.fewest_files && replacement.has_letters()
         };
 
         let mut found = Self {
@@ -175,10 +177,7 @@ impl Replacement {
     }
 }
 
-fn find_replacements(before: &[String], after: &[String], line_count: usize) -> EditContent {
-    if line_count > LONGEST_SMALL_EDIT {
-        return EditContent::Replaced(HashSet::new());
-    }
+fn find_replacements(before: &[String], after: &[String]) -> EditContent {
     let replacements = capture_diff_slices(Algorithm::Myers, before, after)
         .iter()
         .filter(|step| step.tag() != DiffTag::Equal)
@@ -191,8 +190,8 @@ fn find_replacements(before: &[String], after: &[String], line_count: usize) -> 
 }
 
 /// Null when more than names changed, or when text in quotes may have changed.
-fn find_renames(before: &str, after: &str) -> Option<Vec<(String, String)>> {
-    if before.contains(QUOTES) || after.contains(QUOTES) {
+fn find_renames(before: &str, after: &str, quotes: &[char]) -> Option<Vec<(String, String)>> {
+    if before.contains(quotes) || after.contains(quotes) {
         return None;
     }
     let (before, after) = (split_names(before), split_names(after));
@@ -233,7 +232,7 @@ fn is_name(part: &str) -> bool {
 }
 
 /// Keeps white space in quotes, and one space where words would otherwise become one.
-fn without_layout(code: &str) -> String {
+fn without_layout(code: &str, quotes: &[char]) -> String {
     let mut result = String::new();
     let mut quote = None;
     let mut has_gap = false;
@@ -250,7 +249,7 @@ fn without_layout(code: &str) -> String {
         result.push(character);
         if quote == Some(character) {
             quote = None;
-        } else if quote.is_none() && QUOTES.contains(&character) {
+        } else if quote.is_none() && quotes.contains(&character) {
             quote = Some(character);
         }
     }
@@ -353,22 +352,42 @@ fn split_tokens(code: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    const QUOTES: [char; 2] = ['"', '\''];
+
     #[test]
     fn layout_is_only_white_space_outside_quotes() {
-        assert_eq!(without_layout("fn  a( ) {\n}"), without_layout("fn a() {}"));
-        assert_ne!(without_layout("\"a  b\""), without_layout("\"a b\""));
-        assert_ne!(without_layout("let a"), without_layout("leta"));
-        assert_ne!(without_layout("Admin"), without_layout("admin"));
+        assert_eq!(
+            without_layout("fn  a( ) {\n}", &QUOTES),
+            without_layout("fn a() {}", &QUOTES)
+        );
+        assert_ne!(
+            without_layout("\"a  b\"", &QUOTES),
+            without_layout("\"a b\"", &QUOTES)
+        );
+        assert_ne!(
+            without_layout("let a", &QUOTES),
+            without_layout("leta", &QUOTES)
+        );
+        assert_ne!(
+            without_layout("Admin", &QUOTES),
+            without_layout("admin", &QUOTES)
+        );
     }
 
     #[test]
     fn a_rename_replaces_names_and_nothing_else() {
         let names = |old: &str, new: &str| Some(vec![(old.to_owned(), new.to_owned())]);
-        assert_eq!(find_renames("Old a;", "New a;"), names("Old", "New"));
-        assert_eq!(find_renames("old.go(1)", "new.go(1)"), names("old", "new"));
-        assert_eq!(find_renames("go(1)", "go(2)"), None);
-        assert_eq!(find_renames("a", "!a"), None);
-        assert_eq!(find_renames("go(\"Old\")", "go(\"New\")"), None);
+        assert_eq!(
+            find_renames("Old a;", "New a;", &QUOTES),
+            names("Old", "New")
+        );
+        assert_eq!(
+            find_renames("old.go(1)", "new.go(1)", &QUOTES),
+            names("old", "new")
+        );
+        assert_eq!(find_renames("go(1)", "go(2)", &QUOTES), None);
+        assert_eq!(find_renames("a", "!a", &QUOTES), None);
+        assert_eq!(find_renames("go(\"Old\")", "go(\"New\")", &QUOTES), None);
     }
 
     #[test]

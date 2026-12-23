@@ -17,13 +17,7 @@ use crate::groups::mentions::Mentions;
 use crate::groups::order::{Uses, put_in_order};
 use crate::groups::quiet::{QuietFiles, QuietReason};
 use crate::index::Index;
-use crate::settings::FileKinds;
-
-/// Share of the lines a file needs to be the only one in the name of a group.
-const SHARE_TO_NAME_ALONE: f64 = 0.8;
-const SHARE_TO_NAME_FOLDER: f64 = 0.6;
-/// A folder that nearly every file is in says nothing.
-const SHARE_OF_COMMON_FOLDER: f64 = 0.9;
+use crate::settings::{FileKinds, Settings};
 
 /// Files to read as one piece. Every changed file is in exactly one group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,11 +65,11 @@ pub struct Grouping {
 pub fn group_changes(
     index: &Index,
     changes: &[FileChange],
-    kinds: &FileKinds,
+    settings: &Settings,
     arranged: &[ArrangedGroup],
 ) -> Grouping {
-    let own_groups = group_by_code(index, changes.iter().collect(), kinds);
-    let easy_to_miss = find_easy_to_miss(&own_groups, kinds);
+    let own_groups = group_by_code(index, changes.iter().collect(), settings);
+    let easy_to_miss = find_easy_to_miss(&own_groups, &settings.file_kinds);
     let changed: HashSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
     let arranged: Vec<Group> = arranged
         .iter()
@@ -93,11 +87,11 @@ pub fn group_changes(
         .iter()
         .filter(|change| !taken.contains(&change.path))
         .collect();
-    let (settings, others): (Vec<Group>, Vec<Group>) = group_by_code(index, rest, kinds)
+    let (easy, others): (Vec<Group>, Vec<Group>) = group_by_code(index, rest, settings)
         .into_iter()
         .partition(|group| group.kind == GroupKind::Settings);
     Grouping {
-        groups: settings.into_iter().chain(arranged).chain(others).collect(),
+        groups: easy.into_iter().chain(arranged).chain(others).collect(),
         easy_to_miss,
     }
 }
@@ -120,20 +114,22 @@ fn keep_changed(group: &ArrangedGroup, changed: &HashSet<&str>) -> Option<Group>
     })
 }
 
-fn group_by_code(index: &Index, mut changes: Vec<&FileChange>, kinds: &FileKinds) -> Vec<Group> {
+fn group_by_code(index: &Index, mut changes: Vec<&FileChange>, settings: &Settings) -> Vec<Group> {
+    let grouping = &settings.grouping;
     // Not in the order of the last edit, or the groups would move while someone works.
     changes.sort_by(|one, other| one.path.cmp(&other.path));
     let files: Vec<ChangedFile> = changes
         .iter()
-        .map(|change| ChangedFile::read(change, index, kinds))
+        .map(|change| ChangedFile::read(change, index, settings))
         .collect();
-    let quiet = QuietFiles::find(&files, index);
+    let quiet = QuietFiles::find(&files, index, &grouping.repeated_edits);
     let is_quiet: Vec<bool> = quiet.reasons.iter().map(Option::is_some).collect();
-    let mentions = Mentions::find(&files, &changes, &is_quiet, index);
+    let mentions = Mentions::find(&files, &changes, &is_quiet, index, grouping);
     let sources = Sources {
         files: &files,
         mentions: &mentions,
         index,
+        settings: grouping,
         is_live: is_quiet.iter().map(|is_quiet| !is_quiet).collect(),
         sizes: files
             .iter()
@@ -145,7 +141,7 @@ fn group_by_code(index: &Index, mut changes: Vec<&FileChange>, kinds: &FileKinds
     let mut code_groups = join_bundles(&sources, &bundles);
     code_groups.retain(|group| group.iter().any(|&number| !files[number].is_test()));
 
-    let order = order_groups(&code_groups, &sources, kinds);
+    let order = order_groups(&code_groups, &sources, &settings.file_kinds);
     let mut groups: Vec<Group> = order
         .iter()
         .map(|&number| {
@@ -198,7 +194,13 @@ fn order_groups(groups: &[Vec<usize>], sources: &Sources, kinds: &FileKinds) -> 
         .map(|group| first_file(group).top_folder())
         .collect();
     let starts_first = |side: &str| kinds.screen_folders.is_match(side);
-    put_in_order(&names, &sides, starts_first, &uses)
+    put_in_order(
+        &names,
+        &sides,
+        starts_first,
+        &uses,
+        sources.settings.pull_of_last,
+    )
 }
 
 fn order_files(group: &[usize], sources: &Sources, bundles: &Bundles) -> Vec<usize> {
@@ -218,7 +220,13 @@ fn order_files(group: &[usize], sources: &Sources, bundles: &Bundles) -> Vec<usi
             }
         }
     }
-    let order = put_in_order(&names, &vec![""; names.len()], |_| false, &uses);
+    let order = put_in_order(
+        &names,
+        &vec![""; names.len()],
+        |_| false,
+        &uses,
+        sources.settings.pull_of_last,
+    );
     let mut files = Vec::new();
     for number in order.into_iter().map(|position| code[position]) {
         files.push(number);
@@ -250,9 +258,9 @@ fn describe(members: &[usize], sources: &Sources) -> Group {
     let all_lines: usize = lines_by_name.values().sum();
     let mut names: Vec<(&str, usize)> = lines_by_name.into_iter().collect();
     names.sort_by_key(|&(name, lines)| (Reverse(lines), name));
-    let is_one_file = names
-        .first()
-        .is_some_and(|(_, lines)| *lines as f64 > SHARE_TO_NAME_ALONE * all_lines as f64);
+    let is_one_file = names.first().is_some_and(|(_, lines)| {
+        *lines as f64 > sources.settings.names.share_of_one_file * all_lines as f64
+    });
     let count = match names.len() {
         _ if is_one_file => 1,
         // "and 1 more" is no shorter than the name itself.
@@ -276,6 +284,7 @@ fn describe(members: &[usize], sources: &Sources) -> Group {
 
 /// The deepest folder most of the group is in, without the folders every changed file shares.
 fn find_folder(code: &[usize], sources: &Sources) -> String {
+    let naming = &sources.settings.names;
     let all_code: Vec<Vec<&str>> = sources
         .files
         .iter()
@@ -293,7 +302,8 @@ fn find_folder(code: &[usize], sources: &Sources) -> String {
                 count_with + usize::from(folders.contains(&folder)),
             )
         });
-        count > 3 && f64::from(count_with as u32) >= SHARE_OF_COMMON_FOLDER * f64::from(count)
+        count >= naming.fewest_files_for_common_folder
+            && count_with as f64 >= naming.share_of_common_folder * count as f64
     };
     let sides: HashSet<&str> = all_code
         .iter()
@@ -324,7 +334,7 @@ fn find_folder(code: &[usize], sources: &Sources) -> String {
     }
     lines_in
         .into_iter()
-        .filter(|(_, lines)| *lines as f64 >= SHARE_TO_NAME_FOLDER * all_lines as f64)
+        .filter(|(_, lines)| *lines as f64 >= naming.share_of_folder * all_lines as f64)
         .max_by_key(|(folders, _)| folders.len())
         .map(|(folders, _)| folders.join("/"))
         .unwrap_or_default()

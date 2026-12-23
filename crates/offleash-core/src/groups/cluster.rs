@@ -1,34 +1,11 @@
 //! Puts files that belong together in groups small enough to keep in your head.
-//! The weights and limits come from trying them on 20 real changes in four languages.
 
 use std::collections::{BTreeMap, HashMap};
 
 use crate::groups::changed_file::{ChangedFile, FileKind};
 use crate::groups::mentions::Mentions;
 use crate::index::Index;
-
-/// Changed lines of code in one group, without tests.
-const SMALLEST_LIMIT: f64 = 150.;
-const LARGEST_LIMIT: f64 = 450.;
-const GROUPS_TO_AIM_FOR: f64 = 4.;
-const MOST_BUNDLES: f64 = 14.;
-/// Two groups that are less alike than this stay apart.
-const LEAST_ALIKE: f64 = 0.2;
-/// Smaller groups go to their best neighbour, which may then get a bit too large.
-const SMALL_GROUP: f64 = 40.;
-const LEAST_ALIKE_FOR_SMALL: f64 = 0.12;
-const ROOM_FOR_SMALL: f64 = 1.35;
-/// Frontend and backend are read apart.
-const WEIGHT_ACROSS_SIDES: f64 = 0.15;
-const WEIGHT_OF_TEST: f64 = 0.3;
-/// The average alone never joins a chain, the strongest link alone joins everything.
-const WEIGHT_OF_AVERAGE: f64 = 0.6;
-/// How much more a test has to mention one file than the next to belong to it.
-const CLEARLY_MORE: f64 = 1.3;
-/// How a class is called that has the only code of an interface.
-const IMPLEMENTATION_ENDING: &str = "Impl";
-/// Folders that say nothing about how close two files are.
-const LAYOUT_FOLDERS: [&str; 2] = ["test", "main"];
+use crate::settings::{GroupingSettings, Likeness};
 
 /// Files that are never split, the one it is about first.
 pub(super) struct Bundles {
@@ -41,6 +18,7 @@ pub(super) struct Sources<'a> {
     pub files: &'a [ChangedFile<'a>],
     pub mentions: &'a Mentions,
     pub index: &'a Index,
+    pub settings: &'a GroupingSettings,
     /// Files that are not taken out because every edit in them is quiet.
     pub is_live: Vec<bool>,
     /// Changed lines that are worth reading.
@@ -148,10 +126,16 @@ fn find_subject(
     live: &[usize],
     code_by_stem: &BTreeMap<&str, Vec<usize>>,
 ) -> Option<usize> {
+    let settings = &sources.settings.tests;
+    // `ViewerServiceTest` is about `ViewerServiceImpl`.
+    let is_named_after = |test_name: &str, stem: &str| {
+        let ending = settings.implementation_ending.as_str();
+        test_name.starts_with(stem.strip_suffix(ending).unwrap_or(stem))
+    };
     let test_name = sources.files[test].stem();
     let by_name = code_by_stem
         .iter()
-        .filter(|(stem, _)| stem.len() >= 4 && test_name.starts_with(without_ending(stem)))
+        .filter(|(stem, _)| stem.len() >= settings.shortest_name && is_named_after(test_name, stem))
         .max_by_key(|(stem, _)| stem.len());
     if let Some((_, code)) = by_name {
         return code.first().copied();
@@ -166,14 +150,9 @@ fn find_subject(
     used.sort_by(|one, other| other.0.total_cmp(&one.0));
     match used.as_slice() {
         [(_, only)] => Some(*only),
-        [(most, code), (next, _), ..] if *most >= CLEARLY_MORE * next => Some(*code),
+        [(most, code), (next, _), ..] if *most >= settings.clearly_more * next => Some(*code),
         _ => None,
     }
-}
-
-/// `ViewerServiceTest` is about `ViewerServiceImpl`.
-fn without_ending(stem: &str) -> &str {
-    stem.strip_suffix(IMPLEMENTATION_ENDING).unwrap_or(stem)
 }
 
 fn find_only_implementations(sources: &Sources, live: &[usize]) -> Vec<(usize, usize)> {
@@ -222,8 +201,10 @@ pub(super) fn join_bundles(sources: &Sources, bundles: &Bundles) -> Vec<Vec<usiz
             code.map(|&number| sources.sizes[number]).sum::<usize>() as f64
         })
         .collect();
-    let limit =
-        (sizes.iter().sum::<f64>() / GROUPS_TO_AIM_FOR).clamp(SMALLEST_LIMIT, LARGEST_LIMIT);
+    let size = &sources.settings.size;
+    let limit = (sizes.iter().sum::<f64>() / size.groups_to_aim_for)
+        .min(size.largest_limit)
+        .max(size.smallest_limit);
     let mut joining = Joining::new(sources, bundles, sizes, limit);
 
     while let Some((one, other)) = joining.find_most_alike() {
@@ -253,20 +234,22 @@ struct Group {
 
 /// How alike two groups are, kept up to date while groups are joined.
 #[derive(Clone, Copy, Default)]
-struct Likeness {
+struct Alike {
     sum: f64,
     strongest: f64,
 }
 
-struct Joining {
+struct Joining<'a> {
+    settings: &'a GroupingSettings,
     /// Null once a group went into another one.
     groups: Vec<Option<Group>>,
-    likeness: Vec<Vec<Likeness>>,
+    likeness: Vec<Vec<Alike>>,
     limit: f64,
 }
 
-impl Joining {
-    fn new(sources: &Sources, bundles: &Bundles, sizes: Vec<f64>, limit: f64) -> Self {
+impl<'a> Joining<'a> {
+    fn new(sources: &Sources<'a>, bundles: &Bundles, sizes: Vec<f64>, limit: f64) -> Self {
+        let settings = sources.settings;
         let count = bundles.all.len();
         let mut bundle_of = HashMap::new();
         for (number, bundle) in bundles.all.iter().enumerate() {
@@ -281,7 +264,7 @@ impl Joining {
                 continue;
             }
             let weight = if sources.files[from].is_test() {
-                WEIGHT_OF_TEST
+                settings.likeness.weight_of_test
             } else {
                 1.
             };
@@ -295,11 +278,16 @@ impl Joining {
                 (0..count)
                     .map(|other| {
                         let by_mention = 1. - f64::exp(-mentioned[one][other]);
-                        let by_folder = compare_folders(file_of(one), file_of(other));
+                        let by_folder =
+                            compare_folders(file_of(one), file_of(other), &settings.likeness);
                         let is_across = file_of(one).top_folder() != file_of(other).top_folder();
-                        let weight = if is_across { WEIGHT_ACROSS_SIDES } else { 1. };
+                        let weight = if is_across {
+                            settings.likeness.weight_across_sides
+                        } else {
+                            1.
+                        };
                         let alike = (by_folder + by_mention) / 2. * weight;
-                        Likeness {
+                        Alike {
                             sum: alike,
                             strongest: alike,
                         }
@@ -318,6 +306,7 @@ impl Joining {
             })
             .collect();
         Self {
+            settings,
             groups,
             likeness,
             limit,
@@ -327,17 +316,20 @@ impl Joining {
     fn compare(&self, one: usize, other: usize, room: f64) -> Option<f64> {
         let (first, second) = (self.groups[one].as_ref()?, self.groups[other].as_ref()?);
         let count = (first.bundles.len() + second.bundles.len()) as f64;
-        if first.size + second.size > self.limit * room || count > MOST_BUNDLES * room {
+        if first.size + second.size > self.limit * room
+            || count > self.settings.size.most_files * room
+        {
             return None;
         }
         let likeness = self.likeness[one][other];
         let average = likeness.sum / (first.bundles.len() * second.bundles.len()) as f64;
-        Some(WEIGHT_OF_AVERAGE * average + (1. - WEIGHT_OF_AVERAGE) * likeness.strongest)
+        let weight = self.settings.likeness.weight_of_average;
+        Some(weight * average + (1. - weight) * likeness.strongest)
     }
 
     fn find_most_alike(&self) -> Option<(usize, usize)> {
         let count = self.groups.len();
-        let mut best = (LEAST_ALIKE, None);
+        let mut best = (self.settings.likeness.least, None);
         for one in 0..count {
             for other in one + 1..count {
                 let Some(alike) = self.compare(one, other, 1.) else {
@@ -355,9 +347,10 @@ impl Joining {
 
     /// The smallest group with a neighbour that has room for it.
     fn find_small(&self) -> Option<(usize, usize)> {
+        let (limits, likeness) = (&self.settings.size, &self.settings.likeness);
         let size_of = |number: usize| self.groups[number].as_ref().map(|group| group.size);
         let mut small: Vec<usize> = (0..self.groups.len())
-            .filter(|&number| size_of(number).is_some_and(|size| size < SMALL_GROUP))
+            .filter(|&number| size_of(number).is_some_and(|size| size < limits.small_group))
             .collect();
         small.sort_by(|&one, &other| {
             let size = |number| size_of(number).unwrap_or_default();
@@ -366,8 +359,10 @@ impl Joining {
         small.into_iter().find_map(|number| {
             let neighbours = (0..self.groups.len()).filter(|&other| other != number);
             neighbours
-                .filter_map(|other| Some((self.compare(number, other, ROOM_FOR_SMALL)?, other)))
-                .filter(|(alike, _)| *alike > LEAST_ALIKE_FOR_SMALL)
+                .filter_map(|other| {
+                    Some((self.compare(number, other, limits.room_for_small)?, other))
+                })
+                .filter(|(alike, _)| *alike > likeness.least_for_small)
                 .max_by(|one, other| one.0.total_cmp(&other.0).then(other.1.cmp(&one.1)))
                 .map(|(_, neighbour)| (number, neighbour))
         })
@@ -392,12 +387,12 @@ impl Joining {
 }
 
 /// 1 for the same folder, less for every step between them, 0 without a shared folder.
-fn compare_folders(one: &ChangedFile, other: &ChangedFile) -> f64 {
+fn compare_folders(one: &ChangedFile, other: &ChangedFile, settings: &Likeness) -> f64 {
     let folders_of = |file: &ChangedFile| -> Vec<String> {
         let folders = file.folders().into_iter();
         folders
-            .filter(|folder| !LAYOUT_FOLDERS.contains(folder))
             .map(str::to_owned)
+            .filter(|folder| !settings.layout_folders.contains(folder))
             .collect()
     };
     let (one, other) = (folders_of(one), folders_of(other));
@@ -414,12 +409,10 @@ fn compare_folders(one: &ChangedFile, other: &ChangedFile) -> f64 {
             0.
         };
     }
-    match one.len() + other.len() - 2 * shared {
-        0 => 1.,
-        1 => 0.7,
-        2 => 0.45,
-        3 => 0.2,
-        4 | 5 => 0.1,
-        _ => 0.,
-    }
+    let steps = one.len() + other.len() - 2 * shared;
+    settings
+        .by_folder_steps
+        .get(steps)
+        .copied()
+        .unwrap_or_default()
 }

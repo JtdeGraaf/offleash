@@ -5,7 +5,7 @@ use crate::groups::quiet::{Edit, read_edits};
 use crate::index::Index;
 use crate::language::Language;
 use crate::patch::{LineKind, Patch};
-use crate::settings::FileKinds;
+use crate::settings::{FileKinds, Settings};
 
 /// What a file is for, which decides where it goes in a review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub(super) struct ChangedFile<'a> {
 }
 
 impl<'a> ChangedFile<'a> {
-    pub fn read(change: &'a FileChange, index: &'a Index, kinds: &FileKinds) -> Self {
+    pub fn read(change: &'a FileChange, index: &'a Index, settings: &Settings) -> Self {
         let patch = Patch::read(&change.patch);
         let language = index.language_of(&change.path);
         let is_new_or_gone = patch.is_new_file() || patch.is_deleted_file();
@@ -53,12 +53,12 @@ impl<'a> ChangedFile<'a> {
         }
         Self {
             path: &change.path,
-            kind: find_kind(change, index, language, kinds),
+            kind: find_kind(change, index, language, &settings.file_kinds),
             family: language.map(|language| language.family.as_str()),
             edits: if is_new_or_gone {
                 Vec::new()
             } else {
-                read_edits(&patch, language)
+                read_edits(&patch, language, &settings.grouping.repeated_edits)
             },
             is_new_or_gone,
             line_count: patch.changed_lines().count(),

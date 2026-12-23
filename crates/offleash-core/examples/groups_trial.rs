@@ -30,7 +30,7 @@ fn main() {
     let index = Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
 
     let start = Instant::now();
-    let groups = group_changes(&index, changes.files(), &settings.file_kinds, &[]).groups;
+    let groups = group_changes(&index, changes.files(), &settings, &[]).groups;
     println!(
         "{} files became {} groups, in {:.2?}",
         changes.files().len(),

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
-use globset::GlobSet;
 use thiserror::Error;
 
 use crate::arrangement::{ArrangedGroup, Arrangements};
@@ -19,9 +18,7 @@ use crate::index::{Index, IndexUpdate};
 use crate::language::Languages;
 use crate::moved::{MovedCode, find_moved_code};
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
-use crate::settings::{
-    FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
-};
+use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::version::Version;
 use crate::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 
@@ -83,13 +80,9 @@ pub struct Source {
     /// Null when a commit is checked out.
     pub branch: Option<String>,
     pub base: String,
-    lines_around_change: usize,
-    generated_files: GlobSet,
-    file_kinds: FileKinds,
+    settings: Arc<Settings>,
     languages: Arc<Languages>,
     past: Arc<PastChanges>,
-    history: HistorySettings,
-    moved_code: MovedCodeSettings,
 }
 
 pub struct GroupedChanges {
@@ -157,16 +150,12 @@ pub fn look_first(
     let source = Source {
         data_folder: data_folder.clone(),
         languages: index.languages(),
-        generated_files: settings.generated_files.clone(),
-        file_kinds: settings.file_kinds.clone(),
-        lines_around_change: settings.hidden_lines_around_change,
+        settings: Arc::new(settings.clone()),
         branch: branch.clone(),
         base: base.clone(),
         root: root.clone(),
         version: version.clone(),
         past: Arc::new(past),
-        history: settings.history.clone(),
-        moved_code: settings.moved_code.clone(),
     };
     let worktree = WorktreeKey::find(&root).ok_or(GitError::NotAWorktree(root))?;
     let arrangements = Arrangements::open(&data_folder)?;
@@ -206,8 +195,8 @@ impl Source {
             &self.root,
             &self.version,
             &self.base,
-            self.lines_around_change,
-            &self.generated_files,
+            self.settings.hidden_lines_around_change,
+            &self.settings.generated_files,
         ) {
             Err(GitError::NotFound(_)) => return self.find_again(),
             changes => changes?,
@@ -237,11 +226,14 @@ impl Source {
         arranged: &[ArrangedGroup],
     ) -> GroupedChanges {
         GroupedChanges {
-            grouping: group_changes(index, changes, &self.file_kinds, arranged),
-            missing: self
-                .past
-                .find_missing(&self.root, &self.version, changes, &self.history),
-            moved: find_moved_code(changes, &self.moved_code),
+            grouping: group_changes(index, changes, &self.settings, arranged),
+            missing: self.past.find_missing(
+                &self.root,
+                &self.version,
+                changes,
+                &self.settings.history,
+            ),
+            moved: find_moved_code(changes, &self.settings.moved_code),
         }
     }
 }

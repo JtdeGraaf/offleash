@@ -1,3 +1,5 @@
+mod grouping;
+
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -8,6 +10,10 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::screen_thread::expect_slow_work_allowed;
+pub use crate::settings::grouping::{
+    DatabaseScripts, GroupNames, GroupSize, GroupingSettings, Likeness, MentionSettings,
+    RepeatedEdits, TestSettings,
+};
 
 const DEFAULTS: &str = include_str!("../default-settings.json");
 const FILE_NAME: &str = "settings.json";
@@ -76,6 +82,7 @@ pub struct Settings {
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
     pub file_kinds: FileKinds,
+    pub grouping: GroupingSettings,
     pub history: HistorySettings,
     pub moved_code: MovedCodeSettings,
     pub watch: WatchSettings,

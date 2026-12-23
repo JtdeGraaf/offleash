@@ -111,7 +111,7 @@ changed file is in exactly one group.
    at least four files. Outside tests only a true rename counts as such: the new name exists and the old one is gone.
 3. `groups/mentions.rs` finds which files use each other, by the names they declare and by calls that surely go there.
 4. `groups/cluster.rs` keeps files together that are never read apart, such as a test and its code, and joins them while
-   they are alike and the group stays small enough. Its limits come from 20 real changes in four languages.
+   they are alike and the group stays small enough. Its limits are in the settings, under `grouping`.
 5. `groups/order.rs` puts what uses something before it, finishes the frontend before the backend, and does not depend
    on what was edited last.
 

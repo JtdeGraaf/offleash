@@ -238,8 +238,7 @@ impl OffleashTools {
         let languages = Languages::load().expect("the built-in language files are valid");
         let index =
             Index::of_repository(&worktree.root, &Version::Worktree, languages).map_err(as_text)?;
-        let kinds = &worktree.settings.file_kinds;
-        let grouping = group_changes(&index, &worktree.changes, kinds, &arranged);
+        let grouping = group_changes(&index, &worktree.changes, &worktree.settings, &arranged);
         Ok(describe_groups(&grouping.groups))
     }
 

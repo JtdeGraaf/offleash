@@ -404,7 +404,7 @@ fn arrange(changes: &[FileChange], arranged: &[ArrangedGroup]) -> Grouping {
     }
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    group_changes(&index, changes, &settings.file_kinds, arranged)
+    group_changes(&index, changes, &settings, arranged)
 }
 
 /// The kind, the names and the files without their folders.
