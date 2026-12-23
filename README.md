@@ -7,7 +7,9 @@ again when they are ready for review. It opens local worktrees and pull requests
 
 There is no AI in the program. AI tools can control it from outside through MCP.
 
-**Status:** a prototype for local worktrees. Pull requests come later. See [ROADMAP.md](ROADMAP.md).
+**Status:** a prototype. See [ROADMAP.md](ROADMAP.md).
+
+To use it without building it, see [Install Offleash](docs/install.md).
 
 ## Build and run
 
@@ -20,6 +22,9 @@ cargo test --workspace
 ```
 
 The first build compiles GPUI and takes a while.
+
+For a release, set `version` in `Cargo.toml`, commit, and push a tag with the same number, such as `0.1.0`. GitHub then
+tests it and makes a release with a zip. `bash scripts/package.sh` makes the same zip on your own PC.
 
 ## Documents
 
