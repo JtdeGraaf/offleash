@@ -132,7 +132,7 @@ impl Review {
             return;
         };
         let needed = px(live.settings.opened_commit_height as f32);
-        self.peek = Some(Peek {
+        self.open_peek(Peek {
             content,
             under: Some(line.clone()),
         });
@@ -153,7 +153,7 @@ impl Review {
 
     fn close_origin(&mut self, cx: &mut Context<Self>) {
         if self.shown_origin().is_some() {
-            self.peek = None;
+            self.close_peek();
             cx.notify();
         }
     }

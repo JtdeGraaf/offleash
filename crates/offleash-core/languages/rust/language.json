@@ -5,6 +5,7 @@
   "queries": ["rust/symbols.scm"],
   "quietQuery": "rust/quiet.scm",
   "typesStartUppercase": true,
+  "propertiesStartUppercase": false,
   "ownObjectWords": ["self", "Self"],
   "accessorPrefixes": [],
   "testFiles": ["**/tests/**"]

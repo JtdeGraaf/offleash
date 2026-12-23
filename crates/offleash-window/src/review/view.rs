@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -47,6 +48,8 @@ actions!(
 );
 
 const KEY_CONTEXT: &str = "Review";
+/// What Windows takes for a double click, unless the user chose another time.
+const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(500);
 
 /// Which code a link is in.
 #[derive(Clone, Copy)]
@@ -80,9 +83,11 @@ impl Render for Review {
         self.make_pickers(window, cx);
         if std::mem::take(&mut self.wants_focus_on_code)
             && let Content::Changes(live) = &self.content
-            && let Some(diff) = live.shown_diff()
         {
-            diff.focus_handle(cx).focus(window, cx);
+            match live.shown_diff() {
+                Some(diff) => diff.focus_handle(cx).focus(window, cx),
+                None => self.focus.focus(window, cx),
+            }
         }
         let loose_draft = self.has_loose_draft(cx).then(|| {
             self.comments
@@ -126,8 +131,10 @@ impl Render for Review {
                     return;
                 }
                 // Escape is for the comment first.
-                if review.comments.read(cx).draft_line().is_some() || review.peek.take().is_none() {
+                if review.comments.read(cx).draft_line().is_some() || review.peek.is_none() {
                     cx.propagate();
+                } else {
+                    review.close_peek();
                 }
                 cx.notify();
             }))
@@ -224,7 +231,7 @@ impl Review {
                 clicked_review.update(cx, |review, cx| match link_in {
                     LinkIn::Changes => {
                         review.follow_link(position, way, Some(position.position().clone()), cx);
-                        review.make_room_for_code(position.position(), room, cx);
+                        review.make_room_later(position.position().clone(), room, cx);
                     }
                     LinkIn::Peek => {
                         let under = review.peek.as_ref().and_then(|peek| peek.under.clone());
@@ -233,6 +240,20 @@ impl Review {
                 });
                 true
             })
+    }
+
+    /// After a double click could have happened, or its second click would be on another line.
+    fn make_room_later(&self, line: DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
+        cx.spawn(async move |review, cx| {
+            cx.background_executor().timer(DOUBLE_CLICK_TIME).await;
+            let _ = review.update(cx, |review, cx| {
+                let under = review.peek.as_ref().and_then(|peek| peek.under.as_ref());
+                if under == Some(&line) {
+                    review.make_room_for_code(&line, room, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn make_room_for_code(&self, line: &DiffLinePosition, room: Pixels, cx: &mut Context<Self>) {
@@ -306,7 +327,7 @@ impl Review {
             .icon(IconName::Close)
             .accessibility_label(t!("review.close").to_string())
             .on_click(cx.listener(|review, _, _, cx| {
-                review.peek = None;
+                review.close_peek();
                 cx.notify();
             }));
         let height = px(live.settings.opened_code_height as f32);

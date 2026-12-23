@@ -193,10 +193,14 @@ pub fn read_all_worktrees(settings: &Settings) -> (Vec<Worktree>, Vec<(PathBuf, 
             Err(error) => problems.push((repository.clone(), error)),
         }
     }
-    // Two added folders can be worktrees of the same repository.
+    (without_doubles(worktrees), problems)
+}
+
+/// Two added folders can be worktrees of the same repository.
+pub fn without_doubles(mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
     let mut known = HashSet::new();
     worktrees.retain(|worktree| known.insert(worktree.path.clone()));
-    (worktrees, problems)
+    worktrees
 }
 
 /// Puts work on the same ticket together, with the latest work on top.

@@ -1,7 +1,9 @@
-use std::io::{self, Write as _};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -9,12 +11,17 @@ use thiserror::Error;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Even the whole history of a large repository takes less.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("git could not be started: {0}")]
     NotStarted(#[source] io::Error),
     #[error("git failed: {0}")]
     Failed(String),
+    #[error("git gave no answer in {0} seconds")]
+    NoAnswer(u64),
     #[error("git returned text that is not UTF-8")]
     NotUtf8,
     #[error("there is no branch or commit {0}")]
@@ -73,10 +80,11 @@ pub(crate) fn find_commit(root: &Path, name: &str) -> Result<String, GitError> {
 }
 
 pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = git(folder, arguments)
-        .output()
+    let running = git(folder, arguments)
+        .stdin(Stdio::null())
+        .spawn()
         .map_err(GitError::NotStarted)?;
-    take_answer(output)
+    take_answer(running)
 }
 
 /// For a git command that reads what to do from its input.
@@ -87,17 +95,15 @@ pub(crate) fn run_git_with_input(
 ) -> Result<Vec<u8>, GitError> {
     let mut running = git(folder, arguments)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .map_err(GitError::NotStarted)?;
     let mut stdin = running.stdin.take().expect("the input is piped");
     // Git answers while it reads, so writing first and reading later would make both wait forever.
     let writing = thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let output = running.wait_with_output().map_err(GitError::NotStarted)?;
+    let answer = take_answer(running);
     // When git stops early, its own answer says why.
     let _ = writing.join();
-    take_answer(output)
+    answer
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Command {
@@ -108,15 +114,40 @@ fn git(folder: &Path, arguments: &[&str]) -> Command {
     git.arg("--no-optional-locks")
         .arg("-C")
         .arg(folder)
-        .args(arguments);
+        .args(arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     git
 }
 
-fn take_answer(output: Output) -> Result<Vec<u8>, GitError> {
-    if !output.status.success() {
-        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+fn take_answer(mut running: Child) -> Result<Vec<u8>, GitError> {
+    let answer = read_aside(running.stdout.take());
+    let reason = read_aside(running.stderr.take());
+    let Ok(answer) = answer.recv_timeout(LONGEST_WAIT) else {
+        // Such as a folder on a network drive that is gone. It can have stopped by itself just now.
+        let _ = running.kill();
+        return Err(GitError::NoAnswer(LONGEST_WAIT.as_secs()));
+    };
+    let status = running.wait().map_err(GitError::NotStarted)?;
+    if !status.success() {
+        let reason = reason.recv_timeout(LONGEST_WAIT).unwrap_or_default();
+        let reason = String::from_utf8_lossy(&reason).trim().to_owned();
         return Err(GitError::Failed(reason));
     }
 
-    Ok(output.stdout)
+    Ok(answer)
+}
+
+/// Git writes to two pipes, and waits when one of them is full.
+fn read_aside(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let mut pipe = pipe.expect("the output is piped");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        // What was read before it failed still counts, and git's own status says the rest.
+        let _ = pipe.read_to_end(&mut text);
+        // Nobody listens any more after the longest wait.
+        let _ = sender.send(text);
+    });
+    receiver
 }

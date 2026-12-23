@@ -1,18 +1,21 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, div, relative,
+    AnyElement, AppContext as _, AsyncApp, Context, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, relative,
 };
 use offleash_core::comments::{CommentCounts, CommentStore, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
-use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_all_worktrees};
+use offleash_core::inbox::{
+    Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
+};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use rust_i18n::t;
 
@@ -34,10 +37,68 @@ impl EventEmitter<WorktreeOpened> for Inbox {}
 
 struct Found {
     settings: Settings,
+    /// By folder, as they were the last time. Null for one that is still being read.
+    repositories: Vec<(PathBuf, Option<Result<ReadRepository, SharedString>>)>,
     entries: Vec<Entry>,
+}
+
+#[derive(Clone)]
+struct ReadRepository {
+    worktrees: Vec<Worktree>,
     comments: HashMap<PathBuf, CommentCounts>,
+}
+
+type CountsByWorktree = HashMap<WorktreeKey, CommentCounts>;
+
+impl Found {
+    fn take_over(&mut self, folder: &Path, read: Result<ReadRepository, SharedString>) {
+        for (known, last_read) in &mut self.repositories {
+            if known == folder {
+                *last_read = Some(read.clone());
+            }
+        }
+        self.group();
+    }
+
+    fn group(&mut self) {
+        let worktrees = self.read_repositories();
+        let worktrees = worktrees.flat_map(|read| read.worktrees.clone()).collect();
+        self.entries = group_by_ticket(without_doubles(worktrees));
+    }
+
+    fn read_repositories(&self) -> impl Iterator<Item = &ReadRepository> {
+        let read = self.repositories.iter();
+        read.filter_map(|(_, read)| read.as_ref()?.as_ref().ok())
+    }
+
     /// Repositories that could not be read, with the reason.
-    problems: Vec<SharedString>,
+    fn problems(&self) -> impl Iterator<Item = &SharedString> {
+        let read = self.repositories.iter();
+        read.filter_map(|(_, read)| read.as_ref()?.as_ref().err())
+    }
+
+    fn unread(&self) -> impl Iterator<Item = &Path> {
+        let unread = self.repositories.iter().filter(|(_, read)| read.is_none());
+        unread.map(|(folder, _)| folder.as_path())
+    }
+
+    fn comments_on(&self, worktree: &Worktree) -> Option<&CommentCounts> {
+        self.read_repositories()
+            .find_map(|read| read.comments.get(&worktree.path))
+    }
+
+    /// Work with open comments isn't done, however old it is.
+    fn is_active(&self, entry: &Entry, now: SystemTime) -> bool {
+        let days = self.settings.active_days;
+        entry
+            .worktrees
+            .iter()
+            .any(|one| one.is_active(now, days) || self.comments_on(one).is_some())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.problems().next().is_none()
+    }
 }
 
 impl Inbox {
@@ -57,22 +118,59 @@ impl Inbox {
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
-                let found = cx.background_spawn(async { find_worktrees() }).await;
-                // After a mistake in the settings there is nothing to repeat.
-                let wait = found
-                    .as_ref()
-                    .ok()
-                    .map(|found| Duration::from_secs(found.settings.inbox_refresh_seconds));
+                let read = cx.background_spawn(async { read_settings_and_counts() });
+                let (settings, counts) = match read.await {
+                    Ok(read) => read,
+                    // There is nothing to repeat until the mistake is out of the settings.
+                    Err(error) => {
+                        let _ = inbox.update(cx, |inbox, cx| {
+                            inbox.found = Some(Err(error.text().into()));
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                let wait = Duration::from_secs(settings.inbox_refresh_seconds);
+                let (settings_now, counts) = (settings.clone(), Arc::new(counts));
                 let shown = inbox.update(cx, |inbox, cx| {
-                    inbox.found = Some(found.map_err(|error| error.text().into()));
+                    inbox.start_round(settings_now);
                     cx.notify();
                 });
-                let (Ok(()), Some(wait)) = (shown, wait) else {
+                if shown.is_err() {
                     return;
-                };
+                }
+                // Each one shows when it is read, so a slow one holds up nothing but itself.
+                let readings: Vec<Task<()>> = settings
+                    .repositories
+                    .iter()
+                    .map(|folder| read_aside(inbox.clone(), folder, &settings, &counts, cx))
+                    .collect();
+                for reading in readings {
+                    reading.await;
+                }
                 cx.background_executor().timer(wait).await;
             }
         }));
+    }
+
+    /// What was read before stays on screen until it is read again.
+    fn start_round(&mut self, settings: Settings) {
+        let mut before = match self.found.take() {
+            Some(Ok(found)) => found.repositories,
+            _ => Vec::new(),
+        };
+        let repositories = settings.repositories.iter().map(|folder| {
+            let known = before.iter_mut().find(|(known, _)| known == folder);
+            (folder.clone(), known.and_then(|(_, read)| read.take()))
+        });
+        let repositories = repositories.collect();
+        let mut found = Found {
+            settings,
+            repositories,
+            entries: Vec::new(),
+        };
+        found.group();
+        self.found = Some(Ok(found));
     }
 
     fn add_repository(&mut self, cx: &mut Context<Self>) {
@@ -101,18 +199,20 @@ impl Inbox {
 
     fn show_found(&self, found: &Found, cx: &Context<Self>) -> AnyElement {
         let now = SystemTime::now();
-        let days = found.settings.active_days;
         let (active, older): (Vec<&Entry>, Vec<&Entry>) = found
             .entries
             .iter()
-            .partition(|entry| entry.worktrees.iter().any(|one| one.is_active(now, days)));
+            .partition(|entry| found.is_active(entry, now));
         let older_count = older.len();
         let shown_older = if self.shows_older { older } else { Vec::new() };
 
         let problems = found
-            .problems
-            .iter()
+            .problems()
             .map(|problem| Label::new(problem.clone()).text_color(cx.theme().danger));
+        let unread = found.unread().map(|folder| {
+            let text = t!("inbox.reading", path = folder.display()).to_string();
+            Label::new(text).text_color(cx.theme().muted_foreground)
+        });
         let entries = active
             .into_iter()
             .chain(shown_older)
@@ -127,6 +227,7 @@ impl Inbox {
             .pb_4()
             .overflow_y_scroll()
             .children(problems)
+            .children(unread)
             .children(entries);
         if older_count == 0 {
             return list.into_any_element();
@@ -170,7 +271,10 @@ impl Render for Inbox {
         let body = match &self.found {
             None => show_message(t!("inbox.loading").to_string(), None, cx),
             Some(Err(problem)) => show_message(problem.to_string(), None, cx),
-            Some(Ok(found)) if found.entries.is_empty() && found.problems.is_empty() => {
+            Some(Ok(found)) if found.is_empty() && found.unread().next().is_some() => {
+                show_message(t!("inbox.loading").to_string(), None, cx)
+            }
+            Some(Ok(found)) if found.is_empty() => {
                 let hint = t!("inbox.empty_hint").to_string();
                 show_message(t!("inbox.empty").to_string(), Some(hint), cx)
             }
@@ -199,7 +303,7 @@ fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>
     let rows = entry
         .worktrees
         .iter()
-        .map(|worktree| show_worktree(worktree, found.comments.get(&worktree.path), now, cx));
+        .map(|worktree| show_worktree(worktree, found.comments_on(worktree), now, cx));
     div()
         .flex()
         .flex_none()
@@ -293,14 +397,46 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
         .into_any_element()
 }
 
-fn find_worktrees() -> Result<Found, SettingsError> {
+fn read_settings_and_counts() -> Result<(Settings, CountsByWorktree), SettingsError> {
     let settings = SettingsFile::find()?.read()?;
-    let (worktrees, problems) = read_all_worktrees(&settings);
     // Comments that can't be read are told about when the worktree is opened.
     let counts = CommentStore::open(&find_data_folder()?)
         .ok()
         .and_then(|store| store.count_by_worktree().ok())
         .unwrap_or_default();
+    Ok((settings, counts))
+}
+
+fn read_aside(
+    inbox: WeakEntity<Inbox>,
+    folder: &Path,
+    settings: &Settings,
+    counts: &Arc<CountsByWorktree>,
+    cx: &AsyncApp,
+) -> Task<()> {
+    let (folder, settings, counts) = (folder.to_owned(), settings.clone(), counts.clone());
+    cx.spawn(async move |cx| {
+        let repository = folder.clone();
+        let read = cx
+            .background_spawn(async move { read_repository(&repository, &settings, &counts) })
+            .await
+            .map_err(|error| not_read(&folder, &error));
+        // The inbox is gone when the window closed in the meantime.
+        let _ = inbox.update(cx, |inbox, cx| {
+            if let Some(Ok(found)) = &mut inbox.found {
+                found.take_over(&folder, read);
+                cx.notify();
+            }
+        });
+    })
+}
+
+fn read_repository(
+    folder: &Path,
+    settings: &Settings,
+    counts: &CountsByWorktree,
+) -> Result<ReadRepository, GitError> {
+    let worktrees = read_worktrees(folder, settings)?;
     let comments = worktrees
         .iter()
         .filter_map(|worktree| {
@@ -308,14 +444,9 @@ fn find_worktrees() -> Result<Found, SettingsError> {
             Some((worktree.path.clone(), *counts.get(&key)?))
         })
         .collect();
-    Ok(Found {
+    Ok(ReadRepository {
+        worktrees,
         comments,
-        settings,
-        entries: group_by_ticket(worktrees),
-        problems: problems
-            .iter()
-            .map(|(repository, error)| not_read(repository, error))
-            .collect(),
     })
 }
 

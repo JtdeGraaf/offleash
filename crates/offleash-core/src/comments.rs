@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use thiserror::Error;
 
-use crate::database::{DatabaseError, open_database, read_version};
+use crate::database::{DatabaseError, check_version, open_database, read_version};
 
 #[derive(Debug, Error)]
 pub enum CommentError {
@@ -101,7 +101,7 @@ impl CommentStore {
         place: &CommentPlace,
         text: &str,
     ) -> Result<(), CommentError> {
-        self.0.execute(
+        self.to_change()?.execute(
             "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at, branch)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
@@ -159,6 +159,7 @@ impl CommentStore {
         worktree: &WorktreeKey,
         take: impl FnOnce(&[Comment]) -> usize,
     ) -> Result<Vec<Comment>, CommentError> {
+        check_version(&self.0)?;
         let transaction = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -185,7 +186,7 @@ impl CommentStore {
         id: i64,
         answer: &str,
     ) -> Result<(), CommentError> {
-        let count = self.0.execute(
+        let count = self.to_change()?.execute(
             "UPDATE comments SET handled_at = ?3, sent_at = coalesce(sent_at, ?3), answer = ?4
              WHERE id = ?1 AND worktree = ?2 AND closed_at IS NULL AND handled_at IS NULL",
             params![id, worktree.0, seconds_now(), answer],
@@ -198,7 +199,7 @@ impl CommentStore {
 
     /// The user wants it done after all, so an agent gets it again.
     pub fn reopen(&self, id: i64) -> Result<(), CommentError> {
-        self.0.execute(
+        self.to_change()?.execute(
             "UPDATE comments SET handled_at = NULL, sent_at = NULL, answer = NULL WHERE id = ?1",
             [id],
         )?;
@@ -207,7 +208,7 @@ impl CommentStore {
 
     /// The user is finished with it. It stays in the database.
     pub fn close(&self, id: i64) -> Result<(), CommentError> {
-        self.0.execute(
+        self.to_change()?.execute(
             "UPDATE comments SET closed_at = ?2 WHERE id = ?1",
             params![id, seconds_now()],
         )?;
@@ -215,13 +216,13 @@ impl CommentStore {
     }
 
     pub fn undo_close(&self, id: i64) -> Result<(), CommentError> {
-        self.0
+        self.to_change()?
             .execute("UPDATE comments SET closed_at = NULL WHERE id = ?1", [id])?;
         Ok(())
     }
 
     pub fn move_to_line(&self, id: i64, line: usize) -> Result<(), CommentError> {
-        self.0.execute(
+        self.to_change()?.execute(
             "UPDATE comments SET line = ?2 WHERE id = ?1",
             params![id, line as i64],
         )?;
@@ -231,6 +232,11 @@ impl CommentStore {
     /// A number that changes when an AI tool saved something.
     pub fn version(&self) -> Result<i64, DatabaseError> {
         read_version(&self.0)
+    }
+
+    fn to_change(&self) -> Result<&Connection, DatabaseError> {
+        check_version(&self.0)?;
+        Ok(&self.0)
     }
 
     fn select(

@@ -76,6 +76,17 @@ impl Review {
         }
     }
 
+    pub(super) fn open_peek(&mut self, peek: Peek) {
+        self.close_peek();
+        self.peek = Some(peek);
+    }
+
+    /// Also forgets the commits that are still being looked up, or they would open over what comes next.
+    pub(super) fn close_peek(&mut self) {
+        self.peek = None;
+        self.finding_origin = None;
+    }
+
     fn find_links(&self, line: &DiffLinePosition) -> Vec<Range<usize>> {
         match &self.content {
             // The index knows the code as it is now, not the removed lines.
@@ -91,8 +102,13 @@ impl Review {
         position: &DiffTextPosition,
     ) -> Option<(DiffLinePosition, Range<usize>)> {
         let line = position.position();
-        let mut links = self.find_links(line).into_iter();
-        let columns = links.find(|columns| columns.contains(&position.offset()))?;
+        let links = match &self.hovered_links {
+            Some((hovered, links)) if hovered == line => links.clone(),
+            _ => self.find_links(line),
+        };
+        let columns = links
+            .into_iter()
+            .find(|columns| columns.contains(&position.offset()))?;
         Some((line.clone(), columns))
     }
 
@@ -119,7 +135,7 @@ impl Review {
             }
             _ => PeekContent::Choice(places, way),
         };
-        self.peek = Some(Peek { content, under });
+        self.open_peek(Peek { content, under });
         self.pause_following(cx);
         cx.notify();
     }
@@ -147,10 +163,8 @@ impl Review {
         let Content::Changes(live) = &self.content else {
             return;
         };
-        self.peek = Some(Peek {
-            content: PeekContent::at(&live.source, place, cx),
-            under,
-        });
+        let content = PeekContent::at(&live.source, place, cx);
+        self.open_peek(Peek { content, under });
         self.pause_following(cx);
         cx.notify();
     }
@@ -184,14 +198,15 @@ impl Review {
                     jump_to_line(diff, &position, lines_above, cx);
                 });
             }
-            self.peek = None;
+            self.close_peek();
         } else {
             let place = Place {
                 path: position.path().to_string(),
                 line: position.line(),
             };
-            self.peek = Some(Peek {
-                content: PeekContent::at(&live.source, &place, cx),
+            let content = PeekContent::at(&live.source, &place, cx);
+            self.open_peek(Peek {
+                content,
                 under: None,
             });
         }
@@ -208,7 +223,7 @@ impl Review {
                 diff.scroll_to_file(path, cx);
             });
         }
-        self.peek = None;
+        self.close_peek();
         self.pause_following(cx);
         cx.notify();
     }
@@ -326,10 +341,14 @@ impl Review {
                 None => scroll_to_top(diff, cx),
             }
         }
-        self.peek = spot.opened.map(|(place, under)| Peek {
+        let opened = spot.opened.map(|(place, under)| Peek {
             content: PeekContent::at(&live.source, &place, cx),
             under,
         });
+        match opened {
+            Some(peek) => self.open_peek(peek),
+            None => self.close_peek(),
+        }
         self.pause_following(cx);
         cx.notify();
     }

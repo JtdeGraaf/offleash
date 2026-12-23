@@ -278,6 +278,47 @@ fn a_call_on_one_class_is_no_usage_of_its_sibling() {
 }
 
 #[test]
+fn a_call_on_a_property_of_another_object_leads_to_the_type_of_the_property() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("Stock.cs", "class Stock {\n void Count() {}\n}");
+    index.update_file("Desk.cs", "class Desk {\n void Count() {}\n}");
+    index.update_file("Room.cs", "class Room { public Stock Stock { get; } }");
+    index.update_file(
+        "Shop.cs",
+        "class Shop : Room { public string Name { get; } }",
+    );
+    index.update_file(
+        "Use.cs",
+        "class Use { void A(Shop shop) {
+ shop.Stock.Count();
+ shop.Name.Count();
+ other.Stock2.Count();
+ System.Math.Count();
+} }",
+    );
+
+    assert_eq!(definitions_in(&index, "Use.cs", 2), ["Stock.cs:2"]);
+    // A string is from a library.
+    assert_eq!(definitions_in(&index, "Use.cs", 3), [""; 0]);
+    // Nothing is known about this one, so it can be both.
+    let both = ["Desk.cs:2", "Stock.cs:2"];
+    assert_eq!(definitions_in(&index, "Use.cs", 4), both);
+    assert_eq!(definitions_in(&index, "Use.cs", 5), [""; 0]);
+}
+
+#[test]
+fn a_place_is_listed_once_when_a_variable_is_named_like_its_type() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("Stock.cs", "class Stock {\n void Count() {}\n}");
+    index.update_file(
+        "Use.cs",
+        "class Use { Stock Stock;\n void A() { Stock.Count(); }\n}",
+    );
+
+    assert_eq!(definitions_in(&index, "Use.cs", 2), ["Stock.cs:2"]);
+}
+
+#[test]
 fn types_that_inherit_from_each_other_do_not_go_round_forever() {
     let mut index = Index::new(Languages::load().unwrap());
     index.update_file(

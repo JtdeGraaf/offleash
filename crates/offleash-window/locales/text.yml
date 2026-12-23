@@ -17,6 +17,8 @@ inbox:
     en: Choose a repository
   answered:
     en: "answered comments: %{count}"
+  reading:
+    en: "Reading %{path}…"
   waiting:
     en: "open comments: %{count}"
   show_older:
@@ -141,6 +143,8 @@ overview:
     en: "%{reviewed}/%{count} files"
   no_lines:
     en: Changed without lines to show, such as an image or a new name
+  hidden_line:
+    en: 1 more line
   hidden_lines:
     en: "%{count} more lines"
 panel:
@@ -288,8 +292,10 @@ error:
     en: "The data folder could not be made: %{reason}"
   database:
     en: "The saved data could not be read or written: %{reason}"
+  git_no_answer:
+    en: "Git gave no answer in %{seconds} seconds"
   database_too_new:
-    en: Your data was saved by a newer version of Offleash.
+    en: Your data was saved by a newer version of Offleash. Close this window and open Offleash again.
   comment_not_found:
     en: "Comment %{id} is not open any more."
   window_lock:

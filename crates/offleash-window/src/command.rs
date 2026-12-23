@@ -5,8 +5,8 @@ use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::{env, fs};
 
-use offleash_core::agent::answer_hook;
-use offleash_core::comments::CommentStore;
+use offleash_core::agent::{HookError, answer_hook};
+use offleash_core::comments::{CommentError, CommentStore};
 use offleash_core::mcp::{ask_for_window, serve};
 use offleash_core::settings::{SettingsFile, find_data_folder};
 use offleash_core::window::WindowRequest;
@@ -17,9 +17,15 @@ pub fn hook() -> Result<(), Box<dyn Error>> {
     io::stdin().read_to_string(&mut input)?;
     let folder = find_data_folder()?;
     let settings = SettingsFile::in_folder(&folder).read()?;
-    let mut store = CommentStore::open(&folder)?;
-    let answer = answer_hook(&input, &mut store, settings.longest_hook_text)?;
-    print!("{}", answer.unwrap_or_default());
+    let answer = CommentStore::open(&folder)
+        .map_err(|error| HookError::Comments(error.into()))
+        .and_then(|mut store| answer_hook(&input, &mut store, settings.longest_hook_text));
+    match answer {
+        Ok(answer) => print!("{}", answer.unwrap_or_default()),
+        // The comments go along the next time.
+        Err(HookError::Comments(CommentError::Database(error))) if error.is_busy() => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(())
 }
 

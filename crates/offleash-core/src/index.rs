@@ -320,26 +320,12 @@ impl Index {
         receiver: &str,
         same_name: Vec<Place>,
     ) -> Target {
-        let last_name = receiver.rsplit(['.', ':']).next().unwrap_or(receiver);
-        let mut types: Vec<&str> = symbols
-            .variables
-            .iter()
-            .filter(|variable| variable.name == last_name)
-            .map(|variable| variable.type_name.as_str())
-            .collect();
-        types.push(last_name);
-        types.retain(|name| !self.find_type(name).is_empty());
-        let is_typed = symbols
-            .variables
-            .iter()
-            .any(|variable| variable.name == last_name);
-        let is_library_type = last_name.starts_with(char::is_uppercase)
-            && self
-                .languages
-                .for_file(Path::new(path))
-                .is_some_and(|language| language.types_start_uppercase);
+        let declared = self.declared_types(symbols, receiver);
+        let types = self.known_types(&declared, receiver);
         if types.is_empty() {
-            return if is_typed || is_library_type {
+            let is_from_library =
+                !declared.is_empty() || self.is_library_type(path, symbols, receiver);
+            return if is_from_library {
                 Target::sure(Vec::new())
             } else {
                 Target::guess(same_name)
@@ -356,6 +342,70 @@ impl Index {
         } else {
             Target::sure(fields)
         }
+    }
+
+    /// The types a variable is declared with, or the property at the end of names with dots between them.
+    fn declared_types<'a>(&'a self, symbols: &'a Symbols, receiver: &'a str) -> Vec<&'a str> {
+        let (before, last_name) = split_receiver(receiver);
+        let own: Vec<&str> = symbols
+            .variables
+            .iter()
+            .filter(|variable| variable.name == last_name)
+            .map(|variable| variable.type_name.as_str())
+            .collect();
+        let Some(before) = before.filter(|_| own.is_empty()) else {
+            return own;
+        };
+        let owners = self.known_types(&self.declared_types(symbols, before), before);
+        let inherited = owners
+            .iter()
+            .flat_map(|owner| self.all_related(owner, Self::parents_of));
+        let owners: BTreeSet<String> = owners
+            .iter()
+            .map(|owner| (*owner).to_owned())
+            .chain(inherited)
+            .collect();
+        owners
+            .iter()
+            .filter_map(|owner| self.declared_in.get(owner))
+            .flatten()
+            .flat_map(|path| &self.files[path].variables)
+            .filter(|variable| variable.name == last_name)
+            .filter(|variable| {
+                let owner = variable.owner.as_ref();
+                owner.is_some_and(|owner| owners.contains(owner))
+            })
+            .map(|variable| variable.type_name.as_str())
+            .collect()
+    }
+
+    /// The types from this repository a receiver can have. It can also be the name of a type itself.
+    fn known_types<'a>(&self, declared: &[&'a str], receiver: &'a str) -> Vec<&'a str> {
+        let (_, last_name) = split_receiver(receiver);
+        let mut types: Vec<&str> = declared.iter().copied().chain([last_name]).collect();
+        types.sort_unstable();
+        types.dedup();
+        types.retain(|name| !self.find_type(name).is_empty());
+        types
+    }
+
+    fn is_library_type(&self, path: &str, symbols: &Symbols, receiver: &str) -> bool {
+        let Some(language) = self.language_of(path) else {
+            return false;
+        };
+        let (before, last_name) = split_receiver(receiver);
+        if !language.types_start_uppercase || !last_name.starts_with(char::is_uppercase) {
+            return false;
+        }
+        // `order.Lines` is a property, `System.Math` a type.
+        let is_property = before.is_some_and(|before| {
+            language.properties_start_uppercase
+                && (!before.starts_with(char::is_uppercase)
+                    || !self
+                        .known_types(&self.declared_types(symbols, before), before)
+                        .is_empty())
+        });
+        !is_property
     }
 
     /// Generated getters and setters are not in the source, so they lead to their field.
@@ -414,7 +464,8 @@ impl Index {
     /// The method as these types have it: their own, or else the closest one they inherit.
     fn methods_on_types(&self, types: &[&str], name: &str) -> Vec<Place> {
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut level: Vec<String> = types.iter().map(|name| (*name).to_owned()).collect();
+        // Without doubles, or a type that is inherited along many ways would be looked up for each of them.
+        let mut level: BTreeSet<String> = types.iter().map(|name| (*name).to_owned()).collect();
         while !level.is_empty() {
             let found: Vec<Place> = level
                 .iter()
@@ -423,12 +474,12 @@ impl Index {
             if !found.is_empty() {
                 return found;
             }
-            seen.extend(level.iter().cloned());
-            level = level
+            let parents: BTreeSet<String> = level
                 .iter()
                 .flat_map(|child| self.parents_of(child))
-                .filter(|parent| !seen.contains(parent))
                 .collect();
+            seen.append(&mut level);
+            level = parents.difference(&seen).cloned().collect();
         }
         Vec::new()
     }
@@ -544,6 +595,15 @@ impl IndexUpdate {
             gone: changed.iter().cloned().collect(),
             files,
         }
+    }
+}
+
+/// The last name, and what is before it.
+fn split_receiver(receiver: &str) -> (Option<&str>, &str) {
+    match receiver.rsplit_once(['.', ':']) {
+        // `::` is two of them, and `?.` has a question mark.
+        Some((before, last_name)) => (Some(before.trim_end_matches([':', '?'])), last_name),
+        None => (None, receiver),
     }
 }
 

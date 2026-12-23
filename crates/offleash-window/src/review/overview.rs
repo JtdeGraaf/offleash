@@ -246,7 +246,10 @@ fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<Review>) -> impl IntoElem
     let hidden = (change.hidden_lines > 0).then(|| {
         div()
             .text_color(cx.theme().muted_foreground)
-            .child(t!("overview.hidden_lines", count = change.hidden_lines).to_string())
+            .child(match change.hidden_lines {
+                1 => t!("overview.hidden_line").to_string(),
+                count => t!("overview.hidden_lines", count = count).to_string(),
+            })
     });
     div()
         .flex()

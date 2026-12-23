@@ -5,6 +5,7 @@
   "queries": ["java/symbols.scm"],
   "quietQuery": "java/quiet.scm",
   "typesStartUppercase": true,
+  "propertiesStartUppercase": false,
   "ownObjectWords": ["this"],
   "accessorPrefixes": ["", "get", "set", "is"],
   "testFiles": ["**/src/test/**", "*Test.java", "*Tests.java", "*IT.java"]

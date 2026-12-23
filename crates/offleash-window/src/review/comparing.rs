@@ -197,6 +197,8 @@ impl Review {
                 }
                 Err(error) => {
                     review.notice = Some(error.text().into());
+                    // The lists would keep the name that was chosen, and a branch that is gone.
+                    review.read_branches(cx);
                     cx.notify();
                 }
             });

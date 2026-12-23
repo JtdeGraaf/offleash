@@ -5,7 +5,7 @@ use rusqlite::{Connection, params};
 
 use crate::changes::FileChange;
 use crate::comments::WorktreeKey;
-use crate::database::{DatabaseError, open_database};
+use crate::database::{DatabaseError, check_version, open_database};
 use crate::patch::patch_between;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,7 @@ impl ReviewedFiles {
                 (change.path.clone(), reviewed)
             })
             .collect();
+        check_version(&self.connection)?;
         let transaction = self.connection.transaction()?;
         for (path, reviewed) in &marked {
             transaction.execute(
@@ -145,6 +146,7 @@ impl ReviewedFiles {
 
     /// All of them, or none when it fails.
     pub fn unmark(&mut self, changes: &[&FileChange]) -> Result<(), DatabaseError> {
+        check_version(&self.connection)?;
         let transaction = self.connection.transaction()?;
         for change in changes {
             transaction.execute(

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use thiserror::Error;
 
 const FILE_NAME: &str = "offleash.db";
@@ -16,7 +16,7 @@ const STEPS: [&str; 6] = [
     include_str!("../database/6-comparisons.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
-const LONGEST_WAIT: Duration = Duration::from_secs(5);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -28,11 +28,22 @@ pub enum DatabaseError {
     TooNew,
 }
 
+impl DatabaseError {
+    /// Whether another program was writing all the time.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Sqlite(error)
+            if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+    }
+}
+
 /// Opens the database in the app's own data folder, and makes it when it isn't there.
 pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseError> {
     fs::create_dir_all(data_folder).map_err(DatabaseError::Folder)?;
     let mut connection = Connection::open(data_folder.join(FILE_NAME))?;
     connection.busy_timeout(LONGEST_WAIT)?;
+    if is_newest(&connection)? {
+        return Ok(connection);
+    }
     connection.pragma_update(None, "journal_mode", "wal")?;
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -46,6 +57,20 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Connection, DatabaseEr
     }
     transaction.commit()?;
     Ok(connection)
+}
+
+/// A newer Offleash can have changed the database while this one was open.
+pub(crate) fn check_version(connection: &Connection) -> Result<(), DatabaseError> {
+    if is_newest(connection)? {
+        Ok(())
+    } else {
+        Err(DatabaseError::TooNew)
+    }
+}
+
+fn is_newest(connection: &Connection) -> Result<bool, DatabaseError> {
+    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version as usize == STEPS.len())
 }
 
 /// A number that changes when another connection saved something.

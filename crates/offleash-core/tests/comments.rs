@@ -6,6 +6,8 @@ use offleash_core::agent::{answer_hook, describe};
 use offleash_core::comments::{
     Comment, CommentError, CommentPlace, CommentStore, Side, WorktreeKey,
 };
+use offleash_core::database::DatabaseError;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -152,6 +154,22 @@ fn the_version_changes_when_someone_else_saves() {
     add(&open(&data), &key, "From outside");
 
     assert_ne!(store.version().unwrap(), before);
+}
+
+#[test]
+fn nothing_is_saved_when_a_newer_offleash_changed_the_database() {
+    let (repository, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let worktree = WorktreeKey::find(repository.path()).unwrap();
+    let store = open(&data);
+    let newer = Connection::open(data.path().join("offleash.db")).unwrap();
+    newer.pragma_update(None, "user_version", 1000).unwrap();
+
+    let saved = store.add(&worktree, "", None, &place(), "Why?");
+
+    assert!(matches!(
+        saved,
+        Err(CommentError::Database(DatabaseError::TooNew))
+    ));
 }
 
 #[test]

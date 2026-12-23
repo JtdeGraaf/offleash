@@ -5,6 +5,7 @@
   "queries": ["typescript/symbols.scm", "tsx/components.scm"],
   "quietQuery": "typescript/quiet.scm",
   "typesStartUppercase": false,
+  "propertiesStartUppercase": false,
   "ownObjectWords": ["this"],
   "accessorPrefixes": [],
   "testFiles": ["*.test.*", "*.spec.*", "**/__tests__/**"]

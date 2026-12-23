@@ -250,7 +250,7 @@ impl Review {
             return;
         };
         if matches!(&live.page, Page::Group(shown) if shown.number == number) {
-            self.peek = None;
+            self.close_peek();
             cx.notify();
             return;
         }
@@ -285,11 +285,10 @@ impl Review {
         };
         live.page = page;
         live.list_changes(cx);
-        self.peek = None;
+        self.close_peek();
         self.link = None;
         self.hovered_links = None;
         self.current_change = None;
-        self.finding_origin = None;
         self.pause_following(cx);
         cx.notify();
     }

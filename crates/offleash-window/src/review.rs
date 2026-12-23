@@ -86,6 +86,7 @@ pub struct Review {
     focus: FocusHandle,
     /// So Page Down works right after opening a group.
     wants_focus_on_code: bool,
+    had_draft: bool,
     regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
     is_regrouping_late: bool,
@@ -257,6 +258,10 @@ impl Review {
                     .update(cx, |panel, cx| panel.show_comments(history, cx));
             }
             review.has_tried_to_leave &= review.is_writing(cx);
+            let has_draft = comments.read(cx).draft_line().is_some();
+            // The keys do nothing while the closed text field has the focus.
+            review.wants_focus_on_code |= review.had_draft && !has_draft;
+            review.had_draft = has_draft;
             if let Some(opened) = review.moved_to.take() {
                 review.move_along(opened, cx);
             }
@@ -288,6 +293,7 @@ impl Review {
             shows_files: None,
             focus: cx.focus_handle(),
             wants_focus_on_code: false,
+            had_draft: false,
             regrouping: None,
             is_regrouping_late: false,
             finding_origin: None,
