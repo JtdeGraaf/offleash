@@ -11,7 +11,7 @@ use globset::GlobSet;
 use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::{App, AppContext as _, Context, Entity};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
 use offleash_core::comments::{CommentStore, WorktreeKey};
@@ -23,7 +23,7 @@ use offleash_core::inbox::{Worktree, find_worktree, read_branch};
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::moved::{MovedCode, find_moved_code};
-use offleash_core::reviewed::{ReviewState, ReviewedFiles};
+use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, save_progress};
 use offleash_core::settings::{
     FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
     find_data_folder,
@@ -327,12 +327,29 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         self.listed_groups = self.list_groups(&listed);
+        self.remember_progress(&listed, cx);
         self.easy_to_miss = self.list_easy_to_miss();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
             panel.show_groups(groups, page, cx);
         });
+    }
+
+    /// For the inbox, which shows nothing about it when this fails.
+    fn remember_progress(&self, listed: &[ListedChange], cx: &App) {
+        let to_review = || listed.iter().filter(|change| !change.is_generated);
+        let progress = Progress {
+            reviewed: to_review().filter(|change| change.is_reviewed()).count(),
+            files: to_review().count(),
+        };
+        let (worktree, branch) = (self.worktree.clone(), self.source.branch.clone());
+        cx.background_spawn(async move {
+            if let Ok(data_folder) = find_data_folder() {
+                let _ = save_progress(&data_folder, &worktree, branch.as_deref(), progress);
+            }
+        })
+        .detach();
     }
 
     pub(super) fn take_over(&mut self, latest: LatestLook) -> Result<Vec<Edit>, ReviewError> {

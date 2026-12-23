@@ -473,6 +473,18 @@ impl Review {
             .on_click(cx.listener(|review, _, window, cx| {
                 review.step(Step::Next, window, cx);
             }));
+        let held = self.comments.read(cx).count_held();
+        let send = (held > 0).then(|| {
+            Button::new("send-comments")
+                .primary()
+                .small()
+                .label(t!("review.send_comments", count = held).to_string())
+                .on_click(cx.listener(|review, _, _, cx| {
+                    review
+                        .comments
+                        .update(cx, |comments, cx| comments.send_held(cx));
+                }))
+        });
         let files = Button::new("toggle-files")
             .ghost()
             .small()
@@ -497,6 +509,7 @@ impl Review {
             .child(div().flex().child(previous_change).child(next_change))
             .child(div().flex_none().child(self.repository.clone()))
             .child(self.show_comparison(cx))
+            .children(send)
             .children(side_by_side)
             .children(self.is_live().then_some(follow))
             .children(self.version.branch().map(|_| {

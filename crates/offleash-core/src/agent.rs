@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 
-use crate::comments::{Comment, CommentError, CommentStore, Side, WorktreeKey};
+use crate::comments::{Comment, CommentError, CommentStore, Exchange, Side, WorktreeKey};
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
 use crate::inbox::{Worktree, read_branch};
@@ -84,14 +84,22 @@ pub fn describe(comments: &[Comment], checked_out: Option<&str>) -> String {
         };
         write!(
             text,
-            "Comment {} on {}:{}{removed}{branch}\nCode: {}\nThe user says: {}\n\n",
+            "Comment {} on {}{removed}{branch}\nCode: {}\n",
             comment.id,
-            place.path,
-            place.line,
-            place.code.trim(),
-            comment.text
+            place.text_with(&place.path),
+            place.code.trim()
         )
         .expect("writing to a string never fails");
+        for exchange in &comment.earlier {
+            let Exchange { text: said, answer } = exchange;
+            writeln!(
+                text,
+                "The user said earlier: {said}\nThe answer was: {answer}"
+            )
+            .expect("writing to a string never fails");
+        }
+        write!(text, "The user says: {}\n\n", comment.text)
+            .expect("writing to a string never fails");
     }
     text
 }

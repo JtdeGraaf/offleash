@@ -8,7 +8,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use offleash_core::comments::{CommentPlace, CommentStore, Side, WorktreeKey};
+use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use serde_json::{Value, json};
@@ -169,10 +169,18 @@ fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {
         path: "notes.txt".to_owned(),
         side: Side::Old,
         line: 1,
+        lines_above: 0,
         code: "first".to_owned(),
     };
     let store = CommentStore::open(data).unwrap();
-    store.add(&key, "abc123", None, &place, text).unwrap();
+    let comment = NewComment {
+        commit: "abc123",
+        branch: None,
+        place: &place,
+        text,
+        is_held: false,
+    };
+    store.add(&key, &comment).unwrap();
     key
 }
 

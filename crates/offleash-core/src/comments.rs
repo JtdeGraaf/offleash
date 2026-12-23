@@ -34,9 +34,42 @@ pub enum Side {
 pub struct CommentPlace {
     pub path: String,
     pub side: Side,
+    /// The last one, for a comment on several lines.
     pub line: usize,
+    /// How many lines above it belong to it as well.
+    pub lines_above: usize,
     /// The text of that line, to find it back after edits.
     pub code: String,
+}
+
+impl CommentPlace {
+    /// The path with the line, or with the first and the last one.
+    pub fn text_with(&self, path: &str) -> String {
+        let Self { line, .. } = self;
+        match line.saturating_sub(self.lines_above).max(1) {
+            first if first < *line => format!("{path}:{first}-{line}"),
+            _ => format!("{path}:{line}"),
+        }
+    }
+}
+
+/// What the user writes on a line.
+pub struct NewComment<'a> {
+    /// The last commit in the code it is written on.
+    pub commit: &'a str,
+    /// Null when a commit is checked out.
+    pub branch: Option<&'a str>,
+    pub place: &'a CommentPlace,
+    pub text: &'a str,
+    /// Agents don't get it until the user sends it.
+    pub is_held: bool,
+}
+
+/// What the user wrote and what an agent answered, before the user replied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    pub text: String,
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +80,12 @@ pub struct Comment {
     /// The branch it is about. Null when a commit was checked out, or when an older Offleash saved it.
     pub branch: Option<String>,
     pub place: CommentPlace,
+    /// Oldest first.
+    pub earlier: Vec<Exchange>,
+    /// The last thing the user wrote.
     pub text: String,
+    /// Agents don't get it until the user sends it.
+    pub is_held: bool,
     pub written_at: SystemTime,
     /// When an agent saw it.
     pub sent_at: Option<SystemTime>,
@@ -61,6 +99,8 @@ pub struct Comment {
 /// The comments on one worktree the user is not finished with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommentCounts {
+    /// Not sent yet.
+    pub held: usize,
     pub waiting: usize,
     pub answered: usize,
 }
@@ -70,6 +110,10 @@ pub struct CommentCounts {
 pub struct WorktreeKey(String);
 
 impl WorktreeKey {
+    pub(crate) fn from_saved(path: String) -> Self {
+        Self(path)
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -92,28 +136,24 @@ impl CommentStore {
         Ok(Self(open_database(data_folder)?))
     }
 
-    /// `branch` is null when a commit is checked out.
-    pub fn add(
-        &self,
-        worktree: &WorktreeKey,
-        commit: &str,
-        branch: Option<&str>,
-        place: &CommentPlace,
-        text: &str,
-    ) -> Result<(), CommentError> {
+    pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
+        let place = comment.place;
         self.to_change()?.execute(
-            "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at, branch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at, branch,
+                                   is_held, lines_above)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 worktree.0,
-                commit,
+                comment.commit,
                 place.path,
                 side_name(place.side),
                 place.line as i64,
                 place.code,
-                text,
+                comment.text,
                 seconds_now(),
-                branch
+                comment.branch,
+                comment.is_held,
+                place.lines_above as i64
             ],
         )?;
         Ok(())
@@ -133,14 +173,16 @@ impl CommentStore {
         let counts = self
             .0
             .prepare(
-                "SELECT worktree, sum(handled_at IS NULL), sum(handled_at IS NOT NULL)
+                "SELECT worktree, sum(is_held), sum(handled_at IS NULL AND NOT is_held),
+                        sum(handled_at IS NOT NULL)
                  FROM comments WHERE closed_at IS NULL GROUP BY worktree",
             )?
             .query_map([], |row| {
                 let count = |column| row.get::<_, i64>(column).map(|count| count as usize);
                 let counts = CommentCounts {
-                    waiting: count(1)?,
-                    answered: count(2)?,
+                    held: count(1)?,
+                    waiting: count(2)?,
+                    answered: count(3)?,
                 };
                 Ok((WorktreeKey(row.get(0)?), counts))
             })?
@@ -150,7 +192,10 @@ impl CommentStore {
 
     /// What an agent still has to do.
     pub fn read_open(&self, worktree: &WorktreeKey) -> Result<Vec<Comment>, CommentError> {
-        self.select(worktree, "closed_at IS NULL AND handled_at IS NULL")
+        self.select(
+            worktree,
+            "closed_at IS NULL AND handled_at IS NULL AND NOT is_held",
+        )
     }
 
     /// Open comments no agent has seen yet, which count as seen from now on. `take` says how many.
@@ -166,7 +211,7 @@ impl CommentStore {
         let mut comments = select(
             &transaction,
             worktree,
-            "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL",
+            "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL AND NOT is_held",
         )?;
         comments.truncate(take(&comments));
         for comment in &comments {
@@ -197,11 +242,35 @@ impl CommentStore {
         Ok(())
     }
 
-    /// The user wants it done after all, so an agent gets it again.
-    pub fn reopen(&self, id: i64) -> Result<(), CommentError> {
-        self.to_change()?.execute(
-            "UPDATE comments SET handled_at = NULL, sent_at = NULL, answer = NULL WHERE id = ?1",
+    /// The user has more to say after the answer, so an agent gets the comment again.
+    pub fn reply(&mut self, id: i64, text: &str, is_held: bool) -> Result<(), CommentError> {
+        check_version(&self.0)?;
+        let transaction = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let count = transaction.execute(
+            "INSERT INTO exchanges (comment, text, answer)
+             SELECT id, text, answer FROM comments WHERE id = ?1 AND answer IS NOT NULL",
             [id],
+        )?;
+        if count == 0 {
+            return Err(CommentError::NotFound(id));
+        }
+        transaction.execute(
+            "UPDATE comments SET text = ?2, is_held = ?3, answer = NULL, sent_at = NULL,
+                                 handled_at = NULL, closed_at = NULL
+             WHERE id = ?1",
+            params![id, text, is_held],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// From now on agents get everything the user held back.
+    pub fn send_held(&self, worktree: &WorktreeKey) -> Result<(), CommentError> {
+        self.to_change()?.execute(
+            "UPDATE comments SET is_held = 0 WHERE worktree = ?1",
+            [&worktree.0],
         )?;
         Ok(())
     }
@@ -253,19 +322,32 @@ fn select(
     worktree: &WorktreeKey,
     condition: &str,
 ) -> rusqlite::Result<Vec<Comment>> {
-    connection
+    let mut comments: Vec<Comment> = connection
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
-                    answer, commit_id, closed_at IS NOT NULL, branch
+                    answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
-        .collect()
+        .collect::<rusqlite::Result<_>>()?;
+    let mut read_earlier =
+        connection.prepare("SELECT text, answer FROM exchanges WHERE comment = ?1 ORDER BY id")?;
+    for comment in &mut comments {
+        let earlier = read_earlier.query_map([comment.id], |row| {
+            Ok(Exchange {
+                text: row.get(0)?,
+                answer: row.get(1)?,
+            })
+        })?;
+        comment.earlier = earlier.collect::<rusqlite::Result<_>>()?;
+    }
+    Ok(comments)
 }
 
 fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
     let side: String = row.get(2)?;
     let line: i64 = row.get(3)?;
+    let lines_above: i64 = row.get(14)?;
     Ok(Comment {
         id: row.get(0)?,
         place: CommentPlace {
@@ -276,9 +358,13 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
                 Side::New
             },
             line: line as usize,
+            lines_above: lines_above as usize,
             code: row.get(4)?,
         },
+        // Read after the comments themselves.
+        earlier: Vec::new(),
         text: row.get(5)?,
+        is_held: row.get(13)?,
         written_at: as_time(row.get(6)?),
         sent_at: row.get::<_, Option<i64>>(7)?.map(as_time),
         handled_at: row.get::<_, Option<i64>>(8)?.map(as_time),
@@ -296,11 +382,11 @@ pub(crate) fn side_name(side: Side) -> &'static str {
     }
 }
 
-fn as_time(seconds: i64) -> SystemTime {
+pub(crate) fn as_time(seconds: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unsigned_abs())
 }
 
-fn seconds_now() -> i64 {
+pub(crate) fn seconds_now() -> i64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |time| time.as_secs() as i64)

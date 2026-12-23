@@ -16,7 +16,15 @@ inbox:
   choose_repository:
     en: Choose a repository
   answered:
-    en: "answered comments: %{count}"
+    en: "answers for you: %{count}"
+  held:
+    en: "comments to send: %{count}"
+  progress:
+    en: "%{reviewed}/%{count} reviewed"
+  reviewed:
+    en: Reviewed
+  changed:
+    en: New changes
   search:
     en: Search a ticket, branch or repository
   not_found:
@@ -24,7 +32,7 @@ inbox:
   reading:
     en: "Reading %{path}…"
   waiting:
-    en: "open comments: %{count}"
+    en: "waiting for an agent: %{count}"
   show_older:
     en: "Show %{count} without recent changes"
   hide_older:
@@ -45,8 +53,18 @@ time:
 comment:
   placeholder:
     en: Write a comment
-  save:
-    en: Save
+  send:
+    en: Send
+  send_reason:
+    en: An agent gets it the next time it looks
+  hold:
+    en: Hold
+  hold_reason:
+    en: Keeps it until you send all your comments together
+  held:
+    en: Not sent yet
+  lines:
+    en: "Lines %{first} to %{last}"
   cancel:
     en: Cancel
   not_seen:
@@ -63,8 +81,8 @@ comment:
     en: Comment closed
   undo:
     en: Undo
-  reopen:
-    en: Reopen
+  reply:
+    en: Reply
   not_saved:
     en: "Your comment was not saved: %{reason}"
   not_read:
@@ -235,6 +253,8 @@ review:
     en: Inbox
   follow:
     en: Follow
+  send_comments:
+    en: "Send comments: %{count}"
   not_live:
     en: Not live
   not_live_reason:

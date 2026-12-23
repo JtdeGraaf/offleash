@@ -17,6 +17,7 @@ use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
+use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
 use rust_i18n::t;
 
@@ -50,10 +51,35 @@ struct Found {
 #[derive(Clone)]
 struct ReadRepository {
     worktrees: Vec<Worktree>,
-    comments: HashMap<PathBuf, CommentCounts>,
+    reviews: HashMap<PathBuf, ReviewSoFar>,
 }
 
-type CountsByWorktree = HashMap<WorktreeKey, CommentCounts>;
+/// What the user did with a worktree.
+#[derive(Clone, Copy)]
+struct ReviewSoFar {
+    comments: CommentCounts,
+    /// With when it was on screen. Null for one that never was.
+    progress: Option<(Progress, SystemTime)>,
+}
+
+/// The reviews of all worktrees, as they are saved.
+#[derive(Default)]
+struct SavedReviews {
+    comments: HashMap<WorktreeKey, CommentCounts>,
+    progress: ProgressByBranch,
+}
+
+impl SavedReviews {
+    fn of(&self, worktree: &Worktree) -> Option<ReviewSoFar> {
+        let key = WorktreeKey::find(&worktree.path)?;
+        let comments = self.comments.get(&key).copied().unwrap_or_default();
+        let branch = worktree.branch.clone().unwrap_or_default();
+        Some(ReviewSoFar {
+            comments,
+            progress: self.progress.get(&(key, branch)).copied(),
+        })
+    }
+}
 
 impl Found {
     fn take_over(&mut self, folder: &Path, read: Result<ReadRepository, SharedString>) {
@@ -87,18 +113,20 @@ impl Found {
         unread.map(|(folder, _)| folder.as_path())
     }
 
-    fn comments_on(&self, worktree: &Worktree) -> Option<&CommentCounts> {
+    fn review_of(&self, worktree: &Worktree) -> Option<&ReviewSoFar> {
         self.read_repositories()
-            .find_map(|read| read.comments.get(&worktree.path))
+            .find_map(|read| read.reviews.get(&worktree.path))
     }
 
     /// Work with open comments isn't done, however old it is.
     fn is_active(&self, entry: &Entry, now: SystemTime) -> bool {
         let days = self.settings.active_days;
-        entry
-            .worktrees
-            .iter()
-            .any(|one| one.is_active(now, days) || self.comments_on(one).is_some())
+        entry.worktrees.iter().any(|one| {
+            let review = self.review_of(one);
+            let has_comments =
+                review.is_some_and(|review| review.comments != CommentCounts::default());
+            one.is_active(now, days) || has_comments
+        })
     }
 
     fn is_empty(&self) -> bool {
@@ -124,8 +152,8 @@ impl Inbox {
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
-                let read = cx.background_spawn(async { read_settings_and_counts() });
-                let (settings, counts) = match read.await {
+                let read = cx.background_spawn(async { read_settings_and_reviews() });
+                let (settings, reviews) = match read.await {
                     Ok(read) => read,
                     // There is nothing to repeat until the mistake is out of the settings.
                     Err(error) => {
@@ -137,7 +165,7 @@ impl Inbox {
                     }
                 };
                 let wait = Duration::from_secs(settings.inbox_refresh_seconds);
-                let (settings_now, counts) = (settings.clone(), Arc::new(counts));
+                let (settings_now, reviews) = (settings.clone(), Arc::new(reviews));
                 let shown = inbox.update(cx, |inbox, cx| {
                     inbox.start_round(settings_now);
                     cx.notify();
@@ -149,7 +177,7 @@ impl Inbox {
                 let readings: Vec<Task<()>> = settings
                     .repositories
                     .iter()
-                    .map(|folder| read_aside(inbox.clone(), folder, &settings, &counts, cx))
+                    .map(|folder| read_aside(inbox.clone(), folder, &settings, &reviews, cx))
                     .collect();
                 for reading in readings {
                     reading.await;
@@ -359,7 +387,7 @@ fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>
     let rows = entry
         .worktrees
         .iter()
-        .map(|worktree| show_worktree(worktree, found.comments_on(worktree), now, cx));
+        .map(|worktree| show_worktree(worktree, found.review_of(worktree), now, cx));
     div()
         .flex()
         .flex_none()
@@ -373,7 +401,7 @@ fn show_entry(entry: &Entry, found: &Found, now: SystemTime, cx: &Context<Inbox>
 
 fn show_worktree(
     worktree: &Worktree,
-    comments: Option<&CommentCounts>,
+    review: Option<&ReviewSoFar>,
     now: SystemTime,
     cx: &Context<Inbox>,
 ) -> AnyElement {
@@ -390,22 +418,14 @@ fn show_worktree(
                 .truncate()
                 .child(worktree_name(worktree)),
         )
-        .children(comments.map(|counts| {
-            let is_answered = counts.answered > 0;
-            let text = if is_answered {
-                t!("inbox.answered", count = counts.answered)
-            } else {
-                t!("inbox.waiting", count = counts.waiting)
-            };
-            div()
-                .flex_none()
-                .text_color(if is_answered {
-                    cx.theme().success
-                } else {
-                    quiet
-                })
-                .child(text.to_string())
-        }))
+        .children(review.and_then(|review| show_comment_counts(review.comments, cx)))
+        .child(
+            div().w_32().flex_none().text_color(quiet).child(
+                review
+                    .and_then(|review| text_for_progress(review, worktree))
+                    .unwrap_or_default(),
+            ),
+        )
         .child(
             div()
                 .w(relative(0.2))
@@ -428,6 +448,44 @@ fn show_worktree(
         .child(row)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(WorktreeOpened(opened.clone()))))
         .into_any_element()
+}
+
+/// What the user can do something about comes first.
+fn show_comment_counts(counts: CommentCounts, cx: &Context<Inbox>) -> Option<impl IntoElement> {
+    let (text, color) = if counts.answered > 0 {
+        let text = t!("inbox.answered", count = counts.answered);
+        (text, cx.theme().success)
+    } else if counts.held > 0 {
+        let text = t!("inbox.held", count = counts.held);
+        (text, cx.theme().foreground)
+    } else if counts.waiting > 0 {
+        let text = t!("inbox.waiting", count = counts.waiting);
+        (text, cx.theme().muted_foreground)
+    } else {
+        return None;
+    };
+    Some(div().flex_none().text_color(color).child(text.to_string()))
+}
+
+/// Null for a worktree without changes, or one that was never on screen.
+fn text_for_progress(review: &ReviewSoFar, worktree: &Worktree) -> Option<SharedString> {
+    let (Progress { reviewed, files }, seen_at) = review.progress?;
+    if files == 0 {
+        return None;
+    }
+    // It is saved in whole seconds.
+    let seen_until = seen_at + Duration::from_secs(1);
+    let text = if worktree
+        .last_change
+        .is_some_and(|change| change > seen_until)
+    {
+        t!("inbox.changed")
+    } else if reviewed == files {
+        t!("inbox.reviewed")
+    } else {
+        t!("inbox.progress", reviewed = reviewed, count = files)
+    };
+    Some(text.to_string().into())
 }
 
 /// The branch, or the folder when a commit is checked out.
@@ -453,28 +511,32 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
         .into_any_element()
 }
 
-fn read_settings_and_counts() -> Result<(Settings, CountsByWorktree), SettingsError> {
+fn read_settings_and_reviews() -> Result<(Settings, SavedReviews), SettingsError> {
     let settings = SettingsFile::find()?.read()?;
-    // Comments that can't be read are told about when the worktree is opened.
-    let counts = CommentStore::open(&find_data_folder()?)
-        .ok()
-        .and_then(|store| store.count_by_worktree().ok())
-        .unwrap_or_default();
-    Ok((settings, counts))
+    let data_folder = find_data_folder()?;
+    // What can't be read is told about when the worktree is opened.
+    let reviews = SavedReviews {
+        comments: CommentStore::open(&data_folder)
+            .ok()
+            .and_then(|store| store.count_by_worktree().ok())
+            .unwrap_or_default(),
+        progress: read_progress(&data_folder).unwrap_or_default(),
+    };
+    Ok((settings, reviews))
 }
 
 fn read_aside(
     inbox: WeakEntity<Inbox>,
     folder: &Path,
     settings: &Settings,
-    counts: &Arc<CountsByWorktree>,
+    reviews: &Arc<SavedReviews>,
     cx: &AsyncApp,
 ) -> Task<()> {
-    let (folder, settings, counts) = (folder.to_owned(), settings.clone(), counts.clone());
+    let (folder, settings, reviews) = (folder.to_owned(), settings.clone(), reviews.clone());
     cx.spawn(async move |cx| {
         let repository = folder.clone();
         let read = cx
-            .background_spawn(async move { read_repository(&repository, &settings, &counts) })
+            .background_spawn(async move { read_repository(&repository, &settings, &reviews) })
             .await
             .map_err(|error| not_read(&folder, &error));
         // The inbox is gone when the window closed in the meantime.
@@ -490,20 +552,14 @@ fn read_aside(
 fn read_repository(
     folder: &Path,
     settings: &Settings,
-    counts: &CountsByWorktree,
+    saved: &SavedReviews,
 ) -> Result<ReadRepository, GitError> {
     let worktrees = read_worktrees(folder, settings)?;
-    let comments = worktrees
+    let reviews = worktrees
         .iter()
-        .filter_map(|worktree| {
-            let key = WorktreeKey::find(&worktree.path)?;
-            Some((worktree.path.clone(), *counts.get(&key)?))
-        })
+        .filter_map(|worktree| Some((worktree.path.clone(), saved.of(worktree)?)))
         .collect();
-    Ok(ReadRepository {
-        worktrees,
-        comments,
-    })
+    Ok(ReadRepository { worktrees, reviews })
 }
 
 fn save_repositories(folders: &[PathBuf]) -> Result<(), SharedString> {

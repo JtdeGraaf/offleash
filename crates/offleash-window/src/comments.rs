@@ -13,7 +13,9 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, Subscription, Task,
     Window, div,
 };
-use offleash_core::comments::{Comment, CommentStore, Side, WorktreeKey};
+use offleash_core::comments::{
+    Comment, CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
+};
 use offleash_core::git::read_git;
 use offleash_core::version::Version;
 use rust_i18n::t;
@@ -61,6 +63,21 @@ impl SavedIn {
             branch => *branch == self.branch,
         }
     }
+
+    fn add(&self, place: &CommentPlace, text: &str, is_held: bool) -> Result<(), CommentError> {
+        // A new repository has no commit yet.
+        let commit = read_git(&self.root, &["rev-parse", "--verify", self.version.tip()])
+            .map(|commit| commit.trim_end().to_owned())
+            .unwrap_or_default();
+        let comment = NewComment {
+            commit: &commit,
+            branch: self.branch.as_deref(),
+            place,
+            text,
+            is_held,
+        };
+        self.store.add(&self.worktree, &comment)
+    }
 }
 
 struct SavedComment {
@@ -70,6 +87,8 @@ struct SavedComment {
 
 struct Draft {
     line: CommentedLine,
+    /// The answered comment it is a reply to. Null for a new comment.
+    reply_to: Option<i64>,
     input: Entity<InputState>,
     /// The next cancel throws the text away.
     has_warned: bool,
@@ -81,7 +100,6 @@ struct Draft {
 pub enum CommentChange {
     Close,
     UndoClose,
-    Reopen,
 }
 
 const OPENED_CODE: &str = "opened code";
@@ -242,13 +260,13 @@ impl Comments {
         let places = place.chain(comments.read(cx).places(since_review));
         diff.annotations(places)
             .on_add_annotation(move |range, window, cx| {
-                let position =
-                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
-                let position = as_new_line(position, cx);
-                let files = state.read(cx).files().to_vec();
-                started.update(cx, |comments, cx| {
-                    comments.start_at(position, &files, window, cx);
-                });
+                let position = |side, line| {
+                    as_new_line(DiffLinePosition::new(range.path().clone(), side, line), cx)
+                };
+                let first = position(range.side(), range.start());
+                let last = position(range.end_side(), range.end());
+                let line = CommentedLine::at(last, state.read(cx).files()).starting_at(&first);
+                started.update(cx, |comments, cx| comments.start(line, None, window, cx));
             })
             .render_annotation(move |annotation, _, cx| match &opened {
                 Some(opened) if *annotation.id() == OPENED_CODE.into() => (opened.show)(cx),
@@ -305,13 +323,27 @@ impl Comments {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start(CommentedLine::at(line, files), window, cx);
+        self.start(CommentedLine::at(line, files), None, window, cx);
     }
 
-    fn start(&mut self, line: CommentedLine, window: &mut Window, cx: &mut Context<Self>) {
+    fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let answered = self.saved.iter().find(|saved| saved.comment.id == id);
+        if let Some(line) = answered.map(|saved| saved.line.clone()) {
+            self.start(line, Some(id), window, cx);
+        }
+    }
+
+    fn start(
+        &mut self,
+        line: CommentedLine,
+        reply_to: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(draft) = &mut self.draft {
             // Text that was already typed moves along to the new line.
             draft.line = line;
+            draft.reply_to = reply_to;
             draft.input.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
@@ -323,11 +355,12 @@ impl Comments {
         input.update(cx, |input, cx| input.focus(window, cx));
         let enter = cx.subscribe(&input, |comments, _, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                comments.save(cx);
+                comments.save(comments.has_held(), cx);
             }
         });
         self.draft = Some(Draft {
             line,
+            reply_to,
             input,
             has_warned: false,
             _enter: enter,
@@ -335,8 +368,38 @@ impl Comments {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
-        let (Some(draft), Some(saved_in)) = (&self.draft, &self.saved_in) else {
+    /// How many comments wait until the user sends them.
+    pub fn count_held(&self) -> usize {
+        let open = self.history.iter().filter(|comment| !comment.is_closed);
+        open.filter(|comment| comment.is_held).count()
+    }
+
+    fn has_held(&self) -> bool {
+        self.count_held() > 0
+    }
+
+    pub fn send_held(&mut self, cx: &mut Context<Self>) {
+        let Some(saved_in) = &self.saved_in else {
+            return;
+        };
+        let result = saved_in.store.send_held(&saved_in.worktree);
+        self.take_over(result, cx);
+    }
+
+    /// Shows what was saved, or why it wasn't.
+    fn take_over(&mut self, result: Result<(), CommentError>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) => self.read_again(cx),
+            Err(error) => {
+                let text = t!("comment.not_saved", reason = error.text()).to_string();
+                self.problem = Some(text.into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn save(&mut self, is_held: bool, cx: &mut Context<Self>) {
+        let (Some(draft), Some(saved_in)) = (&self.draft, &mut self.saved_in) else {
             return;
         };
         let text = draft.input.read(cx).value().trim().to_owned();
@@ -344,42 +407,20 @@ impl Comments {
             return;
         }
 
-        // A new repository has no commit yet.
-        let commit = read_git(
-            &saved_in.root,
-            &["rev-parse", "--verify", saved_in.version.tip()],
-        )
-        .map(|commit| commit.trim_end().to_owned())
-        .unwrap_or_default();
-        let place = draft.line.place();
-        match saved_in.store.add(
-            &saved_in.worktree,
-            &commit,
-            saved_in.branch.as_deref(),
-            &place,
-            &text,
-        ) {
-            Ok(()) => {
-                self.draft = None;
-                self.read_again(cx);
-            }
-            Err(error) => {
-                self.problem = Some(
-                    t!("comment.not_saved", reason = error.text())
-                        .to_string()
-                        .into(),
-                );
-                cx.notify();
-            }
+        let result = match draft.reply_to {
+            Some(id) => saved_in.store.reply(id, &text, is_held),
+            None => saved_in.add(&draft.line.place(), &text, is_held),
+        };
+        if result.is_ok() {
+            self.draft = None;
         }
+        self.take_over(result, cx);
     }
 
     pub fn change(&mut self, id: i64, change: CommentChange, cx: &mut Context<Self>) {
         match change {
             CommentChange::Close => self.closed.push(id),
-            CommentChange::UndoClose | CommentChange::Reopen => {
-                self.closed.retain(|closed| *closed != id);
-            }
+            CommentChange::UndoClose => self.closed.retain(|closed| *closed != id),
         }
         let Some(saved_in) = &self.saved_in else {
             return;
@@ -387,19 +428,8 @@ impl Comments {
         let result = match change {
             CommentChange::Close => saved_in.store.close(id),
             CommentChange::UndoClose => saved_in.store.undo_close(id),
-            CommentChange::Reopen => saved_in.store.reopen(id),
         };
-        match result {
-            Ok(()) => self.read_again(cx),
-            Err(error) => {
-                self.problem = Some(
-                    t!("comment.not_saved", reason = error.text())
-                        .to_string()
-                        .into(),
-                );
-                cx.notify();
-            }
-        }
+        self.take_over(result, cx);
     }
 
     /// Typed text needs a second cancel, because it can't be brought back.
@@ -438,11 +468,19 @@ impl Comments {
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
-        let save = Button::new("save-comment")
-            .primary()
+        // After the first one is held back, the user is collecting them.
+        let has_held = self.has_held();
+        let send = Button::new("save-comment")
             .small()
-            .label(t!("comment.save").to_string())
-            .on_click(cx.listener(|comments, _, _, cx| comments.save(cx)));
+            .label(t!("comment.send").to_string())
+            .tooltip(t!("comment.send_reason").to_string())
+            .on_click(cx.listener(|comments, _, _, cx| comments.save(false, cx)));
+        let hold = Button::new("hold-comment")
+            .small()
+            .label(t!("comment.hold").to_string())
+            .tooltip(t!("comment.hold_reason").to_string())
+            .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
+        let (first, second) = if has_held { (hold, send) } else { (send, hold) };
         let cancel_text = if draft.has_warned {
             t!("comment.discard")
         } else {
@@ -463,7 +501,14 @@ impl Comments {
                 }
             }))
             .child(Input::new(&draft.input))
-            .child(div().flex().gap_2().child(save).child(cancel))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(first.primary())
+                    .child(second.ghost())
+                    .child(cancel),
+            )
             .into_any_element()
     }
 }
@@ -473,6 +518,7 @@ pub fn text_for_status(comment: &Comment) -> SharedString {
     let now = SystemTime::now();
     let age = |moment| text_for_age(Some(moment), now);
     let text = match (comment.handled_at, comment.sent_at) {
+        (None, _) if comment.is_held => t!("comment.held"),
         (Some(handled_at), _) => t!("comment.handled", age = age(handled_at)),
         (None, Some(sent_at)) => t!("comment.seen", age = age(sent_at)),
         (None, None) => t!("comment.not_seen"),
@@ -480,8 +526,21 @@ pub fn text_for_status(comment: &Comment) -> SharedString {
     text.to_string().into()
 }
 
+/// What the user and an agent said to each other, in that order.
+pub fn show_conversation(comment: &Comment, cx: &App) -> Vec<AnyElement> {
+    let earlier = comment.earlier.iter();
+    let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer)));
+    let last = (&comment.text, comment.answer.as_ref());
+    let mut parts = Vec::new();
+    for (text, answer) in earlier.chain([last]) {
+        parts.push(div().child(text.clone()).into_any_element());
+        parts.extend(answer.map(|answer| show_answer(answer.clone(), cx).into_any_element()));
+    }
+    parts
+}
+
 /// What an agent did about a comment, set apart from what the user wrote.
-pub fn show_answer(answer: String, cx: &App) -> impl IntoElement {
+fn show_answer(answer: String, cx: &App) -> impl IntoElement {
     div()
         .pl_2()
         .border_l_2()
@@ -519,21 +578,29 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
         .on_click(cx.listener(move |comments, _, _, cx| {
             comments.change(id, CommentChange::Close, cx);
         }));
-    let reopen = comment.answer.as_ref().map(|_| {
-        Button::new(("reopen-comment", number))
+    let reply = comment.answer.as_ref().map(|_| {
+        Button::new(("reply-to-comment", number))
             .ghost()
             .small()
-            .label(t!("comment.reopen").to_string())
-            .on_click(cx.listener(move |comments, _, _, cx| {
-                comments.change(id, CommentChange::Reopen, cx);
+            .label(t!("comment.reply").to_string())
+            .on_click(cx.listener(move |comments, _, window, cx| {
+                comments.reply(id, window, cx);
             }))
+    });
+    let place = &comment.place;
+    let lines = (place.lines_above > 0).then(|| {
+        let first = place.line.saturating_sub(place.lines_above).max(1);
+        let text = t!("comment.lines", first = first, last = place.line);
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .child(text.to_string())
     });
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(comment.text.clone())
-        .children(comment.answer.clone().map(|answer| show_answer(answer, cx)))
+        .children(lines)
+        .children(show_conversation(comment, cx))
         .child(
             div()
                 .flex()
@@ -546,7 +613,7 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
                         .text_color(cx.theme().muted_foreground)
                         .child(text_for_status(comment)),
                 )
-                .children(reopen)
+                .children(reply)
                 .child(close),
         )
         .into_any_element()

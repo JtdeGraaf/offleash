@@ -22,13 +22,13 @@ use offleash_core::reviewed::ReviewState;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
-use crate::comments::{CommentChange, show_answer, text_for_status};
+use crate::comments::{CommentChange, show_conversation, text_for_status};
 
 const INDENT_REMS: f32 = 0.75;
 /// For text in a button, whose own line height cuts off letters such as g.
 pub const LINE_HEIGHT: f32 = 1.4;
 /// How many things can be done with a comment, to give each button its own number.
-const CHANGES: usize = 3;
+const CHANGES: usize = 2;
 
 /// The groups to review, the changed files, and all files of the repository.
 pub struct SidePanel {
@@ -278,9 +278,13 @@ impl SidePanel {
             .iter()
             .rev()
             .filter(|comment| {
-                let answer = comment.answer.as_deref().unwrap_or_default();
-                let text = format!("{} {} {answer}", comment.place.path, comment.text);
-                text.to_lowercase().contains(&search)
+                let earlier = comment.earlier.iter();
+                let earlier = earlier.flat_map(|exchange| [&exchange.text, &exchange.answer]);
+                [&comment.place.path, &comment.text]
+                    .into_iter()
+                    .chain(&comment.answer)
+                    .chain(earlier)
+                    .any(|text| text.to_lowercase().contains(&search))
             })
             .partition(|comment| comment.is_closed);
         if open.is_empty() && closed.is_empty() {
@@ -570,7 +574,7 @@ fn show_comment(
     let place = Button::new(("comment place", number))
         .link()
         .small()
-        .label(format!("{file}:{}", comment.place.line))
+        .label(comment.place.text_with(file))
         .tooltip(comment.place.path.clone())
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::CommentChosen(id))));
     let button = |change: CommentChange, text: String| {
@@ -588,10 +592,10 @@ fn show_comment(
             t!("comment.undo").to_string(),
         )]
     } else {
-        let reopen = (comment.handled_at.is_some())
-            .then(|| button(CommentChange::Reopen, t!("comment.reopen").to_string()));
-        let close = button(CommentChange::Close, t!("comment.close").to_string());
-        reopen.into_iter().chain([close]).collect()
+        vec![button(
+            CommentChange::Close,
+            t!("comment.close").to_string(),
+        )]
     };
     div()
         .flex()
@@ -607,8 +611,7 @@ fn show_comment(
             let text = t!("panel.in_branch", branch = branch).to_string();
             div().truncate().text_color(quiet).child(text)
         }))
-        .child(comment.text.clone())
-        .children(comment.answer.clone().map(|answer| show_answer(answer, cx)))
+        .children(show_conversation(comment, cx))
         .child(
             div()
                 .flex()

@@ -2,7 +2,7 @@ mod repository;
 
 use offleash_core::changes::FileChange;
 use offleash_core::comments::WorktreeKey;
-use offleash_core::reviewed::{ReviewState, ReviewedFiles};
+use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, read_progress, save_progress};
 use tempfile::TempDir;
 
 use repository::worktree_with_one_commit;
@@ -40,6 +40,25 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
     reviewed.unmark(&[&change(PATCH)]).unwrap();
     assert_eq!(open().state_of(&change(PATCH)), ReviewState::ToReview);
     assert_eq!(open().state_of(&other), ReviewState::Reviewed);
+}
+
+#[test]
+fn the_last_progress_of_each_branch_is_remembered() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let progress = |reviewed| Progress { reviewed, files: 3 };
+    let save = |branch, reviewed| {
+        save_progress(data.path(), &key, branch, progress(reviewed)).unwrap();
+    };
+    save(Some("step-1"), 1);
+    save(Some("step-1"), 2);
+    save(None, 0);
+
+    let saved = read_progress(data.path()).unwrap();
+
+    let of = |branch: &str| saved[&(key.clone(), branch.to_owned())].0;
+    assert_eq!((of("step-1"), of("")), (progress(2), progress(0)));
+    assert_eq!(saved.len(), 2);
 }
 
 #[test]

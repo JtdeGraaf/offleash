@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::SystemTime;
 
 use rusqlite::{Connection, params};
 
 use crate::changes::FileChange;
-use crate::comments::WorktreeKey;
+use crate::comments::{WorktreeKey, as_time, seconds_now};
 use crate::database::{DatabaseError, check_version, open_database};
 use crate::patch::patch_between;
 
@@ -173,6 +174,52 @@ impl ReviewedFiles {
         }
         Ok(())
     }
+}
+
+/// How far the review of a branch was when it was last on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub reviewed: usize,
+    /// Without the generated ones.
+    pub files: usize,
+}
+
+/// By worktree and branch, with when it was on screen. The branch is empty when a commit was checked out.
+pub type ProgressByBranch = HashMap<(WorktreeKey, String), (Progress, SystemTime)>;
+
+pub fn save_progress(
+    data_folder: &Path,
+    worktree: &WorktreeKey,
+    branch: Option<&str>,
+    progress: Progress,
+) -> Result<(), DatabaseError> {
+    open_database(data_folder)?.execute(
+        "INSERT OR REPLACE INTO review_progress (worktree, branch, reviewed, files, seen_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            worktree.as_str(),
+            branch.unwrap_or_default(),
+            progress.reviewed as i64,
+            progress.files as i64,
+            seconds_now()
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn read_progress(data_folder: &Path) -> Result<ProgressByBranch, DatabaseError> {
+    let progress = open_database(data_folder)?
+        .prepare("SELECT worktree, branch, reviewed, files, seen_at FROM review_progress")?
+        .query_map([], |row| {
+            let progress = Progress {
+                reviewed: row.get::<_, i64>(2)? as usize,
+                files: row.get::<_, i64>(3)? as usize,
+            };
+            let key = (WorktreeKey::from_saved(row.get(0)?), row.get(1)?);
+            Ok((key, (progress, as_time(row.get(4)?))))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(progress)
 }
 
 /// No branch has a space in its name, so this never fits another one.

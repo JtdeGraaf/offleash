@@ -4,7 +4,7 @@ use std::fs;
 
 use offleash_core::agent::{answer_hook, describe};
 use offleash_core::comments::{
-    Comment, CommentError, CommentPlace, CommentStore, Side, WorktreeKey,
+    Comment, CommentError, CommentPlace, CommentStore, Exchange, NewComment, Side, WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
@@ -34,7 +34,13 @@ fn a_comment_on_another_branch_says_so() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     let store = open(&data);
     store
-        .add(&key, "abc123", Some("step-2"), &place(), "Why?")
+        .add(
+            &key,
+            &NewComment {
+                branch: Some("step-2"),
+                ..comment("Why?", &place())
+            },
+        )
         .unwrap();
     add(&store, &key, "And this?");
 
@@ -89,7 +95,7 @@ fn an_agent_resolves_a_comment_once_and_only_in_its_own_worktree() {
 }
 
 #[test]
-fn a_closed_comment_is_gone_and_a_reopened_one_is_sent_again() {
+fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let mut store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
@@ -99,11 +105,73 @@ fn a_closed_comment_is_gone_and_a_reopened_one_is_sent_again() {
 
     store.close(1).unwrap();
     store.resolve(&key, 2, "Done").unwrap();
-    store.reopen(2).unwrap();
+    store.reply(2, "Not like that", false).unwrap();
 
     let sent_again = store.take_unsent(&key, <[_]>::len).unwrap();
-    assert_eq!(texts(&sent_again), ["second"]);
-    assert_eq!(texts(&store.read(&key).unwrap()), ["second"]);
+    assert_eq!(texts(&sent_again), ["Not like that"]);
+    let earlier = Exchange {
+        text: "second".to_owned(),
+        answer: "Done".to_owned(),
+    };
+    assert_eq!(sent_again[0].earlier, [earlier]);
+    assert!(describe(&sent_again, None).ends_with(
+        "The user said earlier: second\nThe answer was: Done\nThe user says: Not like that\n\n"
+    ));
+}
+
+#[test]
+fn only_an_answered_comment_gets_a_reply() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    add(&store, &key, "first");
+
+    let reply = store.reply(1, "More", false);
+
+    assert!(matches!(reply, Err(CommentError::NotFound(1))));
+    assert_eq!(texts(&store.read(&key).unwrap()), ["first"]);
+}
+
+#[test]
+fn an_agent_gets_a_held_comment_only_after_the_user_sends_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = place();
+    for text in ["first", "second"] {
+        let held = NewComment {
+            is_held: true,
+            ..comment(text, &place)
+        };
+        store.add(&key, &held).unwrap();
+    }
+
+    assert_eq!(store.read_open(&key).unwrap(), []);
+    assert_eq!(store.take_unsent(&key, <[_]>::len).unwrap(), []);
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.held, counts.waiting), (2, 0));
+
+    store.send_held(&key).unwrap();
+
+    let sent = store.take_unsent(&key, <[_]>::len).unwrap();
+    assert_eq!(texts(&sent), ["first", "second"]);
+}
+
+#[test]
+fn a_comment_on_several_lines_says_which() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = CommentPlace {
+        lines_above: 2,
+        ..place()
+    };
+    store.add(&key, &comment("Shorter", &place)).unwrap();
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!(comments[0].place, place);
+    assert!(describe(&comments, None).starts_with("Comment 1 on src/Page.java:10-12\n"));
 }
 
 #[test]
@@ -164,7 +232,7 @@ fn nothing_is_saved_when_a_newer_offleash_changed_the_database() {
     let newer = Connection::open(data.path().join("offleash.db")).unwrap();
     newer.pragma_update(None, "user_version", 1000).unwrap();
 
-    let saved = store.add(&worktree, "", None, &place(), "Why?");
+    let saved = store.add(&worktree, &comment("Why?", &place()));
 
     assert!(matches!(
         saved,
@@ -236,7 +304,17 @@ fn open(data: &TempDir) -> CommentStore {
 }
 
 fn add(store: &CommentStore, worktree: &WorktreeKey, text: &str) {
-    store.add(worktree, "abc123", None, &place(), text).unwrap();
+    store.add(worktree, &comment(text, &place())).unwrap();
+}
+
+fn comment<'a>(text: &'a str, place: &'a CommentPlace) -> NewComment<'a> {
+    NewComment {
+        commit: "abc123",
+        branch: None,
+        place,
+        text,
+        is_held: false,
+    }
 }
 
 fn place() -> CommentPlace {
@@ -244,6 +322,7 @@ fn place() -> CommentPlace {
         path: "src/Page.java".to_owned(),
         side: Side::New,
         line: 12,
+        lines_above: 0,
         code: "  save();".to_owned(),
     }
 }
