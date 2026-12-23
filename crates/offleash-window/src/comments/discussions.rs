@@ -97,13 +97,17 @@ impl ShownDiscussion {
         }
     }
 
+    /// The first message on one line.
+    pub fn start(&self) -> String {
+        let words = self.discussion.messages[0].text.split_whitespace();
+        words.collect::<Vec<_>>().join(" ")
+    }
+
     fn text_in_mark(&self) -> String {
-        let first = &self.discussion.messages[0];
-        let words: Vec<&str> = first.text.split_whitespace().collect();
-        let text = words.join(" ");
+        let text = self.start();
         let start: String = text.chars().take(LETTERS_IN_MARK).collect();
         let end = if start.len() < text.len() { "…" } else { "" };
-        format!("{}: {start}{end}", first.author)
+        format!("{}: {start}{end}", self.discussion.messages[0].author)
     }
 }
 

@@ -80,6 +80,26 @@ fn only_the_list_of_parsers_names_a_language() {
     assert_only_in(CORE, pattern, &["language.rs"]);
 }
 
+/// One that is missing leaves an empty button.
+#[test]
+fn every_extra_icon_is_in_the_program() {
+    let sources = read_sources(WINDOW);
+    let find = |pattern: &str| -> BTreeSet<String> {
+        let pattern = Regex::new(pattern).unwrap();
+        let codes = sources.iter().map(|source| source.code.as_str());
+        let found = codes.flat_map(|code| pattern.captures_iter(code));
+        found.map(|found| found[1].to_owned()).collect()
+    };
+    let listed = find(r"icon_assets!\(ExtraIcons, \[([^\]]*)\]");
+    let listed: BTreeSet<String> = listed
+        .iter()
+        .flat_map(|icons| icons.split(','))
+        .map(|icon| icon.trim().to_owned())
+        .collect();
+
+    assert_eq!(find(r"assets::IconName::(\w+)"), listed);
+}
+
 #[test]
 fn limits_and_weights_of_the_groups_are_in_the_settings() {
     for source in read_sources(CORE) {

@@ -724,7 +724,8 @@ fn show_discussion(number: usize, shown: &ShownDiscussion, cx: &Context<SidePane
         let start = div()
             .w_full()
             .line_clamp(LINES_OF_DISCUSSION)
-            .child(first.text.clone());
+            .text_ellipsis()
+            .child(shown.start());
         vec![show_author(first, cx).child(start)]
     };
     let mut state = Vec::new();
