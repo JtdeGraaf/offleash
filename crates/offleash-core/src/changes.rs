@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
+use crate::comments::Side;
 use crate::git::{GitError, read_git, run_git};
 use crate::patch::{LineKind, Patch, PatchLine};
 
@@ -22,7 +23,35 @@ pub struct FileChange {
     pub is_generated: bool,
 }
 
+/// Where a piece of changed code starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeStart {
+    pub side: Side,
+    pub line: usize,
+    /// For removed code, the new line that took its place.
+    pub new_line: usize,
+}
+
 impl FileChange {
+    /// One for all changed lines that touch each other.
+    pub fn change_starts(&self) -> Vec<ChangeStart> {
+        Patch::read(&self.patch)
+            .blocks()
+            .map(|block| {
+                let first = block[0];
+                let (side, line) = match first.kind {
+                    LineKind::Removed => (Side::Old, first.old),
+                    LineKind::Added | LineKind::Same => (Side::New, first.new),
+                };
+                ChangeStart {
+                    side,
+                    line,
+                    new_line: first.new,
+                }
+            })
+            .collect()
+    }
+
     /// Where an unchanged line is in the new code. Null for a removed line, or one the patch leaves out.
     pub fn new_line_of(&self, old_line: usize) -> Option<usize> {
         let patch = Patch::read(&self.patch);

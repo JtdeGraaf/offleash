@@ -24,11 +24,20 @@ use crate::comments::{Comments, OpenedUnder};
 use crate::peek::{Peek, PeekContent, position_of};
 use crate::review::groups::Page;
 use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::stepping::Step;
 use crate::review::{Content, Review};
 
 actions!(
     review,
-    [GoBack, GoForward, NextGroup, PreviousGroup, CloseOpened]
+    [
+        GoBack,
+        GoForward,
+        NextGroup,
+        PreviousGroup,
+        NextChange,
+        PreviousChange,
+        CloseOpened
+    ]
 );
 
 const KEY_CONTEXT: &str = "Review";
@@ -46,6 +55,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-down", NextGroup, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-up", PreviousGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
     ]);
 }
@@ -102,6 +113,12 @@ impl Render for Review {
             .on_action(
                 cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)),
             )
+            .on_action(cx.listener(|review, _: &NextChange, window, cx| {
+                review.step(Step::Next, window, cx);
+            }))
+            .on_action(cx.listener(|review, _: &PreviousChange, window, cx| {
+                review.step(Step::Previous, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|review, _, _, cx| review.go_back(cx)),
@@ -323,6 +340,24 @@ impl Review {
             .accessibility_label(t!("review.go_forward").to_string())
             .disabled(!self.history.has_forward())
             .on_click(cx.listener(|review, _, _, cx| review.go_forward(cx)));
+        let previous_change = Button::new("previous-change")
+            .ghost()
+            .small()
+            .icon(IconName::ChevronUp)
+            .tooltip(t!("review.previous_change").to_string())
+            .accessibility_label(t!("review.previous_change").to_string())
+            .on_click(cx.listener(|review, _, window, cx| {
+                review.step(Step::Previous, window, cx);
+            }));
+        let next_change = Button::new("next-change")
+            .ghost()
+            .small()
+            .icon(IconName::ChevronDown)
+            .tooltip(t!("review.next_change").to_string())
+            .accessibility_label(t!("review.next_change").to_string())
+            .on_click(cx.listener(|review, _, window, cx| {
+                review.step(Step::Next, window, cx);
+            }));
         let files = Button::new("toggle-files")
             .ghost()
             .small()
@@ -344,6 +379,7 @@ impl Review {
             .child(back)
             .child(files)
             .child(div().flex().child(go_back).child(go_forward))
+            .child(div().flex().child(previous_change).child(next_change))
             .child(div().truncate().child(self.title.clone()))
             .child(
                 div()
@@ -492,7 +528,8 @@ impl Review {
         state: &Entity<DiffState>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let latest_edit = live.latest_edit.iter().map(|line| {
+        let current_change = self.current_change.iter().map(|current| &current.line);
+        let marked_lines = live.latest_edit.iter().chain(current_change).map(|line| {
             DiffDecoration::new(DiffLineRange::new(
                 line.path().clone(),
                 line.side(),
@@ -522,7 +559,7 @@ impl Review {
             });
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
-            .decorations(latest_edit)
+            .decorations(marked_lines)
             .render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
                 let is_since_review = marked.contains(&path);

@@ -176,7 +176,7 @@ impl LiveChanges {
     }
 
     /// Null when a group shows the whole change of the file.
-    fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
+    pub(super) fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
         let since = self.since_review.get(path);
         since.filter(|_| !self.shown_whole.contains(path))
     }
@@ -278,6 +278,7 @@ impl Review {
         live.list_changes(cx);
         self.peek = None;
         self.link = None;
+        self.current_change = None;
         self.pause_following(cx);
         cx.notify();
     }

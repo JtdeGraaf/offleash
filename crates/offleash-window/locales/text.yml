@@ -178,6 +178,10 @@ review:
     en: Back
   go_forward:
     en: Forward
+  previous_change:
+    en: Previous change (Shift+F7)
+  next_change:
+    en: Next change (F7)
   no_text:
     en: "%{path} has no text to show"
   gone:

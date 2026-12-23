@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use offleash_core::changes::{Changes, Edit, FileChange, read_changes};
+use offleash_core::changes::{ChangeStart, Changes, Edit, FileChange, read_changes};
+use offleash_core::comments::Side;
 use offleash_core::git::GitError;
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
@@ -23,6 +24,24 @@ fn read_changes_covers_commits_and_edits_since_the_branch_started() {
     let changes = read(folder, "base").unwrap();
 
     assert_eq!(changed_lines(&changes), ["-first", "+third"]);
+}
+
+#[test]
+fn every_piece_of_changed_code_has_one_start() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    commit(folder);
+    fs::write(folder.join("notes.txt"), "1\n1b\ntwo\nthree\nfour\n").unwrap();
+
+    let starts = read(folder, "HEAD").unwrap()[0].change_starts();
+
+    let start = |side, line, new_line| ChangeStart {
+        side,
+        line,
+        new_line,
+    };
+    assert_eq!(starts, [start(Side::Old, 1, 1), start(Side::New, 5, 5)]);
 }
 
 #[test]

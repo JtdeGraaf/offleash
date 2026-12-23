@@ -3,6 +3,7 @@ mod groups;
 mod live;
 mod navigation;
 mod overview;
+mod stepping;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -35,6 +36,7 @@ use crate::review::live::{
     look_first, new_diff, scroll_to_top,
 };
 use crate::review::navigation::Spot;
+use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
 
 pub use crate::review::view::bind_keys;
@@ -49,6 +51,7 @@ pub struct Review {
     peek: Option<Peek>,
     /// The name under the pointer while Ctrl is down.
     link: Option<(DiffLinePosition, Range<usize>)>,
+    current_change: Option<CurrentChange>,
     /// Jumps to every new edit, until the reader takes over.
     is_following: bool,
     notice: Option<SharedString>,
@@ -181,6 +184,7 @@ impl Review {
             comments,
             peek: None,
             link: None,
+            current_change: None,
             is_following: false,
             notice: None,
             has_tried_to_leave: false,

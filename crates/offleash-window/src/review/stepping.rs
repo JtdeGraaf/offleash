@@ -1,0 +1,262 @@
+//! Goes from one change to the next, through all groups.
+
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
+use gpui_kit::{App, Context, Window};
+use offleash_core::changes::FileChange;
+use offleash_core::comments::Side;
+
+use crate::review::groups::Page;
+use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::{Content, Review};
+
+/// The change the reader stepped to.
+pub(super) struct CurrentChange {
+    pub(super) line: DiffLinePosition,
+    /// What was at the top of the screen then, to notice that the reader moved on. Null until it is drawn.
+    top: Option<DiffLinePosition>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    Next,
+    Previous,
+}
+
+/// The start of a change on a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stop {
+    line: DiffLinePosition,
+    /// The file on the page and the line in its new code, which put all stops in order.
+    order: (usize, usize),
+}
+
+/// Where the reader is.
+#[derive(Clone, Copy)]
+enum Start {
+    /// At a change, so stepping leaves it.
+    At((usize, usize)),
+    /// Anywhere else. A change that starts at the top of the screen is the next one.
+    Elsewhere(TopOfScreen),
+}
+
+/// The file and the line of the first new and the first old code on screen. Inside a long piece of removed code, only
+/// the old line tells how far the reader is.
+#[derive(Clone, Copy, Default)]
+struct TopOfScreen {
+    new: (usize, usize),
+    old: (usize, usize),
+}
+
+impl TopOfScreen {
+    fn find(diff: &DiffState) -> Self {
+        let place_of = |side| {
+            let top = diff.top_visible_line(side)?;
+            let mut files = diff.files().iter();
+            let file = files.position(|file| file.path() == top.path())?;
+            Some((file, top.line()))
+        };
+        Self {
+            new: place_of(DiffSide::Modified).unwrap_or_default(),
+            old: place_of(DiffSide::Original).unwrap_or_default(),
+        }
+    }
+
+    fn is_below(&self, stop: &Stop) -> bool {
+        let is_removed = stop.line.side() == DiffSide::Original;
+        stop.order < self.new || (is_removed && (stop.order.0, stop.line.line()) < self.old)
+    }
+}
+
+impl LiveChanges {
+    /// The changes on the page. Folded files need no attention.
+    fn stops(&self, diff: &DiffState) -> Vec<Stop> {
+        diff.files()
+            .iter()
+            .map(|file| file.path())
+            .enumerate()
+            .filter(|(_, path)| !diff.is_file_collapsed(path))
+            .filter_map(|(number, path)| Some((number, self.change_on_page(path)?)))
+            .flat_map(|(number, change)| stops_in(number, change))
+            .collect()
+    }
+
+    fn change_on_page(&self, path: &str) -> Option<&FileChange> {
+        let since = match self.page {
+            Page::Group(_) => self.shown_since_review(path),
+            Page::Overview | Page::AllChanges => None,
+        };
+        since
+            .map(|since| &since.change)
+            .or_else(|| self.find_change(path))
+    }
+
+    /// The closest group in this direction with something to step to.
+    fn group_to_step_to(&self, step: Step) -> Option<usize> {
+        let has_stops = |number: &usize| {
+            let mut files = self.listed_groups[*number].files.iter();
+            files.any(|file| {
+                let change = self.find_change(&file.path);
+                !file.is_reviewed()
+                    && !file.is_generated
+                    && change.is_some_and(|change| !change.change_starts().is_empty())
+            })
+        };
+        let count = self.listed_groups.len();
+        match (&self.page, step) {
+            (Page::Group(shown), Step::Next) => (shown.number + 1..count).find(has_stops),
+            (Page::Group(shown), Step::Previous) => (0..shown.number).rev().find(has_stops),
+            (Page::Overview, Step::Next) => (0..count).find(has_stops),
+            (Page::Overview, Step::Previous) | (Page::AllChanges, _) => None,
+        }
+    }
+}
+
+impl Review {
+    /// After the last change of a group comes the first of the next group.
+    pub(super) fn step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(line) = self.find_stop(step, cx) {
+            self.stop_at(line, window, cx);
+            return;
+        }
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let Some(number) = live.group_to_step_to(step) else {
+            return;
+        };
+        self.show_group(number, cx);
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let stops = live
+            .shown_diff()
+            .map(|diff| live.stops(diff.read(cx)))
+            .unwrap_or_default();
+        let stop = match step {
+            Step::Next => stops.first(),
+            Step::Previous => stops.last(),
+        };
+        if let Some(stop) = stop {
+            self.stop_at(stop.line.clone(), window, cx);
+        }
+    }
+
+    /// Null when there is no change left on this page.
+    fn find_stop(&self, step: Step, cx: &App) -> Option<DiffLinePosition> {
+        let Content::Changes(live) = &self.content else {
+            return None;
+        };
+        let diff = live.shown_diff()?.read(cx);
+        let stops = live.stops(diff);
+        let top = diff.top_visible_line(DiffSide::Modified);
+        let current = self.current_change.as_ref().filter(|current| {
+            let has_moved = current.top.is_some() && current.top != top;
+            !has_moved
+        });
+        let at = current.and_then(|current| stops.iter().find(|stop| stop.line == current.line));
+        let start = match at {
+            Some(stop) => Start::At(stop.order),
+            None => Start::Elsewhere(TopOfScreen::find(diff)),
+        };
+        find_next(&stops, start, step).map(|stop| stop.line.clone())
+    }
+
+    fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause_following(cx);
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let Some(diff) = live.shown_diff() else {
+            return;
+        };
+        // More lines would unfold the code above the change.
+        let lines_above = live
+            .settings
+            .lines_above_edit
+            .min(live.settings.lines_around_change);
+        diff.update(cx, |diff, cx| jump_to_line(diff, &line, lines_above, cx));
+        self.current_change = Some(CurrentChange { line, top: None });
+        // The next frame starts before the code is drawn at its new place, the one after that has it.
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |review, _, cx| review.remember_top(cx));
+        });
+        cx.notify();
+    }
+
+    fn remember_top(&mut self, cx: &App) {
+        let Content::Changes(live) = &self.content else {
+            return;
+        };
+        let top = live
+            .shown_diff()
+            .and_then(|diff| diff.read(cx).top_visible_line(DiffSide::Modified));
+        if let Some(current) = &mut self.current_change {
+            current.top = top;
+        }
+    }
+}
+
+fn stops_in(file: usize, change: &FileChange) -> impl Iterator<Item = Stop> + '_ {
+    change.change_starts().into_iter().map(move |start| {
+        let side = match start.side {
+            Side::Old => DiffSide::Original,
+            Side::New => DiffSide::Modified,
+        };
+        Stop {
+            line: DiffLinePosition::new(change.path.clone(), side, start.line),
+            order: (file, start.new_line),
+        }
+    })
+}
+
+fn find_next(stops: &[Stop], start: Start, step: Step) -> Option<&Stop> {
+    match (step, start) {
+        (Step::Next, Start::At(place)) => stops.iter().find(|stop| stop.order > place),
+        (Step::Previous, Start::At(place)) => stops.iter().rfind(|stop| stop.order < place),
+        (Step::Next, Start::Elsewhere(top)) => stops.iter().find(|stop| !top.is_below(stop)),
+        (Step::Previous, Start::Elsewhere(top)) => stops.iter().rfind(|stop| top.is_below(stop)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_through_the_changes_of_all_files_on_a_page() {
+        let stops: Vec<Stop> = [change("a", "@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n+4\n")]
+            .iter()
+            .chain([&change("b", "@@ -1 +1 @@\n-one\n+1\n")])
+            .enumerate()
+            .flat_map(|(number, change)| stops_in(number, change))
+            .collect();
+        let step = |start, step| {
+            let stop = find_next(&stops, start, step)?;
+            Some((stop.line.path().to_string(), stop.line.line()))
+        };
+        let at = |path: &str, line| Some((path.to_owned(), line));
+
+        let top = |new, old| Start::Elsewhere(TopOfScreen { new, old });
+
+        assert_eq!(step(top((0, 1), (0, 1)), Step::Next), at("a", 2));
+        assert_eq!(step(top((0, 2), (0, 2)), Step::Next), at("a", 2));
+        // Past the start of the removed code, with the new code still to come.
+        assert_eq!(step(top((0, 1), (0, 3)), Step::Next), at("a", 4));
+        assert_eq!(step(top((0, 1), (0, 3)), Step::Previous), at("a", 2));
+        assert_eq!(step(top((1, 1), (0, 3)), Step::Next), at("b", 1));
+        assert_eq!(step(Start::At((0, 2)), Step::Next), at("a", 4));
+        assert_eq!(step(Start::At((0, 4)), Step::Next), at("b", 1));
+        assert_eq!(step(Start::At((1, 1)), Step::Next), None);
+        assert_eq!(step(Start::At((1, 1)), Step::Previous), at("a", 4));
+        assert_eq!(step(Start::At((0, 2)), Step::Previous), None);
+    }
+
+    fn change(path: &str, patch: &str) -> FileChange {
+        FileChange {
+            path: path.to_owned(),
+            patch: patch.to_owned(),
+            changed_at: None,
+            is_generated: false,
+        }
+    }
+}
