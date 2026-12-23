@@ -1,8 +1,11 @@
 mod tab_strip;
 mod tabs;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -37,7 +40,7 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The whole window: the inbox, and a tab for every open review.
 pub struct Shell {
-    data_folder: PathBuf,
+    data_folder: Arc<Path>,
     inbox: Entity<Inbox>,
     /// What was chosen to review in each worktree, with the branch it was on then.
     last_choices: HashMap<OpenedFrom, Opened>,
@@ -61,11 +64,11 @@ impl From<&Worktree> for OpenedFrom {
 impl Shell {
     pub fn new(
         lock: WindowLock,
-        data_folder: PathBuf,
+        data_folder: Arc<Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let inbox = cx.new(|_| Inbox::new());
+        let inbox = cx.new(|_| Inbox::new(data_folder.clone()));
         cx.subscribe(&inbox, |shell, _, event: &WorktreeOpened, cx| {
             let worktree = &event.0;
             let from = OpenedFrom::from(worktree);
@@ -75,7 +78,7 @@ impl Shell {
             }
             let last_choice = shell.last_choices.get(&from).cloned();
             let opened = last_choice.unwrap_or_else(|| Opened::from(worktree));
-            let index = shell.tabs.add(from, Self::open(opened, cx));
+            let index = shell.tabs.add(from, shell.open(opened, cx));
             shell.show_review(index, cx);
         })
         .detach();
@@ -212,7 +215,7 @@ impl Shell {
                 index
             }
             None => {
-                let review = Self::open(opened, cx);
+                let review = self.open(opened, cx);
                 self.tabs.add(OpenedFrom::from(worktree), review)
             }
         };
@@ -223,8 +226,8 @@ impl Shell {
         }
     }
 
-    fn open(opened: Opened, cx: &mut Context<Self>) -> Entity<Review> {
-        let review = cx.new(|cx| Review::open(opened, cx));
+    fn open(&self, opened: Opened, cx: &mut Context<Self>) -> Entity<Review> {
+        let review = cx.new(|cx| Review::open(opened, self.data_folder.clone(), cx));
         // The tab shows the session and the branch.
         cx.observe(&review, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&review, |shell, review, chosen: &ComparisonChosen, cx| {
@@ -269,7 +272,7 @@ impl Shell {
         let from = opened
             .checked_out()
             .unwrap_or_else(|| self.tabs.reviews()[index].from.clone());
-        let review = Self::open(opened, cx);
+        let review = self.open(opened, cx);
         self.tabs.replace(index, from.clone(), review);
         if self.tabs.shown() == Some(index) {
             self.show_review(index, cx);

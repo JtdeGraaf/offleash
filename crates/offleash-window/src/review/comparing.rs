@@ -72,12 +72,13 @@ pub struct ComparisonChosen(pub Opened);
 
 impl Review {
     pub(super) fn read_branches(&self, cx: &Context<Self>) {
+        let settings = SettingsFile::in_folder(&self.data_folder);
         let (folder, version) = (self.folder.clone(), self.version.clone());
         let own = self.branch.clone();
         cx.spawn(async move |review, cx| {
             let branches = cx
                 .background_spawn(async move {
-                    let settings = SettingsFile::find()?.read()?;
+                    let settings = settings.read()?;
                     let own = own.as_deref();
                     Ok::<_, ReviewError>(Branches::read(&folder, &version, own, &settings)?)
                 })
@@ -207,12 +208,13 @@ impl Review {
         if name.is_some() && name == self.branch && self.version == Version::Worktree {
             return;
         }
+        let settings = SettingsFile::in_folder(&self.data_folder);
         let folder = self.folder.clone();
         let opened = self.opened();
         self.choosing = Some(cx.spawn(async move |review, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let settings = SettingsFile::find()?.read()?;
+                    let settings = settings.read()?;
                     let place = find_branch(&folder, name.as_deref(), &settings)?;
                     Ok::<_, ReviewError>((place, name))
                 })

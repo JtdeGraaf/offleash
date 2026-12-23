@@ -13,7 +13,7 @@ mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +57,7 @@ pub use crate::review::view::bind_keys;
 
 /// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
 pub struct Review {
+    data_folder: Arc<Path>,
     folder: PathBuf,
     repository: SharedString,
     name: SharedString,
@@ -184,7 +185,7 @@ impl From<&Worktree> for Opened {
 }
 
 impl Review {
-    pub fn open(opened: Opened, cx: &mut Context<Self>) -> Self {
+    pub fn open(opened: Opened, data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
         let Opened {
             folder,
             repository,
@@ -197,10 +198,17 @@ impl Review {
         let opened_folder = folder.clone();
         let (opened_version, own_branch) = (version.clone(), branch.clone());
         let compared_with = base.clone();
+        let saved_in = data_folder.clone();
         let updates = cx.spawn(async move |review, cx| {
             let first_look = cx
                 .background_spawn(async move {
-                    look_first(&folder, opened_version, own_branch, &compared_with)
+                    look_first(
+                        saved_in,
+                        &folder,
+                        opened_version,
+                        own_branch,
+                        &compared_with,
+                    )
                 })
                 .await;
             let started = review.update(cx, |review, cx| {
@@ -294,8 +302,9 @@ impl Review {
             cx.notify();
         })
         .detach();
-        let links = Links::keep_reading(opened_folder.clone(), branch.clone(), cx);
+        let links = Links::keep_reading(&data_folder, opened_folder.clone(), branch.clone(), cx);
         let review = Self {
+            data_folder,
             folder: opened_folder,
             repository,
             name,
@@ -333,6 +342,25 @@ impl Review {
         };
         review.read_branches(cx);
         review
+    }
+
+    #[cfg(test)]
+    pub fn has_notice(&self) -> bool {
+        self.notice.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn has_failed(&self) -> bool {
+        let loading = t!("review.loading");
+        matches!(&self.content, Content::Message(text) if *text != loading.as_ref())
+    }
+
+    #[cfg(test)]
+    pub fn count_files(&self, _: &App) -> usize {
+        match &self.content {
+            Content::Message(_) => 0,
+            Content::Changes(live) => live.files.len(),
+        }
     }
 
     fn opened(&self) -> Opened {
@@ -507,6 +535,8 @@ impl Review {
             .update(cx, |panel, cx| panel.show_comments(history, cx));
         self.content = Content::Changes(Box::new(live));
         self.remember_progress(cx);
+        // What was asked while there was only a message is forgotten by now.
+        self.wants_focus_on_code = self.is_on_screen;
         // A branch in git stays as it is.
         let watch = look.watch?;
         self.follow_arrangements(cx);
@@ -633,7 +663,7 @@ impl Review {
         for diff in live.diffs() {
             diff.update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
         }
-        let saved = SettingsFile::find().and_then(|file| file.set_side_by_side(is_on));
+        let saved = SettingsFile::in_folder(&self.data_folder).set_side_by_side(is_on);
         if let Err(error) = saved {
             let text = t!("review.not_remembered", reason = error.text()).to_string();
             self.notice = Some(text.into());

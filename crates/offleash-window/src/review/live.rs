@@ -26,7 +26,6 @@ use offleash_core::moved::{MovedCode, find_moved_code};
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles, save_progress};
 use offleash_core::settings::{
     FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
-    find_data_folder,
 };
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
@@ -110,6 +109,7 @@ pub(super) struct FirstLook {
 /// Where the changes come from.
 #[derive(Clone)]
 pub struct Source {
+    data_folder: Arc<Path>,
     pub root: PathBuf,
     pub version: Version,
     /// Null when a commit is checked out.
@@ -213,7 +213,7 @@ impl Source {
     }
 
     fn find_again(&self) -> Result<Latest, ReviewError> {
-        let settings = SettingsFile::find()?.read()?;
+        let settings = SettingsFile::in_folder(&self.data_folder).read()?;
         Ok(Latest::Moved(find_worktree(&self.root, &settings)?))
     }
 
@@ -356,10 +356,9 @@ impl LiveChanges {
             files: to_review().count(),
         };
         let (worktree, branch) = (self.worktree.clone(), self.source.branch.clone());
+        let data_folder = self.source.data_folder.clone();
         cx.background_spawn(async move {
-            if let Ok(data_folder) = find_data_folder() {
-                let _ = save_progress(&data_folder, &worktree, branch.as_deref(), progress);
-            }
+            let _ = save_progress(&data_folder, &worktree, branch.as_deref(), progress);
         })
         .detach();
     }
@@ -391,12 +390,12 @@ impl LiveChanges {
 }
 
 pub(super) fn look_first(
+    data_folder: Arc<Path>,
     folder: &Path,
     version: Version,
     branch: Option<String>,
     base: &str,
 ) -> Result<Opening, ReviewError> {
-    let data_folder = find_data_folder()?;
     let settings = SettingsFile::in_folder(&data_folder).read()?;
     let root = find_worktree_root(folder)?;
     if version == Version::Worktree && read_branch(&root) != branch {
@@ -436,6 +435,7 @@ pub(super) fn look_first(
     });
     let (index, past) = (index?, past?);
     let source = Source {
+        data_folder: data_folder.clone(),
         languages: index.languages(),
         generated_files: settings.generated_files.clone(),
         file_kinds: settings.file_kinds.clone(),

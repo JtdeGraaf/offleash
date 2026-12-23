@@ -75,7 +75,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
             ..Default::default()
         };
         open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(lock, data_folder, window, cx))
+            cx.new(|cx| Shell::new(lock, data_folder.into(), window, cx))
         })
         .detach_and_log_err(cx);
     });

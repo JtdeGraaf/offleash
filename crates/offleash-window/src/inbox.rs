@@ -20,7 +20,7 @@ use offleash_core::inbox::{
 use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
 use offleash_core::sessions::{LinkedSession, Sessions};
-use offleash_core::settings::{Settings, SettingsError, SettingsFile, find_data_folder};
+use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -34,6 +34,7 @@ const ALL_COLUMNS_FROM_REMS: f32 = 60.;
 
 /// All worktrees of the known repositories, grouped by ticket.
 pub struct Inbox {
+    data_folder: Arc<Path>,
     found: Option<Result<Found, SharedString>>,
     shows_older: bool,
     /// Why the last chosen folder was not added.
@@ -164,8 +165,9 @@ impl Found {
 }
 
 impl Inbox {
-    pub fn new() -> Self {
+    pub fn new(data_folder: Arc<Path>) -> Self {
         Self {
+            data_folder,
             found: None,
             shows_older: false,
             notice: None,
@@ -182,9 +184,11 @@ impl Inbox {
     }
 
     fn keep_reading_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let data_folder = self.data_folder.clone();
         self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
             loop {
-                let read = cx.background_spawn(async { SettingsFile::find()?.read() });
+                let file = SettingsFile::in_folder(&data_folder);
+                let read = cx.background_spawn(async move { file.read() });
                 // Reading the worktrees tells about a mistake in the settings.
                 let Ok(settings) = read.await else {
                     return;
@@ -210,9 +214,12 @@ impl Inbox {
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
         self.keep_reading_pull_requests(cx);
+        let data_folder = self.data_folder.clone();
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
-                let read = cx.background_spawn(async { read_settings_and_reviews() });
+                let data_folder = data_folder.clone();
+                let read =
+                    cx.background_spawn(async move { read_settings_and_reviews(&data_folder) });
                 let (settings, reviews) = match read.await {
                     Ok(read) => read,
                     // There is nothing to repeat until the mistake is out of the settings.
@@ -274,12 +281,13 @@ impl Inbox {
             multiple: true,
             prompt: Some(t!("inbox.choose_repository").to_string().into()),
         });
+        let file = SettingsFile::in_folder(&self.data_folder);
         cx.spawn(async move |inbox, cx| {
             let Ok(Ok(Some(folders))) = chosen.await else {
                 return;
             };
             let added = cx
-                .background_spawn(async move { save_repositories(&folders) })
+                .background_spawn(async move { save_repositories(&file, &folders) })
                 .await;
             // The inbox is gone when the window closed in the meantime.
             let _ = inbox.update(cx, |inbox, cx| {
@@ -624,17 +632,18 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
         .into_any_element()
 }
 
-fn read_settings_and_reviews() -> Result<(Settings, SavedReviews), SettingsError> {
-    let settings = SettingsFile::find()?.read()?;
-    let data_folder = find_data_folder()?;
+fn read_settings_and_reviews(
+    data_folder: &Path,
+) -> Result<(Settings, SavedReviews), SettingsError> {
+    let settings = SettingsFile::in_folder(data_folder).read()?;
     // What can't be read is told about when the worktree is opened.
     let reviews = SavedReviews {
-        comments: CommentStore::open(&data_folder)
+        comments: CommentStore::open(data_folder)
             .ok()
             .and_then(|store| store.count_by_worktree().ok())
             .unwrap_or_default(),
-        progress: read_progress(&data_folder).unwrap_or_default(),
-        sessions: Sessions::open(&data_folder)
+        progress: read_progress(data_folder).unwrap_or_default(),
+        sessions: Sessions::open(data_folder)
             .and_then(|sessions| sessions.by_worktree())
             .unwrap_or_default(),
     };
@@ -710,9 +719,8 @@ fn read_repository(
     Ok(ReadRepository { worktrees, reviews })
 }
 
-fn save_repositories(folders: &[PathBuf]) -> Result<(), SharedString> {
+fn save_repositories(file: &SettingsFile, folders: &[PathBuf]) -> Result<(), SharedString> {
     let as_text = |error: SettingsError| SharedString::from(error.text());
-    let file = SettingsFile::find().map_err(as_text)?;
     for folder in folders {
         let root = find_worktree_root(folder).map_err(|error| not_read(folder, &error))?;
         file.add_repository(&root).map_err(as_text)?;

@@ -1,6 +1,6 @@
 //! What a review is connected to outside the code: the AI session that opened it, and its pull request.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::Sizable as _;
@@ -9,7 +9,7 @@ use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Styled
 use offleash_core::comments::WorktreeKey;
 use offleash_core::pull_requests::{PullRequest, read_pull_request};
 use offleash_core::sessions::{LinkedSession, Sessions};
-use offleash_core::settings::{Settings, SettingsFile, find_data_folder};
+use offleash_core::settings::{Settings, SettingsFile};
 use rust_i18n::t;
 
 use crate::pull_request::{pull_request_color, pull_request_text};
@@ -28,15 +28,16 @@ pub(super) struct Links {
 impl Links {
     /// Reads them now, and again for as long as the review is open.
     pub(super) fn keep_reading(
+        data_folder: &Path,
         folder: PathBuf,
         branch: Option<String>,
         cx: &mut Context<Review>,
     ) -> Self {
         // The review itself tells about settings with a mistake.
-        let Ok(settings) = SettingsFile::find().and_then(|file| file.read()) else {
+        let Ok(settings) = SettingsFile::in_folder(data_folder).read() else {
             return Self::default();
         };
-        let session = keep_reading_session(folder.clone(), &settings, cx);
+        let session = keep_reading_session(data_folder, &folder, &settings, cx);
         let pull_request =
             branch.map(|branch| keep_reading_pull_request(folder, branch, &settings, cx));
         Self {
@@ -47,12 +48,13 @@ impl Links {
 }
 
 fn keep_reading_session(
-    folder: PathBuf,
+    data_folder: &Path,
+    folder: &Path,
     settings: &Settings,
     cx: &mut Context<Review>,
 ) -> Option<Task<()>> {
-    let worktree = WorktreeKey::find(&folder)?;
-    let sessions = Sessions::open(&find_data_folder().ok()?).ok()?;
+    let worktree = WorktreeKey::find(folder)?;
+    let sessions = Sessions::open(data_folder).ok()?;
     let pause = Duration::from_millis(settings.refresh_milliseconds);
     Some(cx.spawn(async move |review, cx| {
         let mut known_version = None;
