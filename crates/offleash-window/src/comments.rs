@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use offleash_core::comments::{Comment, CommentStore, WorktreeKey};
 use offleash_core::git::read_git;
+use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::comments::line::CommentedLine;
@@ -47,6 +48,7 @@ pub struct SavedIn {
     pub store: CommentStore,
     pub worktree: WorktreeKey,
     pub root: PathBuf,
+    pub version: Version,
 }
 
 struct SavedComment {
@@ -143,13 +145,17 @@ impl Comments {
         self.history.clone()
     }
 
+    pub fn find(&self, id: i64) -> Option<&Comment> {
+        self.history.iter().find(|comment| comment.id == id)
+    }
+
     /// Where the code of a comment is now.
     pub fn find_line(&self, id: i64) -> Option<DiffLinePosition> {
         let shown = self.saved.iter().find(|saved| saved.comment.id == id);
         if let Some(shown) = shown {
             return Some(shown.line.position.clone());
         }
-        let closed = self.history.iter().find(|comment| comment.id == id)?;
+        let closed = self.find(id)?;
         Some(CommentedLine::from(&closed.place).position)
     }
 
@@ -160,7 +166,10 @@ impl Comments {
 
     fn read_again(&mut self, cx: &mut Context<Self>) {
         let Some(SavedIn {
-            store, worktree, ..
+            store,
+            worktree,
+            version,
+            ..
         }) = &self.saved_in
         else {
             return;
@@ -170,6 +179,8 @@ impl Comments {
                 self.problem = None;
                 let comments: Vec<Comment> = history
                     .iter()
+                    // The code of another branch is not on screen.
+                    .filter(|comment| comment.branch.as_deref() == version.branch())
                     .filter(|comment| !comment.is_closed)
                     .cloned()
                     .collect();
@@ -310,14 +321,20 @@ impl Comments {
         }
 
         // A new repository has no commit yet.
-        let commit = read_git(&saved_in.root, &["rev-parse", "--verify", "HEAD"])
-            .map(|commit| commit.trim_end().to_owned())
-            .unwrap_or_default();
+        let commit = read_git(
+            &saved_in.root,
+            &["rev-parse", "--verify", saved_in.version.tip()],
+        )
+        .map(|commit| commit.trim_end().to_owned())
+        .unwrap_or_default();
         let place = draft.line.place();
-        match saved_in
-            .store
-            .add(&saved_in.worktree, &commit, &place, &text)
-        {
+        match saved_in.store.add(
+            &saved_in.worktree,
+            &commit,
+            saved_in.version.branch(),
+            &place,
+            &text,
+        ) {
             Ok(()) => {
                 self.draft = None;
                 self.read_again(cx);

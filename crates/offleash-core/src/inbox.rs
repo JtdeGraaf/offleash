@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
+use crate::branches::{find_base, list_branches};
 use crate::git::{GitError, find_worktree_root, read_git};
 use crate::settings::Settings;
 
@@ -19,7 +20,7 @@ pub struct Worktree {
     /// Null when a commit is checked out instead of a branch.
     pub branch: Option<String>,
     pub ticket: Option<Ticket>,
-    /// What its changes are compared with.
+    /// What its changes are compared with: the branch it is stacked on, or else the main branch.
     pub base: String,
     /// The last commit or edit. Null when git could not read the worktree.
     pub last_change: Option<SystemTime>,
@@ -53,7 +54,8 @@ impl Worktree {
 /// Every worktree of a repository that still exists, wherever it is on disk.
 pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
     let listing = read_git(repository, &["worktree", "list", "--porcelain", "-z"])?;
-    let base = find_base(repository, &settings.base_branches);
+    let main = find_main_branch(repository, &settings.base_branches);
+    let branches = list_branches(repository, &[])?;
     let blocks: Vec<&str> = listing.split("\0\0").collect();
     let name = blocks
         .first()
@@ -77,7 +79,7 @@ pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Work
                     .and_then(|branch| find_ticket(branch, &name, settings)),
                 last_change: read_last_change(&path).ok(),
                 repository: name.clone(),
-                base: base.clone(),
+                base: find_base(&path, "HEAD", &main, &branches),
                 branch,
                 path,
             })
@@ -153,7 +155,8 @@ fn find_ticket(branch: &str, repository: &str, settings: &Settings) -> Option<Ti
     })
 }
 
-fn find_base(repository: &Path, base_branches: &[String]) -> String {
+/// What work starts from and ends in.
+pub fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
     let remote_head = [
         "symbolic-ref",
         "--quiet",

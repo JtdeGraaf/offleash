@@ -1,6 +1,7 @@
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread;
 
 use thiserror::Error;
 
@@ -32,18 +33,46 @@ pub fn find_worktree_root(folder: &Path) -> Result<PathBuf, GitError> {
 }
 
 pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitError> {
+    let output = git(folder, arguments)
+        .output()
+        .map_err(GitError::NotStarted)?;
+    take_answer(output)
+}
+
+/// For a git command that reads what to do from its input.
+pub(crate) fn run_git_with_input(
+    folder: &Path,
+    arguments: &[&str],
+    input: String,
+) -> Result<Vec<u8>, GitError> {
+    let mut running = git(folder, arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(GitError::NotStarted)?;
+    let mut stdin = running.stdin.take().expect("the input is piped");
+    // Git answers while it reads, so writing first and reading later would make both wait forever.
+    let writing = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = running.wait_with_output().map_err(GitError::NotStarted)?;
+    // When git stops early, its own answer says why.
+    let _ = writing.join();
+    take_answer(output)
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> Command {
     let mut git = Command::new("git");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut git, CREATE_NO_WINDOW);
-    let output = git
-        // Without this, even `git status` can lock the worktree and break an agent's commit.
-        .arg("--no-optional-locks")
+    // Without this, even `git status` can lock the worktree and break an agent's commit.
+    git.arg("--no-optional-locks")
         .arg("-C")
         .arg(folder)
-        .args(arguments)
-        .output()
-        .map_err(GitError::NotStarted)?;
+        .args(arguments);
+    git
+}
 
+fn take_answer(output: Output) -> Result<Vec<u8>, GitError> {
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(GitError::Failed(reason));

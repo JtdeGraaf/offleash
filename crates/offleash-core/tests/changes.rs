@@ -8,6 +8,7 @@ use offleash_core::changes::{ChangeStart, Changes, Edit, FileChange, read_change
 use offleash_core::comments::Side;
 use offleash_core::git::GitError;
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
 use repository::{commit, run_git, worktree_with_one_commit};
@@ -288,7 +289,13 @@ fn moment(second: u64) -> SystemTime {
 fn read(folder: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    read_changes(folder, base, 3, &settings.generated_files)
+    read_changes(
+        folder,
+        &Version::Worktree,
+        base,
+        3,
+        &settings.generated_files,
+    )
 }
 
 #[test]

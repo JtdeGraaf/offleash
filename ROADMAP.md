@@ -77,6 +77,7 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] See which commit a line comes from.
 - [x] Name files that usually change along with a changed one, but didn't this time.
 - [x] Show moved code as moved, also between files.
+- [x] Review stacked branches one by one, and choose what to compare with.
 - [ ] Hide changes of only spaces, comment on several lines at once, and open a line in the editor.
 - [ ] Code that was unfolded folds again when another file in the group is edited. GPUI Kit forgets it.
 - [ ] Links on constants. They only follow functions and classes now.

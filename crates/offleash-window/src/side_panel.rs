@@ -16,9 +16,10 @@ use gpui_kit::{
     Styled as _, Window, div, relative, rems, uniform_list,
 };
 use offleash_core::comments::Comment;
-use offleash_core::files::{TreeRow, list_files, search_files, show_tree};
+use offleash_core::files::{TreeRow, search_files, show_tree};
 use offleash_core::groups::GroupKind;
 use offleash_core::reviewed::ReviewState;
+use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::comments::{CommentChange, show_answer, text_for_status};
@@ -32,6 +33,7 @@ const CHANGES: usize = 3;
 /// The groups to review, the changed files, and all files of the repository.
 pub struct SidePanel {
     root: PathBuf,
+    version: Version,
     view: View,
     /// In the order to review them.
     groups: Rc<[ListedGroup]>,
@@ -144,9 +146,10 @@ enum ChangeRow {
 }
 
 impl SidePanel {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, version: Version) -> Self {
         Self {
             root,
+            version,
             view: View::Review,
             groups: Rc::new([]),
             page: ListedPage::Overview,
@@ -191,9 +194,11 @@ impl SidePanel {
     }
 
     fn read_files(&self, cx: &Context<Self>) {
-        let root = self.root.clone();
+        let (root, version) = (self.root.clone(), self.version.clone());
         cx.spawn(async move |panel, cx| {
-            let files = cx.background_spawn(async move { list_files(&root) }).await;
+            let files = cx
+                .background_spawn(async move { version.list_files(&root) })
+                .await;
             // When git fails, such as for a deleted worktree, the last list stays.
             if let Ok(files) = files {
                 let _ = panel.update(cx, |panel, cx| {
@@ -581,6 +586,10 @@ fn show_comment(comment: &Comment, cx: &Context<SidePanel>) -> AnyElement {
         .bg(cx.theme().muted)
         .when(comment.is_closed, |card| card.text_color(quiet))
         .child(div().flex().child(place))
+        .children(comment.branch.clone().map(|branch| {
+            let text = t!("panel.in_branch", branch = branch).to_string();
+            div().truncate().text_color(quiet).child(text)
+        }))
         .child(comment.text.clone())
         .children(comment.answer.clone().map(|answer| show_answer(answer, cx)))
         .child(

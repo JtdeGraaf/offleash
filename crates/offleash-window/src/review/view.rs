@@ -77,6 +77,7 @@ impl Render for Review {
             self.focus.focus(window, cx);
         }
         self.update_search(cx);
+        self.make_pickers(window, cx);
         if std::mem::take(&mut self.wants_focus_on_code)
             && let Content::Changes(live) = &self.content
             && let Some(diff) = live.shown_diff()
@@ -381,7 +382,6 @@ impl Review {
                     })),
             ),
         };
-        let since = t!("review.since", base = self.base).to_string();
         let go_back = Button::new("go-back")
             .ghost()
             .small()
@@ -438,17 +438,10 @@ impl Review {
             .child(files)
             .child(div().flex().child(go_back).child(go_forward))
             .child(div().flex().child(previous_change).child(next_change))
-            .child(div().truncate().child(self.title.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(since),
-            )
+            .child(div().flex_none().child(self.repository.clone()))
+            .child(self.show_comparison(cx))
             .children(side_by_side)
-            .child(follow)
+            .children(self.is_live().then_some(follow))
     }
 
     fn is_showing_files(&self, window: &Window) -> bool {

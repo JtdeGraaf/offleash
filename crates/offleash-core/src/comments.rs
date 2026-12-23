@@ -42,8 +42,10 @@ pub struct CommentPlace {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     pub id: i64,
-    /// The commit that was checked out when it was written.
+    /// The last commit in the code it was written on.
     pub commit: String,
+    /// The branch it is about. Null for the code in the worktree itself.
+    pub branch: Option<String>,
     pub place: CommentPlace,
     pub text: String,
     pub written_at: SystemTime,
@@ -90,17 +92,18 @@ impl CommentStore {
         Ok(Self(open_database(data_folder)?))
     }
 
-    /// `commit` is the one that was checked out.
+    /// `branch` is null for the code in the worktree itself.
     pub fn add(
         &self,
         worktree: &WorktreeKey,
         commit: &str,
+        branch: Option<&str>,
         place: &CommentPlace,
         text: &str,
     ) -> Result<(), CommentError> {
         self.0.execute(
-            "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at, branch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 worktree.0,
                 commit,
@@ -109,7 +112,8 @@ impl CommentStore {
                 place.line as i64,
                 place.code,
                 text,
-                seconds_now()
+                seconds_now(),
+                branch
             ],
         )?;
         Ok(())
@@ -246,7 +250,7 @@ fn select(
     connection
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
-                    answer, commit_id, closed_at IS NOT NULL
+                    answer, commit_id, closed_at IS NOT NULL, branch
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -275,6 +279,7 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
         answer: row.get(9)?,
         commit: row.get(10)?,
         is_closed: row.get(11)?,
+        branch: row.get(12)?,
     })
 }
 

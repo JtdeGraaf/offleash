@@ -19,6 +19,7 @@ use offleash_core::companions::{MissingFile, PastChanges};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::groups::{Group, Grouping, group_changes};
+use offleash_core::inbox::find_main_branch;
 use offleash_core::index::{Index, IndexUpdate};
 use offleash_core::language::Languages;
 use offleash_core::moved::{MovedCode, find_moved_code};
@@ -27,6 +28,7 @@ use offleash_core::settings::{
     FileKinds, HistorySettings, MovedCodeSettings, Settings, SettingsError, SettingsFile,
     find_data_folder,
 };
+use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 use rust_i18n::t;
 use thiserror::Error;
@@ -94,14 +96,15 @@ pub(super) struct FirstLook {
     pub(super) comments: CommentStore,
     pub(super) worktree: WorktreeKey,
     pub(super) reviewed: ReviewedFiles,
-    /// Null with the reason when new edits can't be noticed.
-    pub(super) watch: Result<(WorktreeWatch, Receiver<WatchEvent>), String>,
+    /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
+    pub(super) watch: Option<Result<(WorktreeWatch, Receiver<WatchEvent>), String>>,
 }
 
 /// Where the changes come from.
 #[derive(Clone)]
-pub(super) struct Source {
-    pub(super) root: PathBuf,
+pub struct Source {
+    pub root: PathBuf,
+    pub version: Version,
     base: String,
     lines_around_change: usize,
     generated_files: GlobSet,
@@ -169,6 +172,7 @@ impl Source {
     pub(super) fn look_again(&self, edited: &EditedPaths) -> Result<LatestLook, ReviewError> {
         let changes = read_changes(
             &self.root,
+            &self.version,
             &self.base,
             self.lines_around_change,
             &self.generated_files,
@@ -177,9 +181,11 @@ impl Source {
             EditedPaths::Known(paths) => {
                 Code::Changed(IndexUpdate::read(&self.root, paths, &self.languages))
             }
-            EditedPaths::Unknown => {
-                Code::All(Index::of_repository(&self.root, self.languages.clone())?)
-            }
+            EditedPaths::Unknown => Code::All(Index::of_repository(
+                &self.root,
+                &self.version,
+                self.languages.clone(),
+            )?),
         };
         Ok(LatestLook { changes, code })
     }
@@ -192,7 +198,9 @@ impl Source {
     ) -> GroupedChanges {
         GroupedChanges {
             grouping: group_changes(index, changes, &self.file_kinds, arranged),
-            missing: self.past.find_missing(&self.root, changes, &self.history),
+            missing: self
+                .past
+                .find_missing(&self.root, &self.version, changes, &self.history),
             moved: find_moved_code(changes, &self.moved_code),
         }
     }
@@ -333,21 +341,28 @@ impl LiveChanges {
     }
 }
 
-pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewError> {
+pub(super) fn look_first(
+    folder: &Path,
+    version: Version,
+    base: &str,
+) -> Result<FirstLook, ReviewError> {
     let data_folder = find_data_folder()?;
     let settings = SettingsFile::in_folder(&data_folder).read()?;
     let root = find_worktree_root(folder)?;
     // Watching starts before reading, so no edit falls in between.
-    let (sender, events) = unbounded();
-    let watch = watch_worktree(root.clone(), &settings.watch, move |event| {
-        // Nobody listens any more once the review is closed.
-        let _ = sender.try_send(event);
-    })
-    .map(|watch| (watch, events))
-    .map_err(|error| error.to_string());
+    let watch = (version == Version::Worktree).then(|| {
+        let (sender, events) = unbounded();
+        watch_worktree(root.clone(), &settings.watch, move |event| {
+            // Nobody listens any more once the review is closed.
+            let _ = sender.try_send(event);
+        })
+        .map(|watch| (watch, events))
+        .map_err(|error| error.to_string())
+    });
 
     let changes = Changes::new(read_changes(
         &root,
+        &version,
         base,
         settings.hidden_lines_around_change,
         &settings.generated_files,
@@ -359,8 +374,8 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         .collect::<Result<_, DiffParseError>>()?;
     let languages = Languages::load().expect("the built-in language files are valid");
     let (index, past) = thread::scope(|scope| {
-        let past = scope.spawn(|| PastChanges::read(&root, base, &settings));
-        let index = Index::of_repository(&root, languages);
+        let past = scope.spawn(|| PastChanges::read(&root, &version, base, &settings));
+        let index = Index::of_repository(&root, &version, languages);
         (
             index,
             past.join().expect("reading the history never panics"),
@@ -374,13 +389,24 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         lines_around_change: settings.hidden_lines_around_change,
         base: base.to_owned(),
         root: root.clone(),
+        version: version.clone(),
         past: Arc::new(past),
         history: settings.history.clone(),
         moved_code: settings.moved_code.clone(),
     };
     let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
     let arrangements = Arrangements::open(&data_folder)?;
-    let arranged = arrangements.read(&worktree)?;
+    // An AI tool arranges the changes in the worktree, not those of another branch.
+    let arranged = match &version {
+        Version::Worktree => arrangements.read(&worktree)?,
+        Version::Branch { .. } => Vec::new(),
+    };
+    let main = find_main_branch(&root, &settings.base_branches);
+    let comparison = match version.branch() {
+        None if base == main => String::new(),
+        None => format!("since {base}"),
+        Some(branch) => format!("{branch} since {base}"),
+    };
     let grouped = source.group(&index, changes.files(), &arranged);
     Ok(FirstLook {
         source,
@@ -391,7 +417,7 @@ pub(super) fn look_first(folder: &Path, base: &str) -> Result<FirstLook, ReviewE
         arrangements,
         arranged,
         comments: CommentStore::open(&data_folder)?,
-        reviewed: ReviewedFiles::open(&data_folder, worktree.clone())?,
+        reviewed: ReviewedFiles::open(&data_folder, worktree.clone(), comparison)?,
         worktree,
         settings,
         watch,

@@ -8,6 +8,7 @@ use offleash_core::changes::{FileChange, read_changes};
 use offleash_core::comments::Side;
 use offleash_core::origin::{Commit, LineOrigin, find_line_origin};
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
 use repository::{commit, commit_with_message, run_git, worktree_with_one_commit};
@@ -138,8 +139,15 @@ fn find(folder: &Path, path: &str, side: Side, line: usize) -> LineOrigin {
     let settings = SettingsFile::in_folder(TempDir::new().unwrap().path())
         .read()
         .unwrap();
-    let changes = read_changes(folder, "base", 3, &settings.generated_files).unwrap();
+    let changes = read_changes(
+        folder,
+        &Version::Worktree,
+        "base",
+        3,
+        &settings.generated_files,
+    )
+    .unwrap();
     let is_wanted = |change: &&FileChange| change.path == path;
     let change = changes.iter().find(is_wanted).unwrap();
-    find_line_origin(folder, "base", change, side, line, 2).unwrap()
+    find_line_origin(folder, &Version::Worktree, "base", change, side, line, 2).unwrap()
 }

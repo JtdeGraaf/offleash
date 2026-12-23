@@ -6,8 +6,9 @@ use std::path::Path;
 use crate::changes::FileChange;
 use crate::git::{GitError, read_git};
 use crate::settings::{HistorySettings, Settings};
+use crate::version::Version;
 
-/// Which files changed together in the commits before a worktree left its base.
+/// Which files changed together in the commits before a branch left its base.
 #[derive(Debug, Default)]
 pub struct PastChanges {
     commits: Vec<HashSet<String>>,
@@ -26,9 +27,17 @@ pub struct MissingFile {
 
 impl PastChanges {
     /// Generated files and documentation are left out, because they change along with everything.
-    pub fn read(root: &Path, base: &str, settings: &Settings) -> Result<Self, GitError> {
+    pub fn read(
+        root: &Path,
+        version: &Version,
+        base: &str,
+        settings: &Settings,
+    ) -> Result<Self, GitError> {
         // A repository without a commit has no past.
-        let Ok(start) = read_git(root, &["merge-base", "--end-of-options", base, "HEAD"]) else {
+        let Ok(start) = read_git(
+            root,
+            &["merge-base", "--end-of-options", base, version.tip()],
+        ) else {
             return Ok(Self::default());
         };
         let log = read_git(
@@ -64,6 +73,7 @@ impl PastChanges {
     pub fn find_missing(
         &self,
         root: &Path,
+        version: &Version,
         changes: &[FileChange],
         settings: &HistorySettings,
     ) -> Vec<MissingFile> {
@@ -82,7 +92,7 @@ impl PastChanges {
                 .then_with(|| one.companion.cmp(&other.companion))
         });
         let mut named = HashSet::new();
-        missing.retain(|one| named.insert(one.path.clone()) && root.join(&one.path).is_file());
+        missing.retain(|one| named.insert(one.path.clone()) && version.has_file(root, &one.path));
         missing
     }
 

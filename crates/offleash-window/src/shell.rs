@@ -15,7 +15,7 @@ use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
-use crate::review::{Opened, Review, ReviewClosed};
+use crate::review::{ComparisonChosen, Opened, Review, ReviewClosed};
 
 /// The whole window: the inbox, or the worktree opened from it.
 pub struct Shell {
@@ -169,6 +169,15 @@ impl Shell {
             shell.show_inbox(cx)
         })
         .detach();
+        cx.subscribe(&review, |shell, review, chosen: &ComparisonChosen, cx| {
+            // Choosing takes a moment, and the reader can start to write in it.
+            if review.read(cx).is_writing(cx) {
+                review.update(cx, |review, cx| review.ask_to_save(cx));
+            } else {
+                shell.open(chosen.0.clone(), cx);
+            }
+        })
+        .detach();
         self.review = Some(review);
         cx.notify();
     }
@@ -188,7 +197,7 @@ impl Render for Shell {
             div().flex_none().px_3().py_1().child(text)
         });
         let waiting = self.waiting.iter().map(|opened| {
-            let text = t!("window.waiting", title = opened.title).to_string();
+            let text = t!("window.waiting", title = opened.title()).to_string();
             let show = Button::new("show-waiting")
                 .primary()
                 .small()

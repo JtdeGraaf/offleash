@@ -6,6 +6,7 @@ use std::path::Path;
 use offleash_core::changes::read_changes;
 use offleash_core::companions::{MissingFile, PastChanges};
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
 use repository::{commit, run_git, worktree_with_one_commit};
@@ -73,7 +74,14 @@ fn find_missing(folder: &Path) -> Vec<MissingFile> {
     let settings = SettingsFile::in_folder(TempDir::new().unwrap().path())
         .read()
         .unwrap();
-    let changes = read_changes(folder, "base", 3, &settings.generated_files).unwrap();
-    let past = PastChanges::read(folder, "base", &settings).unwrap();
-    past.find_missing(folder, &changes, &settings.history)
+    let changes = read_changes(
+        folder,
+        &Version::Worktree,
+        "base",
+        3,
+        &settings.generated_files,
+    )
+    .unwrap();
+    let past = PastChanges::read(folder, &Version::Worktree, "base", &settings).unwrap();
+    past.find_missing(folder, &Version::Worktree, &changes, &settings.history)
 }

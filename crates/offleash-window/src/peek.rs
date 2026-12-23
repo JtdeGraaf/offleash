@@ -1,6 +1,4 @@
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString};
@@ -9,7 +7,7 @@ use offleash_core::origin::LineHistory;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
-use crate::review::Review;
+use crate::review::{Review, Source};
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
 pub struct Peek {
@@ -35,7 +33,7 @@ pub struct ShownCommits {
 
 impl PeekContent {
     /// Shows the file as it is now, with the same code in sight. Links would lead to the wrong place otherwise.
-    pub fn refresh(&mut self, root: &Path, cx: &mut Context<Review>) {
+    pub fn refresh(&mut self, source: &Source, cx: &mut Context<Review>) {
         let Self::File(state) = self else {
             return;
         };
@@ -44,7 +42,7 @@ impl PeekContent {
             path: before[0].path().to_string(),
             line: 1,
         };
-        let now = Self::at(root, &place, cx);
+        let now = Self::at(source, &place, cx);
         if let Self::File(new_state) = &now {
             let files = new_state.read(cx).files().to_vec();
             if before[0].source_lines().eq(files[0].source_lines()) {
@@ -58,8 +56,8 @@ impl PeekContent {
         *self = now;
     }
 
-    pub fn at(root: &Path, place: &Place, cx: &mut Context<Review>) -> Self {
-        let source = match fs::read(root.join(&place.path)) {
+    pub fn at(source: &Source, place: &Place, cx: &mut Context<Review>) -> Self {
+        let text = match source.version.read_file(&source.root, &place.path) {
             Ok(content) if content.is_empty() || content.contains(&0) => {
                 let text = t!("review.no_text", path = place.path);
                 return Self::Message(text.to_string().into());
@@ -70,7 +68,7 @@ impl PeekContent {
                 return Self::Message(text.to_string().into());
             }
         };
-        let files = DiffFile::parse(&as_unchanged_patch(&place.path, &source))
+        let files = DiffFile::parse(&as_unchanged_patch(&place.path, &text))
             .expect("a patch without changes is valid");
         let position = position_of(place);
         Self::File(cx.new(|cx| {

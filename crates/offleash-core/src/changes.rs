@@ -11,6 +11,7 @@ use sha2::{Digest as _, Sha256};
 use crate::comments::Side;
 use crate::git::{GitError, read_git, run_git};
 use crate::patch::{LineKind, Patch, PatchLine};
+use crate::version::Version;
 
 /// One changed file, with its change as a git patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,46 +180,53 @@ impl Changes {
     }
 }
 
-/// Everything in the worktree that changed since it left `base`: committed, edited and new files.
+/// Everything that changed since this version left `base`. In a worktree that is committed, edited and new files.
 pub fn read_changes(
     root: &Path,
+    version: &Version,
     base: &str,
     lines_around_change: usize,
     generated_files: &GlobSet,
 ) -> Result<Vec<FileChange>, GitError> {
-    let patch = run_git(
-        root,
-        &[
-            // Paths are written as they are, also with accents in them.
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            // The user's own git settings must not change how the patch is written.
-            "--no-color",
-            &format!("--unified={lines_around_change}"),
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--merge-base",
-            "--end-of-options",
-            base,
-            "--",
-        ],
-    )?;
+    let around = format!("--unified={lines_around_change}");
+    let mut arguments = vec![
+        // Paths are written as they are, also with accents in them.
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        // The user's own git settings must not change how the patch is written.
+        "--no-color",
+        &around,
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--merge-base",
+        "--end-of-options",
+        base,
+    ];
+    if let Version::Branch { commit, .. } = version {
+        arguments.push(commit);
+    }
+    arguments.push("--");
+    let patch = run_git(root, &arguments)?;
+    let is_on_disk = *version == Version::Worktree;
     // One file in an old encoding should not hide all other changes.
     let patch = String::from_utf8_lossy(&patch);
     let mut files: Vec<FileChange> = split_by_file(&patch)
         .filter_map(|patch| {
             let path = path_in(patch)?;
             Some(FileChange {
-                changed_at: read_edit_time(root, &path),
+                changed_at: is_on_disk.then(|| read_edit_time(root, &path)).flatten(),
                 is_generated: generated_files.is_match(&path),
                 patch: patch.to_owned(),
                 path,
             })
         })
         .collect();
+    if !is_on_disk {
+        return Ok(files);
+    }
 
     let new_files = read_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     let tracked: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();

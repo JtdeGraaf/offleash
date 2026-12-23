@@ -10,6 +10,7 @@ use offleash_core::groups::group_changes;
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 
 fn main() {
     let folder = env::args().nth(1).expect("pass the folder of a worktree");
@@ -17,9 +18,16 @@ fn main() {
     let root = Path::new(&folder);
     let settings = SettingsFile::find().unwrap().read().unwrap();
     let lines_around = settings.hidden_lines_around_change;
-    let files = read_changes(root, &base, lines_around, &settings.generated_files).unwrap();
+    let files = read_changes(
+        root,
+        &Version::Worktree,
+        &base,
+        lines_around,
+        &settings.generated_files,
+    )
+    .unwrap();
     let changes = Changes::new(files);
-    let index = Index::of_repository(root, Languages::load().unwrap()).unwrap();
+    let index = Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
 
     let start = Instant::now();
     let groups = group_changes(&index, changes.files(), &settings.file_kinds, &[]).groups;

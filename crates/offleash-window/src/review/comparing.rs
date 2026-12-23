@@ -1,0 +1,243 @@
+//! Chooses which branch to review, and which one to compare it with.
+
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::{Select, SelectEvent, SelectGroup, SelectState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, rems,
+};
+use offleash_core::branches::{BranchPlace, Branches, find_branch};
+use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
+use rust_i18n::t;
+
+use crate::error_text::ErrorText as _;
+use crate::review::live::ReviewError;
+use crate::review::{Content, Opened, Review, ShownPlace};
+
+const PICKER_WIDTH_REMS: f32 = 16.;
+const LIST_WIDTH_REMS: f32 = 26.;
+
+type BranchList = SearchableVec<SelectGroup<SharedString>>;
+
+pub(super) struct Pickers {
+    branch: Entity<SelectState<BranchList>>,
+    base: Entity<SelectState<BranchList>>,
+}
+
+#[derive(Clone, Copy)]
+enum Picked {
+    Branch,
+    Base,
+}
+
+/// Another branch to review, or another one to compare with.
+pub struct ComparisonChosen(pub Opened);
+
+impl Review {
+    pub(super) fn read_branches(&self, cx: &Context<Self>) {
+        let (folder, version) = (self.folder.clone(), self.version.clone());
+        let own = self.branch.clone();
+        cx.spawn(async move |review, cx| {
+            let branches = cx
+                .background_spawn(async move {
+                    let settings = SettingsFile::find()?.read()?;
+                    let own = own.as_deref();
+                    Ok::<_, ReviewError>(Branches::read(&folder, &version, own, &settings)?)
+                })
+                .await;
+            let _ = review.update(cx, |review, cx| {
+                match branches {
+                    Ok(branches) => review.branches = Some(branches),
+                    Err(error) => {
+                        let text = t!("review.branches_not_read", reason = error.text());
+                        review.notice = Some(text.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The lists need a window, which there isn't yet when the review opens.
+    pub(super) fn make_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(branches) = self.branches.take() else {
+            return;
+        };
+        let names = |names: &[String]| -> Vec<SharedString> {
+            names.iter().map(SharedString::from).collect()
+        };
+        let group = |title: String, names: Vec<SharedString>| {
+            (!names.is_empty()).then(|| SelectGroup::new(title).items(names))
+        };
+        let others = names(&branches.others);
+        let below = names(&branches.below);
+        let mut stack = names(&branches.above);
+        stack.extend(self.branch.iter().map(SharedString::from));
+        stack.extend(below.iter().cloned());
+        let in_stack = t!("review.stack").to_string();
+        let other = t!("review.other_branches").to_string();
+
+        let mut bases = below;
+        let base = SharedString::from(&self.base);
+        if !bases.contains(&base) && !others.contains(&base) {
+            // Such as a commit another program asked for.
+            bases.insert(0, base);
+        }
+        let to_review = [
+            group(in_stack.clone(), stack),
+            group(other.clone(), others.clone()),
+        ];
+        let to_compare = [group(in_stack, bases), group(other, others)];
+        self.pickers = Some(Pickers {
+            branch: self.make_picker(to_review, Picked::Branch, window, cx),
+            base: self.make_picker(to_compare, Picked::Base, window, cx),
+        });
+    }
+
+    fn make_picker(
+        &self,
+        groups: [Option<SelectGroup<SharedString>>; 2],
+        picked: Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SelectState<BranchList>> {
+        let groups: Vec<_> = groups.into_iter().flatten().collect();
+        let list = SearchableVec::new(groups);
+        let picker = cx.new(|cx| SelectState::new(list, None, window, cx).searchable(true));
+        self.show_picked(&picker, picked, window, cx);
+        cx.subscribe_in(
+            &picker,
+            window,
+            move |review, picker, event: &SelectEvent<BranchList>, window, cx| {
+                let SelectEvent::Confirm(Some(name)) = event else {
+                    return;
+                };
+                if review.is_writing(cx) {
+                    review.show_picked(picker, picked, window, cx);
+                    review.ask_to_save(cx);
+                    return;
+                }
+                match picked {
+                    Picked::Branch => review.choose_branch(Some(name.to_string()), None, cx),
+                    Picked::Base => review.choose_base(name, cx),
+                }
+            },
+        )
+        .detach();
+        picker
+    }
+
+    fn show_picked(
+        &self,
+        picker: &Entity<SelectState<BranchList>>,
+        picked: Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = match picked {
+            Picked::Branch => self.branch.as_ref(),
+            Picked::Base => Some(&self.base),
+        };
+        if let Some(name) = shown {
+            picker.update(cx, |picker, cx| {
+                picker.set_selected_value(&name.into(), window, cx);
+            });
+        }
+    }
+
+    fn choose_base(&self, base: &SharedString, cx: &mut Context<Self>) {
+        if self.base != base.as_ref() {
+            cx.emit(ComparisonChosen(Opened {
+                base: base.to_string(),
+                place: None,
+                ..self.opened()
+            }));
+        }
+    }
+
+    /// Without a name it is the code in the worktree itself.
+    pub(super) fn choose_branch(
+        &mut self,
+        name: Option<String>,
+        place: Option<ShownPlace>,
+        cx: &mut Context<Self>,
+    ) {
+        if name.is_some() && name == self.branch {
+            return;
+        }
+        let folder = self.folder.clone();
+        let opened = self.opened();
+        self.choosing = Some(cx.spawn(async move |review, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    let settings = SettingsFile::find()?.read()?;
+                    let place = find_branch(&folder, name.as_deref(), &settings)?;
+                    Ok::<_, ReviewError>((place, name))
+                })
+                .await;
+            let _ = review.update(cx, |review, cx| match found {
+                Ok((BranchPlace::Worktree(worktree), _)) => {
+                    cx.emit(ComparisonChosen(Opened {
+                        place,
+                        ..Opened::from(&worktree)
+                    }));
+                }
+                Ok((BranchPlace::Git { version, base }, name)) => {
+                    cx.emit(ComparisonChosen(Opened {
+                        name: name.clone().unwrap_or_default().into(),
+                        branch: name,
+                        version,
+                        base,
+                        place,
+                        ..opened
+                    }));
+                }
+                Err(error) => {
+                    review.notice = Some(error.text().into());
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn show_comparison(&self, cx: &Context<Self>) -> impl IntoElement {
+        let quiet = cx.theme().muted_foreground;
+        let bar = div().flex().flex_1().min_w_0().items_center().gap_2();
+        let compared_with = t!("review.compared_with").to_string();
+        let Some(pickers) = &self.pickers else {
+            return bar
+                .child(div().truncate().child(self.name.clone()))
+                .child(div().flex_none().text_color(quiet).child(compared_with))
+                .child(div().truncate().child(self.base.clone()));
+        };
+        let picker = |state: &Entity<SelectState<BranchList>>, label: String| {
+            let select = Select::new(state)
+                .small()
+                .menu_width(rems(LIST_WIDTH_REMS))
+                .placeholder(self.name.clone())
+                .search_placeholder(t!("review.search_branches").to_string())
+                .accessibility_label(label);
+            div()
+                .flex_1()
+                .min_w_0()
+                .max_w(rems(PICKER_WIDTH_REMS))
+                .child(select)
+        };
+        bar.child(picker(&pickers.branch, t!("review.branch").to_string()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(quiet)
+                    .child(compared_with.clone()),
+            )
+            .child(picker(&pickers.base, compared_with))
+    }
+
+    /// Only the code in a worktree changes while someone looks at it.
+    pub(super) fn is_live(&self) -> bool {
+        self.version == Version::Worktree && matches!(self.content, Content::Changes(_))
+    }
+}

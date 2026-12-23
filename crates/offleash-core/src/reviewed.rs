@@ -20,6 +20,7 @@ pub enum ReviewState {
 pub struct ReviewedFiles {
     connection: Connection,
     worktree: WorktreeKey,
+    comparison: String,
     /// What each change looked like when it was reviewed, by path.
     changes: HashMap<String, ReviewedChange>,
 }
@@ -31,11 +32,19 @@ struct ReviewedChange {
 }
 
 impl ReviewedFiles {
-    pub fn open(data_folder: &Path, worktree: WorktreeKey) -> Result<Self, DatabaseError> {
+    /// `comparison` says which branches are compared. Empty for the worktree itself with the main branch.
+    pub fn open(
+        data_folder: &Path,
+        worktree: WorktreeKey,
+        comparison: String,
+    ) -> Result<Self, DatabaseError> {
         let connection = open_database(data_folder)?;
         let changes = connection
-            .prepare("SELECT path, fingerprint, patch FROM reviewed_files WHERE worktree = ?1")?
-            .query_map([worktree.as_str()], |row| {
+            .prepare(
+                "SELECT path, fingerprint, patch FROM reviewed_files
+                 WHERE worktree = ?1 AND comparison = ?2",
+            )?
+            .query_map([worktree.as_str(), &comparison], |row| {
                 let change = ReviewedChange {
                     fingerprint: row.get(1)?,
                     patch: row.get(2)?,
@@ -46,6 +55,7 @@ impl ReviewedFiles {
         Ok(Self {
             connection,
             worktree,
+            comparison,
             changes,
         })
     }
@@ -90,10 +100,11 @@ impl ReviewedFiles {
         let transaction = self.connection.transaction()?;
         for (path, reviewed) in &marked {
             transaction.execute(
-                "INSERT OR REPLACE INTO reviewed_files (worktree, path, fingerprint, patch)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO reviewed_files (worktree, comparison, path, fingerprint, patch)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     self.worktree.as_str(),
+                    self.comparison,
                     path,
                     reviewed.fingerprint,
                     reviewed.patch
@@ -110,8 +121,8 @@ impl ReviewedFiles {
         let transaction = self.connection.transaction()?;
         for change in changes {
             transaction.execute(
-                "DELETE FROM reviewed_files WHERE worktree = ?1 AND path = ?2",
-                params![self.worktree.as_str(), change.path],
+                "DELETE FROM reviewed_files WHERE worktree = ?1 AND comparison = ?2 AND path = ?3",
+                params![self.worktree.as_str(), self.comparison, change.path],
             )?;
         }
         transaction.commit()?;

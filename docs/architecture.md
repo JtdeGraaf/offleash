@@ -112,11 +112,19 @@ files, not groups, because an edit can change the groups. Groups are worked out 
 
 `cargo run -p offleash-core --release --example groups_trial -- <folder> <base>` prints the groups of a real change, to judge by hand.
 
+## Which branches are compared
+
+- `version.rs` is the code to look at: the files in a worktree, or a branch as git has it. Everything that reads code
+  goes through it. A branch that has a worktree always opens there, because only a worktree shows edits live.
+- `branches.rs` finds what a branch is stacked on: the closest branch with a part of its work since the main branch.
+  That is what it is compared with, unless the reader picks another one (`review/comparing.rs`).
+- Reviewed marks belong to one comparison, because the same file has another change in each. Comments on a branch from
+  git are kept with the worktree it was opened from, and name the branch.
+
 ## What is told about a change
 
 - `origin.rs` finds the commit a line comes from with `git blame`, and the older ones with `git log -L`, only when the
-  reader clicks its number. Removed lines
-  are looked up where the worktree left its base.
+  reader clicks its number. Removed lines are looked up where the branch left its base.
 - `companions.rs` reads which files changed together in the last commits, once when a worktree opens. A file is named
   when it nearly always changes along with a changed one and didn't this time. Generated files, documentation and very
   large commits don't count.

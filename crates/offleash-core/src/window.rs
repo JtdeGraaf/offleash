@@ -46,7 +46,7 @@ pub fn claim_window(data_folder: &Path) -> Result<Option<WindowLock>, WindowErro
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowRequest {
     pub worktree: Option<PathBuf>,
-    /// What to compare with. Null means the main branch of the repository.
+    /// What to compare with. Null means the branch it is stacked on, or else the main branch.
     pub base: Option<String>,
     /// A file in the worktree, with slashes, and a line in it.
     pub path: Option<String>,

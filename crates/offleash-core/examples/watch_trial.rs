@@ -11,6 +11,7 @@ use std::{env, fs, thread};
 use offleash_core::changes::read_changes;
 use offleash_core::inbox::read_worktrees;
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 use offleash_core::watch::{WatchEvent, watch_worktree};
 
 const ROUNDS: usize = 25;
@@ -55,7 +56,7 @@ fn main() {
             let generated_files = settings.generated_files.clone();
             move |event| match event {
                 WatchEvent::Edited(_) => {
-                    let _ = read_changes(&root, "main", 3, &generated_files);
+                    let _ = read_changes(&root, &Version::Worktree, "main", 3, &generated_files);
                     reads.fetch_add(1, Ordering::Relaxed);
                 }
                 WatchEvent::Gone => {

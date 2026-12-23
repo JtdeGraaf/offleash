@@ -2,7 +2,7 @@ mod repository;
 
 use std::fs;
 
-use offleash_core::agent::answer_hook;
+use offleash_core::agent::{answer_hook, describe};
 use offleash_core::comments::{
     Comment, CommentError, CommentPlace, CommentStore, Side, WorktreeKey,
 };
@@ -24,6 +24,24 @@ fn a_comment_is_still_there_after_opening_the_store_again() {
     assert_eq!((comment.id, comment.commit.as_str()), (1, "abc123"));
     assert_eq!((comment.place, comment.text.as_str()), (place(), "Why?"));
     assert_eq!((comment.sent_at, comment.answer), (None, None));
+}
+
+#[test]
+fn a_comment_on_another_branch_says_so() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let store = open(&data);
+    store
+        .add(&key, "abc123", Some("step-2"), &place(), "Why?")
+        .unwrap();
+    add(&store, &key, "And this?");
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!(comments[0].branch.as_deref(), Some("step-2"));
+    assert_eq!(comments[1].branch, None);
+    let text = describe(&comments);
+    assert_eq!(text.matches("in branch step-2").count(), 1, "{text}");
 }
 
 #[test]
@@ -195,7 +213,7 @@ fn open(data: &TempDir) -> CommentStore {
 }
 
 fn add(store: &CommentStore, worktree: &WorktreeKey, text: &str) {
-    store.add(worktree, "abc123", &place(), text).unwrap();
+    store.add(worktree, "abc123", None, &place(), text).unwrap();
 }
 
 fn place() -> CommentPlace {

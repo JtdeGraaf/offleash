@@ -14,7 +14,7 @@ fn a_reviewed_file_comes_back_only_when_its_change_is_different() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let open = || {
         let key = WorktreeKey::find(worktree.path()).unwrap();
-        ReviewedFiles::open(data.path(), key).unwrap()
+        ReviewedFiles::open(data.path(), key, String::new()).unwrap()
     };
     let mut reviewed = open();
     assert_eq!(reviewed.state_of(&change(PATCH)), ReviewState::ToReview);
@@ -47,7 +47,7 @@ fn a_file_that_changed_again_shows_only_what_is_new() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let open = || {
         let key = WorktreeKey::find(worktree.path()).unwrap();
-        ReviewedFiles::open(data.path(), key).unwrap()
+        ReviewedFiles::open(data.path(), key, String::new()).unwrap()
     };
     let edited = change(&PATCH.replace("+three", "+four"));
     assert_eq!(open().since_review(&edited, 9), None);
@@ -58,6 +58,21 @@ fn a_file_that_changed_again_shows_only_what_is_new() {
     let since = open().since_review(&edited, 9).unwrap();
     assert_eq!(since.changed_lines(), ["-three", "+four"]);
     assert_eq!(since.closest_new_line_of(2), Some(2));
+}
+
+#[test]
+fn a_file_is_reviewed_for_one_comparison_at_a_time() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let open = |comparison: &str| {
+        let key = WorktreeKey::find(worktree.path()).unwrap();
+        ReviewedFiles::open(data.path(), key, comparison.to_owned()).unwrap()
+    };
+
+    open("step-2 since step-1").mark(&[&change(PATCH)]).unwrap();
+
+    let state = |comparison: &str| open(comparison).state_of(&change(PATCH));
+    assert_eq!(state("step-2 since step-1"), ReviewState::Reviewed);
+    assert_eq!(state(""), ReviewState::ToReview);
 }
 
 #[test]

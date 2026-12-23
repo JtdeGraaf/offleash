@@ -4,6 +4,7 @@ use std::process::Command;
 
 use offleash_core::index::{Index, IndexUpdate, Place};
 use offleash_core::language::Languages;
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
 const SERVICE: &str = "class ViewerService {
@@ -303,7 +304,8 @@ fn takes_over_moved_folders_new_and_deleted_files() {
     fs::write(root.join("old/Viewer.java"), VIEWER).unwrap();
     fs::write(root.join("old.java"), "class Old {}").unwrap();
     fs::write(root.join("Gone.java"), "class Gone {}").unwrap();
-    let mut index = Index::of_repository(root, Languages::load().unwrap()).unwrap();
+    let mut index =
+        Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
 
     fs::rename(root.join("old"), root.join("moved")).unwrap();
     fs::remove_file(root.join("Gone.java")).unwrap();
@@ -352,7 +354,12 @@ fn reads_a_repository_without_its_ignored_files() {
         .success();
     assert!(is_created);
 
-    let index = Index::of_repository(folder.path(), Languages::load().unwrap()).unwrap();
+    let index = Index::of_repository(
+        folder.path(),
+        &Version::Worktree,
+        Languages::load().unwrap(),
+    )
+    .unwrap();
 
     assert_eq!(index.files().keys().collect::<Vec<_>>(), ["Viewer.java"]);
 }

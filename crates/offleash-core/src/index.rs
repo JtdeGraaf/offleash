@@ -10,6 +10,7 @@ use crate::files::list_files;
 use crate::git::GitError;
 use crate::language::{Language, Languages};
 use crate::symbols::{Call, Inheritance, Method, Receiver, Symbols, read_symbols};
+use crate::version::Version;
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,15 +72,18 @@ impl Index {
     /// Reads every file git knows or would add, so ignored folders stay out.
     pub fn of_repository(
         root: &Path,
+        version: &Version,
         languages: impl Into<Arc<Languages>>,
     ) -> Result<Self, GitError> {
         let languages = languages.into();
-        let paths = list_files(root)?;
-        let read_files: Vec<(String, Symbols)> = paths
+        let mut paths = version.list_files(root)?;
+        paths.retain(|path| languages.for_file(Path::new(path)).is_some());
+        let read_files: Vec<(String, Symbols)> = version
+            .read_files(root, paths)?
             .into_par_iter()
-            // Git still lists a file that was deleted but not committed.
-            .filter_map(|path| {
-                let symbols = read_file(root, &path, &languages)?;
+            .filter_map(|(path, content)| {
+                let language = languages.for_file(Path::new(&path))?;
+                let symbols = read_symbols(language, &String::from_utf8_lossy(&content));
                 Some((path, symbols))
             })
             .collect();

@@ -1,4 +1,5 @@
 mod arranging;
+mod comparing;
 mod groups;
 mod live;
 mod moved;
@@ -20,10 +21,12 @@ use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffSide, DiffState
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
 };
+use offleash_core::branches::Branches;
 use offleash_core::changes::FileChange;
 use offleash_core::inbox::Worktree;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::SettingsFile;
+use offleash_core::version::Version;
 use offleash_core::watch::WatchEvent;
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
@@ -33,6 +36,7 @@ use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::peek::Peek;
+use crate::review::comparing::Pickers;
 use crate::review::groups::Page;
 use crate::review::live::{
     FirstLook, LatestLook, LiveChanges, ReviewError, Watched, diff_mode, in_order, jump_to_line,
@@ -43,13 +47,23 @@ use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
 
+pub use crate::review::comparing::ComparisonChosen;
+pub use crate::review::live::Source;
 pub use crate::review::view::bind_keys;
 
-/// Everything a worktree changed since it left its base, kept up to date while someone works in it.
+/// Everything a branch changed since it left its base, kept up to date while someone works in its worktree.
 pub struct Review {
     folder: PathBuf,
-    title: SharedString,
+    repository: SharedString,
+    name: SharedString,
+    /// Null when a commit is checked out.
+    branch: Option<String>,
+    version: Version,
     base: String,
+    /// Waits here until the lists to choose from are made.
+    branches: Option<Branches>,
+    pickers: Option<Pickers>,
+    choosing: Option<Task<()>>,
     content: Content,
     comments: Entity<Comments>,
     peek: Option<Peek>,
@@ -81,16 +95,24 @@ pub struct Review {
 pub struct ReviewClosed;
 
 impl EventEmitter<ReviewClosed> for Review {}
+impl EventEmitter<ComparisonChosen> for Review {}
 
-/// The worktree to show.
+/// The branch to show.
+#[derive(Clone)]
 pub struct Opened {
+    /// The worktree it was opened from, also when the branch is not checked out there.
     folder: PathBuf,
+    repository: SharedString,
+    /// The branch, or the folder when a commit is checked out.
+    name: SharedString,
+    branch: Option<String>,
+    version: Version,
     base: String,
-    pub title: SharedString,
     pub place: Option<ShownPlace>,
 }
 
 /// A file to go to, and a line in it.
+#[derive(Clone)]
 pub struct ShownPlace {
     path: String,
     line: Option<usize>,
@@ -102,6 +124,15 @@ enum Content {
 }
 
 impl Opened {
+    pub fn title(&self) -> String {
+        t!(
+            "review.title",
+            repository = self.repository,
+            name = self.name
+        )
+        .to_string()
+    }
+
     /// What another program asked for.
     pub fn asked(worktree: &Worktree, request: WindowRequest) -> Self {
         let opened = Self::from(worktree);
@@ -121,13 +152,10 @@ impl From<&Worktree> for Opened {
         Self {
             folder: worktree.path.clone(),
             base: worktree.base.clone(),
-            title: t!(
-                "review.title",
-                repository = worktree.repository,
-                name = worktree_name(worktree)
-            )
-            .to_string()
-            .into(),
+            repository: SharedString::from(&worktree.repository),
+            name: worktree_name(worktree),
+            branch: worktree.branch.clone(),
+            version: Version::Worktree,
             place: None,
         }
     }
@@ -137,16 +165,20 @@ impl Review {
     pub fn open(opened: Opened, cx: &mut Context<Self>) -> Self {
         let Opened {
             folder,
+            repository,
+            name,
+            branch,
+            version,
             base,
-            title,
             place,
         } = opened;
         let opened_folder = folder.clone();
-        let compared_with = base.clone();
+        let (opened_version, compared_with) = (version.clone(), base.clone());
         let updates = cx.spawn(async move |review, cx| {
-            let first_base = compared_with.clone();
             let first_look = cx
-                .background_spawn(async move { look_first(&folder, &first_base) })
+                .background_spawn(
+                    async move { look_first(&folder, opened_version, &compared_with) },
+                )
                 .await;
             let started = review.update(cx, |review, cx| {
                 let started = review.start(first_look, cx);
@@ -186,10 +218,16 @@ impl Review {
             cx.notify();
         })
         .detach();
-        Self {
+        let review = Self {
             folder: opened_folder,
-            title,
+            repository,
+            name,
+            branch,
+            version,
             base,
+            branches: None,
+            pickers: None,
+            choosing: None,
             content: Content::Message(t!("review.loading").to_string().into()),
             comments,
             peek: None,
@@ -209,11 +247,25 @@ impl Review {
             room_below_click: Pixels::ZERO,
             _arrangements: None,
             _updates: updates,
+        };
+        review.read_branches(cx);
+        review
+    }
+
+    fn opened(&self) -> Opened {
+        Opened {
+            folder: self.folder.clone(),
+            repository: self.repository.clone(),
+            name: self.name.clone(),
+            branch: self.branch.clone(),
+            version: self.version.clone(),
+            base: self.base.clone(),
+            place: None,
         }
     }
 
     pub fn shows(&self, opened: &Opened) -> bool {
-        self.folder == opened.folder && self.base == opened.base
+        self.folder == opened.folder && self.version == opened.version && self.base == opened.base
     }
 
     /// Goes back to the inbox, but never with a comment that isn't saved.
@@ -253,6 +305,7 @@ impl Review {
             store: look.comments,
             worktree: look.worktree.clone(),
             root: look.source.root.clone(),
+            version: look.source.version.clone(),
         };
         let files = shown.clone();
         let refresh_time = Duration::from_millis(look.settings.refresh_milliseconds);
@@ -261,7 +314,8 @@ impl Review {
         });
         let diff = cx.new(|cx| new_diff(shown, &look.settings, cx));
         Self::listen_to(&diff, cx);
-        let side_panel = cx.new(|_| SidePanel::new(look.source.root.clone()));
+        let side_panel =
+            cx.new(|_| SidePanel::new(look.source.root.clone(), look.source.version.clone()));
         cx.subscribe(&side_panel, |review, _, event, cx| match event {
             PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
             PanelEvent::FileChosen(path) => review.open_file(path, cx),
@@ -316,8 +370,10 @@ impl Review {
         live.side_panel
             .update(cx, |panel, cx| panel.show_comments(history, cx));
         self.content = Content::Changes(Box::new(live));
+        // A branch in git stays as it is.
+        let watch = look.watch?;
         self.follow_arrangements(cx);
-        match look.watch {
+        match watch {
             Ok((watch, events)) => Some(Watched {
                 source: look.source,
                 events,
@@ -355,7 +411,7 @@ impl Review {
         self.notice = None;
         let edited: HashSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
         if let Some(peek) = &mut self.peek {
-            peek.content.refresh(&live.root, cx);
+            peek.content.refresh(&live.source, cx);
         }
         if edits.is_empty() {
             live.list_changes(cx);

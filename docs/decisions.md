@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-23 · A branch is compared with the one it is stacked on
+
+Not with the main branch, unless there is nothing in between. Which one that is comes from git alone, and the reader can
+pick another one. A branch without a worktree can be reviewed too, read from git.
+**Why:** Jan reviews stacks of pull requests, and wants to see each one as GitHub shows it. For a stack of ten in
+slop-overflow, every changed file count was the same as on GitHub. Asking GitHub itself would need a login and a
+connection. The price: a branch left behind on an older commit of the same work also counts as a step in the stack.
+
 ## 2026-12-23 · Git's history only speaks up when it has something to say
 
 A line's commit shows after a click on its number, and a group page names files that usually change along but didn't

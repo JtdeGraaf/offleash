@@ -50,6 +50,11 @@ Optional: hooks hand new comments to Claude by themselves while it is still work
 after every step Claude takes, the second when it is about to stop. Claude does not wake up for a comment you write
 after that.
 
+## Stacked branches
+
+The two lists at the top of a review choose the branch, and what it is compared with. A branch starts out compared with
+the one it is stacked on, like its pull request. Branches without a worktree work too, but don't update live.
+
 ## Keys in a review
 
 | Key | What it does |

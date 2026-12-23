@@ -10,6 +10,7 @@ use std::time::Instant;
 use offleash_core::changes::read_changes;
 use offleash_core::moved::find_moved_code;
 use offleash_core::settings::{SettingsFile, find_data_folder};
+use offleash_core::version::Version;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -19,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let settings = SettingsFile::in_folder(&find_data_folder()?).read()?;
     let changes = read_changes(
         Path::new(folder),
+        &Version::Worktree,
         base,
         settings.hidden_lines_around_change,
         &settings.generated_files,

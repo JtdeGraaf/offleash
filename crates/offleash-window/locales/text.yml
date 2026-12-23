@@ -144,6 +144,8 @@ overview:
   hidden_lines:
     en: "%{count} more lines"
 panel:
+  in_branch:
+    en: "in %{branch}"
   review:
     en: "Review %{reviewed}/%{count}"
   overview:
@@ -205,8 +207,18 @@ review:
     en: "No changes since %{base} yet"
   title:
     en: "%{repository} · %{name}"
-  since:
-    en: "since %{base}"
+  branch:
+    en: Branch to review
+  compared_with:
+    en: compared with
+  stack:
+    en: This stack
+  other_branches:
+    en: Other branches
+  search_branches:
+    en: Search branches
+  branches_not_read:
+    en: "The branches could not be read: %{reason}"
   back:
     en: Inbox
   follow:

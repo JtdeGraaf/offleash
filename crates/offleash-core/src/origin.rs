@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::changes::FileChange;
 use crate::comments::Side;
 use crate::git::{GitError, read_git};
+use crate::version::Version;
 
 /// What git calls code that is not committed yet.
 const NO_COMMIT: char = '0';
@@ -42,9 +43,10 @@ pub struct Commit {
 
 /// The latest commit is the last one that changed more of the line than its layout.
 ///
-/// Old lines are looked up as they were when the worktree left `base`, new ones as they are on disk now.
+/// Old lines are looked up as they were when this version left `base`, new ones as they are in it now.
 pub fn find_line_origin(
     root: &Path,
+    version: &Version,
     base: &str,
     change: &FileChange,
     side: Side,
@@ -66,12 +68,22 @@ pub fn find_line_origin(
     let start;
     let path = match side {
         Side::Old => {
-            start = read_git(root, &["merge-base", "--end-of-options", base, "HEAD"])?;
+            start = read_git(
+                root,
+                &["merge-base", "--end-of-options", base, version.tip()],
+            )?;
             arguments.push(start.trim_end());
             change.old_path()
         }
-        Side::New if !is_tracked(root, &change.path)? => return Ok(LineOrigin::NotCommitted),
-        Side::New => &change.path,
+        Side::New if *version == Version::Worktree && !is_tracked(root, &change.path)? => {
+            return Ok(LineOrigin::NotCommitted);
+        }
+        Side::New => {
+            if let Version::Branch { commit, .. } = version {
+                arguments.push(commit);
+            }
+            &change.path
+        }
     };
     arguments.extend(["--", path]);
     let found = read_git(root, &arguments)?;

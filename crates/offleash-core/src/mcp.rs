@@ -20,6 +20,7 @@ use crate::inbox::{find_worktree, read_all_worktrees};
 use crate::index::Index;
 use crate::language::Languages;
 use crate::settings::{Settings, SettingsFile};
+use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
@@ -127,9 +128,10 @@ impl From<NewGroup> for ArrangedGroup {
     }
 }
 
-/// The changes of a worktree since the main branch.
+/// The changes of a worktree since its base.
 struct ChangedWorktree {
     root: PathBuf,
+    base: String,
     key: WorktreeKey,
     settings: Settings,
     changes: Vec<FileChange>,
@@ -190,7 +192,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Shows a worktree to the user in Offleash, with its changes since the main branch. Starts Offleash when it is closed."
+        description = "Shows a worktree to the user in Offleash, with its changes since the branch it is stacked on, or else the main branch. Starts Offleash when it is closed."
     )]
     fn open_review(
         &self,
@@ -220,13 +222,14 @@ impl OffleashTools {
     ) -> Result<String, String> {
         let worktree = self.read_changed_worktree(&folder)?;
         if worktree.changes.is_empty() {
-            return Ok("There are no changes since the main branch.".to_owned());
+            return Ok(format!("There are no changes since {}.", worktree.base));
         }
         let arranged = Arrangements::open(&self.data_folder)
             .and_then(|arrangements| arrangements.read(&worktree.key))
             .map_err(as_text)?;
         let languages = Languages::load().expect("the built-in language files are valid");
-        let index = Index::of_repository(&worktree.root, languages).map_err(as_text)?;
+        let index =
+            Index::of_repository(&worktree.root, &Version::Worktree, languages).map_err(as_text)?;
         let kinds = &worktree.settings.file_kinds;
         let grouping = group_changes(&index, &worktree.changes, kinds, &arranged);
         Ok(describe_groups(&grouping.groups))
@@ -265,6 +268,7 @@ impl OffleashTools {
         let worktree = find_worktree(folder, &settings).map_err(as_text)?;
         let changes = read_changes(
             &worktree.path,
+            &Version::Worktree,
             &worktree.base,
             settings.hidden_lines_around_change,
             &settings.generated_files,
@@ -273,6 +277,7 @@ impl OffleashTools {
         Ok(ChangedWorktree {
             key: find_key(&worktree.path)?,
             root: worktree.path,
+            base: worktree.base,
             settings,
             changes,
         })

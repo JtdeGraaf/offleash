@@ -73,9 +73,12 @@ pub fn describe(comments: &[Comment]) -> String {
             Side::Old => " (a removed line)",
             Side::New => "",
         };
+        let branch = comment.branch.as_ref().map_or(String::new(), |branch| {
+            format!(" in branch {branch}, not the one checked out here")
+        });
         write!(
             text,
-            "Comment {} on {}:{}{removed}\nCode: {}\nThe user says: {}\n\n",
+            "Comment {} on {}:{}{removed}{branch}\nCode: {}\nThe user says: {}\n\n",
             comment.id,
             place.path,
             place.line,

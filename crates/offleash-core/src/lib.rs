@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod arrangement;
+pub mod branches;
 pub mod changes;
 pub mod comments;
 pub mod companions;
@@ -20,5 +21,6 @@ pub mod reviewed;
 pub mod search;
 pub mod settings;
 pub mod symbols;
+pub mod version;
 pub mod watch;
 pub mod window;

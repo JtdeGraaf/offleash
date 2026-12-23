@@ -7,6 +7,7 @@ use std::{env, fs};
 
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
+use offleash_core::version::Version;
 
 const SAMPLED_CALLS: usize = 50;
 const SHOWN_PLACES: usize = 4;
@@ -23,7 +24,8 @@ fn main() {
     };
 
     let start = Instant::now();
-    let mut index = Index::of_repository(root, Languages::load().unwrap()).unwrap();
+    let mut index =
+        Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
     let full_index_time = start.elapsed();
     let memory = memory_stats::memory_stats().unwrap().physical_mem / 1_000_000;
 

@@ -100,12 +100,13 @@ impl Review {
             return;
         };
         let (root, base) = (live.root.clone(), self.base.clone());
+        let version = self.version.clone();
         let most_commits = live.settings.history.most_line_commits;
         self.finding_origin = Some(cx.spawn(async move |review, cx| {
             let origin = cx
                 .background_spawn(async move {
                     let LineInGit { change, side, line } = found;
-                    find_line_origin(&root, &base, &change, side, line, most_commits)
+                    find_line_origin(&root, &version, &base, &change, side, line, most_commits)
                 })
                 .await;
             let content = match origin {

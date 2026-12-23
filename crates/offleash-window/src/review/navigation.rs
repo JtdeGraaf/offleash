@@ -145,7 +145,7 @@ impl Review {
             return;
         };
         self.peek = Some(Peek {
-            content: PeekContent::at(&live.root, place, cx),
+            content: PeekContent::at(&live.source, place, cx),
             under,
         });
         self.pause_following(cx);
@@ -188,7 +188,7 @@ impl Review {
                 line: position.line(),
             };
             self.peek = Some(Peek {
-                content: PeekContent::at(&live.root, &place, cx),
+                content: PeekContent::at(&live.source, &place, cx),
                 under: None,
             });
         }
@@ -220,8 +220,25 @@ impl Review {
 
     /// Goes to the code of a comment, also when it is not among the changes any more.
     pub(super) fn show_comment(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(position) = self.comments.read(cx).find_line(id) {
-            self.show_line(position, cx);
+        let comments = self.comments.read(cx);
+        let Some(comment) = comments.find(id) else {
+            return;
+        };
+        if comment.branch.as_deref() == self.version.branch() {
+            if let Some(position) = comments.find_line(id) {
+                self.show_line(position, cx);
+            }
+            return;
+        }
+        let place = ShownPlace {
+            path: comment.place.path.clone(),
+            line: Some(comment.place.line),
+        };
+        let branch = comment.branch.clone();
+        if comments.is_writing(cx) {
+            self.ask_to_save(cx);
+        } else {
+            self.choose_branch(branch, Some(place), cx);
         }
     }
 
@@ -307,7 +324,7 @@ impl Review {
             }
         }
         self.peek = spot.opened.map(|(place, under)| Peek {
-            content: PeekContent::at(&live.root, &place, cx),
+            content: PeekContent::at(&live.source, &place, cx),
             under,
         });
         self.pause_following(cx);

@@ -95,7 +95,7 @@ fn an_ai_tool_arranges_the_groups() {
     let place = json!({ "folder": folder });
     assert_eq!(
         tool.call("get_groups", &place),
-        "There are no changes since the main branch."
+        "There are no changes since main."
     );
 
     fs::create_dir(folder.join("src")).unwrap();
@@ -172,7 +172,7 @@ fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {
         code: "first".to_owned(),
     };
     let store = CommentStore::open(data).unwrap();
-    store.add(&key, "abc123", &place, text).unwrap();
+    store.add(&key, "abc123", None, &place, text).unwrap();
     key
 }
 
