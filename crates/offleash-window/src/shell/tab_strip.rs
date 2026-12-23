@@ -104,12 +104,15 @@ fn show_tab(
     let review = open.review.read(cx);
     let session = review.session();
     let status = session.and_then(|session| session.status);
-    let answered = review.count_answered(cx);
+    let counts = review.count_comments(cx);
     // What the user can do something about comes first.
     let news = if open.is_unseen {
         Some((t!("window.new").to_string(), cx.theme().link))
-    } else if answered > 0 {
-        let text = t!("window.answered", count = answered).to_string();
+    } else if counts.needs_user > 0 {
+        let text = t!("window.needs_user", count = counts.needs_user).to_string();
+        Some((text, cx.theme().warning))
+    } else if counts.answered > 0 {
+        let text = t!("window.answered", count = counts.answered).to_string();
         Some((text, cx.theme().success))
     } else {
         None

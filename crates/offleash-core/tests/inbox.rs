@@ -4,13 +4,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use offleash_core::inbox::{Entry, Ticket, Worktree, group_by_ticket, read_worktrees};
+use offleash_core::inbox::{
+    Entry, Ticket, Worktree, add_to_inbox, group_by_ticket, read_worktrees,
+};
 use offleash_core::settings::{Settings, SettingsFile};
 use tempfile::TempDir;
 
 use repository::{run_git, worktree_with_one_commit};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[test]
+fn a_repository_is_added_once_whichever_worktree_was_opened() {
+    let (repository, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let elsewhere = TempDir::new().unwrap();
+    let ticket = elsewhere.path().join("ticket");
+    add_worktree(repository.path(), &ticket, "ticket");
+    let settings = SettingsFile::in_folder(data.path());
+    let main = fs::canonicalize(repository.path()).unwrap();
+
+    for opened in [&ticket, &ticket, &repository.path().to_owned()] {
+        add_to_inbox(opened, &settings).unwrap();
+
+        let added = settings.read().unwrap().repositories;
+        let added = added.iter().map(|folder| fs::canonicalize(folder).unwrap());
+        assert_eq!(added.collect::<Vec<_>>(), std::slice::from_ref(&main));
+    }
+}
 
 #[test]
 fn finds_every_worktree_wherever_it_is() {

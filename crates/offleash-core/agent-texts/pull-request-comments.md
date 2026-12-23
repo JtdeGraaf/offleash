@@ -7,4 +7,4 @@ They are for its author, not work for you. Don't change any code, commit or push
 3. Don't post one that you doubt. Say why in your answer, with the file and line that shows it. When the user replies that they still want it, post it.
 4. A question to you, and not to the author, is not posted either. Answer it.
 
-Then call the `resolve_comment` tool of the `offleash` MCP server for each one, with "Posted:" and the link to it, or with your doubt or answer. When posting fails, leave the comment open and tell the user why.
+Then call the `resolve_comment` tool of the `offleash` MCP server for each one, with "Posted:" and the link to it, or with your doubt or answer. Set `needs_user` for each one you did not post because you doubt it. When posting fails, leave the comment open and tell the user why.

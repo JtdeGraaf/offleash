@@ -508,6 +508,58 @@ fn enter_always_sends_and_ctrl_enter_always_holds(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_closed_tab_comes_back_with_what_it_was_compared_with(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(first.path().to_owned()),
+        base: Some("HEAD".to_owned()),
+        ..WindowRequest::default()
+    });
+    program.wait_until("the tab", |program| program.tabs() == ["first"]);
+    program.open(&second);
+    program.press("ctrl-w");
+    program.press("ctrl-w");
+    assert_eq!(program.tabs(), [""; 0]);
+
+    program.press("ctrl-shift-t");
+    program.press("ctrl-shift-t");
+    // There is nothing left to bring back.
+    program.press("ctrl-shift-t");
+
+    assert_eq!(program.tabs(), ["first", "second"]);
+    assert_eq!(program.shown_tab(), Some(1));
+    program.press("ctrl-shift-tab");
+    let base = program.on_screen(|review, _| review.as_saved_tab().base);
+    assert_eq!(base, "HEAD");
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("ctrl-enter");
+    program.wait_until("the comment", |program| {
+        program.count_held(&worktree) == Some(1) && !program.is_writing()
+    });
+    let left =
+        |window: &mut Window, number: usize| window.try_find(("comments-left", number)).is_some();
+
+    program.press("alt-enter");
+    program.wait_for("the held comment", |window, _| left(window, 1));
+    program.cx.update(|window, cx| {
+        assert!(!left(window, 0) && !left(window, 2));
+        window.click(("comments-left", 1usize), cx);
+    });
+
+    program.wait_for("the comment in the list", |window, _| {
+        window.try_find(("comment place", 1usize)).is_some()
+    });
+}
+
+#[gpui_kit::test]
 fn a_base_that_does_not_exist_leaves_a_tab_that_can_be_closed(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

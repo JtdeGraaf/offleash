@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
+use thiserror::Error;
 
 use crate::git::{GitError, find_worktree_root, read_git};
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::stacks::Stacks;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
@@ -194,6 +195,29 @@ pub fn read_all_worktrees(settings: &Settings) -> (Vec<Worktree>, Vec<(PathBuf, 
         }
     }
     (without_doubles(worktrees), problems)
+}
+
+#[derive(Debug, Error)]
+pub enum InboxError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+}
+
+/// Adds the repository that `folder` is in, unless one of its worktrees is in the inbox already.
+pub fn add_to_inbox(folder: &Path, settings: &SettingsFile) -> Result<(), InboxError> {
+    let folders = list_worktrees(folder)?.into_iter();
+    let folders: Vec<PathBuf> = folders.map(|worktree| worktree.path).collect();
+    let same = |folder: &PathBuf| fs::canonicalize(folder).ok();
+    let known: HashSet<PathBuf> = folders.iter().filter_map(same).collect();
+    let mut added = settings.read()?.repositories.into_iter();
+    let is_added = added.any(|added| same(&added).is_some_and(|added| known.contains(&added)));
+    // Git lists the main one first.
+    if let Some(main) = folders.first().filter(|_| !is_added) {
+        settings.add_repository(main)?;
+    }
+    Ok(())
 }
 
 /// Two added folders can be worktrees of the same repository.

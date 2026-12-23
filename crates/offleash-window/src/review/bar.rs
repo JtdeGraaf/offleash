@@ -198,7 +198,7 @@ impl LoadedReview {
     /// Null when no comment is waiting.
     fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
         let comments = self.comments.read(cx);
-        let held = comments.count_held();
+        let held = comments.counts().held;
         let label = if comments.pull_request().is_some() {
             t!("review.finish", count = held)
         } else {

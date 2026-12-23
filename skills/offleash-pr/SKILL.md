@@ -66,8 +66,8 @@ They come to you when the user clicks "Finish review", with the instructions. Wh
    - Never send twice without looking first whether the first try arrived.
 4. Get the link of each comment:
    `gh api repos/<owner>/<repo>/pulls/<number>/reviews/<review id>/comments --jq '.[] | [.path, .html_url] | @tsv'`.
-5. Call `resolve_comment` for each one: `Posted: <link>`, or why you doubt it, with the file and line that shows it.
-   When posting failed, leave them open and tell the user why.
+5. Call `resolve_comment` for each one: `Posted: <link>`, or why you doubt it, with the file and line that shows it
+   and `needs_user` on true. When posting failed, leave them open and tell the user why.
 6. Tell the user how many you posted and which ones you doubt. They answer in Offleash and finish the review again.
 
 ## 3. Clean up

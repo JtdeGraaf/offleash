@@ -17,6 +17,8 @@ pub enum CommentError {
     Database(#[from] DatabaseError),
     #[error("there is no open comment {0} in this worktree")]
     NotFound(i64),
+    #[error("an agent has seen comment {0} already")]
+    AlreadySeen(i64),
 }
 
 impl From<rusqlite::Error> for CommentError {
@@ -98,8 +100,17 @@ pub struct Comment {
     pub handled_at: Option<SystemTime>,
     /// What an agent says it did about it. Null while the comment is open.
     pub answer: Option<String>,
+    /// The agent did not do it or doubts it, so the user has to decide.
+    pub needs_user: bool,
     /// The user is finished with it.
     pub is_closed: bool,
+}
+
+impl Comment {
+    /// Until an agent sees it.
+    pub fn can_be_edited(&self) -> bool {
+        !self.is_closed && self.sent_at.is_none() && self.handled_at.is_none()
+    }
 }
 
 /// The comments on one worktree the user is not finished with.
@@ -109,6 +120,25 @@ pub struct CommentCounts {
     pub held: usize,
     pub waiting: usize,
     pub answered: usize,
+    /// How many of the answers ask for a decision.
+    pub needs_user: usize,
+}
+
+impl CommentCounts {
+    pub fn of<'a>(comments: impl IntoIterator<Item = &'a Comment>) -> Self {
+        let mut counts = Self::default();
+        for comment in comments.into_iter().filter(|comment| !comment.is_closed) {
+            if comment.handled_at.is_some() {
+                counts.answered += 1;
+                counts.needs_user += usize::from(comment.needs_user);
+            } else if comment.is_held {
+                counts.held += 1;
+            } else {
+                counts.waiting += 1;
+            }
+        }
+        counts
+    }
 }
 
 /// A worktree as comments know it: the same for every way to write its path.
@@ -252,7 +282,7 @@ impl CommentStore {
             .0
             .prepare(
                 "SELECT worktree, sum(is_held), sum(handled_at IS NULL AND NOT is_held),
-                        sum(handled_at IS NOT NULL)
+                        sum(handled_at IS NOT NULL), sum(handled_at IS NOT NULL AND needs_user)
                  FROM comments WHERE closed_at IS NULL GROUP BY worktree",
             )?
             .query_map([], |row| {
@@ -261,6 +291,7 @@ impl CommentStore {
                     held: count(1)?,
                     waiting: count(2)?,
                     answered: count(3)?,
+                    needs_user: count(4)?,
                 };
                 Ok((WorktreeKey(row.get(0)?), counts))
             })?
@@ -302,17 +333,32 @@ impl CommentStore {
         Ok(comments)
     }
 
-    /// An agent says it is done, and what it did.
+    /// The user says it in other words, as long as no agent has seen it.
+    pub fn edit(&self, id: i64, text: &str) -> Result<(), CommentError> {
+        let count = self.to_change()?.execute(
+            "UPDATE comments SET text = ?2
+             WHERE id = ?1 AND closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL",
+            params![id, text],
+        )?;
+        if count == 0 {
+            return Err(CommentError::AlreadySeen(id));
+        }
+        Ok(())
+    }
+
+    /// An agent says it is done and what it did, or that the user has to decide.
     pub fn resolve(
         &self,
         worktree: &WorktreeKey,
         id: i64,
         answer: &str,
+        needs_user: bool,
     ) -> Result<(), CommentError> {
         let count = self.to_change()?.execute(
-            "UPDATE comments SET handled_at = ?3, sent_at = coalesce(sent_at, ?3), answer = ?4
+            "UPDATE comments SET handled_at = ?3, sent_at = coalesce(sent_at, ?3), answer = ?4,
+                                 needs_user = ?5
              WHERE id = ?1 AND worktree = ?2 AND closed_at IS NULL AND handled_at IS NULL",
-            params![id, worktree.0, seconds_now(), answer],
+            params![id, worktree.0, seconds_now(), answer, needs_user],
         )?;
         if count == 0 {
             return Err(CommentError::NotFound(id));
@@ -335,7 +381,7 @@ impl CommentStore {
             return Err(CommentError::NotFound(id));
         }
         transaction.execute(
-            "UPDATE comments SET text = ?2, answer = NULL, sent_at = NULL,
+            "UPDATE comments SET text = ?2, answer = NULL, needs_user = 0, sent_at = NULL,
                                  handled_at = NULL, closed_at = NULL,
                                  is_held = ?3 OR worktree IN (SELECT worktree FROM pull_request_reviews)
              WHERE id = ?1",
@@ -417,7 +463,8 @@ fn select(
     let mut comments: Vec<Comment> = connection
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
-                    answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above
+                    answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above,
+                    needs_user
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -461,6 +508,7 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
         sent_at: row.get::<_, Option<i64>>(7)?.map(as_time),
         handled_at: row.get::<_, Option<i64>>(8)?.map(as_time),
         answer: row.get(9)?,
+        needs_user: row.get(15)?,
         commit: row.get(10)?,
         is_closed: row.get(11)?,
         branch: row.get(12)?,

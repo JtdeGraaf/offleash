@@ -21,6 +21,8 @@ inbox:
     en: Choose a repository
   answered:
     en: "answers for you: %{count}"
+  needs_user:
+    en: "needs you: %{count}"
   held:
     en: "comments to send: %{count}"
   progress:
@@ -127,6 +129,10 @@ comment:
     en: Save
   save_reason:
     en: Stays here until you finish the review (Enter)
+  save_edit_reason:
+    en: Saves your new text (Enter)
+  edit:
+    en: Edit
   open_link:
     en: Open
   held:
@@ -141,6 +147,12 @@ comment:
     en: "Seen %{age}, no answer yet"
   handled:
     en: "Handled %{age}"
+  needs_user:
+    en: "Needs you, answered %{age}"
+  agent_stopped:
+    en: Not seen yet. The agent stopped, so tell it to go on.
+  session_closed:
+    en: Not seen yet. The session is closed, so open it again.
   close:
     en: Close
   discard:
@@ -223,6 +235,14 @@ overview:
     en: ", and %{count} generated that you can skip"
   generated_files:
     en: "%{count} files"
+  finished:
+    en: Everything is reviewed
+  answers:
+    en: "Answers to read: %{count}"
+  held:
+    en: "Not sent yet: %{count}"
+  waiting:
+    en: "Waiting for an agent: %{count}"
   easy_to_miss:
     en: Easy to miss
   code:
@@ -258,6 +278,8 @@ panel:
     en: "Comments %{count}"
   comments_answered:
     en: "Answered %{count}"
+  comments_need_user:
+    en: "Needs you %{count}"
   no_comments:
     en: No comments yet. Point at a line and click the plus button.
   closed_comments:
@@ -266,6 +288,8 @@ panel:
     en: All files
   search:
     en: Search files
+  search_comments:
+    en: Search comments
   generated:
     en: Generated files
   changed_since:
@@ -306,6 +330,8 @@ window:
     en: new
   answered:
     en: "answered: %{count}"
+  needs_user:
+    en: "needs you: %{count}"
   close:
     en: Close
   title_and_more:
@@ -436,6 +462,8 @@ error:
     en: Your data was saved by a newer version of Offleash. Close this window and open Offleash again.
   comment_not_found:
     en: "Comment %{id} is not open any more."
+  comment_already_seen:
+    en: An agent has seen it in the meantime. Copy your text into a new comment.
   window_lock:
     en: "Could not find out whether Offleash is open: %{reason}"
   changes_not_understood:

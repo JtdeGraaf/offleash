@@ -623,7 +623,10 @@ fn show_worktree(
 
 /// What the user can do something about comes first.
 fn show_comment_counts(counts: CommentCounts, cx: &Context<Inbox>) -> Option<impl IntoElement> {
-    let (text, color) = if counts.answered > 0 {
+    let (text, color) = if counts.needs_user > 0 {
+        let text = t!("inbox.needs_user", count = counts.needs_user);
+        (text, cx.theme().warning)
+    } else if counts.answered > 0 {
         let text = t!("inbox.answered", count = counts.answered);
         (text, cx.theme().success)
     } else if counts.held > 0 {

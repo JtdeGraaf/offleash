@@ -21,6 +21,7 @@ use gpui_kit::{
     SharedString, Task,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
+use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
@@ -250,6 +251,7 @@ impl Review {
             }
         });
         self.content = Content::Changes(loaded);
+        self.tell_comments_about_session(cx);
     }
 
     fn loaded(&self) -> Option<&Entity<LoadedReview>> {
@@ -351,8 +353,13 @@ impl Review {
         self.links.session.as_ref()
     }
 
-    pub fn count_answered(&self, cx: &App) -> usize {
-        self.comments(cx).map_or(0, Comments::count_answered)
+    pub fn count_comments(&self, cx: &App) -> CommentCounts {
+        self.comments(cx).map(Comments::counts).unwrap_or_default()
+    }
+
+    /// To open it again after it was closed.
+    pub fn opened(&self) -> &Opened {
+        &self.about
     }
 
     pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {

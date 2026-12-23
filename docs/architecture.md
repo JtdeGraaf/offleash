@@ -81,6 +81,7 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
+- `needs_user` on a comment is what the agent says about its own answer. Offleash never guesses it from the text.
 - The table `pull_request_reviews` has the worktrees with someone else's pull request. `CommentStore` itself holds every
   comment there until the user sends them all, so neither the window nor an AI tool can forget to. An AI tool can start
   such a review through `open_review`; only the window can end it. The comments come with other instructions,

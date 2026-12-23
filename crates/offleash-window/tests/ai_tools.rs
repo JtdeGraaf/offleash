@@ -32,7 +32,7 @@ fn an_ai_tool_reads_and_resolves_comments() {
         tool.call("get_comments", &json!({ "folder": folder })),
         "Comment 1 on notes.txt:1 (a removed line)\nCode: first\nThe user says: Keep this\n\n"
     );
-    let handled = json!({ "folder": folder, "id": 1, "answer": "Put it back" });
+    let handled = json!({ "folder": folder, "id": 1, "answer": "Put it back", "needs_user": true });
     assert_eq!(
         tool.call("resolve_comment", &handled),
         "Comment 1 is marked as handled."
@@ -43,8 +43,9 @@ fn an_ai_tool_reads_and_resolves_comments() {
     );
 
     let store = CommentStore::open(data.path()).unwrap();
-    let answer = store.read(&key).unwrap().remove(0).answer;
-    assert_eq!(answer.as_deref(), Some("Put it back"));
+    let answered = store.read(&key).unwrap().remove(0);
+    assert_eq!(answered.answer.as_deref(), Some("Put it back"));
+    assert!(answered.needs_user);
 }
 
 #[test]

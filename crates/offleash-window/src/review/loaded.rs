@@ -179,9 +179,10 @@ impl LoadedReview {
     ) -> Entity<Comments> {
         let comments = cx.new(|cx| Comments::new(saved_in, files, refresh_time, cx));
         cx.observe(&comments, |review: &mut Self, comments, cx| {
-            let history = comments.read(cx).history();
+            let shown = comments.read(cx);
+            let (history, session) = (shown.history(), shown.session());
             let side_panel = &review.live.side_panel;
-            side_panel.update(cx, |panel, cx| panel.show_comments(history, cx));
+            side_panel.update(cx, |panel, cx| panel.show_comments(history, session, cx));
             let has_draft = comments.read(cx).draft_line().is_some();
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;

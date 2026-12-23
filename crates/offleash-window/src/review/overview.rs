@@ -5,7 +5,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, relative, rems,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
 };
 use offleash_core::groups::GroupKind;
 use rust_i18n::t;
@@ -93,6 +93,7 @@ impl LoadedReview {
                 t!("overview.continue").to_string()
             })
             .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
+        let is_finished = count > 0 && reviewed == count;
         let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
         let next = next.map(|name| {
             let chosen = name.clone();
@@ -104,10 +105,16 @@ impl LoadedReview {
                     cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
         });
-        let mut progress = t!("overview.progress", reviewed = reviewed, count = count).to_string();
-        if generated > 0 {
+        let (mut progress, color) = if is_finished {
+            (t!("overview.finished").to_string(), cx.theme().success)
+        } else {
+            let text = t!("overview.progress", reviewed = reviewed, count = count);
+            (text.to_string(), cx.theme().muted_foreground)
+        };
+        if generated > 0 && !is_finished {
             progress += &t!("overview.generated", count = generated);
         }
+        let left = is_finished.then(|| self.show_what_is_left(cx)).flatten();
         let choice = live.has_arranged_groups().then(|| {
             let text = if live.shows_own_groups {
                 t!("overview.show_arranged")
@@ -120,18 +127,60 @@ impl LoadedReview {
                 .label(text.to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
         });
-        div()
+        let progress = div()
             .flex()
             .items_center()
             .gap_3()
             .children((reviewed < count).then_some(start))
+            .child(div().text_color(color).child(progress))
             .children(next)
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(progress),
-            )
-            .children(choice)
+            .children(choice);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(progress)
+            .children(left)
+    }
+
+    /// The comments that still need something. Null when there are none.
+    fn show_what_is_left(&self, cx: &Context<Self>) -> Option<Div> {
+        let counts = self.comments.read(cx).counts();
+        let left = [
+            (
+                counts.answered,
+                t!("overview.answers", count = counts.answered),
+            ),
+            (counts.held, t!("overview.held", count = counts.held)),
+            (
+                counts.waiting,
+                t!("overview.waiting", count = counts.waiting),
+            ),
+        ];
+        let buttons = left
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (count, _))| *count > 0);
+        let buttons: Vec<Button> = buttons
+            .map(|(number, (_, text))| {
+                Button::new(("comments-left", number))
+                    .outline()
+                    .small()
+                    .label(text.to_string())
+                    .on_click(cx.listener(|review, _, window, cx| {
+                        review.list_comments(window, cx);
+                    }))
+            })
+            .collect();
+        (!buttons.is_empty()).then(|| div().flex().gap_2().children(buttons))
+    }
+
+    fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_files = Some(true);
+        self.live
+            .side_panel
+            .update(cx, |panel, cx| panel.choose_comments(window, cx));
+        cx.notify();
     }
 }
 

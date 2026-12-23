@@ -102,6 +102,7 @@ impl ErrorText for CommentError {
         match self {
             Self::Database(error) => error.text(),
             Self::NotFound(id) => t!("error.comment_not_found", id = id).to_string(),
+            Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
         }
     }
 }

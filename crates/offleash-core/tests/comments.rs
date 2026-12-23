@@ -4,7 +4,8 @@ use std::fs;
 
 use offleash_core::agent::describe;
 use offleash_core::comments::{
-    Comment, CommentError, CommentPlace, CommentStore, Exchange, NewComment, Side, WorktreeKey,
+    Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewComment, Side,
+    WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
@@ -78,11 +79,11 @@ fn an_agent_resolves_a_comment_once_and_only_in_its_own_worktree() {
     let other_key = WorktreeKey::find(other.path()).unwrap();
     add(&store, &key, "Rename this");
 
-    let elsewhere = store.resolve(&other_key, 1, "Done");
+    let elsewhere = store.resolve(&other_key, 1, "Done", false);
     assert!(matches!(elsewhere, Err(CommentError::NotFound(1))));
-    store.resolve(&key, 1, "Renamed").unwrap();
+    store.resolve(&key, 1, "Renamed", false).unwrap();
     assert!(matches!(
-        store.resolve(&key, 1, "Again"),
+        store.resolve(&key, 1, "Again", false),
         Err(CommentError::NotFound(1))
     ));
 
@@ -103,7 +104,7 @@ fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     assert_eq!(store.take_unsent(&key, <[_]>::len).unwrap().len(), 2);
 
     store.close(1).unwrap();
-    store.resolve(&key, 2, "Done").unwrap();
+    store.resolve(&key, 2, "Done", false).unwrap();
     store.reply(2, "Not like that", false).unwrap();
 
     let sent_again = store.take_unsent(&key, <[_]>::len).unwrap();
@@ -116,6 +117,59 @@ fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     assert!(describe(&sent_again, None, None).ends_with(
         "The user said earlier: second\nThe answer was: Done\nThe user says: Not like that\n\n"
     ));
+}
+
+#[test]
+fn a_comment_can_be_edited_until_an_agent_sees_it() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let place = place();
+    let held = NewComment {
+        is_held: true,
+        ..comment("first", &place)
+    };
+    store.add(&key, &held).unwrap();
+
+    store.edit(1, "Second try").unwrap();
+    let edited = store.read(&key).unwrap().remove(0);
+    assert_eq!((edited.text.as_str(), edited.is_held), ("Second try", true));
+    assert!(edited.can_be_edited());
+
+    store.send_held(&key).unwrap();
+    store.take_unsent(&key, <[_]>::len).unwrap();
+    let too_late = store.edit(1, "Third try");
+    assert!(matches!(too_late, Err(CommentError::AlreadySeen(1))));
+    let seen = store.read(&key).unwrap().remove(0);
+    assert_eq!(seen.text, "Second try");
+    assert!(!seen.can_be_edited());
+}
+
+#[test]
+fn an_answer_that_needs_the_user_counts_as_such_until_the_reply() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let mut store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    for text in ["first", "second", "third"] {
+        add(&store, &key, text);
+    }
+    store.resolve(&key, 1, "I doubt it", true).unwrap();
+    store.resolve(&key, 2, "Done", false).unwrap();
+
+    let doubted = CommentCounts {
+        waiting: 1,
+        answered: 2,
+        needs_user: 1,
+        held: 0,
+    };
+    assert_eq!(store.count_by_worktree().unwrap()[&key], doubted);
+    assert_eq!(CommentCounts::of(&store.read(&key).unwrap()), doubted);
+
+    store.reply(1, "Do it anyway", false).unwrap();
+
+    let counts = store.count_by_worktree().unwrap()[&key];
+    assert_eq!((counts.waiting, counts.needs_user), (2, 0));
+    assert!(!store.read(&key).unwrap()[0].needs_user);
 }
 
 #[test]
@@ -179,7 +233,7 @@ fn comments_on_someone_elses_pull_request_are_always_held() {
     store.start_pull_request_review(&key, LINK).unwrap();
     assert_eq!(held(&store), [""; 0]);
 
-    store.resolve(&key, 1, "I doubt it").unwrap();
+    store.resolve(&key, 1, "I doubt it", false).unwrap();
     store.reply(1, "post it anyway", false).unwrap();
     assert_eq!(held(&store), ["post it anyway"]);
 }
@@ -224,7 +278,7 @@ fn closing_a_comment_can_be_undone() {
     let store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
     add(&store, &key, "Why?");
-    store.resolve(&key, 1, "Because").unwrap();
+    store.resolve(&key, 1, "Because", false).unwrap();
     let before = store.read(&key).unwrap();
 
     store.close(1).unwrap();
@@ -242,9 +296,9 @@ fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
     for text in ["closed", "answered", "waiting"] {
         add(&store, &key, text);
     }
-    store.resolve(&key, 1, "Done").unwrap();
+    store.resolve(&key, 1, "Done", false).unwrap();
     store.close(1).unwrap();
-    store.resolve(&key, 2, "Also done").unwrap();
+    store.resolve(&key, 2, "Also done", false).unwrap();
 
     let history = store.read_all(&key).unwrap();
 

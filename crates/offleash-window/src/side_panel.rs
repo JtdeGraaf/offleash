@@ -15,15 +15,16 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, relative, rems, uniform_list,
 };
-use offleash_core::comments::Comment;
+use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::{TreeRow, search_files, show_tree};
 use offleash_core::groups::GroupKind;
 use offleash_core::reviewed::ReviewState;
+use offleash_core::sessions::SessionStatus;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
-use crate::comments::{CommentChange, show_conversation, text_for_status};
+use crate::comments::{CommentChange, show_comment_status, show_conversation};
 
 const INDENT_REMS: f32 = 0.75;
 /// For text in a button, whose own line height cuts off letters such as g.
@@ -43,6 +44,8 @@ pub struct SidePanel {
     page: ListedPage,
     changes: Vec<ListedChange>,
     comments: Vec<Comment>,
+    /// What the session that gets the comments does. Null when that is not known.
+    session: Option<SessionStatus>,
     /// Empty until the reader asks for them.
     files: Vec<String>,
     open_folders: HashSet<String>,
@@ -171,6 +174,7 @@ impl SidePanel {
             page: ListedPage::Overview,
             changes: Vec::new(),
             comments: Vec::new(),
+            session: None,
             files: Vec::new(),
             open_folders: HashSet::new(),
             search: None,
@@ -196,9 +200,19 @@ impl SidePanel {
         cx.notify();
     }
 
-    pub fn show_comments(&mut self, comments: Vec<Comment>, cx: &mut Context<Self>) {
+    pub fn show_comments(
+        &mut self,
+        comments: Vec<Comment>,
+        session: Option<SessionStatus>,
+        cx: &mut Context<Self>,
+    ) {
         self.comments = comments;
+        self.session = session;
         cx.notify();
+    }
+
+    pub fn choose_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_view(View::Comments, window, cx);
     }
 
     fn choose_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,8 +221,15 @@ impl SidePanel {
         }
         self.view = view;
         // What was searched in one list would hide most of the other.
+        let placeholder = match view {
+            View::Comments => t!("panel.search_comments"),
+            View::Review | View::Changes | View::AllFiles => t!("panel.search"),
+        };
         if let Some(search) = &self.search {
-            search.update(cx, |search, cx| search.set_value("", window, cx));
+            search.update(cx, |search, cx| {
+                search.set_value("", window, cx);
+                search.set_placeholder(placeholder.to_string(), window, cx);
+            });
         }
         if view == View::AllFiles {
             self.read_files(cx);
@@ -308,6 +329,8 @@ impl SidePanel {
         if open.is_empty() && closed.is_empty() {
             return show_quiet_text(t!("panel.no_comments").to_string(), cx);
         }
+        let branch = self.branch.as_deref();
+        let show = |comment: &Comment| show_comment(comment, branch, self.session, cx);
         let heading = (!closed.is_empty())
             .then(|| show_quiet_text(t!("panel.closed_comments").to_string(), cx));
         div()
@@ -318,16 +341,9 @@ impl SidePanel {
             .size_full()
             .p_1()
             .overflow_y_scroll()
-            .children(
-                open.into_iter()
-                    .map(|comment| show_comment(comment, self.branch.as_deref(), cx)),
-            )
+            .children(open.into_iter().map(show))
             .children(heading)
-            .children(
-                closed
-                    .into_iter()
-                    .map(|comment| show_comment(comment, self.branch.as_deref(), cx)),
-            )
+            .children(closed.into_iter().map(show))
             .into_any_element()
     }
 
@@ -401,15 +417,16 @@ impl Render for SidePanel {
             reviewed = groups().filter(|group| group.is_reviewed()).count(),
             count = groups().count()
         );
-        let open_comments = self.comments.iter().filter(|one| !one.is_closed).count();
-        let answered = self
-            .comments
-            .iter()
-            .filter(|one| !one.is_closed && one.handled_at.is_some())
-            .count();
-        let comments = match answered {
-            0 => t!("panel.comments", count = open_comments),
-            _ => t!("panel.comments_answered", count = answered),
+        let comments = match CommentCounts::of(&self.comments) {
+            CommentCounts {
+                needs_user: count @ 1..,
+                ..
+            } => t!("panel.comments_need_user", count = count),
+            CommentCounts {
+                answered: count @ 1..,
+                ..
+            } => t!("panel.comments_answered", count = count),
+            counts => t!("panel.comments", count = counts.held + counts.waiting),
         };
         let tabs = TabBar::new("views")
             .small()
@@ -581,6 +598,7 @@ pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> impl IntoElem
 fn show_comment(
     comment: &Comment,
     shown_branch: Option<&str>,
+    session: Option<SessionStatus>,
     cx: &Context<SidePanel>,
 ) -> AnyElement {
     let branch = comment.branch.clone();
@@ -638,13 +656,7 @@ fn show_comment(
             div()
                 .flex()
                 .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(quiet)
-                        .child(text_for_status(comment)),
-                )
+                .child(show_comment_status(comment, session, cx))
                 .children(buttons),
         )
         .into_any_element()

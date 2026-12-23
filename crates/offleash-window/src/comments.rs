@@ -8,11 +8,12 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
     Styled as _, Subscription, Task, Window, div,
 };
-use offleash_core::comments::{Comment, CommentError, Side};
+use offleash_core::comments::{Comment, CommentCounts, CommentError, Side};
+use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
@@ -35,6 +36,8 @@ pub struct Comments {
     history: Vec<Comment>,
     /// The page of someone else's pull request. Null for the user's own work.
     pull_request: Option<SharedString>,
+    /// What the session that gets the comments does. Null when that is not known.
+    session: Option<SessionStatus>,
     /// The next try makes it the user's own work.
     has_tried_to_end_pull_request: bool,
     /// Closed on this screen, so it can still be undone.
@@ -55,8 +58,7 @@ struct SavedComment {
 
 struct Draft {
     line: CommentedLine,
-    /// The answered comment it is a reply to. Null for a new comment.
-    reply_to: Option<i64>,
+    purpose: Purpose,
     input: Entity<InputState>,
     is_saving: bool,
     /// The next cancel throws the text away. Starts again with every change of the text, like the one below.
@@ -64,6 +66,14 @@ struct Draft {
     /// The next try to close the window throws the text away.
     has_tried_to_leave: bool,
     _events: Subscription,
+}
+
+/// What the text will be. Each number is that of a comment.
+#[derive(Clone)]
+enum Purpose {
+    New,
+    ReplyTo(i64),
+    Edit { id: i64, text_before: String },
 }
 
 /// What the user can do with a comment.
@@ -114,6 +124,7 @@ impl Comments {
             saved: Vec::new(),
             history: Vec::new(),
             pull_request: None,
+            session: None,
             has_tried_to_end_pull_request: false,
             closed: Vec::new(),
             draft: None,
@@ -125,9 +136,13 @@ impl Comments {
 
     /// Whether there is text that isn't saved yet.
     pub fn is_writing(&self, cx: &App) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
+        self.draft.as_ref().is_some_and(|draft| {
+            let text = draft.input.read(cx).value();
+            let text = text.trim();
+            let is_as_before =
+                matches!(&draft.purpose, Purpose::Edit { text_before, .. } if text_before == text);
+            !text.is_empty() && !is_as_before
+        })
     }
 
     /// Whether the keys go to the text field.
@@ -159,6 +174,17 @@ impl Comments {
 
     pub fn history(&self) -> Vec<Comment> {
         self.history.clone()
+    }
+
+    pub fn session(&self) -> Option<SessionStatus> {
+        self.session
+    }
+
+    pub fn show_session(&mut self, session: Option<SessionStatus>, cx: &mut Context<Self>) {
+        if self.session != session {
+            self.session = session;
+            cx.notify();
+        }
     }
 
     pub fn find(&self, id: i64) -> Option<&Comment> {
@@ -257,7 +283,9 @@ impl Comments {
                 let first = position(range.side(), range.start());
                 let last = position(range.end_side(), range.end());
                 let line = CommentedLine::at(last, state.read(cx).files()).starting_at(&first);
-                started.update(cx, |comments, cx| comments.start(line, None, window, cx));
+                started.update(cx, |comments, cx| {
+                    comments.start(line, Purpose::New, window, cx)
+                });
             })
             .render_annotation(move |annotation, _, cx| match &opened {
                 Some(opened) if *annotation.id() == OPENED_CODE.into() => (opened.show)(cx),
@@ -271,11 +299,18 @@ impl Comments {
         &self,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> Vec<DiffAnnotation> {
-        let saved = self.saved.iter().enumerate().map(|(number, comment)| {
-            comment
-                .line
-                .annotation((SAVED_ID, number).into(), &place_on_page)
+        // The text field takes the place of what is being edited.
+        let edited = self.draft.as_ref().and_then(|draft| match draft.purpose {
+            Purpose::Edit { id, .. } => Some(id),
+            Purpose::New | Purpose::ReplyTo(_) => None,
         });
+        let saved = self.saved.iter().enumerate();
+        let saved = saved
+            .filter(|(_, saved)| Some(saved.comment.id) != edited)
+            .map(|(number, saved)| {
+                let id = (SAVED_ID, number).into();
+                saved.line.annotation(id, &place_on_page)
+            });
         let draft = self
             .draft
             .iter()
@@ -345,39 +380,64 @@ impl Comments {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start(CommentedLine::at(line, files), None, window, cx);
+        self.start(CommentedLine::at(line, files), Purpose::New, window, cx);
     }
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let answered = self.saved.iter().find(|saved| saved.comment.id == id);
         if let Some(line) = answered.map(|saved| saved.line.clone()) {
-            self.start(line, Some(id), window, cx);
+            self.start(line, Purpose::ReplyTo(id), window, cx);
         }
+    }
+
+    fn edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.saved.iter().find(|saved| saved.comment.id == id);
+        let Some((line, text)) = saved.map(|saved| (saved.line.clone(), &saved.comment.text))
+        else {
+            return;
+        };
+        let text_before = text.clone();
+        self.start(line, Purpose::Edit { id, text_before }, window, cx);
     }
 
     fn start(
         &mut self,
         line: CommentedLine,
-        reply_to: Option<i64>,
+        purpose: Purpose,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_writing = self.is_writing(cx);
         if let Some(draft) = &mut self.draft {
             if draft.is_saving {
                 return;
             }
-            // Text that was already typed moves along to the new line.
-            draft.line = line;
-            draft.reply_to = reply_to;
-            draft.input.update(cx, |input, cx| input.focus(window, cx));
-            cx.notify();
-            return;
+            let is_edit = |purpose: &Purpose| matches!(purpose, Purpose::Edit { .. });
+            let has_edit = is_edit(&draft.purpose) || is_edit(&purpose);
+            if is_writing || !has_edit {
+                draft.input.update(cx, |input, cx| input.focus(window, cx));
+                if has_edit {
+                    self.ask_to_save(cx);
+                    return;
+                }
+                // Text that was already typed moves along to the new line.
+                draft.line = line;
+                draft.purpose = purpose;
+                cx.notify();
+                return;
+            }
         }
 
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("comment.placeholder").to_string())
+            let input = InputState::new(window, cx);
+            input.placeholder(t!("comment.placeholder").to_string())
         });
-        input.update(cx, |input, cx| input.focus(window, cx));
+        input.update(cx, |input, cx| {
+            if let Purpose::Edit { text_before, .. } = &purpose {
+                input.insert(text_before.clone(), window, cx);
+            }
+            input.focus(window, cx);
+        });
         let events = cx.subscribe(&input, |comments, _, event, cx| match event {
             InputEvent::PressEnter { secondary, .. } => comments.save(*secondary, cx),
             InputEvent::Change => comments.forget_warnings(cx),
@@ -385,7 +445,7 @@ impl Comments {
         });
         self.draft = Some(Draft {
             line,
-            reply_to,
+            purpose,
             input,
             is_saving: false,
             has_tried_to_cancel: false,
@@ -395,16 +455,8 @@ impl Comments {
         cx.notify();
     }
 
-    /// How many comments wait until the user sends them.
-    pub fn count_held(&self) -> usize {
-        let open = self.history.iter().filter(|comment| !comment.is_closed);
-        open.filter(|comment| comment.is_held).count()
-    }
-
-    /// How many answers the user has not closed or replied to yet.
-    pub fn count_answered(&self) -> usize {
-        let open = self.history.iter().filter(|comment| !comment.is_closed);
-        open.filter(|comment| comment.answer.is_some()).count()
+    pub fn counts(&self) -> CommentCounts {
+        CommentCounts::of(&self.history)
     }
 
     pub fn pull_request(&self) -> Option<&SharedString> {
@@ -475,11 +527,13 @@ impl Comments {
         }
 
         draft.is_saving = true;
-        let (reply_to, place) = (draft.reply_to, draft.line.place());
+        let (purpose, place) = (draft.purpose.clone(), draft.line.place());
         self.change_saved(
-            move |saved_in| match reply_to {
-                Some(id) => saved_in.store.reply(id, &text, is_held),
-                None => saved_in.add(&place, &text, is_held),
+            move |saved_in| match purpose {
+                Purpose::New => saved_in.add(&place, &text, is_held),
+                Purpose::ReplyTo(id) => saved_in.store.reply(id, &text, is_held),
+                // It stays held or sent, as it was.
+                Purpose::Edit { id, .. } => saved_in.store.edit(id, &text),
             },
             |comments, is_saved| match &mut comments.draft {
                 Some(draft) if !is_saved => draft.is_saving = false,
@@ -548,7 +602,7 @@ impl Comments {
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    show_saved(comment, cx)
+                    show_saved(comment, self.session, cx)
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
@@ -591,20 +645,25 @@ impl Comments {
                 div()
                     .flex()
                     .gap_2()
-                    .children(self.show_ways_to_save(cx))
+                    .children(self.show_ways_to_save(&draft.purpose, cx))
                     .child(cancel),
             )
             .into_any_element()
     }
 
     /// Always in the same place. The first one is also what Enter does, and the second one Ctrl+Enter.
-    fn show_ways_to_save(&self, cx: &Context<Self>) -> Vec<Button> {
-        if self.pull_request.is_some() {
+    fn show_ways_to_save(&self, purpose: &Purpose, cx: &Context<Self>) -> Vec<Button> {
+        let only_reason = match purpose {
+            Purpose::Edit { .. } => Some(t!("comment.save_edit_reason")),
+            _ if self.pull_request.is_some() => Some(t!("comment.save_reason")),
+            Purpose::New | Purpose::ReplyTo(_) => None,
+        };
+        if let Some(reason) = only_reason {
             let save = Button::new("save-comment")
                 .primary()
                 .small()
                 .label(t!("comment.save").to_string())
-                .tooltip(t!("comment.save_reason").to_string())
+                .tooltip(reason.to_string())
                 .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
             return vec![save];
         }
@@ -624,39 +683,57 @@ impl Comments {
     }
 }
 
-/// What happened to a comment, and how long ago.
-pub fn text_for_status(comment: &Comment) -> SharedString {
+/// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.
+pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx: &App) -> Div {
+    let (text, needs_user) = text_for_status(comment, session);
+    let color = if needs_user {
+        cx.theme().warning
+    } else {
+        cx.theme().muted_foreground
+    };
+    div().flex_1().min_w_0().text_color(color).child(text)
+}
+
+/// Also says whether it needs the user. `session` is what the one that gets the comment does.
+fn text_for_status(comment: &Comment, session: Option<SessionStatus>) -> (String, bool) {
     let now = SystemTime::now();
     let age = |moment| text_for_age(Some(moment), now);
-    let text = match (comment.handled_at, comment.sent_at) {
-        (None, _) if comment.is_held => t!("comment.held"),
-        (Some(handled_at), _) => t!("comment.handled", age = age(handled_at)),
-        (None, Some(sent_at)) => t!("comment.seen", age = age(sent_at)),
-        (None, None) => t!("comment.not_seen"),
+    let (text, needs_user) = match (comment.handled_at, comment.sent_at, session) {
+        (Some(handled_at), ..) if comment.needs_user => {
+            (t!("comment.needs_user", age = age(handled_at)), true)
+        }
+        (Some(handled_at), ..) => (t!("comment.handled", age = age(handled_at)), false),
+        _ if comment.is_held => (t!("comment.held"), false),
+        (None, Some(sent_at), _) => (t!("comment.seen", age = age(sent_at)), false),
+        (None, None, Some(SessionStatus::Stopped)) => (t!("comment.agent_stopped"), true),
+        (None, None, Some(SessionStatus::Closed)) => (t!("comment.session_closed"), true),
+        (None, None, _) => (t!("comment.not_seen"), false),
     };
-    text.to_string().into()
+    (text.to_string(), needs_user)
 }
 
 /// What the user and an agent said to each other, in that order.
 pub fn show_conversation(comment: &Comment, cx: &App) -> Vec<AnyElement> {
     let earlier = comment.earlier.iter();
-    let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer)));
-    let last = (&comment.text, comment.answer.as_ref());
+    let quiet = cx.theme().success;
+    let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer), quiet));
+    let last_color = if comment.needs_user {
+        cx.theme().warning
+    } else {
+        quiet
+    };
+    let last = (&comment.text, comment.answer.as_ref(), last_color);
     let mut parts = Vec::new();
-    for (text, answer) in earlier.chain([last]) {
+    for (text, answer, color) in earlier.chain([last]) {
         parts.push(div().child(text.clone()).into_any_element());
-        parts.extend(answer.map(|answer| show_answer(answer.clone(), cx).into_any_element()));
+        parts.extend(answer.map(|answer| show_answer(answer.clone(), color).into_any_element()));
     }
     parts
 }
 
 /// What an agent did about a comment, set apart from what the user wrote.
-fn show_answer(answer: String, cx: &App) -> impl IntoElement {
-    div()
-        .pl_2()
-        .border_l_2()
-        .border_color(cx.theme().success)
-        .child(answer)
+fn show_answer(answer: String, color: Hsla) -> impl IntoElement {
+    div().pl_2().border_l_2().border_color(color).child(answer)
 }
 
 /// Where an agent posted a comment. Null when its answer has no link.
@@ -687,7 +764,11 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
         .into_any_element()
 }
 
-fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
+fn show_saved(
+    comment: &Comment,
+    session: Option<SessionStatus>,
+    cx: &Context<Comments>,
+) -> AnyElement {
     let id = comment.id;
     let number = id as usize;
     let close = Button::new(("close-comment", number))
@@ -704,6 +785,15 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
             .label(t!("comment.reply").to_string())
             .on_click(cx.listener(move |comments, _, window, cx| {
                 comments.reply(id, window, cx);
+            }))
+    });
+    let edit = comment.can_be_edited().then(|| {
+        Button::new(("edit-comment", number))
+            .ghost()
+            .small()
+            .label(t!("comment.edit").to_string())
+            .on_click(cx.listener(move |comments, _, window, cx| {
+                comments.edit(id, window, cx);
             }))
     });
     let link = comment.answer.as_deref().and_then(find_link);
@@ -734,14 +824,9 @@ fn show_saved(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(text_for_status(comment)),
-                )
+                .child(show_comment_status(comment, session, cx))
                 .children(open)
+                .children(edit)
                 .children(reply)
                 .child(close),
         )
@@ -791,6 +876,116 @@ mod tests {
             comments.cancel(cx);
             assert!(!comments.is_writing(cx));
         });
+    }
+
+    #[test]
+    fn a_comment_that_waits_for_the_user_says_so() {
+        let comment = |sent_at, handled_at, is_held, needs_user| Comment {
+            id: 1,
+            commit: String::new(),
+            branch: None,
+            place: CommentPlace {
+                path: "a.txt".to_owned(),
+                side: Side::New,
+                line: 1,
+                lines_above: 0,
+                code: String::new(),
+            },
+            earlier: Vec::new(),
+            text: "Why?".to_owned(),
+            is_held,
+            written_at: SystemTime::now(),
+            sent_at,
+            handled_at,
+            answer: None,
+            needs_user,
+            is_closed: false,
+        };
+        let now = Some(SystemTime::now());
+        let new = comment(None, None, false, false);
+        let held = comment(None, None, true, false);
+        let seen = comment(now, None, false, false);
+        let done = comment(now, now, false, false);
+        let doubted = comment(now, now, false, true);
+
+        for (comment, session, text, needs_user) in [
+            (&new, None, "Not seen by an agent yet", false),
+            (
+                &new,
+                Some(SessionStatus::Waiting),
+                "Not seen by an agent yet",
+                false,
+            ),
+            (
+                &new,
+                Some(SessionStatus::Stopped),
+                &*t!("comment.agent_stopped"),
+                true,
+            ),
+            (
+                &new,
+                Some(SessionStatus::Closed),
+                &*t!("comment.session_closed"),
+                true,
+            ),
+            (&held, Some(SessionStatus::Closed), "Not sent yet", false),
+            (
+                &seen,
+                Some(SessionStatus::Stopped),
+                "Seen just now, no answer yet",
+                false,
+            ),
+            (&done, None, "Handled just now", false),
+            (&doubted, None, "Needs you, answered just now", true),
+        ] {
+            let shown = text_for_status(comment, session);
+            assert_eq!(shown, (text.to_owned(), needs_user));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_starts_with_the_old_text_and_never_pushes_away_other_text(cx: &mut TestAppContext) {
+        let data = TempDir::new().unwrap();
+        let (comments, cx) = comments_in_a_window(&data, cx);
+        start_draft(&comments, cx);
+        type_text(&comments, "Why?", cx);
+        comments.update(cx, |comments, cx| comments.save(true, cx));
+        cx.run_until_parked();
+        let edit = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                comments.update(cx, |comments, cx| comments.edit(1, window, cx))
+            });
+        };
+        let saved = |cx: &mut VisualTestContext| {
+            comments.read_with(cx, |comments, _| {
+                let saved = &comments.saved[0].comment;
+                (saved.text.clone(), saved.is_held)
+            })
+        };
+
+        edit(cx);
+        assert!(!comments.read_with(cx, |comments, cx| comments.is_writing(cx)));
+        type_text(&comments, " Really", cx);
+        start_draft(&comments, cx);
+        comments.update(cx, |comments, cx| {
+            assert!(comments.has_tried_to_leave());
+            comments.save(false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(saved(cx), ("Why? Really".to_owned(), true));
+
+        start_draft(&comments, cx);
+        type_text(&comments, "Something new", cx);
+        edit(cx);
+        comments.update(cx, |comments, cx| {
+            assert!(comments.has_tried_to_leave());
+            comments.save(true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            comments.read_with(cx, |comments, _| comments.saved.len()),
+            2
+        );
     }
 
     #[test]

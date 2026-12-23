@@ -17,7 +17,7 @@ use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
 use crate::git::find_commit;
 use crate::groups::group_changes;
-use crate::inbox::{find_worktree, read_all_worktrees, read_branch};
+use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
 use crate::sessions::{Sessions, current_session};
@@ -67,6 +67,9 @@ struct ResolveComment {
     id: i64,
     /// What you did about it, or the answer to the question, in one or two sentences for the user.
     answer: String,
+    /// True when you did not do what it asks, when you doubt it, or when the user has to decide something. The answer
+    /// then stands out.
+    needs_user: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -175,16 +178,22 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Marks a review comment as handled, after you did what it asks. The user sees your answer."
+        description = "Marks a review comment as handled, after you did what it asks, or to say why you didn't. The user sees your answer."
     )]
     fn resolve_comment(
         &self,
-        Parameters(ResolveComment { folder, id, answer }): Parameters<ResolveComment>,
+        Parameters(asked): Parameters<ResolveComment>,
     ) -> Result<String, String> {
+        let ResolveComment {
+            folder,
+            id,
+            answer,
+            needs_user,
+        } = asked;
         let worktree = find_key(&folder)?;
         CommentStore::open(&self.data_folder)
             .map_err(as_text)?
-            .resolve(&worktree, id, answer.trim())
+            .resolve(&worktree, id, answer.trim(), needs_user)
             .map_err(as_text)?;
         Ok(format!("Comment {id} is marked as handled."))
     }
@@ -338,6 +347,10 @@ pub fn ask_for_window(
     request: &WindowRequest,
     start_window: StartWindow,
 ) -> Result<(), Box<dyn error::Error>> {
+    if let Some(worktree) = &request.worktree {
+        // The review opens just as well without it.
+        let _ = add_to_inbox(worktree, &SettingsFile::in_folder(data_folder));
+    }
     WindowRequests::open(data_folder)?.ask(request)?;
     // Let go of again right away, so the new window can have it.
     let is_closed = claim_window(data_folder)?.is_some();

@@ -80,6 +80,7 @@ fn keep_reading_session(
                 let shown = review.update(cx, |review, cx| {
                     if review.links.session != session {
                         review.links.session = session;
+                        review.tell_comments_about_session(cx);
                         cx.notify();
                     }
                 });
@@ -123,6 +124,15 @@ fn keep_reading_pull_request(
 }
 
 impl Review {
+    /// Each comment says whether that session will see it.
+    pub(super) fn tell_comments_about_session(&self, cx: &mut Context<Self>) {
+        let status = self.session().and_then(|session| session.status);
+        if let Some(loaded) = self.loaded() {
+            let comments = loaded.read(cx).comments().clone();
+            comments.update(cx, |comments, cx| comments.show_session(status, cx));
+        }
+    }
+
     pub(super) fn show_pull_request(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let pull_request = self.links.pull_request.as_ref()?;
         let url = pull_request.url.clone();

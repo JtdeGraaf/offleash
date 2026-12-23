@@ -67,7 +67,8 @@ Offleash keeps them. The cross next to the text makes it your own work, and only
 
 Every review has its own tab, with the name the AI session gave itself. The last session that opens a worktree gets its
 comments. A review that an agent opens while you are reading another one waits in a tab marked "new". With the hooks, a
-tab also shows what its session does, unless there are answers for you to read:
+tab also shows what its session does, unless there are answers for you to read. An answer in orange needs you: Claude
+didn't do what you asked, doubts it, or wants you to decide.
 
 | Status | What happens with a comment |
 | --- | --- |
@@ -106,7 +107,7 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 | Shift+click on another line number | Select the lines between, to comment on all of them |
 | Escape | Close what is open |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
-| Ctrl+W | Close the tab |
+| Ctrl+W, Ctrl+Shift+T | Close the tab, and open the last closed one again |
 
 ## Your editor
 

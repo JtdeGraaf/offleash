@@ -29,7 +29,7 @@ use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, Worktree
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 
-actions!(shell, [NextTab, PreviousTab, CloseTab]);
+actions!(shell, [NextTab, PreviousTab, CloseTab, ReopenTab]);
 
 const KEY_CONTEXT: &str = "Shell";
 
@@ -38,6 +38,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-tab", NextTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-t", ReopenTab, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -48,6 +49,8 @@ pub struct Shell {
     /// What was chosen to review in each worktree, with the branch it was on then.
     last_choices: HashMap<OpenedFrom, Opened>,
     tabs: Tabs<Entity<Review>>,
+    /// What the user closed since the window opened, the last one at the end.
+    closed: Vec<(OpenedFrom, Opened)>,
     /// Null until the tabs of the last time are back, so they are never overwritten before that.
     remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
@@ -85,6 +88,7 @@ impl Shell {
             inbox,
             last_choices: HashMap::new(),
             tabs: Tabs::new(),
+            closed: Vec::new(),
             remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -348,15 +352,30 @@ impl Shell {
 
     /// Never with a comment that isn't saved.
     fn close_review(&mut self, index: usize, cx: &mut Context<Self>) {
-        let is_writing = self.tabs.reviews()[index].review.read(cx).is_writing(cx);
-        if is_writing {
+        let open = &self.tabs.reviews()[index];
+        let review = open.review.read(cx);
+        if review.is_writing(cx) {
             self.show_review(index, cx);
             self.ask_to_save(index, cx);
             return;
         }
+        self.closed
+            .push((open.from.clone(), review.opened().clone()));
         self.tabs.close(index);
         // Also when it was another one: the focus was on its button.
         self.show(self.tabs.shown(), cx);
+    }
+
+    fn reopen_review(&mut self, cx: &mut Context<Self>) {
+        let Some((from, opened)) = self.closed.pop() else {
+            return;
+        };
+        let known = self.tabs.find(|open| open.review.read(cx).shows(&opened));
+        let index = known.unwrap_or_else(|| {
+            let review = self.open(opened, cx);
+            self.tabs.add(from, review)
+        });
+        self.show_review(index, cx);
     }
 }
 
@@ -405,6 +424,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &PreviousTab, _, cx| {
                 shell.show(shell.tabs.next(Step::Previous), cx);
             }))
+            .on_action(cx.listener(|shell, _: &ReopenTab, _, cx| shell.reopen_review(cx)))
             .on_action(cx.listener(|shell, _: &CloseTab, _, cx| {
                 if let Some(shown) = shell.tabs.shown() {
                     shell.close_review(shown, cx);
