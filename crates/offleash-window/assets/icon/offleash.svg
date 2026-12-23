@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Offleash</title>
+  <rect width="256" height="256" rx="56" fill="#8fc1f2"/>
+  <g fill="none" stroke="#1c1d1f" stroke-width="34" stroke-linecap="round">
+    <!-- An open collar, and the leash that comes off. -->
+    <path d="M118 68 A68 68 0 1 0 186 136"/>
+    <path d="M168 88 L208 48"/>
+  </g>
+</svg>

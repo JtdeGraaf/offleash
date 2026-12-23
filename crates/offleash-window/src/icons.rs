@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(ExtraIcons, [Columns2, Radio]);
+icon_assets!(ExtraIcons, [Columns2, Pilcrow, Radio]);
 
 pub struct Icons;
 

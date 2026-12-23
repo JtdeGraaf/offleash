@@ -563,7 +563,6 @@ impl LoadedReview {
             Page::Group(_) => live.shown_whole.clone(),
             Page::Overview | Page::AllChanges => HashSet::new(),
         };
-        let marked = since_review.clone();
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();
         let commented = review.clone();
@@ -583,7 +582,7 @@ impl LoadedReview {
             .decorations(marked_lines)
             .render_header_suffix(move |file, _, _| {
                 let path = file.path().clone();
-                let is_since_review = marked.contains(&path);
+                let is_since_review = since_review.contains(&path);
                 let choice = (is_since_review || shown_whole.contains(path.as_str()))
                     .then(|| show_since_review_choice(path.clone(), is_since_review, &review));
                 let moved = moved_counts.get(&path).map(|count| {
@@ -628,7 +627,7 @@ impl LoadedReview {
                 state,
                 move |position, cx| commented.read(cx).as_new_line(position),
                 opened,
-                &since_review,
+                |line| live.place_on_page(line),
                 cx,
             ))
             .into_any_element()

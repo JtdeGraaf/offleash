@@ -11,7 +11,7 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::{App, Context, Entity, Window, px};
 use offleash_core::arrangement::ArrangedGroup;
-use offleash_core::changes::{Changes, Edit, FileChange};
+use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::companions::MissingFile;
 use offleash_core::groups::Group;
@@ -62,7 +62,9 @@ pub(super) struct LiveChanges {
     pub(super) reviewed_paths: Rc<HashSet<String>>,
     /// Files that changed again after their review, with only what is new.
     pub(super) since_review: HashMap<String, SinceReview>,
-    /// The ones of those the reader wants to see whole.
+    /// Files with lines that changed only in spaces, without those. Empty while the reader wants to see them.
+    pub(super) without_spaces: HashMap<String, WithoutSpaces>,
+    /// The files since their review that the reader wants to see whole.
     pub(super) shown_whole: HashSet<String>,
     pub(super) latest_edit: Option<DiffLinePosition>,
     /// Higher after every change of the code on screen.
@@ -74,6 +76,14 @@ pub(super) struct LiveChanges {
 pub(super) struct SinceReview {
     pub(super) change: FileChange,
     pub(super) file: DiffFile,
+}
+
+/// A file in which lines with only other spaces are shown as unchanged.
+pub(super) struct WithoutSpaces {
+    change: FileChange,
+    file: DiffFile,
+    /// For each old line that is no longer shown as removed, the new line that has its code.
+    new_lines: HashMap<usize, usize>,
 }
 
 /// What there is to show when a review opens.
@@ -136,11 +146,26 @@ impl LiveChanges {
             reviewed: read.reviewed,
             reviewed_paths: Rc::default(),
             since_review: HashMap::new(),
+            without_spaces: HashMap::new(),
             shown_whole: HashSet::new(),
             latest_edit: None,
             code_version: Cell::default(),
             settings: read.settings,
         }
+    }
+
+    pub(super) fn show_first(&mut self, cx: &mut App) {
+        self.find_without_spaces();
+        self.find_since_review();
+        if self.settings.hide_spaces {
+            self.refresh_diffs(cx);
+        }
+        for change in self.changes.files() {
+            self.fold(change, cx);
+        }
+        self.list_changes(cx);
+        // Folding moves the view.
+        scroll_to_top(&self.diff, cx);
     }
 
     /// For the side panel and long names.
@@ -173,17 +198,37 @@ impl LiveChanges {
         if !has_changed {
             return;
         }
+        // A generated file the reader unfolded stays that way.
+        let needs_folding = |change: &FileChange| {
+            is_new(&change.path) || (edited.contains(&change.path) && !change.is_generated)
+        };
+        self.show_files(diff, files, needs_folding, cx);
+    }
+
+    /// Shows everything again after the reader chose another way to look, with the same code in sight.
+    pub(super) fn refresh_diffs(&self, cx: &mut App) {
+        self.show_files(&self.diff, self.shown_files(), |_| false, cx);
+        if let Page::Group(shown) = &self.page {
+            let files = self.files_of(&self.groups[shown.number]);
+            self.show_files(&shown.diff, files, |_| false, cx);
+        }
+    }
+
+    fn show_files(
+        &self,
+        diff: &Entity<DiffState>,
+        files: Vec<DiffFile>,
+        needs_folding: impl Fn(&FileChange) -> bool,
+        cx: &mut App,
+    ) {
+        let before = diff.read(cx).files().to_vec();
         self.code_version.set(self.code_version.get() + 1);
         let top = diff.read(cx).top_visible_line(DiffSide::Modified);
         let top = top.and_then(|top| follow_line(&top, &before, &files));
         diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
         for file in &files {
-            let path = file.path().as_str();
-            let Some(change) = self.find_change(path) else {
-                continue;
-            };
-            // A generated file the reader unfolded stays that way.
-            if is_new(path) || (edited.contains(path) && !change.is_generated) {
+            let change = self.find_change(file.path());
+            if let Some(change) = change.filter(|change| needs_folding(change)) {
                 self.fold_in(diff, change, cx);
             }
         }
@@ -211,6 +256,43 @@ impl LiveChanges {
             .find(|change| change.path == path)
     }
 
+    /// As the reader sees it when the whole change is shown.
+    pub(super) fn find_shown_change(&self, path: &str) -> Option<&FileChange> {
+        match self.without_spaces.get(path) {
+            Some(without) => Some(&without.change),
+            None => self.find_change(path),
+        }
+    }
+
+    pub(super) fn find_shown_file(&self, path: &str) -> Option<&DiffFile> {
+        match self.without_spaces.get(path) {
+            Some(without) => Some(&without.file),
+            None => self.files.get(path),
+        }
+    }
+
+    /// All files, in the order of the changes.
+    pub(super) fn shown_files(&self) -> Vec<DiffFile> {
+        let changes = self.changes.files().iter();
+        changes
+            .filter_map(|change| self.find_shown_file(&change.path).cloned())
+            .collect()
+    }
+
+    /// The new line in place of an old one that is not shown as removed, because only its spaces changed.
+    pub(super) fn as_shown_line(&self, line: &DiffLinePosition) -> DiffLinePosition {
+        let without = self.without_spaces.get(line.path().as_str());
+        let new_line = without
+            .filter(|_| line.side() == DiffSide::Original)
+            .and_then(|without| without.new_lines.get(&line.line()));
+        match new_line {
+            Some(&new_line) => {
+                DiffLinePosition::new(line.path().clone(), DiffSide::Modified, new_line)
+            }
+            None => line.clone(),
+        }
+    }
+
     /// The line of the newest edit. One in a generated file is nothing to jump to.
     pub(super) fn find_edit_to_jump_to(&self, edits: &[Edit]) -> Option<DiffLinePosition> {
         edits.iter().find_map(|edit| {
@@ -223,14 +305,36 @@ impl LiveChanges {
         })
     }
 
+    pub(super) fn find_without_spaces(&mut self) {
+        self.without_spaces.clear();
+        if !self.settings.hide_spaces {
+            return;
+        }
+        let changes = self.changes.files().iter();
+        let without_spaces = changes.filter_map(|change| {
+            let ChangeWithoutSpaces { change, new_lines } = change.without_spaces()?;
+            let without = WithoutSpaces {
+                // If it can't be shown, the whole change is.
+                file: read_diff_file(&change).ok()?,
+                change,
+                new_lines,
+            };
+            Some((without.change.path.clone(), without))
+        });
+        self.without_spaces = without_spaces.collect();
+    }
+
     pub(super) fn find_since_review(&mut self) {
         let lines_around = self.settings.hidden_lines_around_change;
+        let hides_spaces = self.settings.hide_spaces;
         self.since_review = self
             .changes
             .files()
             .iter()
             .filter_map(|change| {
                 let change = self.reviewed.since_review(change, lines_around)?;
+                let without = hides_spaces.then(|| change.without_spaces()).flatten();
+                let change = without.map_or(change, |without| without.change);
                 // If it can't be shown, the whole change is.
                 let file = read_diff_file(&change).ok()?;
                 Some((change.path.clone(), SinceReview { change, file }))
@@ -244,11 +348,11 @@ impl LiveChanges {
             .files()
             .iter()
             .map(|change| {
-                let file = &self.files[&change.path];
+                let file = self.find_shown_file(&change.path);
                 ListedChange {
                     path: change.path.clone().into(),
-                    added: file.additions(),
-                    removed: file.deletions(),
+                    added: file.map_or(0, DiffFile::additions),
+                    removed: file.map_or(0, DiffFile::deletions),
                     state: self.reviewed.state_of(change),
                     is_generated: change.is_generated,
                 }
@@ -299,6 +403,7 @@ impl LiveChanges {
         }
         self.files = files;
         let edits = self.changes.update(latest.changes, SystemTime::now());
+        self.find_without_spaces();
         self.find_since_review();
         Ok(edits)
     }

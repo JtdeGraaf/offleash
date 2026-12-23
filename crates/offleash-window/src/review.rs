@@ -19,10 +19,13 @@ use std::sync::Arc;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task,
 };
-use offleash_core::branches::Branches;
-use offleash_core::inbox::Worktree;
+use offleash_core::branches::{BranchPlace, Branches, find_branch};
+use offleash_core::git::GitError;
+use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
+use offleash_core::open_tabs::SavedTab;
 use offleash_core::sessions::LinkedSession;
+use offleash_core::settings::Settings;
 use offleash_core::version::Version;
 use offleash_core::window::WindowRequest;
 use rust_i18n::t;
@@ -113,6 +116,37 @@ impl Opened {
         }
     }
 
+    /// What was open before a restart, with the worktree it was opened from.
+    pub fn find_again(
+        saved: SavedTab,
+        settings: &Settings,
+    ) -> Result<(OpenedFrom, Self), GitError> {
+        let worktree = find_worktree(&saved.folder, settings)?;
+        let from = OpenedFrom::from(&worktree);
+        let there = Self::from(&worktree);
+        let opened = match saved.branch {
+            Some(name) if !saved.is_checked_out => {
+                match find_branch(&saved.folder, Some(&name), settings)? {
+                    BranchPlace::Worktree(worktree) => Self::from(&worktree),
+                    BranchPlace::Git { version, .. } => Self {
+                        name: name.clone().into(),
+                        branch: Some(name),
+                        version,
+                        ..there
+                    },
+                }
+            }
+            // Another branch is checked out by now, which has a base of its own.
+            branch if branch != there.branch => return Ok((from, there)),
+            _ => there,
+        };
+        let opened = Self {
+            base: saved.base,
+            ..opened
+        };
+        Ok((opened.checked_out().unwrap_or(from), opened))
+    }
+
     fn comparison(&self) -> Comparison {
         Comparison {
             folder: self.folder.clone(),
@@ -128,6 +162,15 @@ impl Opened {
             folder: self.folder.clone(),
             branch: self.branch.clone(),
         })
+    }
+}
+
+impl From<&Worktree> for OpenedFrom {
+    fn from(worktree: &Worktree) -> Self {
+        Self {
+            folder: worktree.path.clone(),
+            branch: worktree.branch.clone(),
+        }
     }
 }
 
@@ -241,6 +284,15 @@ impl Review {
             .is_some_and(|comments| comments.problem().is_some())
     }
 
+    /// In all changes together, as they are on screen.
+    #[cfg(test)]
+    pub fn count_added_lines(&self, cx: &App) -> usize {
+        let files = self
+            .loaded()
+            .map(|loaded| loaded.read(cx).live.shown_files());
+        files.iter().flatten().map(|file| file.additions()).sum()
+    }
+
     #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         let loading = t!("review.loading");
@@ -262,6 +314,15 @@ impl Review {
         self.about.folder == opened.folder
             && self.about.version == opened.version
             && self.about.branch == opened.branch
+    }
+
+    pub fn as_saved_tab(&self) -> SavedTab {
+        SavedTab {
+            folder: self.about.folder.clone(),
+            branch: self.about.branch.clone(),
+            is_checked_out: self.about.version == Version::Worktree,
+            base: self.about.base.clone(),
+        }
     }
 
     pub fn repository(&self) -> &SharedString {

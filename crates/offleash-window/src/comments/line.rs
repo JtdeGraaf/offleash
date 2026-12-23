@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::{ElementId, SharedString};
 use offleash_core::comments::{CommentPlace, Side};
@@ -130,18 +128,16 @@ impl CommentedLine {
             .collect()
     }
 
-    /// A comment on an old line is at the top of a file that shows other old lines.
+    /// A comment without a place on the page is at the top of its file.
     pub(super) fn annotation(
         &self,
         id: ElementId,
-        since_review: &HashSet<SharedString>,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> DiffAnnotation {
-        let has_other_lines = self.position.side() == DiffSide::Original
-            && since_review.contains(self.position.path());
-        if self.is_lost || has_other_lines {
-            DiffAnnotation::file(id, self.position.path().clone())
-        } else {
-            DiffAnnotation::line(id, self.position.clone())
+        let place = (!self.is_lost).then(|| place_on_page(&self.position));
+        match place.flatten() {
+            Some(place) => DiffAnnotation::line(id, place),
+            None => DiffAnnotation::file(id, self.position.path().clone()),
         }
     }
 }
@@ -162,16 +158,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_comment_on_an_old_line_goes_to_the_top_of_a_file_with_other_old_lines() {
+    fn a_comment_without_a_place_on_the_page_goes_to_the_top_of_its_file() {
         let on = |side| CommentedLine {
             position: DiffLinePosition::new("a", side, 2),
             lines_above: 0,
             code: "two".into(),
             is_lost: false,
         };
-        let since_review = HashSet::from(["a".into()]);
+        let only_new =
+            |line: &DiffLinePosition| (line.side() == DiffSide::Modified).then(|| line.clone());
         let line_of = |side| {
-            let annotation = on(side).annotation("id".into(), &since_review);
+            let annotation = on(side).annotation("id".into(), only_new);
             annotation.position().map(DiffLinePosition::line)
         };
 
@@ -236,14 +233,11 @@ mod tests {
         let mut line = CommentedLine::at(position(3), &shown);
 
         line.follow_code(&shown, &[]);
-        assert_eq!(
-            line.annotation("id".into(), &HashSet::new()).position(),
-            None
-        );
+        assert_eq!(line.annotation("id".into(), as_it_is).position(), None);
 
         line.follow_code(&[], &files("one\n+new\n+two\n+three"));
         assert_eq!(
-            line.annotation("id".into(), &HashSet::new()).position(),
+            line.annotation("id".into(), as_it_is).position(),
             Some(&position(4))
         );
     }
@@ -255,7 +249,7 @@ mod tests {
         line.find_again(&files("one\n+changed"));
 
         assert_eq!(
-            line.annotation("id".into(), &HashSet::new()).position(),
+            line.annotation("id".into(), as_it_is).position(),
             Some(&position(2))
         );
     }
@@ -266,9 +260,13 @@ mod tests {
         let mut commented = CommentedLine::at(position(line), &before);
         commented.follow_code(&before, &files(now));
         commented
-            .annotation("id".into(), &HashSet::new())
+            .annotation("id".into(), as_it_is)
             .position()
             .map(DiffLinePosition::line)
+    }
+
+    fn as_it_is(line: &DiffLinePosition) -> Option<DiffLinePosition> {
+        Some(line.clone())
     }
 
     fn position(line: usize) -> DiffLinePosition {

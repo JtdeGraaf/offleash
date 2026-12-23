@@ -1,3 +1,4 @@
+mod restoring;
 mod tab_strip;
 mod tabs;
 #[cfg(test)]
@@ -25,6 +26,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
+use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 
 actions!(shell, [NextTab, PreviousTab, CloseTab]);
@@ -46,20 +48,13 @@ pub struct Shell {
     /// What was chosen to review in each worktree, with the branch it was on then.
     last_choices: HashMap<OpenedFrom, Opened>,
     tabs: Tabs<Entity<Review>>,
+    /// Null until the tabs of the last time are back, so they are never overwritten before that.
+    remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
     focus: FocusHandle,
     notice: Option<SharedString>,
     _listening: Task<()>,
     _lock: WindowLock,
-}
-
-impl From<&Worktree> for OpenedFrom {
-    fn from(worktree: &Worktree) -> Self {
-        Self {
-            folder: worktree.path.clone(),
-            branch: worktree.branch.clone(),
-        }
-    }
 }
 
 impl Shell {
@@ -90,12 +85,15 @@ impl Shell {
             inbox,
             last_choices: HashMap::new(),
             tabs: Tabs::new(),
+            remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             notice: None,
             _lock: lock,
         };
         shell.show_inbox(cx);
+        // Everything that changes a tab also draws the window again.
+        cx.observe_self(Self::remember_tabs).detach();
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             closing
@@ -108,7 +106,8 @@ impl Shell {
     /// Does what other programs ask for, starting with what this window was opened for.
     fn listen(data_folder: Arc<Path>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |shell, cx| {
-            let opened = run_in_background(cx, move || open_requests(&data_folder)).await;
+            let folder = data_folder.clone();
+            let opened = run_in_background(cx, move || open_requests(&folder)).await;
             let (settings, requests) = match opened {
                 Ok(opened) => opened,
                 Err(reason) => {
@@ -122,6 +121,11 @@ impl Shell {
             };
             let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
             let Ok(requests) = cx.update(|_, cx| BackgroundStore::new(requests, cx)) else {
+                return;
+            };
+            let before = TabsBefore::read(data_folder, settings.clone(), cx).await;
+            let restored = shell.update(cx, |shell, cx| shell.restore_tabs(before, cx));
+            let Ok(mut shown_before) = restored else {
                 return;
             };
             let mut known_version = None;
@@ -139,6 +143,10 @@ impl Shell {
                             return;
                         }
                     }
+                }
+                // What this window was opened for goes before what was on screen the last time.
+                if let Some(review) = shown_before.take() {
+                    let _ = shell.update(cx, |shell, cx| shell.show_restored(&review, cx));
                 }
                 cx.background_executor().timer(refresh_time).await;
             }

@@ -87,9 +87,9 @@ impl LiveChanges {
             .collect()
     }
 
-    fn change_on_page(&self, path: &str) -> Option<&FileChange> {
+    pub(super) fn change_on_page(&self, path: &str) -> Option<&FileChange> {
         self.since_review_on_page(path)
-            .or_else(|| self.find_change(path))
+            .or_else(|| self.find_shown_change(path))
     }
 
     /// The closest group in this direction with something to step to.
@@ -97,7 +97,7 @@ impl LiveChanges {
         let has_stops = |number: &usize| {
             let mut files = self.listed_groups[*number].files.iter();
             files.any(|file| {
-                let change = self.find_change(&file.path);
+                let change = self.find_shown_change(&file.path);
                 !file.is_reviewed()
                     && !file.is_generated
                     && change.is_some_and(|change| !change.change_starts().is_empty())

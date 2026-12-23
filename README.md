@@ -1,3 +1,5 @@
+<img src="crates/offleash-window/assets/icon/offleash.svg" alt="" width="72">
+
 # Offleash
 
 A light Windows desktop app that shows code changes in the order the code runs: live while an agent builds them, and

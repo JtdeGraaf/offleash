@@ -1,8 +1,9 @@
 //! Takes git patches apart line by line.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use similar::{Algorithm, ChangeTag, TextDiff};
+use similar::{Algorithm, ChangeTag, DiffTag, TextDiff, capture_diff_slices};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineKind {
@@ -179,6 +180,76 @@ pub(crate) fn patch_between(
     Some(patch)
 }
 
+/// A patch that shows lines with only other spaces as unchanged.
+pub(crate) struct PatchWithoutSpaces {
+    pub patch: String,
+    /// For each old line that is no longer shown as removed, the new line that has its code.
+    pub new_lines: HashMap<usize, usize>,
+}
+
+/// Null when no line changed only in spaces. The line numbers stay as they were.
+pub(crate) fn leave_out_spaces(patch: &str) -> Option<PatchWithoutSpaces> {
+    let read = Patch::read(patch);
+    let headings = patch
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with("@@"));
+    let mut written = read.header.to_owned();
+    let mut new_lines = HashMap::new();
+    for (hunk, heading) in read.hunks.iter().zip(headings) {
+        written.push_str(heading);
+        let is_same = |line: &PatchLine| line.kind == LineKind::Same;
+        for lines in hunk.chunk_by(|one, next| is_same(one) == is_same(next)) {
+            if is_same(&lines[0]) {
+                lines
+                    .iter()
+                    .for_each(|line| push_line(&mut written, line.text));
+            } else {
+                write_without_spaces(lines, &mut written, &mut new_lines);
+            }
+        }
+    }
+    (!new_lines.is_empty()).then_some(PatchWithoutSpaces {
+        patch: written,
+        new_lines,
+    })
+}
+
+/// A removed and an added line with the same words become one unchanged line.
+fn write_without_spaces(
+    block: &[PatchLine],
+    written: &mut String,
+    new_lines: &mut HashMap<usize, usize>,
+) {
+    let of_kind =
+        |kind| -> Vec<&PatchLine> { block.iter().filter(|line| line.kind == kind).collect() };
+    let (removed, added) = (of_kind(LineKind::Removed), of_kind(LineKind::Added));
+    let words = |lines: &[&PatchLine]| -> Vec<Vec<String>> {
+        let words = |line: &&PatchLine| line.code().split_whitespace().map(str::to_owned).collect();
+        lines.iter().map(words).collect()
+    };
+    for step in capture_diff_slices(Algorithm::Patience, &words(&removed), &words(&added)) {
+        let (old, new) = (&removed[step.old_range()], &added[step.new_range()]);
+        if step.tag() == DiffTag::Equal {
+            for (old, new) in old.iter().zip(new) {
+                push_line(written, &format!(" {}", new.code()));
+                new_lines.insert(old.old, new.new);
+            }
+        } else {
+            for line in old.iter().chain(new) {
+                push_line(written, line.text);
+            }
+        }
+    }
+}
+
+/// The last line of a file can be without a line ending, but not in the middle of a patch.
+fn push_line(patch: &mut String, line: &str) {
+    patch.push_str(line);
+    if !line.ends_with('\n') {
+        patch.push('\n');
+    }
+}
+
 /// Null when the patch doesn't have every line, such as for a huge or deleted file.
 fn whole_new_code<'a>(patch: &Patch<'a>, lines_around_change: usize) -> Option<Vec<&'a str>> {
     let [hunk] = patch.hunks.as_slice() else {
@@ -250,6 +321,41 @@ mod tests {
                 9
             ),
             None
+        );
+    }
+
+    #[test]
+    fn a_line_with_only_other_spaces_becomes_an_unchanged_one() {
+        let patch = "+++ b/a\n@@ -1,5 +1,6 @@\n top\n-one\n-two\n-three  3\n+if new {\n+  one\n+  2\n\
+                     +  three 3\n end\n";
+
+        let without = leave_out_spaces(patch).unwrap();
+
+        assert_eq!(
+            without.patch,
+            "+++ b/a\n@@ -1,5 +1,6 @@\n top\n+if new {\n   one\n-two\n+  2\n   three 3\n end\n"
+        );
+        assert_eq!(without.new_lines, HashMap::from([(2, 3), (4, 5)]));
+    }
+
+    #[test]
+    fn code_that_really_changed_is_never_left_out() {
+        for patch in [
+            "+++ b/a\n@@ -1 +1 @@\n-one two\n+onetwo\n",
+            "+++ b/a\n@@ -1 +1,2 @@\n one\n+\n",
+            "+++ b/a\n@@ -1,3 +1,3 @@\n-one\n two\n+  one\n",
+        ] {
+            assert!(leave_out_spaces(patch).is_none(), "{patch}");
+        }
+    }
+
+    #[test]
+    fn the_note_about_the_end_of_the_file_is_no_line() {
+        let patch = "+++ b/a\n@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+one\n";
+
+        assert_eq!(
+            leave_out_spaces(patch).unwrap().patch,
+            "+++ b/a\n@@ -1 +1 @@\n one\n"
         );
     }
 

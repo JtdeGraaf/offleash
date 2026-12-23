@@ -13,7 +13,7 @@ use offleash_core::changes::{Edit, FileChange};
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadReview, Source};
 use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
-use offleash_core::settings::SettingsFile;
+use offleash_core::settings::{SettingsError, SettingsFile};
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
@@ -26,7 +26,7 @@ use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
 use crate::peek::Peek;
 use crate::review::ShownPlace;
-use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff, scroll_to_top};
+use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
@@ -140,13 +140,7 @@ impl LoadedReview {
         }
 
         let mut live = LiveChanges::new(read, files, diff, side_panel);
-        live.find_since_review();
-        for change in live.changes.files() {
-            live.fold(change, cx);
-        }
-        live.list_changes(cx);
-        // Folding moves the view.
-        scroll_to_top(&live.diff, cx);
+        live.show_first(cx);
         Self {
             live,
             comments,
@@ -361,9 +355,10 @@ impl LoadedReview {
         let live = &mut self.live;
         let edited: HashSet<String> = edits.iter().map(|edit| edit.path.clone()).collect();
         let before = live.diff.read(cx).files().to_vec();
-        let shown = in_order(&live.changes, &live.files);
+        let whole = in_order(&live.changes, &live.files);
         self.comments
-            .update(cx, |comments, cx| comments.follow_code(shown.clone(), cx));
+            .update(cx, |comments, cx| comments.follow_code(whole, cx));
+        let shown = live.shown_files();
         if let Some(peek) = &mut self.peek {
             peek.under = peek
                 .under
@@ -417,9 +412,29 @@ impl LoadedReview {
         for diff in live.diffs() {
             diff.update(cx, |diff, cx| diff.set_mode(diff_mode(is_on), cx));
         }
-        let saving = self
-            .settings
-            .run(move |settings| settings.set_side_by_side(is_on));
+        self.remember(move |settings| settings.set_side_by_side(is_on), cx);
+    }
+
+    /// Comments and marks stay about the whole change.
+    pub(super) fn set_hide_spaces(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        let live = &mut self.live;
+        live.settings.hide_spaces = is_on;
+        live.find_without_spaces();
+        live.find_since_review();
+        live.refresh_diffs(cx);
+        live.list_changes(cx);
+        self.link = None;
+        self.hovered_links = None;
+        self.remember(move |settings| settings.set_hide_spaces(is_on), cx);
+    }
+
+    /// Saves how the reader likes to look at code.
+    fn remember(
+        &self,
+        save: impl FnOnce(&SettingsFile) -> Result<(), SettingsError> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let saving = self.settings.run(move |settings| save(settings));
         cx.spawn(async move |review, cx| {
             if let Err(error) = saving.await {
                 let text = t!("review.not_remembered", reason = error.text()).to_string();

@@ -13,6 +13,10 @@ inbox:
     en: Add a repository to see its worktrees, wherever they are on this PC.
   add_repository:
     en: Add repository
+  remove_repository:
+    en: Remove a repository
+  remove:
+    en: "Remove %{path}"
   choose_repository:
     en: Choose a repository
   answered:
@@ -288,6 +292,8 @@ window:
     en: "AI tools can't open worktrees here: %{reason}"
   not_shown:
     en: "The worktree could not be opened: %{reason}"
+  tabs_not_restored:
+    en: "The tabs of the last time could not be opened: %{reason}"
   new:
     en: new
   answered:
@@ -333,6 +339,8 @@ review:
     en: This branch has no worktree, so you see it as it is in git. Choose it again to see newer commits.
   side_by_side:
     en: Side by side
+  hide_spaces:
+    en: Hide changes in spaces only
   not_remembered:
     en: "Your choice was not saved: %{reason}"
   reviewed:

@@ -169,12 +169,12 @@ impl LiveChanges {
         }
     }
 
-    fn files_of(&self, group: &Group) -> Vec<DiffFile> {
+    pub(super) fn files_of(&self, group: &Group) -> Vec<DiffFile> {
         let paths = group.paths.iter();
         paths
             .filter_map(|path| match self.shown_since_review(path) {
                 Some(since) => Some(since.file.clone()),
-                None => self.files.get(path).cloned(),
+                None => self.find_shown_file(path).cloned(),
             })
             .collect()
     }
@@ -203,6 +203,16 @@ impl LiveChanges {
             .filter(|path| self.shown_since_review(path).is_some())
             .map(|path| path.clone().into())
             .collect()
+    }
+
+    /// Where something about this line belongs on the page. Null when the file shows other old lines than those of the
+    /// base.
+    pub(super) fn place_on_page(&self, line: &DiffLinePosition) -> Option<DiffLinePosition> {
+        let is_old = line.side() == DiffSide::Original;
+        if is_old && self.since_review_on_page(line.path()).is_some() {
+            return None;
+        }
+        Some(self.as_shown_line(line))
     }
 
     /// The new line for an old one of a file that shows only what is new since its review.

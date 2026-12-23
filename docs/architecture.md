@@ -88,6 +88,10 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   nothing.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind
   it. The inbox compares it with the last edit.
+- The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them
+  after every change. What an AI tool asked for goes before what was on screen the last time.
+- Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
+  AI tools keep the whole change.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
 
 ## Using the window from a script
@@ -105,6 +109,7 @@ If something can be data, it is data. Code holds the rules and reads the values.
 | What | Where |
 | --- | --- |
 | Colours, fonts, corner radius, code colours | `crates/offleash-window/assets/themes/*.json`, in GPUI Kit's theme format |
+| The icon | `crates/offleash-window/assets/icon`. The `.ico` is the `.svg` in all sizes Windows asks for, so make it again after a change |
 | Text the user reads | `crates/offleash-window/locales/*.yml` |
 | Languages | One folder per language in `crates/offleash-core/languages`: file extensions, naming habits, how constructors are called and test file patterns, and tree-sitter queries that find methods, calls and variables, and code that needs no careful reading |
 | Settings and limits | Defaults in `crates/offleash-core/default-settings.json`; the user's own values win one by one, also inside a group, from `%APPDATA%\Offleash\settings.json` |

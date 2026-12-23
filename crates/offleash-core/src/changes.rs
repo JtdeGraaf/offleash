@@ -10,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::{GitError, read_git, run_git, run_git_with_input};
-use crate::patch::{LineKind, Patch, PatchLine, read_path};
+use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
 use crate::version::Version;
 
 /// One changed file, with its change as a git patch.
@@ -24,6 +24,14 @@ pub struct FileChange {
     pub is_generated: bool,
 }
 
+/// A change in which lines with only other spaces count as unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeWithoutSpaces {
+    pub change: FileChange,
+    /// For each old line that is no longer shown as removed, the new line that has its code.
+    pub new_lines: HashMap<usize, usize>,
+}
+
 /// Where a piece of changed code starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChangeStart {
@@ -34,6 +42,16 @@ pub struct ChangeStart {
 }
 
 impl FileChange {
+    /// Null when no line changed only in spaces. Only for showing: a review is about the whole change.
+    pub fn without_spaces(&self) -> Option<ChangeWithoutSpaces> {
+        let PatchWithoutSpaces { patch, new_lines } = leave_out_spaces(&self.patch)?;
+        let change = Self {
+            patch,
+            ..self.clone()
+        };
+        Some(ChangeWithoutSpaces { change, new_lines })
+    }
+
     /// One for all changed lines that touch each other.
     pub fn change_starts(&self) -> Vec<ChangeStart> {
         Patch::read(&self.patch)

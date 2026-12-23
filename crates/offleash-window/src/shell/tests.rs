@@ -9,6 +9,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext, init, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentStore, WorktreeKey};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::window::{WindowRequests, claim_window};
@@ -275,6 +276,99 @@ fn side_by_side_is_remembered(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn changes_in_spaces_can_be_hidden_and_come_back(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let file = worktree.path().join("code.txt");
+    fs::write(&file, "one\ntwo\n").unwrap();
+    commit(worktree.path());
+    run_git(
+        worktree.path(),
+        &["switch", "--quiet", "--create", "second"],
+    );
+    fs::write(&file, "  one\n  2\n").unwrap();
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(worktree.path().to_owned()),
+        base: Some("first".to_owned()),
+        ..WindowRequest::default()
+    });
+    program.wait_for("the button", |window, _| {
+        window.try_find("hide-spaces").is_some()
+    });
+    let count = |program: &mut Program| program.on_screen(Review::count_added_lines);
+    let all = count(&mut program);
+
+    program.click("hide-spaces");
+    assert_eq!(count(&mut program), all - 1);
+    program.wait_until("the setting", |program| {
+        let settings = SettingsFile::in_folder(program.data.path());
+        run_slow_work(|| settings.read().unwrap().hide_spaces)
+    });
+
+    program.click("hide-spaces");
+    assert_eq!(count(&mut program), all);
+}
+
+#[gpui_kit::test]
+fn open_tabs_are_saved(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    program.open(&second);
+    program.wait_until("both tabs", |program| {
+        program.saved_tabs() == (vec!["first".to_owned(), "second".to_owned()], Some(1))
+    });
+
+    program.press("ctrl-w");
+
+    program.wait_until("the tab that is left", |program| {
+        program.saved_tabs() == (vec!["first".to_owned()], Some(0))
+    });
+}
+
+#[gpui_kit::test]
+fn the_tabs_of_the_last_time_open_again(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let gone = TempDir::new().unwrap();
+    let data = data_with_tabs(
+        &[(&first, "first"), (&gone, "gone"), (&second, "second")],
+        2,
+    );
+
+    let mut program = Program::start_with(data, cx);
+
+    program.wait_until("the tabs", |program| program.tabs() == ["first", "second"]);
+    program.wait_until("the review", |program| program.shown_tab() == Some(1));
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn what_the_window_was_opened_for_goes_before_the_last_time(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let data = data_with_tabs(&[(&first, "first")], 0);
+    run_slow_work(|| {
+        let requests = WindowRequests::open(data.path()).unwrap();
+        let worktree = Some(second.path().to_owned());
+        requests
+            .ask(&WindowRequest {
+                worktree,
+                ..WindowRequest::default()
+            })
+            .unwrap();
+    });
+
+    let mut program = Program::start_with(data, cx);
+
+    program.wait_until("the tabs", |program| program.tabs() == ["first", "second"]);
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
+    });
+    assert_eq!(program.shown_tab(), Some(1));
+}
+
+#[gpui_kit::test]
 fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -356,6 +450,11 @@ fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
 
 impl<'a> Program<'a> {
     fn start(cx: &'a mut TestAppContext) -> Self {
+        Self::start_with(TempDir::new().unwrap(), cx)
+    }
+
+    /// With what was saved in this data folder before.
+    fn start_with(data: TempDir, cx: &'a mut TestAppContext) -> Self {
         // Git and the watch run on their own threads.
         cx.executor().allow_parking();
         cx.update(|cx| {
@@ -363,7 +462,6 @@ impl<'a> Program<'a> {
             crate::review::bind_keys(cx);
             bind_keys(cx);
         });
-        let data = TempDir::new().unwrap();
         fs::write(data.path().join("settings.json"), SETTINGS).unwrap();
         let lock = claim_window(data.path()).unwrap().unwrap();
         let screen = ScreenThread::begin();
@@ -535,6 +633,17 @@ impl<'a> Program<'a> {
             .collect()
     }
 
+    /// The branches, and which one was on screen.
+    fn saved_tabs(&self) -> (Vec<String>, Option<usize>) {
+        let saved = run_slow_work(|| OpenTabs::open(self.data.path()).unwrap().read().unwrap());
+        let branches = saved.tabs.into_iter().filter_map(|tab| tab.branch);
+        (branches.collect(), saved.shown)
+    }
+
+    fn shown_tab(&mut self) -> Option<usize> {
+        self.cx.update(|_, cx| self.shell.read(cx).tabs.shown())
+    }
+
     fn tabs(&mut self) -> Vec<String> {
         self.cx.update(|_, cx| {
             let tabs = self.shell.read(cx).tabs.reviews().iter();
@@ -542,6 +651,26 @@ impl<'a> Program<'a> {
                 .collect()
         })
     }
+}
+
+/// A data folder where these worktrees were open, each with its branch.
+fn data_with_tabs(open: &[(&TempDir, &str)], shown: usize) -> TempDir {
+    let data = TempDir::new().unwrap();
+    let tabs = open.iter().map(|(folder, branch)| SavedTab {
+        folder: folder.path().to_owned(),
+        branch: Some((*branch).to_owned()),
+        is_checked_out: true,
+        base: "main".to_owned(),
+    });
+    let saved = SavedTabs {
+        tabs: tabs.collect(),
+        shown: Some(shown),
+    };
+    run_slow_work(|| {
+        let mut store = OpenTabs::open(data.path()).unwrap();
+        store.save(&saved).unwrap();
+    });
+    data
 }
 
 /// With one changed line, compared with `main`.

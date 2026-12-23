@@ -43,7 +43,7 @@ impl LiveChanges {
             DiffSide::Modified => (Side::New, position.line()),
             DiffSide::Original => {
                 let since = self.since_review_on_page(position.path());
-                let shown = since.unwrap_or(change);
+                let shown = self.change_on_page(position.path())?;
                 match shown.new_line_of(position.line()) {
                     Some(line) => (Side::New, line),
                     None if since.is_some() => return None,

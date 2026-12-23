@@ -1,0 +1,117 @@
+//! Opens the tabs of the last time again.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui_kit::{AsyncApp, Context, Entity};
+use offleash_core::database::DatabaseError;
+use offleash_core::open_tabs::{OpenTabs, SavedTabs};
+use offleash_core::settings::Settings;
+use rust_i18n::t;
+
+use crate::background::{BackgroundStore, run_in_background};
+use crate::error_text::ErrorText as _;
+use crate::review::{Opened, OpenedFrom, Review};
+use crate::shell::Shell;
+
+/// Where the open tabs are saved, and what is saved there now.
+pub(super) struct RememberedTabs {
+    store: BackgroundStore<OpenTabs>,
+    saved: SavedTabs,
+}
+
+/// What was open the last time, as it is now.
+pub(super) struct TabsBefore {
+    store: OpenTabs,
+    saved: SavedTabs,
+    /// With whether it was on screen. A worktree or branch that is gone is left out.
+    found: Vec<(OpenedFrom, Opened, bool)>,
+}
+
+impl TabsBefore {
+    pub(super) async fn read(
+        data_folder: Arc<Path>,
+        settings: Settings,
+        cx: &AsyncApp,
+    ) -> Result<Self, DatabaseError> {
+        let reading = run_in_background(cx, move || {
+            let store = OpenTabs::open(&data_folder)?;
+            let saved = store.read()?;
+            let tabs = saved.tabs.iter().cloned().enumerate();
+            let found = tabs.filter_map(|(index, tab)| {
+                let (from, opened) = Opened::find_again(tab, &settings).ok()?;
+                Some((from, opened, saved.shown == Some(index)))
+            });
+            Ok(Self {
+                found: found.collect(),
+                store,
+                saved,
+            })
+        });
+        reading.await
+    }
+}
+
+impl Shell {
+    /// Gives back the review that was on screen.
+    pub(super) fn restore_tabs(
+        &mut self,
+        before: Result<TabsBefore, DatabaseError>,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Review>> {
+        cx.notify();
+        let before = match before {
+            Ok(before) => before,
+            Err(error) => {
+                let text = t!("window.tabs_not_restored", reason = error.text());
+                self.notice = Some(text.to_string().into());
+                return None;
+            }
+        };
+        let mut shown = None;
+        for (from, opened, was_shown) in before.found {
+            let is_same = |review: &Entity<Review>| review.read(cx).shows(&opened);
+            // The user can be faster, or two tabs became the same.
+            if self.tabs.find(|open| is_same(&open.review)).is_some() {
+                continue;
+            }
+            let review = self.open(opened, cx);
+            self.tabs.add(from, review.clone());
+            if was_shown {
+                shown = Some(review);
+            }
+        }
+        self.remembered = Some(RememberedTabs {
+            store: BackgroundStore::new(before.store, cx),
+            saved: before.saved,
+        });
+        shown
+    }
+
+    /// Unless the user or another program already opened something.
+    pub(super) fn show_restored(&mut self, review: &Entity<Review>, cx: &mut Context<Self>) {
+        let index = self.tabs.find(|open| open.review == *review);
+        if self.tabs.shown().is_none() && index.is_some() {
+            self.show(index, cx);
+        }
+    }
+
+    pub(super) fn remember_tabs(&mut self, cx: &mut Context<Self>) {
+        let reviews = self.tabs.reviews().iter();
+        let open = SavedTabs {
+            tabs: reviews
+                .map(|open| open.review.read(cx).as_saved_tab())
+                .collect(),
+            shown: self.tabs.shown(),
+        };
+        let Some(remembered) = &mut self.remembered else {
+            return;
+        };
+        if remembered.saved == open {
+            return;
+        }
+        remembered.saved = open.clone();
+        // It is saved again at the next change. That is no reason to disturb a review.
+        drop(remembered.store.run(move |store| store.save(&open)));
+    }
+}

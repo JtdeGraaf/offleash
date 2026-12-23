@@ -50,7 +50,7 @@ For local worktrees.
 - [x] Live view: the newest change on top, new files included, following each edit until you take over.
 - [x] Comments move along with their code while it is edited.
 - [x] Keep comments after closing a worktree or the window.
-- [ ] Remove a repository from the inbox. For now, edit the settings file.
+- [x] Remove a repository from the inbox.
 - [x] Back and forward after a jump, also with Alt+Left, Alt+Right and the mouse.
 - [x] Old and new code side by side, or below each other.
 - [x] A list of changed files, and an explorer with all files of the repository. Both can be searched.
@@ -84,7 +84,7 @@ Worked out from the index. It first showed one step for each method; see [docs/d
 - [x] Review stacked branches one by one, and choose what to compare with.
 - [x] Comment on several lines at once, and open a line in the editor.
 - [x] Go from a finished branch to the next one in the stack.
-- [ ] Hide lines that only changed in spaces. Files with nothing else already have their own group.
+- [x] Hide lines that only changed in spaces. Files with nothing else already have their own group.
 - [ ] Show the review progress of each branch in the list of branches.
 - [ ] Code that was unfolded folds again when another file in the group is edited. GPUI Kit forgets it.
 - [ ] Links on constants. They only follow functions and classes now.
@@ -105,7 +105,7 @@ Including while an agent is building.
 - [x] See which session a review belongs to, and whether it is working, ready for comments, stopped or closed.
 - [x] A tab for every review, so several sessions can be reviewed at the same time.
 - [ ] Show when a session asks for permission. No hook tells when the answer was given.
-- [ ] Open the same tabs again after a restart.
+- [x] Open the same tabs again after a restart.
 - [x] Keep a comment at its place when the agent changes that very line.
 - [x] An agent opens Offleash on a worktree, finds other worktrees and switches between them.
 - [x] An agent makes, names and reorders the groups of a review, with a note for each.

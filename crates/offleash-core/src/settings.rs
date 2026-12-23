@@ -63,6 +63,8 @@ pub struct Settings {
     pub longest_hook_text: usize,
     /// Whether the old and new code are next to each other instead of below each other.
     pub side_by_side: bool,
+    /// Whether lines that changed only in spaces are shown as unchanged.
+    pub hide_spaces: bool,
     /// In a narrower window the file list is hidden at first.
     pub side_panel_from_width: u32,
     pub side_panel_width: u32,
@@ -190,13 +192,28 @@ impl SettingsFile {
         if !repositories.iter().any(|known| known == repository) {
             repositories.push(repository.to_owned());
         }
-        let listed = serde_json::to_value(&repositories).map_err(|error| self.invalid(error))?;
-        self.save("repositories", listed)?;
+        self.save_repositories(&repositories)?;
         self.read()
+    }
+
+    /// Only takes it out of the list. The repository itself stays as it is.
+    pub fn remove_repository(&self, repository: &Path) -> Result<(), SettingsError> {
+        let mut repositories = self.read()?.repositories;
+        repositories.retain(|known| known != repository);
+        self.save_repositories(&repositories)
+    }
+
+    fn save_repositories(&self, repositories: &[PathBuf]) -> Result<(), SettingsError> {
+        let listed = serde_json::to_value(repositories).map_err(|error| self.invalid(error))?;
+        self.save("repositories", listed)
     }
 
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("sideBySide", Value::Bool(is_on))
+    }
+
+    pub fn set_hide_spaces(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save("hideSpaces", Value::Bool(is_on))
     }
 
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {

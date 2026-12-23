@@ -23,6 +23,9 @@ serde_json.workspace = true
 similar = "2.7.0"
 thiserror.workspace = true
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true

@@ -66,7 +66,7 @@ impl LoadedReview {
         }
         let path = position.path().clone();
         let new_line = live.new_line_since_review(&position).or_else(|| {
-            let change = live.find_change(&path)?;
+            let change = live.find_shown_change(&path)?;
             change.new_line_of(position.line())
         });
         match new_line {
@@ -293,6 +293,7 @@ impl LoadedReview {
     pub(super) fn show_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
         self.remember_spot(cx);
         let live = &self.live;
+        let position = live.as_shown_line(&position);
         let group = live.group_of(position.path());
         let shows_all = matches!(live.page, Page::AllChanges);
         if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {

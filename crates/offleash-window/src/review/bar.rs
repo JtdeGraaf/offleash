@@ -3,7 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -132,23 +132,32 @@ impl LoadedReview {
         .on_click(cx.listener(|review, _, window, cx| {
             review.step(Step::Next, window, cx);
         }));
+        let hides_spaces = self.live.settings.hide_spaces;
+        let hide_spaces = show_choice(
+            "hide-spaces",
+            assets::IconName::Pilcrow,
+            t!("review.hide_spaces"),
+            hides_spaces,
+        )
+        .on_click(cx.listener(move |review, _, _, cx| {
+            review.set_hide_spaces(!hides_spaces, cx);
+        }));
         let is_split = self.live.settings.side_by_side;
-        let text = t!("review.side_by_side").to_string();
-        let side_by_side = Button::new("side-by-side")
-            .ghost()
-            .small()
-            .icon(assets::IconName::Columns2)
-            .selected(is_split)
-            .tooltip(text.clone())
-            .accessibility_label(text)
-            .on_click(cx.listener(move |review, _, _, cx| {
-                review.set_side_by_side(!is_split, cx);
-            }));
+        let side_by_side = show_choice(
+            "side-by-side",
+            assets::IconName::Columns2,
+            t!("review.side_by_side"),
+            is_split,
+        )
+        .on_click(cx.listener(move |review, _, _, cx| {
+            review.set_side_by_side(!is_split, cx);
+        }));
         let how_to_look = div()
             .flex()
             .flex_none()
             .child(previous_change)
             .child(next_change)
+            .child(hide_spaces)
             .child(side_by_side);
         let send = self.show_send(cx).map(IntoElement::into_any_element);
         let follow = self.is_live().then(|| self.show_follow(has_room, cx));
@@ -232,7 +241,17 @@ impl LoadedReview {
     }
 }
 
-fn show_icon(id: &'static str, icon: IconName, text: impl ToString) -> Button {
+/// A way of looking at the code that is on or off.
+fn show_choice(
+    id: &'static str,
+    icon: assets::IconName,
+    text: impl ToString,
+    is_on: bool,
+) -> Button {
+    show_icon(id, icon, text).selected(is_on)
+}
+
+fn show_icon(id: &'static str, icon: impl Into<Icon>, text: impl ToString) -> Button {
     let text = text.to_string();
     Button::new(id)
         .ghost()

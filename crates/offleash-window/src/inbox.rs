@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -297,6 +298,55 @@ impl Inbox {
         .detach();
     }
 
+    /// Only takes it out of the inbox. Its files, comments and open tabs stay.
+    fn remove_repository(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
+        let file = SettingsFile::in_folder(&self.data_folder);
+        cx.spawn(async move |inbox, cx| {
+            let removing = run_in_background(cx, move || file.remove_repository(&repository));
+            let removed = removing.await;
+            let _ = inbox.update(cx, |inbox, cx| {
+                inbox.notice = removed.err().map(|error| error.text().into());
+                inbox.keep_reading(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Adding is the button, and removing is in the menu beside it.
+    fn show_repository_buttons(&self, cx: &Context<Self>) -> AnyElement {
+        let add = Button::new("add-repository")
+            .small()
+            .icon(IconName::Plus)
+            .label(t!("inbox.add_repository").to_string())
+            .on_click(cx.listener(|inbox, _, _, cx| inbox.add_repository(cx)));
+        let repositories: Vec<PathBuf> = match &self.found {
+            Some(Ok(found)) => found.settings.repositories.clone(),
+            _ => Vec::new(),
+        };
+        if repositories.is_empty() {
+            return add.into_any_element();
+        }
+        let inbox = cx.weak_entity();
+        DropdownButton::new("repositories")
+            .button(add)
+            .menu_accessibility_label(t!("inbox.remove_repository").to_string())
+            .dropdown_menu(move |menu, _, _| {
+                repositories.iter().fold(menu, |menu, repository| {
+                    let text = t!("inbox.remove", path = repository.display()).to_string();
+                    let (inbox, repository) = (inbox.clone(), repository.clone());
+                    menu.item(PopupMenuItem::new(text).on_click(move |_, _, cx| {
+                        let repository = repository.clone();
+                        // The inbox is gone when the window closed in the meantime.
+                        let _ = inbox.update(cx, |inbox, cx| {
+                            inbox.remove_repository(repository, cx);
+                        });
+                    }))
+                })
+            })
+            .into_any_element()
+    }
+
     fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(search) = &self.search {
             return search.clone();
@@ -417,11 +467,7 @@ impl Inbox {
 
 impl Render for Inbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let add = Button::new("add-repository")
-            .small()
-            .icon(IconName::Plus)
-            .label(t!("inbox.add_repository").to_string())
-            .on_click(cx.listener(|inbox, _, _, cx| inbox.add_repository(cx)));
+        let repositories = self.show_repository_buttons(cx);
         let search = self.search_input(window, cx);
         let bar = div()
             .flex()
@@ -438,7 +484,7 @@ impl Render for Inbox {
                     .max_w(rems(SEARCH_WIDTH_REMS))
                     .child(Input::new(&search).small().cleanable(true)),
             )
-            .child(add);
+            .child(repositories);
         let has_room = window.viewport_size().width
             >= rems(ALL_COLUMNS_FROM_REMS).to_pixels(window.rem_size());
         let body = match &self.found {

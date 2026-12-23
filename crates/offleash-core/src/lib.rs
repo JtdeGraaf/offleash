@@ -17,6 +17,7 @@ pub mod language;
 pub mod look;
 pub mod mcp;
 pub mod moved;
+pub mod open_tabs;
 pub mod origin;
 mod patch;
 mod program;

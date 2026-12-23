@@ -1,7 +1,6 @@
 mod line;
 mod saved_in;
 
-use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -234,7 +233,7 @@ impl Comments {
         state: &Entity<DiffState>,
         as_new_line: impl Fn(DiffLinePosition, &App) -> DiffLinePosition + 'static,
         opened: Option<OpenedUnder>,
-        since_review: &HashSet<SharedString>,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
         cx: &App,
     ) -> Diff {
         let state = state.clone();
@@ -243,7 +242,7 @@ impl Comments {
         let place = opened
             .iter()
             .map(|opened| DiffAnnotation::line(OPENED_CODE, opened.line.clone()));
-        let places = place.chain(comments.read(cx).places(since_review));
+        let places = place.chain(comments.read(cx).places(place_on_page));
         diff.annotations(places)
             .on_add_annotation(move |range, window, cx| {
                 let position = |side, line| {
@@ -262,16 +261,19 @@ impl Comments {
             })
     }
 
-    fn places(&self, since_review: &HashSet<SharedString>) -> Vec<DiffAnnotation> {
+    fn places(
+        &self,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
+    ) -> Vec<DiffAnnotation> {
         let saved = self.saved.iter().enumerate().map(|(number, comment)| {
             comment
                 .line
-                .annotation((SAVED_ID, number).into(), since_review)
+                .annotation((SAVED_ID, number).into(), &place_on_page)
         });
         let draft = self
             .draft
             .iter()
-            .map(|draft| draft.line.annotation(DRAFT_ID.into(), since_review));
+            .map(|draft| draft.line.annotation(DRAFT_ID.into(), &place_on_page));
         saved.chain(draft).collect()
     }
 
