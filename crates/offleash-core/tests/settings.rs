@@ -57,6 +57,19 @@ fn remembers_side_by_side_next_to_the_users_own_settings() {
 }
 
 #[test]
+fn a_group_with_one_own_setting_keeps_its_other_defaults() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "history": { "commits": 5 }, "baseBranches": ["trunk"] }"#;
+    fs::write(folder.path().join("settings.json"), own).unwrap();
+
+    let settings = SettingsFile::in_folder(folder.path()).read().unwrap();
+
+    assert_eq!(settings.history.commits, 5);
+    assert_eq!(settings.history.largest_commit, 30);
+    assert_eq!(settings.base_branches, ["trunk"]);
+}
+
+#[test]
 fn a_mistake_in_the_file_is_an_error_and_never_overwritten() {
     for mistake in [r#"{ "activeDay": 30 }"#, r#"{ "ticketPattern": "(" }"#, "{"] {
         let folder = TempDir::new().unwrap();

@@ -171,8 +171,7 @@ impl SettingsFile {
     }
 
     pub fn read(&self) -> Result<Settings, SettingsError> {
-        let mut values = read_defaults();
-        values.extend(self.read_own_values()?);
+        let values = merge(read_defaults(), self.read_own_values()?);
         serde_json::from_value(Value::Object(values)).map_err(|error| self.invalid(error))
     }
 
@@ -224,6 +223,20 @@ impl SettingsFile {
     fn not_usable(&self, error: io::Error) -> SettingsError {
         SettingsError::File(self.0.clone(), error)
     }
+}
+
+/// A group of settings keeps its other defaults when the user's file has only some of them.
+fn merge(mut defaults: Map<String, Value>, own: Map<String, Value>) -> Map<String, Value> {
+    for (name, value) in own {
+        let merged = match (defaults.remove(&name), value) {
+            (Some(Value::Object(defaults)), Value::Object(own)) => {
+                Value::Object(merge(defaults, own))
+            }
+            (_, value) => value,
+        };
+        defaults.insert(name, merged);
+    }
+    defaults
 }
 
 fn read_defaults() -> Map<String, Value> {
