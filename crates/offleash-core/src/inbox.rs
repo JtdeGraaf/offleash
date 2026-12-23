@@ -6,9 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::branches::Stacks;
 use crate::git::{GitError, find_worktree_root, read_git};
 use crate::settings::Settings;
+use crate::stacks::Stacks;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
@@ -235,32 +235,6 @@ fn find_ticket(branch: &str, repository: &str, settings: &Settings) -> Option<Ti
         repository: repository.to_owned(),
         number: number.as_str().to_owned(),
     })
-}
-
-/// What work starts from and ends in.
-pub fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
-    let remote_head = [
-        "symbolic-ref",
-        "--quiet",
-        "--short",
-        "refs/remotes/origin/HEAD",
-    ];
-    if let Ok(name) = read_git(repository, &remote_head) {
-        return name.trim_end().to_owned();
-    }
-    // The version on the server first: compared with itself, work on the main branch would not show.
-    let candidates = base_branches
-        .iter()
-        .map(|branch| format!("origin/{branch}"))
-        .chain(base_branches.iter().cloned());
-    candidates
-        .into_iter()
-        .find(|branch| {
-            let commit = format!("{branch}^{{commit}}");
-            read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
-        })
-        // Without a main branch there is still the work that isn't committed.
-        .unwrap_or_else(|| "HEAD".to_owned())
 }
 
 fn read_commit_time(worktree: &Path) -> Option<SystemTime> {

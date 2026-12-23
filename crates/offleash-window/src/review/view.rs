@@ -22,9 +22,10 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{Comments, OpenedUnder};
+use crate::jump::jump_to_line;
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
-use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::moved::show_ways_to_moved;
 use crate::review::navigation::MadeRoom;
@@ -530,12 +531,8 @@ impl LoadedReview {
         }
     }
 
-    fn show_changed_code(
-        &self,
-        live: &LiveChanges,
-        state: &Entity<DiffState>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// Where code moved, the latest edit, and the change the reader is at.
+    fn mark_lines(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<DiffDecoration> {
         let current_change = self.current_change.iter().map(|current| &current.line);
         let current_lines = live.latest_edit.iter().chain(current_change).map(|line| {
             DiffDecoration::new(DiffLineRange::new(
@@ -546,7 +543,19 @@ impl LoadedReview {
             ))
         });
         // The last one on a line is shown, so the change the reader is at wins.
-        let marked_lines = live.mark_moved(cx).into_iter().chain(current_lines);
+        live.mark_moved(cx)
+            .into_iter()
+            .chain(current_lines)
+            .collect()
+    }
+
+    fn show_changed_code(
+        &self,
+        live: &LiveChanges,
+        state: &Entity<DiffState>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let marked_lines = self.mark_lines(live, cx);
         let moved_counts = live.count_moved();
         let reviewed = live.reviewed_paths.clone();
         let since_review = live.files_since_review();
@@ -581,19 +590,7 @@ impl LoadedReview {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let (opened, reader) = (path.clone(), review.clone());
-                let edit = is_live.then(|| {
-                    Button::new(SharedString::from(format!("edit {path}")))
-                        .ghost()
-                        .xsmall()
-                        .label(t!("review.edit").to_string())
-                        .tooltip(t!("review.edit_reason").to_string())
-                        .on_click(move |_, _, cx| {
-                            reader.update(cx, |review, cx| {
-                                review.open_in_editor(Some(&opened), cx);
-                            });
-                        })
-                });
+                let edit = is_live.then(|| show_edit_button(path.clone(), &review));
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
@@ -656,6 +653,18 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
             .text_color(cx.theme().muted_foreground)
             .child(note),
     )
+}
+
+fn show_edit_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
+    let review = review.clone();
+    Button::new(SharedString::from(format!("edit {path}")))
+        .ghost()
+        .xsmall()
+        .label(t!("review.edit").to_string())
+        .tooltip(t!("review.edit_reason").to_string())
+        .on_click(move |_, _, cx| {
+            review.update(cx, |review, cx| review.open_in_editor(Some(&path), cx));
+        })
 }
 
 fn show_since_review_choice(

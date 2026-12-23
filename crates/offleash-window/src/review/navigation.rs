@@ -10,10 +10,11 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::jump::jump_to_line;
 use crate::peek::{FoundPlace, Peek, PeekContent, ReadCode, WayToOpen, position_of};
 use crate::review::ShownPlace;
 use crate::review::groups::Page;
-use crate::review::live::{jump_to_line, scroll_to_top};
+use crate::review::live::scroll_to_top;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
 
 /// A place in the code to come back to.

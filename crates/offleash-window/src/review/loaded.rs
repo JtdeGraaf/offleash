@@ -23,11 +23,10 @@ use crate::comments::{Comments, SavedIn, ShownCode, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
+use crate::jump::jump_to_line;
 use crate::peek::Peek;
 use crate::review::ShownPlace;
-use crate::review::live::{
-    LiveChanges, ReviewError, diff_mode, in_order, jump_to_line, new_diff, scroll_to_top,
-};
+use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff, scroll_to_top};
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;

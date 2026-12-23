@@ -37,7 +37,6 @@ use crate::review::live::{Opening, ReviewError, read_first};
 use crate::review::loaded::LoadedEvent;
 
 pub use crate::review::comparing::ComparisonChosen;
-pub use crate::review::live::jump_to_line;
 pub use crate::review::loaded::LoadedReview;
 pub use crate::review::stepping::Step;
 pub use crate::review::view::bind_keys;

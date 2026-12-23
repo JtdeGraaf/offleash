@@ -8,6 +8,7 @@ mod error_text;
 mod history;
 mod icons;
 mod inbox;
+mod jump;
 mod peek;
 mod pull_request;
 mod review;

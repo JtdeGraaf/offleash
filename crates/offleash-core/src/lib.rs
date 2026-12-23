@@ -26,6 +26,7 @@ pub mod screen_thread;
 pub mod search;
 pub mod sessions;
 pub mod settings;
+mod stacks;
 mod standing;
 pub mod symbols;
 pub mod version;

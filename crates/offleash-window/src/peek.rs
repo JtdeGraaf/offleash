@@ -10,7 +10,7 @@ use offleash_core::origin::LineHistory;
 use rust_i18n::t;
 
 use crate::comments::follow_line;
-use crate::review::jump_to_line;
+use crate::jump::jump_to_line;
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
 pub struct Peek {

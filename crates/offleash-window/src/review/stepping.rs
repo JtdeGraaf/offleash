@@ -5,8 +5,9 @@ use gpui_kit::{App, Context, Window};
 use offleash_core::changes::FileChange;
 use offleash_core::comments::Side;
 
+use crate::jump::jump_to_line;
 use crate::review::groups::Page;
-use crate::review::live::{LiveChanges, jump_to_line};
+use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 
 /// The change the reader stepped to.

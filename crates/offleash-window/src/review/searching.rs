@@ -13,8 +13,8 @@ use gpui_kit::{
 use offleash_core::search::SearchedText;
 use rust_i18n::t;
 
+use crate::jump::jump_to_line;
 use crate::peek::PeekContent;
-use crate::review::live::jump_to_line;
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::{Step, TopOfScreen};
 

@@ -4,8 +4,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, relative, rems,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, relative, rems,
 };
 use offleash_core::groups::GroupKind;
 use rust_i18n::t;
@@ -56,9 +56,34 @@ impl LoadedReview {
             (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
         };
 
+        div()
+            .id("overview")
+            .size_full()
+            .overflow_y_scroll()
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .w_full()
+                    .max_w(rems(WIDEST_REMS))
+                    .p_4()
+                    .child(self.show_progress(live, cx))
+                    .children(easy_to_miss)
+                    .children(section(t!("overview.arranged").to_string(), arranged))
+                    .children(section(code_title.to_string(), code))
+                    .children(section(t!("overview.rest").to_string(), rest)),
+            )
+            .into_any_element()
+    }
+
+    /// How much is reviewed, with the buttons to go on.
+    fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
         let to_review = || {
-            groups()
-                .flat_map(|(_, group)| &group.files)
+            live.listed_groups
+                .iter()
+                .flat_map(|group| &group.files)
                 .filter(|file| !file.is_generated)
         };
         let reviewed = to_review().filter(|file| file.is_reviewed()).count();
@@ -96,7 +121,7 @@ impl LoadedReview {
                 .label(text.to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
         });
-        let top = div()
+        div()
             .flex()
             .items_center()
             .gap_3()
@@ -107,32 +132,11 @@ impl LoadedReview {
                     .text_color(cx.theme().muted_foreground)
                     .child(progress),
             )
-            .children(choice);
-
-        div()
-            .id("overview")
-            .size_full()
-            .overflow_y_scroll()
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .w_full()
-                    .max_w(rems(WIDEST_REMS))
-                    .p_4()
-                    .child(top)
-                    .children(easy_to_miss)
-                    .children(section(t!("overview.arranged").to_string(), arranged))
-                    .children(section(code_title.to_string(), code))
-                    .children(section(t!("overview.rest").to_string(), rest)),
-            )
-            .into_any_element()
+            .children(choice)
     }
 }
 
-fn show_section(title: String, cx: &Context<LoadedReview>) -> gpui_kit::Div {
+fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
     div().flex().flex_col().w_full().child(
         div()
             .pb_1()
@@ -147,48 +151,6 @@ fn show_section(title: String, cx: &Context<LoadedReview>) -> gpui_kit::Div {
 fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
     let is_reviewed = group.is_reviewed();
-    let title_color = if is_reviewed {
-        quiet
-    } else {
-        cx.theme().foreground
-    };
-    let small = |text: String| div().flex_none().text_color(quiet).child(text);
-    let changed_again = group.has_changed_since().then(|| {
-        div()
-            .flex_none()
-            .text_color(cx.theme().warning)
-            .child(t!("panel.changed_since").to_string())
-    });
-    let first_line = div()
-        .flex()
-        .w_full()
-        .gap_2()
-        .children(group.number.map(|number| small(number.to_string())))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(title_color)
-                .child(group.title.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(quiet)
-                .child(group.folder.clone()),
-        )
-        .children(changed_again)
-        .child(small(
-            t!(
-                "overview.files",
-                reviewed = group.reviewed(),
-                count = group.files.len()
-            )
-            .to_string(),
-        ))
-        .child(show_counts(group.added(), group.removed(), cx.theme()));
     let note = group.note.clone().map(|note| {
         div()
             .w_full()
@@ -217,7 +179,7 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
                 .flex_col()
                 .w_full()
                 .line_height(relative(LINE_HEIGHT))
-                .child(first_line)
+                .child(show_group_title(group, cx))
                 .children(note),
         )
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
@@ -228,6 +190,53 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
         .child(checkbox)
         .child(row)
         .into_any_element()
+}
+
+/// The number, name, folder and size of a group, on one line.
+fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let title_color = if group.is_reviewed() {
+        quiet
+    } else {
+        cx.theme().foreground
+    };
+    let small = |text: String| div().flex_none().text_color(quiet).child(text);
+    let changed_again = group.has_changed_since().then(|| {
+        div()
+            .flex_none()
+            .text_color(cx.theme().warning)
+            .child(t!("panel.changed_since").to_string())
+    });
+    div()
+        .flex()
+        .w_full()
+        .gap_2()
+        .children(group.number.map(|number| small(number.to_string())))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(title_color)
+                .child(group.title.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(quiet)
+                .child(group.folder.clone()),
+        )
+        .children(changed_again)
+        .child(small(
+            t!(
+                "overview.files",
+                reviewed = group.reviewed(),
+                count = group.files.len()
+            )
+            .to_string(),
+        ))
+        .child(show_counts(group.added(), group.removed(), cx.theme()))
 }
 
 fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<LoadedReview>) -> impl IntoElement {
