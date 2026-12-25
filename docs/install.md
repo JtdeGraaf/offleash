@@ -12,8 +12,8 @@ For a 64-bit Intel or AMD PC with git and Claude Code. Rust is not needed.
    [releases](https://github.com/JtdeGraaf/offleash/releases) and unpack it.
 2. Copy `offleash.exe` to a new folder `.offleash` in your user folder: `C:\Users\<you>\.offleash\offleash.exe`.
    On Linux that is `~/.offleash/offleash`.
-3. Start it once with a double click, or on Linux from a terminal, and leave it open. The
-   program is not signed, so Windows can warn about it. If your company blocks it, ask your IT department; don't work
+3. Start it once with a double click, or on Linux from a terminal, and leave it open. It asks whether you want it in the
+   start menu: click "Add". The program is not signed, so Windows can warn about it. If your company blocks it, ask your IT department; don't work
    around it.
 4. Give Claude Code this prompt, with the right folder:
 
@@ -48,10 +48,8 @@ read here, stop and ask.
    - Add each hook from `hooks.json` to the list of the same event. Keep every hook and setting that is there. When a
      hook for Offleash is there already, replace only that one.
    - Check that the file is still valid JSON.
-5. Only on Linux: put Offleash in the menu. Copy `offleash.svg` to `~/.offleash`, and `offleash.desktop` to
-   `~/.local/share/applications` with the full path of the home folder instead of `HOME`.
-6. Check it: `claude mcp list` shows `offleash` as connected.
-7. Tell the user what you changed, and that sessions that are open now have to be started again.
+5. Check it: `claude mcp list` shows `offleash` as connected.
+6. Tell the user what you changed, and that sessions that are open now have to be started again.
 
 ## Good to know
 
@@ -84,5 +82,6 @@ stay.
 
 1. `claude mcp remove --scope user offleash`
 2. Take the hooks for Offleash out of `~/.claude/settings.json`.
-3. Delete `~/.claude/skills/offleash-pr`, `~/.offleash` and `%APPDATA%\Offleash`. The last one has your comments. On
-   Linux also delete `~/.local/share/applications/offleash.desktop`.
+3. Delete `~/.claude/skills/offleash-pr`, `~/.offleash` and `%APPDATA%\Offleash`. The last one has your comments.
+4. Take it out of the start menu: delete `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Offleash.lnk`, or on Linux
+   `offleash.desktop` and `offleash.svg` in `~/.local/share/applications`.

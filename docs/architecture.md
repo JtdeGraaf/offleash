@@ -44,6 +44,8 @@ rest of the code calls those and never asks which system it is on. A new differe
 - What is only another name is data, not code: `assets/themes/fonts.json` lists fonts of both systems, and the first one
   on the PC is used. Programs are named without an ending, such as `code` and `gh`.
 - `scripts/platform.sh` is the same for the scripts.
+- `installation.rs` puts Offleash in the start menu. Windows writes the shortcut itself, because the libraries that write
+  one by hand break on folder names with letters such as `ü`. The window offers it in `setup.rs`, and never in a debug build.
 - `shell.rs` shows a title bar only when the desktop leaves that to the program, as GNOME does.
 
 ## The review screen

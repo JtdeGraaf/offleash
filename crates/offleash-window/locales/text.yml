@@ -47,6 +47,21 @@ inbox:
     en: "%{path} could not be read: %{reason}"
   pull_requests_not_read:
     en: "The pull requests of %{path} could not be read: %{reason}"
+setup:
+  offer_start_menu:
+    en: Put Offleash in the start menu?
+  add_to_start_menu:
+    en: Add
+  no_start_menu:
+    en: No thanks
+  in_start_menu:
+    en: Offleash is in the start menu now.
+  start_menu_failed:
+    en: "Offleash could not be put in the start menu: %{reason}"
+  not_saved:
+    en: "Your choice could not be saved: %{reason}"
+  close:
+    en: Close
 pull_request:
   merged:
     en: merged

@@ -17,6 +17,7 @@ use gpui_kit::{
     SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
 };
 use offleash_core::inbox::{Worktree, find_worktree};
+use offleash_core::installation::Installation;
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
@@ -26,6 +27,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
+use crate::setup::Setup;
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 
@@ -46,6 +48,8 @@ pub fn bind_keys(cx: &mut App) {
 pub struct Shell {
     data_folder: Arc<Path>,
     inbox: Entity<Inbox>,
+    /// Null when it is only tried out.
+    setup: Option<Entity<Setup>>,
     /// What was chosen to review in each worktree, with the branch it was on then.
     last_choices: HashMap<OpenedFrom, Opened>,
     tabs: Tabs<Entity<Review>>,
@@ -64,6 +68,7 @@ impl Shell {
     pub fn new(
         lock: WindowLock,
         data_folder: Arc<Path>,
+        installation: Option<Installation>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -82,10 +87,14 @@ impl Shell {
         })
         .detach();
 
+        let settings = SettingsFile::in_folder(&data_folder);
+        let setup =
+            installation.map(|installation| cx.new(|cx| Setup::new(installation, settings, cx)));
         let mut shell = Self {
             _listening: Self::listen(data_folder.clone(), window, cx),
             data_folder,
             inbox,
+            setup,
             last_choices: HashMap::new(),
             tabs: Tabs::new(),
             closed: Vec::new(),
@@ -410,10 +419,13 @@ impl Render for Shell {
             .size_full()
             .children(title_bar)
             .child(self.show_tabs(cx));
-        let page = page.children(notice).child(match &shown {
-            Some(review) => div().flex_1().min_h_0().child(review.clone()),
-            None => div().flex_1().min_h_0().child(self.inbox.clone()),
-        });
+        let page = page
+            .children(self.setup.clone())
+            .children(notice)
+            .child(match &shown {
+                Some(review) => div().flex_1().min_h_0().child(review.clone()),
+                None => div().flex_1().min_h_0().child(self.inbox.clone()),
+            });
         let page = match &shown {
             Some(review) => review.update(cx, |review, cx| review.with_keys(page, cx)),
             None => page,

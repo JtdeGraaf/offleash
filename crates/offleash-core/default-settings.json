@@ -21,6 +21,7 @@
   "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
+  "offerStartMenu": true,
   "editor": {
     "program": "code",
     "arguments": ["--goto", "{path}:{line}"]

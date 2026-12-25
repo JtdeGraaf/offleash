@@ -8,5 +8,8 @@ mod system;
 #[path = "platform/linux.rs"]
 mod system;
 
+pub(crate) use system::{
+    START_MENU_ENTRY, START_MENU_FOLDER, file_names, hide_console, is_program, with_slashes,
+    without_path_mark, write_start_menu_entry,
+};
 pub use system::{check_reader, start_alone};
-pub(crate) use system::{file_names, hide_console, is_program, with_slashes, without_path_mark};

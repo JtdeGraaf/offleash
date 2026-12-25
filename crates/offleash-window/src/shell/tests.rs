@@ -1,8 +1,8 @@
 //! The whole window with real worktrees, used the way a reader does.
 
-use std::fs;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -59,6 +59,49 @@ fn a_desktop_without_title_bars_gets_one_from_offleash(cx: &mut TestAppContext) 
         .simulate_window_decorations_change(window, decorations);
 
     assert!(has_title_bar(&mut program));
+}
+
+#[gpui_kit::test]
+fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
+    let start_menu = TempDir::new().unwrap();
+    let mut program = Program::start_installed(start_menu.path(), cx);
+
+    program.wait_for("the offer", |window, _| {
+        window.try_find("add-to-start-menu").is_some()
+    });
+    program.click("add-to-start-menu");
+
+    program.wait_for("the answer", |window, _| {
+        window.try_find("close-setup").is_some()
+    });
+    let entries = fs::read_dir(start_menu.path()).unwrap();
+    let names = entries.map(|entry| entry.unwrap().path());
+    assert!(
+        names
+            .into_iter()
+            .any(|entry| entry.file_stem().unwrap().eq_ignore_ascii_case("offleash"))
+    );
+}
+
+#[gpui_kit::test]
+fn the_start_menu_is_not_offered_again_after_a_no(cx: &mut TestAppContext) {
+    let start_menu = TempDir::new().unwrap();
+    let mut program = Program::start_installed(start_menu.path(), cx);
+    program.wait_for("the offer", |window, _| {
+        window.try_find("add-to-start-menu").is_some()
+    });
+
+    program.click("no-start-menu");
+
+    program.wait_until("the choice", |program| {
+        let settings = SettingsFile::in_folder(program.data.path());
+        !run_slow_work(|| settings.read().unwrap().offer_start_menu)
+    });
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("add-to-start-menu").is_none());
+    });
+    assert_eq!(fs::read_dir(start_menu.path()).unwrap().count(), 0);
 }
 
 #[gpui_kit::test]
@@ -652,8 +695,25 @@ impl<'a> Program<'a> {
         Self::start_with(TempDir::new().unwrap(), cx)
     }
 
+    /// As if Offleash is installed with this start menu.
+    fn start_installed(start_menu: &Path, cx: &'a mut TestAppContext) -> Self {
+        let installation = Installation {
+            program: env::current_exe().unwrap(),
+            start_menu: start_menu.to_owned(),
+        };
+        Self::open_window(TempDir::new().unwrap(), Some(installation), cx)
+    }
+
     /// With what was saved in this data folder before.
     fn start_with(data: TempDir, cx: &'a mut TestAppContext) -> Self {
+        Self::open_window(data, None, cx)
+    }
+
+    fn open_window(
+        data: TempDir,
+        installation: Option<Installation>,
+        cx: &'a mut TestAppContext,
+    ) -> Self {
         // Git and the watch run on their own threads.
         cx.executor().allow_parking();
         cx.update(|cx| {
@@ -666,7 +726,7 @@ impl<'a> Program<'a> {
         let screen = ScreenThread::begin();
         let mut shell = None;
         let window = cx.open_window(size(px(1300.), px(850.)), |window, cx| {
-            let view = cx.new(|cx| Shell::new(lock, data.path().into(), window, cx));
+            let view = cx.new(|cx| Shell::new(lock, data.path().into(), installation, window, cx));
             shell = Some(view.clone());
             Root::new(view, window, cx)
         });

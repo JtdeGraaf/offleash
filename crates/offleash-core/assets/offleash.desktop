@@ -2,7 +2,7 @@
 Type=Application
 Name=Offleash
 Comment=Review what AI agents change
-Exec="HOME/.offleash/offleash"
-Icon=HOME/.offleash/offleash.svg
+Exec="{program}"
+Icon={icon}
 StartupWMClass=offleash
 Categories=Development;
