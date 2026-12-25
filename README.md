@@ -10,6 +10,10 @@ the agent that wrote it gets your comment.
 
 There is no AI in the program. It works everything out from git and from the code itself.
 
+![Claude Code adds discount codes to a webshop while Offleash shows every file. A comment on a line is fixed and answered.](docs/images/demo.webp)
+
+*A real session, redrawn from its own messages, with the waiting cut.*
+
 ## Who it is for
 
 AI-first developers: you let agents write most of the code, often several at once, and you are still the one who answers
