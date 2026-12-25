@@ -6,7 +6,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::{Context, IntoElement, SharedString, Styled as _, Task};
+use gpui_kit::{Context, Entity, IntoElement, SharedString, Styled as _, Task};
 use offleash_core::installing::refresh_guide;
 use offleash_core::settings::Settings;
 use offleash_core::updates::{
@@ -16,7 +16,7 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
-use crate::setup::{RestartAsked, Setup, show_strip};
+use crate::setup::{RestartAsked, Setup, show_pop_up};
 
 const SECONDS_PER_HOUR: u64 = 60 * 60;
 
@@ -61,12 +61,36 @@ impl Setup {
     }
 
     fn tell_about(&mut self, found: Option<Release>, cx: &mut Context<Self>) {
+        let Some(release) = found else {
+            return;
+        };
+        self.newer = Some(release.clone());
         let is_busy = matches!(self.update, Update::Installing(_) | Update::Installed(..));
-        if let Some(release) = found
-            && !is_busy
-            && self.later.as_ref() != Some(&release.version)
-        {
+        if !is_busy && self.later.as_ref() != Some(&release.version) {
             self.update = Update::Found(release);
+        }
+        cx.notify();
+    }
+
+    /// Null when this is the newest version, as far as known.
+    pub fn show_outdated(&self, setup: &Entity<Self>) -> Option<impl IntoElement + use<>> {
+        let newer = self.newer.clone()?;
+        let setup = setup.clone();
+        let text = t!("setup.outdated", version = current_version());
+        let hint = t!("setup.update_found", version = newer.version);
+        let button = Button::new("outdated")
+            .warning()
+            .outline()
+            .xsmall()
+            .label(text.to_string())
+            .tooltip(hint.to_string())
+            .on_click(move |_, _, cx| setup.update(cx, |setup, cx| setup.offer_again(&newer, cx)));
+        Some(button)
+    }
+
+    fn offer_again(&mut self, release: &Release, cx: &mut Context<Self>) {
+        if matches!(self.update, Update::None) {
+            self.update = Update::Found(release.clone());
             cx.notify();
         }
     }
@@ -133,7 +157,7 @@ impl Setup {
                 (text, vec![restart, show_news(release)])
             }
         };
-        Some(show_strip(text, buttons, cx))
+        Some(show_pop_up(text, buttons, cx))
     }
 }
 

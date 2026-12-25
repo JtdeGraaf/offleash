@@ -123,6 +123,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<Setup> {
         let setup = cx.new(|cx| Setup::new(installation, data_folder, cx));
+        // The tab bar tells about an outdated version.
+        cx.observe(&setup, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&setup, |shell, _, asked: &RestartAsked, cx| {
             shell.restart(asked.0.clone(), cx);
         })
@@ -462,13 +464,10 @@ impl Render for Shell {
             .size_full()
             .children(title_bar)
             .child(self.show_tabs(cx));
-        let page = page
-            .children(self.setup.clone())
-            .children(notice)
-            .child(match &shown {
-                Some(review) => div().flex_1().min_h_0().child(review.clone()),
-                None => div().flex_1().min_h_0().child(self.inbox.clone()),
-            });
+        let page = page.children(notice).child(match &shown {
+            Some(review) => div().flex_1().min_h_0().child(review.clone()),
+            None => div().flex_1().min_h_0().child(self.inbox.clone()),
+        });
         let page = match &shown {
             Some(review) => review.update(cx, |review, cx| review.with_keys(page, cx)),
             None => page,
@@ -491,6 +490,8 @@ impl Render for Shell {
             }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .relative()
             .child(page)
+            .children(self.setup.clone())
     }
 }

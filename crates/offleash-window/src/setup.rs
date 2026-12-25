@@ -1,4 +1,4 @@
-//! What Offleash asks and tells about itself, in a strip below the tabs.
+//! What Offleash asks and tells about itself, in pop-ups in the lower right.
 
 mod crash;
 mod installing;
@@ -12,11 +12,12 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::{
-    Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Task, Window, div,
+    Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Task, Window, div,
 };
 use offleash_core::installation::Installation;
 use offleash_core::settings::SettingsFile;
+use offleash_core::updates::Release;
 use rust_i18n::t;
 use semver::Version;
 
@@ -34,6 +35,8 @@ pub struct Setup {
     install: Install,
     start_menu: StartMenu,
     update: Update,
+    /// Stays after its pop-up is closed.
+    newer: Option<Release>,
     /// The user wants this one the next time Offleash opens.
     later: Option<Version>,
     _looking_for_updates: Task<()>,
@@ -62,6 +65,7 @@ impl Setup {
             install: Install::Quiet,
             start_menu: StartMenu::Quiet,
             update: Update::None,
+            newer: None,
             later: None,
             _looking_for_updates: Task::ready(()),
         };
@@ -166,14 +170,20 @@ impl Setup {
                 (text, vec![close()])
             }
         };
-        Some(show_strip(text, buttons, cx))
+        Some(show_pop_up(text, buttons, cx))
     }
 }
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .flex_none()
+            .absolute()
+            .bottom_4()
+            .right_4()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_2()
             .children(self.show_crash(cx))
             .children(self.show_update(cx))
             .children(self.show_install(cx))
@@ -181,18 +191,29 @@ impl Render for Setup {
     }
 }
 
-fn show_strip(text: Label, buttons: Vec<Button>, cx: &Context<Setup>) -> impl IntoElement + use<> {
+fn show_pop_up(text: Label, buttons: Vec<Button>, cx: &Context<Setup>) -> impl IntoElement + use<> {
+    let buttons = (!buttons.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_2()
+            .children(buttons)
+    });
     div()
+        // A click on it is not for what is behind it.
+        .occlude()
         .flex()
-        .items_center()
-        // As high without buttons, so the page stays where it is.
-        .min_h_7()
-        .gap_2()
-        .px_4()
-        .py_1()
-        .bg(cx.theme().sidebar)
-        .border_b_1()
+        .flex_col()
+        .w_96()
+        .gap_3()
+        .p_3()
+        .bg(cx.theme().popover)
+        .text_color(cx.theme().popover_foreground)
+        .border_1()
         .border_color(cx.theme().border)
-        .child(div().min_w_0().child(text))
+        .rounded(cx.theme().radius)
+        .shadow_lg()
+        .child(text)
         .children(buttons)
 }

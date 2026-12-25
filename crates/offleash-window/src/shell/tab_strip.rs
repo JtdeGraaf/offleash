@@ -60,6 +60,13 @@ impl Shell {
                 })
                 .item(item(t!("window.close").to_string(), Shell::close_review))
             });
+        let outdated = self
+            .setup
+            .as_ref()
+            .and_then(|setup| setup.read(cx).show_outdated(setup));
+        let tabs = tabs.when_some(outdated, |tabs, outdated| {
+            tabs.suffix(div().flex().items_center().h_8().px_2().child(outdated))
+        });
         match self.tabs.shown() {
             Some(shown) => tabs.selected_index(shown),
             None => tabs,
