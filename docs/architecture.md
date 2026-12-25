@@ -62,6 +62,11 @@ shows it, and `shell.rs` starts the new version.
 - An MCP helper remembers its own path from the start, because on Linux a program that got another name would open the old
   version.
 
+## Crashes
+
+`crashes.rs` saves a crash of any command of the program in the data folder, and the window tells about it the next time it
+opens (`setup/crash.rs`). Only mistakes in Rust code leave a file, not a crash inside a graphics driver.
+
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.

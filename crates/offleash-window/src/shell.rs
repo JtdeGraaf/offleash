@@ -89,8 +89,8 @@ impl Shell {
         })
         .detach();
 
-        let settings = SettingsFile::in_folder(&data_folder);
-        let setup = installation.map(|installation| Self::set_up(installation, settings, cx));
+        let setup =
+            installation.map(|installation| Self::set_up(installation, data_folder.clone(), cx));
         let mut shell = Self {
             _listening: Self::listen(data_folder.clone(), window, cx),
             data_folder,
@@ -119,11 +119,11 @@ impl Shell {
 
     fn set_up(
         installation: Installation,
-        settings: SettingsFile,
+        data_folder: Arc<Path>,
         cx: &mut Context<Self>,
     ) -> Entity<Setup> {
         let program = installation.program.clone();
-        let setup = cx.new(|cx| Setup::new(installation, settings, cx));
+        let setup = cx.new(|cx| Setup::new(installation, data_folder, cx));
         cx.subscribe(&setup, move |shell, _, _: &RestartAsked, cx| {
             shell.restart(program.clone(), cx);
         })

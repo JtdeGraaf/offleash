@@ -88,6 +88,35 @@ fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_crash_is_told_once(cx: &mut TestAppContext) {
+    let (data, folder) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    fs::write(data.path().join("crash-new.txt"), "It broke").unwrap();
+    let installation = installation_in(folder.path());
+    let mut program = Program::open_window(data, Some(installation), SETTINGS, cx);
+
+    program.wait_for("the crash", |window, _| {
+        window.try_find("show-crash").is_some()
+    });
+    program.click("close-crash");
+
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("show-crash").is_none());
+    });
+    let told = fs::read_to_string(program.data.path().join("crash.txt"));
+    assert_eq!(told.unwrap(), "It broke");
+    assert!(!program.data.path().join("crash-new.txt").exists());
+}
+
+fn installation_in(folder: &Path) -> Installation {
+    Installation {
+        program: folder.join("offleash"),
+        start_menu: folder.to_owned(),
+        skill: folder.join("skill"),
+    }
+}
+
+#[gpui_kit::test]
 fn the_start_menu_is_not_offered_again_after_a_no(cx: &mut TestAppContext) {
     let start_menu = TempDir::new().unwrap();
     let mut program = Program::start_installed(start_menu.path(), cx);
@@ -750,11 +779,7 @@ impl<'a> Program<'a> {
     }
 
     fn start_installed_with(start_menu: &Path, settings: &str, cx: &'a mut TestAppContext) -> Self {
-        let installation = Installation {
-            program: start_menu.join("offleash"),
-            start_menu: start_menu.to_owned(),
-            skill: start_menu.join("skill"),
-        };
+        let installation = installation_in(start_menu);
         Self::open_window(TempDir::new().unwrap(), Some(installation), settings, cx)
     }
 

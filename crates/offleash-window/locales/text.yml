@@ -48,6 +48,10 @@ inbox:
   pull_requests_not_read:
     en: "The pull requests of %{path} could not be read: %{reason}"
 setup:
+  crashed:
+    en: Offleash crashed the last time. What went wrong is in a file on this PC.
+  show_crash:
+    en: Show the file
   update_found:
     en: "Offleash %{version} is out."
   update:
