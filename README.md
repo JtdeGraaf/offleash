@@ -6,7 +6,7 @@
 
 Offleash shows what coding agents change, while they work. You comment on a line, and the agent fixes it.
 
-![Claude Code adds discount codes to a webshop while Offleash shows every file. A comment on a line is fixed and answered.](docs/images/demo.webp)
+![An agent adds discount codes to a webshop while Offleash shows every file. A comment on a line is fixed and answered.](docs/images/demo.webp)
 
 *A real session, redrawn from its own messages, with the waiting cut.*
 
@@ -20,29 +20,32 @@ Not for vibe coders. If you don't look at the code, you don't need this.
 
 1. Download Offleash for Windows from the [releases](https://github.com/JtdeGraaf/offleash/releases). On Linux,
    [build it yourself](docs/guide.md#build-it-yourself). Linux is new and not tried on a real PC yet.
-2. Follow the [install guide](docs/install.md). Claude Code does most of it.
-3. Start a new Claude session.
+2. Follow the [install guide](docs/install.md). Your AI tool does most of it.
+3. Start a new session.
 
 ## Use it
 
-1. **Open.** Ask Claude: "open this in Offleash".
+1. **Open.** Ask your agent: "open this in Offleash".
 2. **Watch.** Click "Follow" to see every edit as it happens.
 3. **Review.** Click "Start reviewing". Changes are in the order the code runs. Click a name to see its code.
 4. **Comment.** Click the plus next to a line. Enter sends it. Ctrl+Enter keeps it until you send them all.
-5. **Fix.** Claude changes the code and answers your comment.
+5. **Fix.** The agent changes the code and answers your comment.
 
-More to ask Claude:
+More to ask:
 
 - "show me the worktree of ABC-142"
 - "group this review by feature"
 - "review https://github.com/a/b/pull/7 in Offleash"
 
-## How it works with Claude Code
+## How it works with your AI tool
 
-- **MCP server:** lets Claude open reviews, and read and answer your comments. You need this.
-- **Hooks:** bring your comments to Claude by themselves. Optional. Without them, say "handle my Offleash comments".
+- **MCP server:** lets it open reviews, and read and answer your comments. You need this.
+- **Hooks:** bring your comments to it by themselves. Optional. Without them, say "handle my Offleash comments".
 
 The install guide sets up both. [More about MCP and hooks](docs/guide.md#mcp-and-hooks).
+
+In theory, any AI tool that supports MCP works. I have only used and tested it with Claude Code, and the hooks are made for
+that one. [Set up another tool](docs/guide.md#other-ai-tools).
 
 ## Good to know
 
