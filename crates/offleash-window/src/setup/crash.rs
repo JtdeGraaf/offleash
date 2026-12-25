@@ -1,5 +1,7 @@
 //! Tells about a crash the next time Offleash opens.
 
+use std::path::Path;
+
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
@@ -22,6 +24,7 @@ impl Setup {
             if let Some(file) = looking.await {
                 // The window can be closed in the meantime.
                 let _ = setup.update(cx, |setup, cx| {
+                    setup.remember(crash_text(&file), cx);
                     setup.crash = Some(file);
                     cx.notify();
                 });
@@ -32,6 +35,7 @@ impl Setup {
 
     pub(super) fn show_crash(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let file = self.crash.clone()?;
+        let text = Label::new(crash_text(&file));
         let show = Button::new("show-crash")
             .small()
             .label(t!("setup.show_crash").to_string())
@@ -44,7 +48,10 @@ impl Setup {
                 setup.crash = None;
                 cx.notify();
             }));
-        let text = Label::new(t!("setup.crashed").to_string());
         Some(show_pop_up(text, vec![show, close], cx))
     }
+}
+
+fn crash_text(file: &Path) -> String {
+    t!("setup.crashed", file = file.display()).to_string()
 }

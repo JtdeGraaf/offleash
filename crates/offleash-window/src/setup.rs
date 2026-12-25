@@ -1,6 +1,7 @@
 //! What Offleash asks and tells about itself, in pop-ups in the lower right.
 
 mod crash;
+mod history;
 mod installing;
 mod updating;
 
@@ -16,12 +17,13 @@ use gpui_kit::{
     SharedString, Styled as _, Task, Window, div,
 };
 use offleash_core::installation::Installation;
+use offleash_core::messages::{Message, Messages};
 use offleash_core::settings::SettingsFile;
 use offleash_core::updates::Release;
 use rust_i18n::t;
 use semver::Version;
 
-use crate::background::run_in_background;
+use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::setup::installing::Install;
 use crate::setup::updating::Update;
@@ -30,6 +32,9 @@ pub struct Setup {
     data_folder: Arc<Path>,
     installation: Installation,
     settings: SettingsFile,
+    messages: BackgroundStore<Messages>,
+    /// The newest first.
+    history: Vec<Message>,
     /// What went wrong the last time.
     crash: Option<PathBuf>,
     install: Install,
@@ -55,10 +60,23 @@ enum StartMenu {
     Failed(SharedString),
 }
 
+impl StartMenu {
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::Quiet => None,
+            Self::Offered => Some(t!("setup.offer_start_menu").to_string()),
+            Self::Added => Some(t!("setup.in_start_menu").to_string()),
+            Self::Failed(problem) => Some(problem.to_string()),
+        }
+    }
+}
+
 impl Setup {
     pub fn new(installation: Installation, data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
         let mut setup = Self {
             settings: SettingsFile::in_folder(&data_folder),
+            messages: BackgroundStore::new(Messages::new(data_folder.clone()), cx),
+            history: Vec::new(),
             data_folder,
             installation,
             crash: None,
@@ -69,6 +87,7 @@ impl Setup {
             later: None,
             _looking_for_updates: Task::ready(()),
         };
+        setup.read_history(cx);
         setup.look_for_crash(cx);
         setup.look_what_to_offer(cx);
         setup._looking_for_updates = setup.keep_looking_for_updates(cx);
@@ -102,6 +121,9 @@ impl Setup {
 
     fn tell(&mut self, start_menu: StartMenu, cx: &mut Context<Self>) {
         self.start_menu = start_menu;
+        if let Some(text) = self.start_menu.text() {
+            self.remember(text, cx);
+        }
         cx.notify();
     }
 
@@ -142,6 +164,7 @@ impl Setup {
                 .label(t!("setup.close").to_string())
                 .on_click(cx.listener(|setup, _, _, cx| setup.tell(StartMenu::Quiet, cx)))
         };
+        let text = Label::new(self.start_menu.text()?);
         let (text, buttons) = match &self.start_menu {
             StartMenu::Quiet => return None,
             StartMenu::Offered => {
@@ -158,17 +181,10 @@ impl Setup {
                         setup.tell(StartMenu::Quiet, cx);
                         setup.never_offer_again(cx);
                     }));
-                let text = t!("setup.offer_start_menu").to_string();
-                (Label::new(text), vec![add, decline])
+                (text, vec![add, decline])
             }
-            StartMenu::Added => {
-                let text = t!("setup.in_start_menu").to_string();
-                (Label::new(text), vec![close()])
-            }
-            StartMenu::Failed(problem) => {
-                let text = Label::new(problem.clone()).text_color(cx.theme().danger);
-                (text, vec![close()])
-            }
+            StartMenu::Added => (text, vec![close()]),
+            StartMenu::Failed(_) => (text.text_color(cx.theme().danger), vec![close()]),
         };
         Some(show_pop_up(text, buttons, cx))
     }

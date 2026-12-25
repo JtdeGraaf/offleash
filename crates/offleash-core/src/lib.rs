@@ -20,6 +20,7 @@ pub mod installing;
 pub mod language;
 pub mod look;
 pub mod mcp;
+pub mod messages;
 pub mod moved;
 pub mod open_tabs;
 pub mod origin;

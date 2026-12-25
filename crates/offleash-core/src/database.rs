@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 15] = [
+const STEPS: [&str; 16] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -27,6 +27,7 @@ const STEPS: [&str; 15] = [
     include_str!("../database/13-open-tabs.sql"),
     include_str!("../database/14-needs-user.sql"),
     include_str!("../database/15-discussions.sql"),
+    include_str!("../database/16-messages.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -157,6 +158,7 @@ mod tests {
         "87ab544d2ece823d",
         "b83c29a5111709ab",
         "362cb8370469ab86",
+        "bfd0d38ad76d1c83",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -167,7 +169,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 9] = [
+    const SAVED: [Saved; 10] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -229,6 +231,12 @@ mod tests {
                      VALUES (1, 0, 'jan', 'Why?', 'https://a/1', 1)",
             read: "SELECT worktree || author || text FROM discussions JOIN discussion_messages ON discussion = id",
             expected: "shopjanWhy?",
+        },
+        Saved {
+            version: 16,
+            insert: "INSERT INTO messages (text, told_at) VALUES ('It crashed', 1)",
+            read: "SELECT text || told_at FROM messages",
+            expected: "It crashed1",
         },
     ];
 
