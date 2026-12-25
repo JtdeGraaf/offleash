@@ -1,6 +1,6 @@
 //! Finds a newer Offleash on GitHub, and puts it in the place of this one. It sends nothing about the user or their code.
 
-mod skill;
+pub(crate) mod skill;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ const LONGEST_CHECK: Duration = Duration::from_secs(60);
 const LONGEST_INSTALL_STEP: Duration = Duration::from_secs(15 * 60);
 /// Beside the program, because a file only moves in one go on the same drive.
 const WORK_FOLDER: &str = "offleash-update";
-const PROGRAM: &str = "offleash";
+pub(crate) const PROGRAM: &str = "offleash";
 const HOOKS_FILE: &str = "hooks.json";
 /// The hooks that came with this version. `scripts/package.sh` makes `hooks.json` from them in the same way.
 const HOOKS: &str = include_str!("../../../.claude/settings.json");
@@ -183,13 +183,18 @@ fn check_program(program: &Path, version: &Version) -> Result<(), UpdateError> {
 }
 
 fn has_other_hooks(new_file: &str) -> Result<bool, serde_json::Error> {
-    let known: Value = serde_json::from_str(&HOOKS.replace(HOOK_FOLDERS[0], HOOK_FOLDERS[1]))?;
     let new: Value = serde_json::from_str(new_file)?;
-    Ok(known["hooks"] != new["hooks"])
+    Ok(own_hooks()? != new["hooks"])
+}
+
+/// For a program in its own folder.
+pub(crate) fn own_hooks() -> Result<Value, serde_json::Error> {
+    let mut file: Value = serde_json::from_str(&HOOKS.replace(HOOK_FOLDERS[0], HOOK_FOLDERS[1]))?;
+    Ok(file["hooks"].take())
 }
 
 /// Windows doesn't overwrite a program that runs, but it does give it another name.
-fn replace_program(program: &Path, new: &Path) -> io::Result<()> {
+pub(crate) fn replace_program(program: &Path, new: &Path) -> io::Result<()> {
     remove_old_programs(program);
     let old = (0..)
         .map(|number| program.with_file_name(format!("{}{number}", old_name(program))))

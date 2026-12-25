@@ -126,6 +126,7 @@ fn a_crash_is_told_once(cx: &mut TestAppContext) {
 fn installation_in(folder: &Path) -> Installation {
     Installation {
         program: folder.join("offleash"),
+        folder: folder.to_owned(),
         start_menu: folder.to_owned(),
         skill: folder.join("skill"),
     }

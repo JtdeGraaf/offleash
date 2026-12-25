@@ -6,7 +6,7 @@ use std::{fs, io};
 use include_dir::{Dir, include_dir};
 
 /// As it came with this version.
-static SKILL: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../skills/offleash-pr");
+pub static SKILL: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../skills/offleash-pr");
 
 /// False when the installed one is not from this version, so it stays as it is. Without one, there is nothing to do.
 pub fn update_skill(installed: &Path, new: &Path) -> io::Result<bool> {
