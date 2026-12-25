@@ -1,6 +1,6 @@
 name: Release
 
-# A version tag such as 0.1.0 makes a release with the program in it.
+# A version tag such as 0.1.0 makes a release with the program for Windows and Linux in it.
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
@@ -9,30 +9,51 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    uses: ./.github/workflows/ci.yml
-
-  release:
-    needs: check
-    runs-on: windows-latest
-    timeout-minutes: 60
+  version:
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
-    defaults:
-      run:
-        shell: bash
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.tests.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Check that the tag is the version in Cargo.toml
         run: grep -qx "version = \"$GITHUB_REF_NAME\"" Cargo.toml
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Find out whether this commit was tested already
+        id: tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          echo "tested=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Build and pack
-        run: bash scripts/package.sh
+  check:
+    needs: version
+    if: needs.version.outputs.tested != 'true'
+    uses: ./.github/workflows/ci.yml
+
+  pack:
+    needs: version
+    uses: ./.github/workflows/pack.yml
+
+  release:
+    needs: [check, pack]
+    # Without this, a check that was not needed would stop it too.
+    if: ${{ !failure() && !cancelled() && needs.pack.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Make the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "Offleash $GITHUB_REF_NAME" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Offleash $GITHUB_REF_NAME" --generate-notes

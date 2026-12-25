@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           }
         ]
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           }
         ]
@@ -47,12 +47,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" wait",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" wait",
             "asyncRewake": true,
             "timeout": 604800
           }
@@ -64,7 +64,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           }
         ]
@@ -75,7 +75,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           }
         ]
@@ -86,7 +86,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "offleash=\"$HOME/.cargo/bin/offleash.exe\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
+            "command": "offleash=\"$HOME/.cargo/bin/offleash\"; [ ! -f \"$offleash\" ] || \"$offleash\" hook",
             "timeout": 10
           }
         ]

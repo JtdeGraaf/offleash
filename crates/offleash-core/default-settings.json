@@ -22,7 +22,7 @@
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "editor": {
-    "program": "code.cmd",
+    "program": "code",
     "arguments": ["--goto", "{path}:{line}"]
   },
   "sessionLink": "claude://resume?session={session}",

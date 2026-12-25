@@ -25,7 +25,7 @@ impl From<rusqlite::Error> for WindowError {
     }
 }
 
-/// Held by the program that has the window. Windows lets go of it even after a crash.
+/// Held by the program that has the window. The system lets go of it even after a crash.
 pub struct WindowLock(#[allow(dead_code)] File);
 
 /// Null when another program has the window already.

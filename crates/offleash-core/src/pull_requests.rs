@@ -12,7 +12,7 @@ use thiserror::Error;
 use crate::git::read_git;
 use crate::program::{ProgramError, find_program, hidden_command, take_answer};
 
-const PROGRAM: &str = "gh.exe";
+const PROGRAM: &str = "gh";
 const FIELDS: &str = "number,url,headRefName,isCrossRepository,state,isDraft,reviewDecision";
 /// Enough to find the merged ones that still have a worktree.
 const MOST_PULL_REQUESTS: &str = "100";

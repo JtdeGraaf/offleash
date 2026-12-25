@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn fills_in_the_file_and_the_line() {
-        let arguments = arguments_for(&editor("code.cmd"), Path::new("C:/a {line}/b.cs"), 12);
+        let arguments = arguments_for(&editor("code"), Path::new("C:/a {line}/b.cs"), 12);
 
         assert_eq!(arguments, ["--goto", "C:/a {line}/b.cs:12"]);
     }
@@ -69,11 +69,11 @@ mod tests {
         let open = |program: &str, file: &Path| open_in_editor(&editor(program), file, 1);
 
         assert!(matches!(
-            open("no-such-editor.exe", &here),
+            open("no-such-editor", &here),
             Err(EditorError::ProgramNotFound(_))
         ));
         assert!(matches!(
-            open("no-such-editor.exe", Path::new("C:/no/such/file")),
+            open("no-such-editor", Path::new("C:/no/such/file")),
             Err(EditorError::NoFile(_))
         ));
     }

@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-25 · Linux as well, from one program for all of it
+
+Offleash also runs on Linux. The release has one Linux program, built on AlmaLinux 9, for Red Hat 9, Ubuntu 22.04 and
+anything newer. There are no `.deb` and `.rpm` packages. Red Hat 8 is too old.
+**Why:** Jan asked for Linux. A program runs on the system it was built on and on newer ones, so one built on the oldest
+is enough. Packages for each kind of Linux are extra work that a prototype doesn't need.
+
 ## 2026-12-23 · Architecture rules are checks that fail the build
 
 Module circles, slow work on the thread that draws, limits in code, unused settings, long functions and changed database

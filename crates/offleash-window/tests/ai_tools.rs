@@ -5,7 +5,7 @@ mod repository;
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR_STR, Path};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -78,7 +78,7 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
     );
 
     let shown = json!({
-        "folder": path, "session_name": "Share a list", "file": "src\\Page.java", "line": 3
+        "folder": path, "session_name": "Share a list", "file": own_path("src/Page.java"), "line": 3
     });
     assert_eq!(
         tool.call("open_review", &shown),
@@ -203,7 +203,7 @@ fn an_ai_tool_arranges_the_groups() {
     assert_eq!(
         tool.call(
             "set_groups",
-            &arrange(&["src\\Store.java", "src/Page.java"])
+            &arrange(&[&own_path("src/Store.java"), "src/Page.java"])
         ),
         "Groups saved: 1. Changed files that are not in them: 1."
     );
@@ -394,4 +394,9 @@ impl Drop for AiTool {
         let _ = self.program.kill();
         let _ = self.program.wait();
     }
+}
+
+/// As an AI tool on this PC can write it.
+fn own_path(path: &str) -> String {
+    path.replace('/', MAIN_SEPARATOR_STR)
 }

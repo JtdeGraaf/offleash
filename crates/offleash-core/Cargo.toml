@@ -2,6 +2,7 @@
 name = "offleash-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -27,6 +28,12 @@ tree-sitter-c-sharp = "0.23.5"
 tree-sitter-java = "0.23.5"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
+
+[target.'cfg(windows)'.dependencies]
+open = { version = "5", features = ["shellexecute-on-windows"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rustix = { version = "1.1.7", features = ["event"] }
 
 [dev-dependencies]
 memory-stats = "1.2.0"

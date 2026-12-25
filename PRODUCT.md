@@ -6,7 +6,7 @@
 
 adaptive
 
-A native Windows desktop app, not a website and not a mobile app. The schema has no value for desktop.
+A native desktop app for Windows and Linux, not a website and not a mobile app. The schema has no value for desktop.
 
 ## Users
 

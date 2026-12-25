@@ -2,7 +2,7 @@
 
 # Offleash
 
-A light Windows desktop app that shows code changes in the order the code runs: live while an agent builds them, and
+A light desktop app for Windows and Linux that shows code changes in the order the code runs: live while an agent builds them, and
 again when they are ready for review. It opens local worktrees and pull requests from Bitbucket and GitHub.
 
 There is no AI in the program. AI tools can control it from outside through MCP.
@@ -13,8 +13,8 @@ To use it without building it, see [Install Offleash](docs/install.md).
 
 ## Build and run
 
-You need git, [Rust](https://rustup.rs/) and the Visual Studio Build Tools with the "Desktop development with C++"
-workload. `rust-toolchain.toml` picks the Rust version.
+You need git and [Rust](https://rustup.rs/). On Windows also the Visual Studio Build Tools with the "Desktop development
+with C++" workload, and on Linux a C compiler and the libraries that `.github/workflows/ci.yml` installs. `rust-toolchain.toml` picks the Rust version.
 
 ```
 cargo run
@@ -23,8 +23,8 @@ cargo test --workspace
 
 The first build compiles GPUI and takes a while.
 
-For a release, set `version` in `Cargo.toml`, commit, and push a tag with the same number, such as `0.1.0`. GitHub then
-tests it and makes a release with a zip. `bash scripts/package.sh` makes the same zip on your own PC.
+For a release, set `version` in `Cargo.toml`, commit and push. When CI is green, push a tag with the same number, such as
+`0.1.0`. GitHub then makes a release for Windows and Linux. It tests again when CI did not pass for that commit. `bash scripts/package.sh` packs the one for your own system.
 
 ## Documents
 
@@ -47,6 +47,8 @@ Then let Claude Code use it in all your projects, with the full path to the prog
 ```
 claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe mcp
 ```
+
+On Linux that is `/home/<you>/.cargo/bin/offleash`.
 
 Claude can now open Offleash on the worktree it works in, find and show another worktree, and read and handle your
 comments. This also works while Offleash is closed. Ask for example "open this in Offleash", "show me the worktree of
@@ -121,7 +123,8 @@ the one it is stacked on, like its pull request. Branches without a worktree wor
 
 ## Your editor
 
-F4 and "Edit" open Visual Studio Code. For another editor, add it to `%APPDATA%\Offleash\settings.json`, such as Rider:
+F4 and "Edit" open Visual Studio Code. For another editor, add it to `settings.json` in
+`%APPDATA%\Offleash`, or on Linux in `~/.local/share/Offleash`. For Rider:
 
 ```json
 "editor": {
@@ -139,3 +142,7 @@ Claude doesn't document this link; if it changes, change `sessionLink` in the sa
 
 `offleash` opens the inbox, and `offleash open <worktree folder> [<base branch or commit>]` a worktree. Both use the
 window that is already open.
+
+## License
+
+[Apache License 2.0](LICENSE).

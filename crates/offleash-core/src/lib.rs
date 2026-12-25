@@ -21,6 +21,7 @@ pub mod moved;
 pub mod open_tabs;
 pub mod origin;
 mod patch;
+pub mod platform;
 mod program;
 pub mod pull_requests;
 pub mod reviewed;

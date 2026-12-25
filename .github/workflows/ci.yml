@@ -1,14 +1,26 @@
 name: CI
 
+# Not for documents. The .md files in the crates are texts of the program, so those do count.
 on:
   push:
     branches: [main]
+    paths-ignore: ["*.md", "docs/**"]
   pull_request:
-  # The release runs it first.
+    paths-ignore: ["*.md", "docs/**"]
+  # The release runs it when a commit was not tested yet.
   workflow_call:
 
 permissions:
   contents: read
+
+# A new push to a pull request makes the run of the previous one useless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Information for a debugger, which is not used here, is most of what gets built and cached.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   format:
@@ -19,20 +31,40 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-  # Windows, because that is where Offleash runs.
   build-and-test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, ubuntu-latest]
+        # Both compile everything in their own way, so they don't wait for each other.
+        task: [lint, test]
+    name: ${{ matrix.task }} (${{ matrix.system }})
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install the libraries a Linux window needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.task }}
+          # Other branches and tags can only use the cache of main.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint
+        if: matrix.task == 'lint'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test
-        run: cargo test --workspace --locked
+      # The other steps also turn on what only tests need.
+      - name: Check the app without its tests
+        if: matrix.task == 'lint' && runner.os == 'Linux'
+        run: cargo check --package offleash-window --locked
 
-      - name: Build the app
-        run: cargo build --package offleash-window --locked
+      - name: Test
+        if: matrix.task == 'test'
+        run: cargo test --workspace --locked

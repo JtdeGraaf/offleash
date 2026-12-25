@@ -30,7 +30,7 @@ at least 4.5:1 contrast, also on added and removed lines.
 
 ## Typography
 
-One Windows system font for the interface and one monospace font for code, line numbers and nothing else. Weight and
+One of the system's own fonts for the interface and one monospace font for code, line numbers and nothing else. Weight and
 grey level make the hierarchy; sizes stay close together.
 
 ## Layout

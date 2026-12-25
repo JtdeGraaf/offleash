@@ -21,7 +21,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | --- | --- |
 | Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
 | The core has no window library | `tests/architecture.rs` |
-| Only `database.rs` opens the database, and only `program.rs` starts programs | `tests/architecture.rs` |
+| Only `database.rs` opens the database, and only `program.rs` and `platform/` start programs | `tests/architecture.rs` |
+| Only `platform.rs` knows whether it runs on Windows or Linux | `tests/architecture.rs` |
 | The window reads no files, and has no colours in code | `tests/architecture.rs` |
 | Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
@@ -34,6 +35,16 @@ A rule that a program can check is a check that fails the build, not only a sent
 
 When a check stands in the way, change the code. Change the check only together with the rule, in
 [decisions.md](decisions.md).
+
+## Windows and Linux
+
+`platform.rs` in the core has everything that differs, with one file for each system and the same functions in both. The
+rest of the code calls those and never asks which system it is on. A new difference goes there too, in both files.
+
+- What is only another name is data, not code: `assets/themes/fonts.json` lists fonts of both systems, and the first one
+  on the PC is used. Programs are named without an ending, such as `code` and `gh`.
+- `scripts/platform.sh` is the same for the scripts.
+- `shell.rs` shows a title bar only when the desktop leaves that to the program, as GNOME does.
 
 ## The review screen
 

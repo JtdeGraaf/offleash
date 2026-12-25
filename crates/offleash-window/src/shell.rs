@@ -9,10 +9,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::label::Label;
+use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::{
-    App, AppContext as _, AsyncWindowContext, Context, Entity, FocusHandle,
+    App, AppContext as _, AsyncWindowContext, Context, Decorations, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, ScrollHandle,
     SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
 };
@@ -401,10 +401,14 @@ impl Render for Shell {
         });
         let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
         let shown = shown.map(|open| open.review.clone());
+        // Some Linux desktops, such as GNOME, leave the title bar to the program.
+        let has_no_title_bar = matches!(window.window_decorations(), Decorations::Client { .. });
+        let title_bar = has_no_title_bar.then(|| TitleBar::new().child(t!("app.name").to_string()));
         let page = div()
             .flex()
             .flex_col()
             .size_full()
+            .children(title_bar)
             .child(self.show_tabs(cx));
         let page = page.children(notice).child(match &shown {
             Some(review) => div().flex_1().min_h_0().child(review.clone()),

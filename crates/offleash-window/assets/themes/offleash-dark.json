@@ -5,9 +5,7 @@
     {
       "name": "Offleash Dark",
       "mode": "dark",
-      "font.family": "Segoe UI Variable Text",
       "font.size": 14,
-      "mono_font.family": "Cascadia Mono",
       "mono_font.size": 13,
       "radius": 5,
       "radius.lg": 6,

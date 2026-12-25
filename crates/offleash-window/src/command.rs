@@ -1,10 +1,8 @@
 //! What the program does when an AI tool or a terminal starts it with a command.
 
 use std::error::Error;
-use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::os::windows::io::AsHandle as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::exit;
 use std::time::Duration;
 use std::{env, fs, thread};
@@ -12,6 +10,7 @@ use std::{env, fs, thread};
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentError, WorktreeKey};
 use offleash_core::mcp::{ask_for_window, serve};
+use offleash_core::platform::{check_reader, start_alone};
 use offleash_core::sessions::{Sessions, current_session, session_process};
 use offleash_core::settings::{SettingsFile, find_data_folder};
 use offleash_core::window::WindowRequest;
@@ -49,11 +48,9 @@ pub fn wait() -> Result<(), Box<dyn Error>> {
         output.write_all(text.as_bytes())?;
         output.flush()
     };
-    let output = File::from(io::stdout().as_handle().try_clone_to_owned()?);
     let pause = || {
         thread::sleep(Duration::from_millis(settings.refresh_milliseconds));
-        // Writing nothing still fails when nobody reads any more.
-        (&output).write(&[]).map(|_| ())
+        check_reader(&io::stdout())
     };
     let waited = wait_for_comments(
         &input,
@@ -90,8 +87,7 @@ pub fn open(folder: &str, base: Option<&String>) -> Result<(), Box<dyn Error>> {
     ask_for_window(&data_folder, &request, start_window)
 }
 
-/// Starts this program again, on its own: it must outlive the AI tool, and not hold on to its input and output.
+/// Starts this program again. It must outlive the AI tool.
 fn start_window() -> io::Result<()> {
-    let program: PathBuf = env::current_exe()?;
-    open::that_detached(program)
+    start_alone(&env::current_exe()?)
 }

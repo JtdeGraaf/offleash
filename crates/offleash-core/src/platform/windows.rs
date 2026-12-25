@@ -1,0 +1,76 @@
+use std::fs::File;
+use std::io::{self, Stdout, Write as _};
+use std::os::windows::io::AsHandle as _;
+use std::os::windows::process::CommandExt as _;
+use std::path::Path;
+use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const PROGRAM_ENDINGS: [&str; 3] = [".exe", ".cmd", ".bat"];
+/// Windows puts it in front of a full path.
+const PATH_MARK: &str = r"\\?\";
+
+/// Without this Windows opens a console for every command, because the app has none itself.
+pub(crate) fn hide_console(command: &mut Command) {
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// How the file of a program can be called. `code` is `code.cmd`.
+pub(crate) fn file_names(program: &str) -> Vec<String> {
+    if Path::new(program).extension().is_some() {
+        return vec![program.to_owned()];
+    }
+    PROGRAM_ENDINGS
+        .map(|ending| format!("{program}{ending}"))
+        .into()
+}
+
+pub(crate) fn is_program(file: &Path) -> bool {
+    file.is_file()
+}
+
+/// The path as git writes it.
+pub(crate) fn with_slashes(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+/// The path as the user knows it.
+pub(crate) fn without_path_mark(path: &str) -> &str {
+    let is_drive = |path: &&str| path.as_bytes().get(1) == Some(&b':');
+    path.strip_prefix(PATH_MARK)
+        .filter(is_drive)
+        .unwrap_or(path)
+}
+
+/// Fails when nobody reads the output any more.
+pub fn check_reader(output: &Stdout) -> io::Result<()> {
+    // Writing nothing still fails then.
+    let mut output = File::from(output.as_handle().try_clone_to_owned()?);
+    output.write(&[]).map(|_| ())
+}
+
+/// Starts a program that outlives this one, and doesn't hold on to its input and output.
+pub fn start_alone(program: &Path) -> io::Result<()> {
+    open::that_detached(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_can_be_named_without_its_ending() {
+        assert_eq!(file_names("code"), ["code.exe", "code.cmd", "code.bat"]);
+        assert_eq!(file_names("rider64.exe"), ["rider64.exe"]);
+    }
+
+    #[test]
+    fn paths_are_shown_as_the_user_knows_them() {
+        assert_eq!(without_path_mark(r"\\?\C:\code\shop"), r"C:\code\shop");
+        assert_eq!(
+            without_path_mark(r"\\?\UNC\server\shop"),
+            r"\\?\UNC\server\shop"
+        );
+        assert_eq!(with_slashes(r"src\Page.java"), "src/Page.java");
+    }
+}

@@ -105,7 +105,7 @@ impl SavedSession {
     }
 }
 
-/// Null when Windows doesn't tell. Then every program counts as running.
+/// Null when the system doesn't tell. Then every program counts as running.
 struct RunningPrograms(Option<System>);
 
 impl RunningPrograms {
@@ -124,7 +124,7 @@ impl RunningPrograms {
         Self(system)
     }
 
-    /// Windows gives the number of a program that ended to a new one.
+    /// The system gives the number of a program that ended to a new one.
     fn has(&self, process: u32, since: i64) -> bool {
         let Some(system) = &self.0 else {
             return true;

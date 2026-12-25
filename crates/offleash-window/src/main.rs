@@ -35,6 +35,9 @@ use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+/// Linux finds the icon with it, in `offleash.desktop`.
+const APP_ID: &str = "offleash";
+
 const USAGE: &str =
     "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait]";
 
@@ -81,6 +84,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
                 title: Some(t!("app.name").to_string().into()),
                 ..Default::default()
             }),
+            app_id: Some(APP_ID.to_owned()),
             ..Default::default()
         };
         open_window(options, cx, |window, cx| {
