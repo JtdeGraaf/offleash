@@ -9,8 +9,7 @@ For a 64-bit Intel or AMD PC with git and Claude Code. Rust is not needed.
 ## Do this yourself
 
 1. Download `offleash-<version>-windows-x64.zip`, or `offleash-<version>-linux-x64.tar.gz`, from the
-   [releases](https://github.com/JtdeGraaf/offleash/releases) and unpack it. The repository is private, so sign in to
-   GitHub first.
+   [releases](https://github.com/JtdeGraaf/offleash/releases) and unpack it.
 2. Copy `offleash.exe` to a new folder `.offleash` in your user folder: `C:\Users\<you>\.offleash\offleash.exe`.
    On Linux that is `~/.offleash/offleash`.
 3. Start it once with a double click, or on Linux from a terminal, and leave it open. The

@@ -142,3 +142,7 @@ Claude doesn't document this link; if it changes, change `sessionLink` in the sa
 
 `offleash` opens the inbox, and `offleash open <worktree folder> [<base branch or commit>]` a worktree. Both use the
 window that is already open.
+
+## License
+
+[Apache License 2.0](LICENSE).
