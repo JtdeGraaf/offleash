@@ -62,6 +62,7 @@ fn install_old_program() -> (TempDir, Installation) {
     fs::copy(PROGRAM, &program).unwrap();
     let installation = Installation {
         program,
+        folder: folder.path().to_owned(),
         start_menu: folder.path().join("menu"),
         skill: folder.path().join("skill"),
     };
