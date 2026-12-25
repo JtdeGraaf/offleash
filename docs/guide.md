@@ -45,7 +45,10 @@ A hook is a command that Claude Code runs at a fixed moment:
 To check them: `claude mcp list` shows `offleash` as connected, and `/hooks` in Claude lists the hooks. Restart sessions
 that were already open.
 
-Other AI tools can use the MCP server, but not the hooks. Most need something like this:
+### Other AI tools
+
+In theory, any AI tool that supports MCP works, but only Claude Code is tested. The hooks don't work there, so say "handle
+my Offleash comments" yourself. Most tools need something like this:
 
 ```json
 { "mcpServers": { "offleash": { "command": "C:/Users/<you>/.offleash/offleash.exe", "args": ["mcp"] } } }

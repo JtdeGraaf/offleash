@@ -44,6 +44,10 @@ More to ask Claude:
 
 The install guide sets up both. [More about MCP and hooks](docs/guide.md#mcp-and-hooks).
 
+**Another AI tool?** In theory, any tool that supports MCP works. I have only used and tested Offleash with Claude Code. The
+hooks are only for Claude Code, so tell another tool yourself to handle your comments.
+[Set up another tool](docs/guide.md#other-ai-tools).
+
 ## Good to know
 
 - There is no AI in Offleash, and it never changes your code.
