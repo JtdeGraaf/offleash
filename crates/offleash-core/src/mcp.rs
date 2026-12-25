@@ -30,7 +30,7 @@ use crate::window::{WindowRequest, WindowRequests, claim_window};
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
 
 /// Starts the program that shows the window.
-pub type StartWindow = fn() -> io::Result<()>;
+pub type StartWindow = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 
 /// Serves the tools over standard input and output, until the AI tool hangs up.
 pub fn serve(data_folder: PathBuf, start_window: StartWindow) -> Result<(), Box<dyn error::Error>> {
@@ -258,7 +258,7 @@ impl OffleashTools {
             path: asked.file.map(|file| with_slashes(&file)),
             line: asked.line,
         };
-        ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
+        ask_for_window(&self.data_folder, &request, &self.start_window).map_err(as_text)?;
         Ok(format!("Offleash shows {shown}."))
     }
 
@@ -377,7 +377,7 @@ impl ServerHandler for OffleashTools {
 pub fn ask_for_window(
     data_folder: &Path,
     request: &WindowRequest,
-    start_window: StartWindow,
+    start_window: &StartWindow,
 ) -> Result<(), Box<dyn error::Error>> {
     if let Some(worktree) = &request.worktree {
         // The review opens just as well without it.

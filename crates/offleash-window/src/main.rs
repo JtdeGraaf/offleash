@@ -40,8 +40,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 /// Linux finds the icon with it, in `offleash.desktop`.
 const APP_ID: &str = "offleash";
 
-const USAGE: &str =
-    "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait]";
+const USAGE: &str = "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait | version]";
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -50,6 +49,10 @@ fn main() {
         [] => show_window(),
         ["open", folder] => command::open(folder, None),
         ["open", folder, _] => command::open(folder, arguments.last()),
+        ["version"] => {
+            command::version();
+            Ok(())
+        }
         ["mcp"] => command::mcp(),
         ["hook"] => command::hook(),
         ["wait"] => command::wait(),

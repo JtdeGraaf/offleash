@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use std::{env, thread};
 
-use crate::platform::{file_names, hide_console, is_program};
+use crate::platform::{file_names, hide_console, is_program, system_folder};
 use crate::screen_thread::expect_slow_work_allowed;
 
 /// Even the whole history of a large repository takes less.
@@ -41,18 +41,34 @@ pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
         .find(|program| is_program(program))
 }
 
+/// One that comes with the system, and not another one with the same name.
+pub(crate) fn find_system_program(name: &str) -> Option<PathBuf> {
+    let Some(folder) = system_folder() else {
+        return find_program(name);
+    };
+    let programs = file_names(name).into_iter().map(|name| folder.join(name));
+    programs.into_iter().find(|program| is_program(program))
+}
+
 /// What a program prints, when it was started with both of its outputs piped.
-pub(crate) fn take_answer(mut running: Child) -> Result<Vec<u8>, ProgramError> {
+pub(crate) fn take_answer(running: Child) -> Result<Vec<u8>, ProgramError> {
+    take_answer_within(running, LONGEST_WAIT)
+}
+
+pub(crate) fn take_answer_within(
+    mut running: Child,
+    longest_wait: Duration,
+) -> Result<Vec<u8>, ProgramError> {
     let answer = read_aside(running.stdout.take());
     let reason = read_aside(running.stderr.take());
-    let Ok(answer) = answer.recv_timeout(LONGEST_WAIT) else {
+    let Ok(answer) = answer.recv_timeout(longest_wait) else {
         // Such as a folder on a network drive that is gone. It can have stopped by itself just now.
         let _ = running.kill();
-        return Err(ProgramError::NoAnswer(LONGEST_WAIT.as_secs()));
+        return Err(ProgramError::NoAnswer(longest_wait.as_secs()));
     };
     let status = running.wait().map_err(ProgramError::NotStarted)?;
     if !status.success() {
-        let reason = reason.recv_timeout(LONGEST_WAIT).unwrap_or_default();
+        let reason = reason.recv_timeout(longest_wait).unwrap_or_default();
         let reason = String::from_utf8_lossy(&reason).trim().to_owned();
         return Err(ProgramError::Failed(reason));
     }

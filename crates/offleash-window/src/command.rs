@@ -4,15 +4,17 @@ use std::error::Error;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::process::exit;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs, thread};
 
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentError, WorktreeKey};
-use offleash_core::mcp::{ask_for_window, serve};
+use offleash_core::mcp::{StartWindow, ask_for_window, serve};
 use offleash_core::platform::{check_reader, start_alone};
 use offleash_core::sessions::{Sessions, current_session, session_process};
 use offleash_core::settings::{SettingsFile, find_data_folder};
+use offleash_core::updates::current_version;
 use offleash_core::window::WindowRequest;
 
 /// How a hook in the background tells Claude Code to go on.
@@ -67,7 +69,7 @@ pub fn wait() -> Result<(), Box<dyn Error>> {
 
 /// Offers the MCP tools to the program that started this one.
 pub fn mcp() -> Result<(), Box<dyn Error>> {
-    serve(find_data_folder()?, start_window)
+    serve(find_data_folder()?, start_window()?)
 }
 
 /// Shows a worktree in the open window, or in a new one.
@@ -84,10 +86,17 @@ pub fn open(folder: &str, base: Option<&String>) -> Result<(), Box<dyn Error>> {
         base: base.cloned(),
         ..Default::default()
     };
-    ask_for_window(&data_folder, &request, start_window)
+    ask_for_window(&data_folder, &request, &start_window()?)
 }
 
 /// Starts this program again. It must outlive the AI tool.
-fn start_window() -> io::Result<()> {
-    start_alone(&env::current_exe()?)
+fn start_window() -> io::Result<StartWindow> {
+    // Looked up now, because an update gives this program another name.
+    let program = env::current_exe()?;
+    Ok(Arc::new(move || start_alone(&program)))
+}
+
+/// An update asks a new version for it, to see that it works.
+pub fn version() {
+    println!("{}", current_version());
 }

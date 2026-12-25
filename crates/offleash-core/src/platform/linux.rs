@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Stdout};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
@@ -21,6 +21,16 @@ pub(crate) fn hide_console(_: &mut Command) {}
 /// How the file of a program can be called.
 pub(crate) fn file_names(program: &str) -> Vec<String> {
     vec![program.to_owned()]
+}
+
+/// What `scripts/package.sh` calls the release for this system.
+pub(crate) fn release_file(version: &str) -> String {
+    format!("offleash-{version}-linux-x64.tar.gz")
+}
+
+/// Null, because the programs of the system are on `PATH`.
+pub(crate) fn system_folder() -> Option<PathBuf> {
+    None
 }
 
 pub(crate) fn is_program(file: &Path) -> bool {
