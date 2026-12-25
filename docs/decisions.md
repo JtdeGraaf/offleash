@@ -3,6 +3,15 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-25 · Updates with one click, from GitHub
+
+Offleash looks for a new version when it opens and once a day, and installs it only after a click. It needs no login and
+sends nothing about the user. The hash from GitHub is checked, but releases are not signed with a key of our own.
+**Why:** Jan wants updates without a new install each time. The program isn't signed, so replacing it without asking could
+alarm Windows or a company's IT department. The hash catches a broken download, not a GitHub account that was taken over;
+that needs a key that has to be kept safe. winget only works on Windows, and can't replace a program that Claude sessions
+are using.
+
 ## 2026-12-25 · Linux as well, from one program for all of it
 
 Offleash also runs on Linux. The release has one Linux program, built on AlmaLinux 9, for Red Hat 9, Ubuntu 22.04 and

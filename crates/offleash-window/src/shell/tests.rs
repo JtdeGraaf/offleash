@@ -1,8 +1,11 @@
 //! The whole window with real worktrees, used the way a reader does.
 
+use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
+use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
-use std::{env, fs};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -29,6 +32,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(20);
 const SETTINGS: &str = r#"{
     "refreshMilliseconds": 20,
     "pullRequestRefreshSeconds": 100000,
+    "updates": { "check": false },
     "watch": { "quietMilliseconds": 20, "longestWaitMilliseconds": 50, "checkMilliseconds": 20 }
 }"#;
 
@@ -102,6 +106,51 @@ fn the_start_menu_is_not_offered_again_after_a_no(cx: &mut TestAppContext) {
         assert!(window.try_find("add-to-start-menu").is_none());
     });
     assert_eq!(fs::read_dir(start_menu.path()).unwrap().count(), 0);
+}
+
+#[gpui_kit::test]
+fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
+    let folder = TempDir::new().unwrap();
+    let mut program = Program::start_installed_with(folder.path(), &serve_newer_version(), cx);
+    let is_offered = |window: &mut Window| window.try_find("install-update").is_some();
+    program.wait_for("the offer", |window, _| is_offered(window));
+
+    // There is no such file, so installing it fails and can be tried again.
+    program.click("install-update");
+    program.wait_for("the end of the update", |window, _| is_offered(window));
+    program.click("update-later");
+
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!is_offered(window));
+    });
+}
+
+/// Gives back settings that look for updates there.
+fn serve_newer_version() -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    let files = ["windows-x64.zip", "linux-x64.tar.gz"].map(|system| {
+        serde_json::json!({
+            "name": format!("offleash-99.0.0-{system}"),
+            "browser_download_url": "http://127.0.0.1:1/missing",
+            "digest": "sha256:0",
+        })
+    });
+    let latest = serde_json::json!({ "tag_name": "99.0.0", "html_url": address, "assets": files });
+    let latest = latest.to_string();
+    thread::spawn(move || {
+        for asked in server.incoming() {
+            let mut asked = asked.unwrap();
+            // Hanging up on a request that was not read counts as an error.
+            let mut lines = BufReader::new(asked.try_clone().unwrap()).lines();
+            lines.find(|line| line.as_ref().unwrap().is_empty());
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", latest.len());
+            write!(asked, "{head}\r\n\r\n{latest}").unwrap();
+        }
+    });
+    let updates = serde_json::json!({ "check": true, "source": address });
+    SETTINGS.replace(r#"{ "check": false }"#, &updates.to_string())
 }
 
 #[gpui_kit::test]
@@ -697,22 +746,27 @@ impl<'a> Program<'a> {
 
     /// As if Offleash is installed with this start menu.
     fn start_installed(start_menu: &Path, cx: &'a mut TestAppContext) -> Self {
+        Self::start_installed_with(start_menu, SETTINGS, cx)
+    }
+
+    fn start_installed_with(start_menu: &Path, settings: &str, cx: &'a mut TestAppContext) -> Self {
         let installation = Installation {
-            program: env::current_exe().unwrap(),
+            program: start_menu.join("offleash"),
             start_menu: start_menu.to_owned(),
             skill: start_menu.join("skill"),
         };
-        Self::open_window(TempDir::new().unwrap(), Some(installation), cx)
+        Self::open_window(TempDir::new().unwrap(), Some(installation), settings, cx)
     }
 
     /// With what was saved in this data folder before.
     fn start_with(data: TempDir, cx: &'a mut TestAppContext) -> Self {
-        Self::open_window(data, None, cx)
+        Self::open_window(data, None, SETTINGS, cx)
     }
 
     fn open_window(
         data: TempDir,
         installation: Option<Installation>,
+        settings: &str,
         cx: &'a mut TestAppContext,
     ) -> Self {
         // Git and the watch run on their own threads.
@@ -722,7 +776,7 @@ impl<'a> Program<'a> {
             crate::review::bind_keys(cx);
             bind_keys(cx);
         });
-        fs::write(data.path().join("settings.json"), SETTINGS).unwrap();
+        fs::write(data.path().join("settings.json"), settings).unwrap();
         let lock = claim_window(data.path()).unwrap().unwrap();
         let screen = ScreenThread::begin();
         let mut shell = None;

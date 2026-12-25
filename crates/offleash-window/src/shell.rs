@@ -5,7 +5,7 @@ mod tabs;
 mod tests;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,16 +18,17 @@ use gpui_kit::{
 };
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::installation::Installation;
+use offleash_core::platform::start_alone;
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::{Settings, SettingsFile};
-use offleash_core::window::{WindowLock, WindowRequest, WindowRequests};
+use offleash_core::window::{WindowLock, WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
-use crate::setup::Setup;
+use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 
@@ -61,7 +62,8 @@ pub struct Shell {
     focus: FocusHandle,
     notice: Option<SharedString>,
     _listening: Task<()>,
-    _lock: WindowLock,
+    /// Null while a new version takes over.
+    lock: Option<WindowLock>,
 }
 
 impl Shell {
@@ -88,8 +90,7 @@ impl Shell {
         .detach();
 
         let settings = SettingsFile::in_folder(&data_folder);
-        let setup =
-            installation.map(|installation| cx.new(|cx| Setup::new(installation, settings, cx)));
+        let setup = installation.map(|installation| Self::set_up(installation, settings, cx));
         let mut shell = Self {
             _listening: Self::listen(data_folder.clone(), window, cx),
             data_folder,
@@ -102,7 +103,7 @@ impl Shell {
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             notice: None,
-            _lock: lock,
+            lock: Some(lock),
         };
         shell.show_inbox(cx);
         // Everything that changes a tab also draws the window again.
@@ -114,6 +115,49 @@ impl Shell {
                 .unwrap_or(true)
         });
         shell
+    }
+
+    fn set_up(
+        installation: Installation,
+        settings: SettingsFile,
+        cx: &mut Context<Self>,
+    ) -> Entity<Setup> {
+        let program = installation.program.clone();
+        let setup = cx.new(|cx| Setup::new(installation, settings, cx));
+        cx.subscribe(&setup, move |shell, _, _: &RestartAsked, cx| {
+            shell.restart(program.clone(), cx);
+        })
+        .detach();
+        setup
+    }
+
+    /// Never with a comment that isn't saved, just like closing.
+    fn restart(&mut self, program: PathBuf, cx: &mut Context<Self>) {
+        if !self.can_close(cx) {
+            return;
+        }
+        let Some(lock) = self.lock.take() else {
+            return;
+        };
+        let data_folder = self.data_folder.clone();
+        let starting = run_in_background(cx, move || {
+            // The new window only opens when no other one has it.
+            drop(lock);
+            start_alone(&program).map_err(|reason| (reason, claim_window(&data_folder)))
+        });
+        cx.spawn(async move |shell, cx| {
+            let Err((reason, lock)) = starting.await else {
+                cx.update(|cx| cx.quit());
+                return;
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                shell.lock = lock.ok().flatten();
+                let text = t!("window.not_restarted", reason = reason).to_string();
+                shell.notice = Some(text.into());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Does what other programs ask for, starting with what this window was opened for.

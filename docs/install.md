@@ -53,8 +53,9 @@ read here, stop and ask.
 
 ## Good to know
 
-- Offleash itself sends nothing over the internet, and never changes your code. Only when the
-  [GitHub CLI](https://cli.github.com) is installed does it ask that for the status of pull requests. Comments go to Claude
+- Offleash never changes your code, and sends nothing about you or your code over the internet. Once a day it asks GitHub
+  for the newest version of Offleash. When the [GitHub CLI](https://cli.github.com) is installed, it also asks that for the
+  status of pull requests. Comments go to Claude
   Code, which sends them to Anthropic like everything else you ask it.
 - Your comments and settings are in `%APPDATA%\Offleash`, or on Linux in `~/.local/share/Offleash`.
 - Repositories come into the inbox when you add them there, or when Claude opens one.
@@ -75,8 +76,17 @@ read here, stop and ask.
 
 ## Update
 
-Unpack the new version, close Offleash and all Claude sessions, and replace `offleash.exe` and the skill. Your comments
-stay.
+Offleash tells you when there is a new version. Click "Update": it downloads the version, checks it, replaces itself and
+starts again. Your comments stay, and so does the old version when something goes wrong.
+
+- Claude sessions that are open keep the old version. When they can't read your comments any more, start them again.
+- The skill is updated too, unless you changed it.
+- Offleash never changes your Claude settings. It tells you when there are new hooks: download the release, and do step 4
+  of "For Claude" again.
+- To never look for a new version, put `"updates": { "check": false }` in `settings.json`.
+
+Version 0.1.0 can't do this yet. Unpack the new version, close Offleash and all Claude sessions, and replace
+`offleash.exe` and the skill yourself.
 
 ## Remove
 

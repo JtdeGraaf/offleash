@@ -78,6 +78,7 @@ pub struct Settings {
     pub comment_starts: Vec<String>,
     /// Whether to offer a place in the start menu while there is none.
     pub offer_start_menu: bool,
+    pub updates: UpdateSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
     /// Opens an AI session in its own program. `{session}` is filled in.
@@ -99,6 +100,16 @@ pub struct EditorSettings {
     pub program: String,
     /// `{path}` and `{line}` are filled in.
     pub arguments: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UpdateSettings {
+    /// Whether to look for a newer version at all.
+    pub check: bool,
+    pub every_hours: u64,
+    /// Tells about the latest release, in the way of GitHub.
+    pub source: String,
 }
 
 /// How much of git's history is read, and when a file counts as one that usually changes along with another.
