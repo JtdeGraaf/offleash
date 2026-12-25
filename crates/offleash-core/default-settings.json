@@ -22,6 +22,11 @@
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "offerStartMenu": true,
+  "updates": {
+    "check": true,
+    "everyHours": 24,
+    "source": "https://api.github.com/repos/JtdeGraaf/offleash/releases/latest"
+  },
   "editor": {
     "program": "code",
     "arguments": ["--goto", "{path}:{line}"]

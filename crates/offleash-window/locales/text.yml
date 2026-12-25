@@ -48,6 +48,28 @@ inbox:
   pull_requests_not_read:
     en: "The pull requests of %{path} could not be read: %{reason}"
 setup:
+  update_found:
+    en: "Offleash %{version} is out."
+  update:
+    en: Update
+  news:
+    en: "What's new"
+  later:
+    en: Later
+  updating:
+    en: "Installing Offleash %{version}…"
+  update_failed:
+    en: "Offleash %{version} was not installed. %{reason}"
+  try_again:
+    en: Try again
+  updated:
+    en: "Offleash %{version} is installed. Restart it to use it."
+  restart:
+    en: Restart
+  skill_left:
+    en: "Your offleash-pr skill stayed as it was, because it isn't the one that came with Offleash."
+  hooks_left:
+    en: The hooks for Claude Code changed. The install guide tells how to add the new ones.
   offer_start_menu:
     en: Put Offleash in the start menu?
   add_to_start_menu:
@@ -350,6 +372,8 @@ search:
   position_of_many:
     en: "%{number} of more than %{count}"
 window:
+  not_restarted:
+    en: "The new version could not be started: %{reason}. Close Offleash and open it again."
   not_reachable:
     en: "AI tools can't open worktrees here: %{reason}"
   not_shown:

@@ -1,24 +1,38 @@
 //! What Offleash asks and tells about itself, in a strip below the tabs.
 
+mod updating;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Task, Window, div,
 };
 use offleash_core::installation::Installation;
 use offleash_core::settings::SettingsFile;
 use rust_i18n::t;
+use semver::Version;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::setup::updating::Update;
 
 pub struct Setup {
     installation: Installation,
     settings: SettingsFile,
     start_menu: StartMenu,
+    update: Update,
+    /// The user wants this one the next time Offleash opens.
+    later: Option<Version>,
+    _looking_for_updates: Task<()>,
 }
+
+/// To use the version that was just installed.
+pub struct RestartAsked;
+
+impl EventEmitter<RestartAsked> for Setup {}
 
 enum StartMenu {
     /// Nothing to ask or tell.
@@ -30,12 +44,16 @@ enum StartMenu {
 
 impl Setup {
     pub fn new(installation: Installation, settings: SettingsFile, cx: &mut Context<Self>) -> Self {
-        let setup = Self {
+        let mut setup = Self {
             installation,
             settings,
             start_menu: StartMenu::Quiet,
+            update: Update::None,
+            later: None,
+            _looking_for_updates: Task::ready(()),
         };
         setup.look_for_start_menu(cx);
+        setup._looking_for_updates = setup.keep_looking_for_updates(cx);
         setup
     }
 
@@ -131,7 +149,10 @@ impl Setup {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_none().children(self.show_start_menu(cx))
+        div()
+            .flex_none()
+            .children(self.show_update(cx))
+            .children(self.show_start_menu(cx))
     }
 }
 
@@ -139,6 +160,8 @@ fn show_strip(text: Label, buttons: Vec<Button>, cx: &Context<Setup>) -> impl In
     div()
         .flex()
         .items_center()
+        // As high without buttons, so the page stays where it is.
+        .min_h_7()
         .gap_2()
         .px_4()
         .py_1()

@@ -48,6 +48,20 @@ rest of the code calls those and never asks which system it is on. A new differe
   one by hand break on folder names with letters such as `ü`. The window offers it in `setup.rs`, and never in a debug build.
 - `shell.rs` shows a title bar only when the desktop leaves that to the program, as GNOME does.
 
+## Updates
+
+`updates.rs` asks GitHub for the latest release and installs it, only after a click. `setup/updating.rs` in the window
+shows it, and `shell.rs` starts the new version.
+
+- Downloading and unpacking is done by `curl` and `tar`, which come with Windows and Linux. On Windows those in `System32`
+  are used, because Git brings a `tar` that can't read zip files.
+- The hash that GitHub gives for the file has to be right, and the new program has to tell its version on this PC, before
+  anything is replaced.
+- A program that runs can't be overwritten on Windows, so it gets another name, such as `offleash.exe.old0`. The window
+  removes those when it opens.
+- An MCP helper remembers its own path from the start, because on Linux a program that got another name would open the old
+  version.
+
 ## The review screen
 
 The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shell.rs` switches between the two.
