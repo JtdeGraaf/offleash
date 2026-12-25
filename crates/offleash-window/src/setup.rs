@@ -1,6 +1,10 @@
 //! What Offleash asks and tells about itself, in a strip below the tabs.
 
+mod crash;
 mod updating;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
@@ -20,8 +24,11 @@ use crate::error_text::ErrorText as _;
 use crate::setup::updating::Update;
 
 pub struct Setup {
+    data_folder: Arc<Path>,
     installation: Installation,
     settings: SettingsFile,
+    /// What went wrong the last time.
+    crash: Option<PathBuf>,
     start_menu: StartMenu,
     update: Update,
     /// The user wants this one the next time Offleash opens.
@@ -43,15 +50,18 @@ enum StartMenu {
 }
 
 impl Setup {
-    pub fn new(installation: Installation, settings: SettingsFile, cx: &mut Context<Self>) -> Self {
+    pub fn new(installation: Installation, data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
         let mut setup = Self {
+            settings: SettingsFile::in_folder(&data_folder),
+            data_folder,
             installation,
-            settings,
+            crash: None,
             start_menu: StartMenu::Quiet,
             update: Update::None,
             later: None,
             _looking_for_updates: Task::ready(()),
         };
+        setup.look_for_crash(cx);
         setup.look_for_start_menu(cx);
         setup._looking_for_updates = setup.keep_looking_for_updates(cx);
         setup
@@ -151,6 +161,7 @@ impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex_none()
+            .children(self.show_crash(cx))
             .children(self.show_update(cx))
             .children(self.show_start_menu(cx))
     }

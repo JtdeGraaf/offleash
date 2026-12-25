@@ -26,6 +26,7 @@ use std::process::exit;
 use gpui_kit::{
     AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
 };
+use offleash_core::crashes::keep_crashes;
 use offleash_core::installation::Installation;
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
@@ -44,6 +45,10 @@ const USAGE: &str = "usage: offleash [open <worktree folder> [<base branch or co
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
+    // Without a data folder, the command itself tells about it.
+    if let Ok(folder) = find_data_folder() {
+        keep_crashes(&folder);
+    }
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         [] => show_window(),

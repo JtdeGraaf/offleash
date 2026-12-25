@@ -58,6 +58,8 @@ read here, stop and ask.
   status of pull requests. Comments go to Claude
   Code, which sends them to Anthropic like everything else you ask it.
 - Your comments and settings are in `%APPDATA%\Offleash`, or on Linux in `~/.local/share/Offleash`.
+- When Offleash crashes, it saves what went wrong in `crash.txt` in that same folder. It sends it nowhere. There can be names
+  of your folders in it, so read it before you share it.
 - Repositories come into the inbox when you add them there, or when Claude opens one.
 - Without GitHub, everything works except the status of pull requests. For a pull request on Bitbucket, Claude needs
   its own way to read it, or you give it the branch: "open branch X against develop in Offleash".

@@ -6,6 +6,7 @@ pub mod branches;
 pub mod changes;
 pub mod comments;
 pub mod companions;
+pub mod crashes;
 pub mod database;
 pub mod discussions;
 pub mod editor;
