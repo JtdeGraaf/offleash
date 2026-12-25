@@ -4,8 +4,16 @@ use std::os::windows::io::AsHandle as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::Command;
+use std::thread;
+
+use winsafe::co::{CLSCTX, CLSID, COINIT, HRESULT};
+use winsafe::prelude::*;
+use winsafe::{CoCreateInstance, CoInitializeEx, IPersistFile, IShellLink, IUnknown};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// In the folder for app data.
+pub(crate) const START_MENU_FOLDER: &str = "Microsoft/Windows/Start Menu/Programs";
+pub(crate) const START_MENU_ENTRY: &str = "Offleash.lnk";
 const PROGRAM_ENDINGS: [&str; 3] = [".exe", ".cmd", ".bat"];
 /// Windows puts it in front of a full path.
 const PATH_MARK: &str = r"\\?\";
@@ -52,6 +60,26 @@ pub fn check_reader(output: &Stdout) -> io::Result<()> {
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
 pub fn start_alone(program: &Path) -> io::Result<()> {
     open::that_detached(program)
+}
+
+pub(crate) fn write_start_menu_entry(program: &Path, entry: &Path) -> io::Result<()> {
+    let program = program.to_string_lossy();
+    let entry = entry.to_string_lossy();
+    // Windows prepares a thread for shortcuts in one of two ways, and another one may need the other way.
+    thread::scope(|scope| {
+        let writing = scope.spawn(|| write_shortcut(&program, &entry));
+        writing.join().expect("writing a shortcut never panics")
+    })
+    .map_err(|error| io::Error::other(error.to_string()))
+}
+
+fn write_shortcut(program: &str, entry: &str) -> Result<(), HRESULT> {
+    let _prepared = CoInitializeEx(COINIT::APARTMENTTHREADED)?;
+    let shortcut: IShellLink =
+        CoCreateInstance(&CLSID::ShellLink, None::<&IUnknown>, CLSCTX::INPROC_SERVER)?;
+    shortcut.SetPath(program)?;
+    let file: IPersistFile = shortcut.QueryInterface()?;
+    file.Save(Some(entry), true)
 }
 
 #[cfg(test)]

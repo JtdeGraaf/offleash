@@ -31,6 +31,7 @@ tree-sitter-typescript = "0.23.2"
 
 [target.'cfg(windows)'.dependencies]
 open = { version = "5", features = ["shellexecute-on-windows"] }
+winsafe = { version = "0.0.29", features = ["ole", "shell"] }
 
 [target.'cfg(not(windows))'.dependencies]
 rustix = { version = "1.1.7", features = ["event"] }

@@ -25,7 +25,6 @@ cp LICENSE NOTICE "$folder/"
 if [ "$platform" = windows ]; then
   powershell -NoProfile -Command "Compress-Archive -Path '$folder' -DestinationPath '$folder.zip'"
 else
-  cp crates/offleash-window/assets/linux/offleash.desktop crates/offleash-window/assets/icon/offleash.svg "$folder/"
   tar -czf "$folder.tar.gz" -C dist "$name"
 fi
 echo "Packed $folder"

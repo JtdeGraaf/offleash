@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::{self, ErrorKind, Stdout};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -8,6 +9,11 @@ use std::thread;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const MAY_RUN: u32 = 0o111;
+/// In the folder for app data.
+pub(crate) const START_MENU_FOLDER: &str = "applications";
+pub(crate) const START_MENU_ENTRY: &str = "offleash.desktop";
+const ENTRY_TEXT: &str = include_str!("../../assets/offleash.desktop");
+const ICON: &str = include_str!("../../../offleash-window/assets/icon/offleash.svg");
 
 /// Linux opens no console.
 pub(crate) fn hide_console(_: &mut Command) {}
@@ -59,10 +65,34 @@ pub fn start_alone(program: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The icon goes beside it, because Linux can't read it from the program.
+pub(crate) fn write_start_menu_entry(program: &Path, entry: &Path) -> io::Result<()> {
+    let icon = entry.with_extension("svg");
+    fs::write(&icon, ICON)?;
+    let text = ENTRY_TEXT
+        .replace("{program}", &in_quotes(&program.to_string_lossy()))
+        .replace("{icon}", &icon.to_string_lossy());
+    fs::write(entry, text)
+}
+
+/// These mean something else in the command of a start menu entry.
+fn in_quotes(program: &str) -> String {
+    let mut quoted = String::new();
+    for letter in program.chars() {
+        match letter {
+            '%' => quoted.push('%'),
+            // Once for the command, and once for the file it is in.
+            '\\' => quoted.push_str(r"\\\"),
+            '"' | '`' | '$' => quoted.push_str(r"\\"),
+            _ => {}
+        }
+        quoted.push(letter);
+    }
+    quoted
+}
+
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use tempfile::TempDir;
 
     use super::*;
@@ -78,6 +108,13 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(is_program(&file));
         assert!(!is_program(folder.path()));
+    }
+
+    #[test]
+    fn a_folder_name_with_odd_letters_stays_one_program() {
+        assert_eq!(in_quotes("/home/jan/my apps"), "/home/jan/my apps");
+        assert_eq!(in_quotes("50% $x"), r"50%% \\$x");
+        assert_eq!(in_quotes(r"a\b"), r"a\\\\b");
     }
 
     #[test]

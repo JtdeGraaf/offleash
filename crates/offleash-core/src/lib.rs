@@ -14,6 +14,7 @@ pub mod git;
 pub mod groups;
 pub mod inbox;
 pub mod index;
+pub mod installation;
 pub mod language;
 pub mod look;
 pub mod mcp;

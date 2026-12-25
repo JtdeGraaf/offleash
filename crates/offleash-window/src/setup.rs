@@ -1,0 +1,150 @@
+//! What Offleash asks and tells about itself, in a strip below the tabs.
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::label::Label;
+use gpui_kit::{
+    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+};
+use offleash_core::installation::Installation;
+use offleash_core::settings::SettingsFile;
+use rust_i18n::t;
+
+use crate::background::run_in_background;
+use crate::error_text::ErrorText as _;
+
+pub struct Setup {
+    installation: Installation,
+    settings: SettingsFile,
+    start_menu: StartMenu,
+}
+
+enum StartMenu {
+    /// Nothing to ask or tell.
+    Quiet,
+    Offered,
+    Added,
+    Failed(SharedString),
+}
+
+impl Setup {
+    pub fn new(installation: Installation, settings: SettingsFile, cx: &mut Context<Self>) -> Self {
+        let setup = Self {
+            installation,
+            settings,
+            start_menu: StartMenu::Quiet,
+        };
+        setup.look_for_start_menu(cx);
+        setup
+    }
+
+    fn look_for_start_menu(&self, cx: &mut Context<Self>) {
+        let (installation, settings) = (self.installation.clone(), self.settings.clone());
+        let looking = run_in_background(cx, move || {
+            // The inbox tells about a mistake in the settings.
+            let may_ask = settings
+                .read()
+                .is_ok_and(|settings| settings.offer_start_menu);
+            may_ask && !installation.is_in_start_menu()
+        });
+        cx.spawn(async move |setup, cx| {
+            if looking.await {
+                // The window can be closed in the meantime.
+                let _ = setup.update(cx, |setup, cx| setup.tell(StartMenu::Offered, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn tell(&mut self, start_menu: StartMenu, cx: &mut Context<Self>) {
+        self.start_menu = start_menu;
+        cx.notify();
+    }
+
+    fn add_to_start_menu(&mut self, cx: &mut Context<Self>) {
+        let installation = self.installation.clone();
+        let adding = run_in_background(cx, move || installation.add_to_start_menu());
+        cx.spawn(async move |setup, cx| {
+            let told = match adding.await {
+                Ok(()) => StartMenu::Added,
+                Err(reason) => {
+                    let text = t!("setup.start_menu_failed", reason = reason);
+                    StartMenu::Failed(text.to_string().into())
+                }
+            };
+            let _ = setup.update(cx, |setup, cx| setup.tell(told, cx));
+        })
+        .detach();
+    }
+
+    fn never_offer_start_menu(&mut self, cx: &mut Context<Self>) {
+        self.tell(StartMenu::Quiet, cx);
+        let settings = self.settings.clone();
+        let saving = run_in_background(cx, move || settings.set_offer_start_menu(false));
+        cx.spawn(async move |setup, cx| {
+            if let Err(error) = saving.await {
+                let text = t!("setup.not_saved", reason = error.text());
+                let told = StartMenu::Failed(text.to_string().into());
+                let _ = setup.update(cx, |setup, cx| setup.tell(told, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn show_start_menu(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let close = || {
+            Button::new("close-setup")
+                .ghost()
+                .small()
+                .label(t!("setup.close").to_string())
+                .on_click(cx.listener(|setup, _, _, cx| setup.tell(StartMenu::Quiet, cx)))
+        };
+        let (text, buttons) = match &self.start_menu {
+            StartMenu::Quiet => return None,
+            StartMenu::Offered => {
+                let add = Button::new("add-to-start-menu")
+                    .primary()
+                    .small()
+                    .label(t!("setup.add_to_start_menu").to_string())
+                    .on_click(cx.listener(|setup, _, _, cx| setup.add_to_start_menu(cx)));
+                let decline = Button::new("no-start-menu")
+                    .ghost()
+                    .small()
+                    .label(t!("setup.no_start_menu").to_string())
+                    .on_click(cx.listener(|setup, _, _, cx| setup.never_offer_start_menu(cx)));
+                let text = t!("setup.offer_start_menu").to_string();
+                (Label::new(text), vec![add, decline])
+            }
+            StartMenu::Added => {
+                let text = t!("setup.in_start_menu").to_string();
+                (Label::new(text), vec![close()])
+            }
+            StartMenu::Failed(problem) => {
+                let text = Label::new(problem.clone()).text_color(cx.theme().danger);
+                (text, vec![close()])
+            }
+        };
+        Some(show_strip(text, buttons, cx))
+    }
+}
+
+impl Render for Setup {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex_none().children(self.show_start_menu(cx))
+    }
+}
+
+fn show_strip(text: Label, buttons: Vec<Button>, cx: &Context<Setup>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_1()
+        .bg(cx.theme().sidebar)
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(div().min_w_0().child(text))
+        .children(buttons)
+}

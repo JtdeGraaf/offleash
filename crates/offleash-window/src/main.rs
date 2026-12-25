@@ -13,6 +13,7 @@ mod peek;
 mod pull_request;
 mod review;
 mod session;
+mod setup;
 mod shell;
 mod side_panel;
 mod theme;
@@ -25,6 +26,7 @@ use std::process::exit;
 use gpui_kit::{
     AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
 };
+use offleash_core::installation::Installation;
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -88,7 +90,9 @@ fn show_window() -> Result<(), Box<dyn Error>> {
             ..Default::default()
         };
         open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(lock, data_folder.into(), window, cx))
+            // A debug build is only for trying things out.
+            let installation = Installation::find().filter(|_| !cfg!(debug_assertions));
+            cx.new(|cx| Shell::new(lock, data_folder.into(), installation, window, cx))
         })
         .detach_and_log_err(cx);
     });

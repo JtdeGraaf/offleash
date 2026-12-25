@@ -76,6 +76,8 @@ pub struct Settings {
     pub settings_lines_on_overview: usize,
     /// Lines that start like this are left out there, as long as there are others.
     pub comment_starts: Vec<String>,
+    /// Whether to offer a place in the start menu while there is none.
+    pub offer_start_menu: bool,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
     /// Opens an AI session in its own program. `{session}` is filled in.
@@ -170,6 +172,7 @@ pub fn find_data_folder() -> Result<PathBuf, SettingsError> {
 }
 
 /// The settings file in the app's own data folder.
+#[derive(Clone)]
 pub struct SettingsFile(PathBuf);
 
 impl SettingsFile {
@@ -214,6 +217,10 @@ impl SettingsFile {
 
     pub fn set_hide_spaces(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("hideSpaces", Value::Bool(is_on))
+    }
+
+    pub fn set_offer_start_menu(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save("offerStartMenu", Value::Bool(is_on))
     }
 
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {
