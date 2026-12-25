@@ -76,8 +76,8 @@ pub struct Settings {
     pub settings_lines_on_overview: usize,
     /// Lines that start like this are left out there, as long as there are others.
     pub comment_starts: Vec<String>,
-    /// Whether to offer a place in the start menu while there is none.
-    pub offer_start_menu: bool,
+    /// Whether to offer to install Offleash, and a place in the start menu.
+    pub offer_setup: bool,
     pub updates: UpdateSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -232,8 +232,8 @@ impl SettingsFile {
         self.save("hideSpaces", Value::Bool(is_on))
     }
 
-    pub fn set_offer_start_menu(&self, is_on: bool) -> Result<(), SettingsError> {
-        self.save("offerStartMenu", Value::Bool(is_on))
+    pub fn set_offer_setup(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save("offerSetup", Value::Bool(is_on))
     }
 
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {

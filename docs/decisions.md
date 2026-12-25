@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-25 · Offleash installs itself, without a separate installer
+
+An unpacked program offers to copy itself to `~/.offleash`. Connecting the AI tool stays a text that the user gives to
+it; Offleash never changes the settings of another program.
+**Why:** one program and one way of working for Windows and Linux, without administrator rights. An installer would be one
+more thing to build, and Windows warns about it just the same while nothing is signed.
+
 ## 2026-12-25 · Updates with one click, from GitHub
 
 Offleash looks for a new version when it opens and once a day, and installs it only after a click. It needs no login and

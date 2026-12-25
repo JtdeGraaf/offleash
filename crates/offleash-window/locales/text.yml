@@ -78,11 +78,27 @@ setup:
     en: "Your offleash-pr skill stayed as it was, because it isn't the one that came with Offleash."
   hooks_left:
     en: The hooks for Claude Code changed. The install guide tells how to add the new ones.
+  offer_install:
+    en: "Install Offleash? It goes in %{folder} and in the start menu."
+  install:
+    en: Install
+  installing:
+    en: Installing Offleash…
+  install_failed:
+    en: "Offleash could not be installed: %{reason}"
+  installed:
+    en: Offleash is installed. Now let your AI tool connect to it.
+  copy_prompt:
+    en: Copy what to ask it
+  copied:
+    en: Copied. Paste it in your AI tool and send it.
+  connect_prompt:
+    en: "Connect yourself to Offleash on this PC. Read INSTALL.md in %{folder}, do the part \"For the AI tool\", and tell me what you changed."
   offer_start_menu:
     en: Put Offleash in the start menu?
   add_to_start_menu:
     en: Add
-  no_start_menu:
+  no_thanks:
     en: No thanks
   in_start_menu:
     en: Offleash is in the start menu now.

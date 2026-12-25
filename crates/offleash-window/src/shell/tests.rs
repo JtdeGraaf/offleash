@@ -68,8 +68,8 @@ fn a_desktop_without_title_bars_gets_one_from_offleash(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
-    let start_menu = TempDir::new().unwrap();
-    let mut program = Program::start_installed(start_menu.path(), cx);
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
 
     program.wait_for("the offer", |window, _| {
         window.try_find("add-to-start-menu").is_some()
@@ -79,7 +79,7 @@ fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
     program.wait_for("the answer", |window, _| {
         window.try_find("close-setup").is_some()
     });
-    let entries = fs::read_dir(start_menu.path()).unwrap();
+    let entries = fs::read_dir(home.path().join("menu")).unwrap();
     let names = entries.map(|entry| entry.unwrap().path());
     assert!(
         names
@@ -100,6 +100,26 @@ fn a_problem_goes_to_a_form_with_the_version_in_it(cx: &mut TestAppContext) {
     let link = program.cx.opened_url().unwrap();
     let version = format!("version={}", current_version());
     assert!(link.contains(&version), "{link}");
+}
+
+#[gpui_kit::test]
+fn an_unpacked_program_installs_itself_and_tells_what_to_ask(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut installation = installation_in(home.path());
+    fs::write(&installation.program, "the program").unwrap();
+    installation.folder = home.path().join("own");
+    let folder = installation.folder.clone();
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, Some(installation), SETTINGS, cx);
+
+    for button in ["install", "copy-prompt"] {
+        program.wait_for(button, |window, _| window.try_find(button).is_some());
+        program.click(button);
+    }
+
+    let copied = program.cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(copied.contains(&folder.display().to_string()), "{copied}");
+    assert!(folder.join("INSTALL.md").exists());
 }
 
 #[gpui_kit::test]
@@ -127,15 +147,15 @@ fn installation_in(folder: &Path) -> Installation {
     Installation {
         program: folder.join("offleash"),
         folder: folder.to_owned(),
-        start_menu: folder.to_owned(),
+        start_menu: folder.join("menu"),
         skill: folder.join("skill"),
     }
 }
 
 #[gpui_kit::test]
 fn the_start_menu_is_not_offered_again_after_a_no(cx: &mut TestAppContext) {
-    let start_menu = TempDir::new().unwrap();
-    let mut program = Program::start_installed(start_menu.path(), cx);
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
     program.wait_for("the offer", |window, _| {
         window.try_find("add-to-start-menu").is_some()
     });
@@ -144,13 +164,13 @@ fn the_start_menu_is_not_offered_again_after_a_no(cx: &mut TestAppContext) {
 
     program.wait_until("the choice", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
-        !run_slow_work(|| settings.read().unwrap().offer_start_menu)
+        !run_slow_work(|| settings.read().unwrap().offer_setup)
     });
     program.cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("add-to-start-menu").is_none());
     });
-    assert_eq!(fs::read_dir(start_menu.path()).unwrap().count(), 0);
+    assert!(!home.path().join("menu").exists());
 }
 
 #[gpui_kit::test]
@@ -790,12 +810,12 @@ impl<'a> Program<'a> {
     }
 
     /// As if Offleash is installed with this start menu.
-    fn start_installed(start_menu: &Path, cx: &'a mut TestAppContext) -> Self {
-        Self::start_installed_with(start_menu, SETTINGS, cx)
+    fn start_installed(home: &Path, cx: &'a mut TestAppContext) -> Self {
+        Self::start_installed_with(home, SETTINGS, cx)
     }
 
-    fn start_installed_with(start_menu: &Path, settings: &str, cx: &'a mut TestAppContext) -> Self {
-        let installation = installation_in(start_menu);
+    fn start_installed_with(home: &Path, settings: &str, cx: &'a mut TestAppContext) -> Self {
+        let installation = installation_in(home);
         Self::open_window(TempDir::new().unwrap(), Some(installation), settings, cx)
     }
 
