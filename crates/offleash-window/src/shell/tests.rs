@@ -700,6 +700,7 @@ impl<'a> Program<'a> {
         let installation = Installation {
             program: env::current_exe().unwrap(),
             start_menu: start_menu.to_owned(),
+            skill: start_menu.join("skill"),
         };
         Self::open_window(TempDir::new().unwrap(), Some(installation), cx)
     }

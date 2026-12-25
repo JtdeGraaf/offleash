@@ -1,5 +1,7 @@
 //! Finds a newer Offleash on GitHub, and puts it in the place of this one. It sends nothing about the user or their code.
 
+mod skill;
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -8,12 +10,14 @@ use std::{fs, io};
 
 use semver::Version;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 use crate::installation::Installation;
 use crate::platform::{file_names, release_file};
 use crate::program::{ProgramError, find_system_program, hidden_command, take_answer_within};
+use crate::updates::skill::update_skill;
 
 /// Every PC has these two, also Windows.
 const DOWNLOADER: &str = "curl";
@@ -23,6 +27,10 @@ const LONGEST_INSTALL_STEP: Duration = Duration::from_secs(15 * 60);
 /// Beside the program, because a file only moves in one go on the same drive.
 const WORK_FOLDER: &str = "offleash-update";
 const PROGRAM: &str = "offleash";
+const HOOKS_FILE: &str = "hooks.json";
+/// The hooks that came with this version. `scripts/package.sh` makes `hooks.json` from them in the same way.
+const HOOKS: &str = include_str!("../../../.claude/settings.json");
+const HOOK_FOLDERS: [&str; 2] = [".cargo/bin/offleash", ".offleash/offleash"];
 
 #[derive(Debug, Error)]
 pub enum UpdateError {
@@ -53,6 +61,15 @@ pub struct Release {
     file: ReleasedFile,
 }
 
+/// What is left for the user to do after an update.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeftToDo {
+    /// The skill was not the one that came with this version, so it stayed as it is.
+    pub skill: bool,
+    /// The new version comes with other hooks.
+    pub hooks: bool,
+}
+
 pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo only builds with a valid version")
 }
@@ -79,7 +96,7 @@ fn read_newer(answer: &[u8], current: &Version) -> Result<Option<Release>, serde
 }
 
 /// Replaces the program. The old one stays when anything goes wrong, and programs that run keep running.
-pub fn install(release: &Release, installation: &Installation) -> Result<(), UpdateError> {
+pub fn install(release: &Release, installation: &Installation) -> Result<LeftToDo, UpdateError> {
     let folder = installation.program.with_file_name(WORK_FOLDER);
     remove_folder(&folder)?;
     fs::create_dir_all(&folder)?;
@@ -93,7 +110,7 @@ fn install_from(
     folder: &Path,
     release: &Release,
     installation: &Installation,
-) -> Result<(), UpdateError> {
+) -> Result<LeftToDo, UpdateError> {
     let archive = folder.join(&release.file.name);
     download(&release.file, &archive)?;
     let arguments = [
@@ -107,8 +124,15 @@ fn install_from(
     let unpacked = find_unpacked(folder)?;
     let program = unpacked.join(&file_names(PROGRAM)[0]);
     check_program(&program, &release.version)?;
+    let hooks = has_other_hooks(&fs::read_to_string(unpacked.join(HOOKS_FILE))?)?;
+
     replace_program(&installation.program, &program)?;
-    Ok(())
+    let new_skill = unpacked.join("skills").join("offleash-pr");
+    let is_skill_done = update_skill(&installation.skill, &new_skill).unwrap_or(false);
+    Ok(LeftToDo {
+        skill: !is_skill_done,
+        hooks,
+    })
 }
 
 fn download(file: &ReleasedFile, to: &Path) -> Result<(), UpdateError> {
@@ -149,6 +173,12 @@ fn check_program(program: &Path, version: &Version) -> Result<(), UpdateError> {
         return Err(UpdateError::DoesNotWork(answer.trim().to_owned()));
     }
     Ok(())
+}
+
+fn has_other_hooks(new_file: &str) -> Result<bool, serde_json::Error> {
+    let known: Value = serde_json::from_str(&HOOKS.replace(HOOK_FOLDERS[0], HOOK_FOLDERS[1]))?;
+    let new: Value = serde_json::from_str(new_file)?;
+    Ok(known["hooks"] != new["hooks"])
 }
 
 /// Windows doesn't overwrite a program that runs, but it does give it another name.
@@ -266,6 +296,15 @@ mod tests {
         assert_eq!(find("0.9.0", &release_file("0.9.0")), None);
         assert_eq!(find("0.8.9", &release_file("0.8.9")), None);
         assert_eq!(find("0.10.0", "offleash-0.10.0-another-system.zip"), None);
+    }
+
+    #[test]
+    fn hooks_only_count_as_other_ones_when_they_changed() {
+        let packed = HOOKS.replace(HOOK_FOLDERS[0], HOOK_FOLDERS[1]);
+        assert!(packed.contains(HOOK_FOLDERS[1]));
+
+        assert!(!has_other_hooks(&packed).unwrap());
+        assert!(has_other_hooks(&packed.replace("\"Stop\"", "\"Pause\"")).unwrap());
     }
 
     #[test]
