@@ -85,7 +85,7 @@ setup:
   skill_left:
     en: "Your offleash-pr skill stayed as it was, because it isn't the one that came with Offleash."
   hooks_left:
-    en: The hooks for Claude Code changed. The install guide tells how to add the new ones.
+    en: There are new hooks for your AI tool. The install guide tells how to add the new ones.
   offer_install:
     en: "Install Offleash? It goes in %{folder} and in the start menu."
   install:
@@ -145,9 +145,9 @@ pull_request:
     en: Agents will then change this code. Click again to confirm.
 session:
   open:
-    en: Open in Claude
+    en: Open the session
   open_hint:
-    en: Click to open the session in Claude.
+    en: Click to open the session in your AI tool.
   not_opened:
     en: "The session could not be opened: %{reason}"
   working:
