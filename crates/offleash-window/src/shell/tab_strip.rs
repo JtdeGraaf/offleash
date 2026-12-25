@@ -14,6 +14,7 @@ use rust_i18n::t;
 
 use crate::review::Review;
 use crate::session::{show_status, status_hint};
+use crate::setup::Setup;
 use crate::shell::Shell;
 use crate::shell::tabs::OpenReview;
 
@@ -60,12 +61,13 @@ impl Shell {
                 })
                 .item(item(t!("window.close").to_string(), Shell::close_review))
             });
-        let outdated = self
-            .setup
-            .as_ref()
-            .and_then(|setup| setup.read(cx).show_outdated(setup));
-        let tabs = tabs.when_some(outdated, |tabs, outdated| {
-            tabs.suffix(div().flex().items_center().h_8().px_2().child(outdated))
+        let tabs = tabs.when_some(self.setup.as_ref(), |tabs, setup| {
+            let about_offleash = div().flex().items_center().gap_1().h_8().px_1();
+            tabs.suffix(
+                about_offleash
+                    .children(setup.read(cx).show_outdated(setup))
+                    .child(Setup::show_bell(setup)),
+            )
         });
         match self.tabs.shown() {
             Some(shown) => tabs.selected_index(shown),

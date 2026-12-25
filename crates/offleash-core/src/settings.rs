@@ -78,6 +78,8 @@ pub struct Settings {
     pub comment_starts: Vec<String>,
     /// Whether to offer to install Offleash, and a place in the start menu.
     pub offer_setup: bool,
+    /// How many messages of Offleash can be read again.
+    pub kept_messages: usize,
     pub updates: UpdateSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,

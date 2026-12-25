@@ -22,6 +22,7 @@
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "offerSetup": true,
+  "keptMessages": 50,
   "updates": {
     "check": true,
     "everyHours": 24,

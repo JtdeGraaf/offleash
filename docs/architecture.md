@@ -64,6 +64,11 @@ shows it, and `shell.rs` starts the new version.
 - An MCP helper remembers its own path from the start, because on Linux a program that got another name would open the old
   version.
 
+## Messages about Offleash itself
+
+`setup.rs` shows them as pop-ups in the lower right. They stay until the user closes them. `setup/history.rs` keeps each of
+them behind the bell in the tab bar, through `messages.rs` in the core. An outdated version stays in sight in the tab bar.
+
 ## Crashes
 
 `crashes.rs` saves a crash of any command of the program in the data folder, and the window tells about it the next time it

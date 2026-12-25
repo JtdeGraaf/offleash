@@ -30,6 +30,24 @@ pub enum Update {
     Installed(Release, LeftToDo),
 }
 
+impl Update {
+    /// What is worth reading again later.
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::None | Self::Installing(_) => None,
+            Self::Found(release) => {
+                Some(t!("setup.update_found", version = release.version).to_string())
+            }
+            Self::Failed(release, reason) => {
+                let version = &release.version;
+                let text = t!("setup.update_failed", version = version, reason = reason);
+                Some(text.to_string())
+            }
+            Self::Installed(release, left) => Some(text_after_update(release, *left)),
+        }
+    }
+}
+
 impl Setup {
     pub(super) fn keep_looking_for_updates(&self, cx: &mut Context<Self>) -> Task<()> {
         let (settings, installation) = (self.settings.clone(), self.installation.clone());
@@ -67,8 +85,16 @@ impl Setup {
         self.newer = Some(release.clone());
         let is_busy = matches!(self.update, Update::Installing(_) | Update::Installed(..));
         if !is_busy && self.later.as_ref() != Some(&release.version) {
-            self.update = Update::Found(release);
+            self.tell_update(Update::Found(release), cx);
         }
+        cx.notify();
+    }
+
+    fn tell_update(&mut self, update: Update, cx: &mut Context<Self>) {
+        if let Some(text) = update.text() {
+            self.remember(text, cx);
+        }
+        self.update = update;
         cx.notify();
     }
 
@@ -110,7 +136,7 @@ impl Setup {
             let installed = installing.await;
             // The window can be closed in the meantime.
             let _ = setup.update(cx, |setup, cx| {
-                setup.update = match installed {
+                let told = match installed {
                     Ok(left) => {
                         // Otherwise the user reads first what is left to do.
                         if left == LeftToDo::default() {
@@ -120,7 +146,7 @@ impl Setup {
                     }
                     Err(error) => Update::Failed(release, error.text().into()),
                 };
-                cx.notify();
+                setup.tell_update(told, cx);
             });
         })
         .detach();
@@ -131,29 +157,26 @@ impl Setup {
     }
 
     pub(super) fn show_update(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let text = match &self.update {
+            Update::Installing(release) => {
+                Label::new(t!("setup.updating", version = release.version).to_string())
+            }
+            update => Label::new(update.text()?),
+        };
         let (text, buttons) = match &self.update {
             Update::None => return None,
-            Update::Found(release) => {
-                let text = t!("setup.update_found", version = release.version).to_string();
-                (Label::new(text), offer(release, &t!("setup.update"), cx))
-            }
-            Update::Installing(release) => {
-                let text = t!("setup.updating", version = release.version).to_string();
-                (Label::new(text), Vec::new())
-            }
-            Update::Failed(release, reason) => {
-                let version = &release.version;
-                let text = t!("setup.update_failed", version = version, reason = reason);
-                let text = Label::new(text.to_string()).text_color(cx.theme().danger);
+            Update::Found(release) => (text, offer(release, &t!("setup.update"), cx)),
+            Update::Installing(_) => (text, Vec::new()),
+            Update::Failed(release, _) => {
+                let text = text.text_color(cx.theme().danger);
                 (text, offer(release, &t!("setup.try_again"), cx))
             }
-            Update::Installed(release, left) => {
+            Update::Installed(release, _) => {
                 let restart = Button::new("restart")
                     .primary()
                     .small()
                     .label(t!("setup.restart").to_string())
                     .on_click(cx.listener(|setup, _, _, cx| setup.restart(cx)));
-                let text = Label::new(text_after_update(release, *left));
                 (text, vec![restart, show_news(release)])
             }
         };

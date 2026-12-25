@@ -25,6 +25,9 @@ pub enum Install {
 impl Setup {
     pub(super) fn tell_install(&mut self, install: Install, cx: &mut Context<Self>) {
         self.install = install;
+        if let Some(text) = self.install_text() {
+            self.remember(text, cx);
+        }
         cx.notify();
     }
 
@@ -53,9 +56,22 @@ impl Setup {
         .detach();
     }
 
+    /// What is worth reading again later.
+    fn install_text(&self) -> Option<String> {
+        let folder = self.installation.folder.display();
+        match &self.install {
+            Install::Quiet | Install::Running | Install::Copied => None,
+            Install::Offered => Some(t!("setup.offer_install", folder = folder).to_string()),
+            Install::Done => Some(t!("setup.installed").to_string()),
+            Install::Failed(problem) => Some(problem.to_string()),
+        }
+    }
+
     fn copy_prompt(&mut self, cx: &mut Context<Self>) {
         let folder = self.installation.folder.display();
         let prompt = t!("setup.connect_prompt", folder = folder).to_string();
+        // To copy it once more from the history.
+        self.remember(prompt.clone(), cx);
         cx.write_to_clipboard(ClipboardItem::new_string(prompt));
         self.tell_install(Install::Copied, cx);
     }

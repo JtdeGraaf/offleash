@@ -138,6 +138,11 @@ fn a_crash_is_told_once(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("show-crash").is_none());
     });
+    // It can still be read behind the bell.
+    program.click("messages");
+    program.wait_for("the message", |window, _| {
+        window.try_find(("copy-message", 0usize)).is_some()
+    });
     let told = fs::read_to_string(program.data.path().join("crash.txt"));
     assert_eq!(told.unwrap(), "It broke");
     assert!(!program.data.path().join("crash-new.txt").exists());
