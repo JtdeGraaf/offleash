@@ -3,6 +3,10 @@ app:
   name:
     en: Offleash
 inbox:
+  version:
+    en: "Offleash %{version}"
+  tell_about_problem:
+    en: Something wrong? Tell us
   title:
     en: Inbox
   loading:

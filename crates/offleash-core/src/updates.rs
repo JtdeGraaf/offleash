@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use std::{fs, io};
+use std::{env, fs, io};
 
 use semver::Version;
 use serde::Deserialize;
@@ -72,6 +72,13 @@ pub struct LeftToDo {
 
 pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo only builds with a valid version")
+}
+
+/// Fills in the version and whether this is Windows or Linux, and nothing about the user.
+pub fn fill_in_problem_link(problem_link: &str) -> String {
+    problem_link
+        .replace("{version}", &current_version().to_string())
+        .replace("{system}", env::consts::OS)
 }
 
 /// Null when `current` is the newest one for this system.
@@ -296,6 +303,18 @@ mod tests {
         assert_eq!(find("0.9.0", &release_file("0.9.0")), None);
         assert_eq!(find("0.8.9", &release_file("0.8.9")), None);
         assert_eq!(find("0.10.0", "offleash-0.10.0-another-system.zip"), None);
+    }
+
+    #[test]
+    fn the_link_for_a_problem_tells_the_version_and_the_system() {
+        let link = fill_in_problem_link("https://a/new?version={version}&system={system}");
+
+        let version = env!("CARGO_PKG_VERSION");
+        let system = env::consts::OS;
+        assert_eq!(
+            link,
+            format!("https://a/new?version={version}&system={system}")
+        );
     }
 
     #[test]
