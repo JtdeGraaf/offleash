@@ -2,67 +2,87 @@
 
 # Offleash
 
-A light desktop app for Windows and Linux that shows code changes in the order the code runs: live while an agent builds them, and
-again when they are ready for review. It opens local worktrees and pull requests from Bitbucket and GitHub.
+**Your agents write the code. You still read it.**
 
-There is no AI in the program. AI tools can control it from outside through MCP.
+Offleash is a light desktop app for following and reviewing what coding agents change. It shows the changes in the order
+the code runs instead of by file name: live while an agent works, and again when it is done. You comment on a line, and
+the agent that wrote it gets your comment.
 
-**Status:** a prototype. See [ROADMAP.md](ROADMAP.md).
+There is no AI in the program. It works everything out from git and from the code itself.
 
-To use it without building it, see [Install Offleash](docs/install.md).
+## Who it is for
 
-## Build and run
+AI-first developers: you let agents write most of the code, often several at once, and you are still the one who answers
+for it. You want to notice a wrong turn while the agent is still building, and to understand a change before it is merged.
 
-You need git and [Rust](https://rustup.rs/). On Windows also the Visual Studio Build Tools with the "Desktop development
-with C++" workload, and on Linux a C compiler and the libraries that `.github/workflows/ci.yml` installs. `rust-toolchain.toml` picks the Rust version.
+It is not for vibe coding. If you don't look at the code, Offleash has nothing to show you.
 
-```
-cargo run
-cargo test --workspace
-```
+**Status:** a prototype, made for Claude Code. Other AI tools can open reviews and read comments through MCP, but don't
+get new comments by themselves. Linux support is new and was not tried on a real PC yet.
 
-The first build compiles GPUI and takes a while.
+## Install
 
-For a release, set `version` in `Cargo.toml`, commit and push. When CI is green, push a tag with the same number, such as
-`0.1.0`. GitHub then makes a release for Windows and Linux. It tests again when CI did not pass for that commit. `bash scripts/package.sh` packs the one for your own system.
+1. Download the program from the [releases](https://github.com/JtdeGraaf/offleash/releases). There is no Linux download
+   yet, so [build it yourself](#build-it-yourself) there.
+2. Follow the [install guide](docs/install.md). It has a prompt that lets Claude Code connect itself.
+3. Start a new Claude session, so it knows Offleash.
 
-## Documents
+## How to use it
 
-- [The idea and tech stack](docs/idea.md)
-- [Product](PRODUCT.md) and [design](DESIGN.md)
-- [Architecture](docs/architecture.md)
-- [Decisions](docs/decisions.md)
-- [Roadmap](ROADMAP.md)
+### 1. Open your work
 
-## Connect Claude Code
+In a Claude session in one of your repositories, ask:
 
-Install the program first, and again after every change you want to use:
+> open this in Offleash
 
-```
-bash scripts/install.sh
-```
+Offleash opens on the worktree Claude works in. You can also start Offleash yourself and click "Add repository". The inbox
+then lists all worktrees of that repository, grouped by ticket.
 
-Then let Claude Code use it in all your projects, with the full path to the program:
+### 2. Watch while the agent builds
 
-```
-claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe mcp
-```
+Changes appear about a second after the agent saves them. Turn on "Follow" to jump to every edit. Offleash only reads the
+worktree, so it never gets in the agent's way.
 
-On Linux that is `/home/<you>/.cargo/bin/offleash`.
+### 3. Review it in reading order
 
-Claude can now open Offleash on the worktree it works in, find and show another worktree, and read and handle your
-comments. This also works while Offleash is closed. Ask for example "open this in Offleash", "show me the worktree of
-HUUS-142", "handle my Offleash comments" or "group this review by feature".
+Click "Start reviewing". The changes are split into groups that belong together, in the order to read them, with
+translations, documentation and generated files apart.
 
-Optional: hooks hand new comments to Claude by themselves. This repository has them in `.claude/settings.json`; copy the
-`hooks` part to `~/.claude/settings.json` to have them everywhere. Claude then gets a comment at its next step. After it
-stopped, `offleash wait` keeps waiting for a week at most: when you comment on a review that session opened, it wakes up
-and goes on. No other session does.
+- Click an underlined name to see the code it leads to, right under the line.
+- F7 goes to the next change.
+- "Reviewed, next" (Alt+Enter) marks the group and goes on. A file that changes after that is marked "changed again".
+
+Do the groups not fit? Ask Claude: "group this review by feature".
+
+### 4. Comment, and let the agent fix it
+
+Point at a line, click the plus button and write.
+
+- **Enter** sends the comment now.
+- **Ctrl+Enter** holds it, until you click "Send comments" to send them all together.
+
+With the [hooks](docs/install.md), Claude gets it by itself. Without them, tell Claude: "handle my Offleash comments". Its
+answer shows at your comment, and the fix in the changes. An answer in orange needs you.
+
+### What to ask Claude
+
+| Ask | What happens |
+| --- | --- |
+| "open this in Offleash" | Shows the worktree Claude works in |
+| "show me the worktree of ABC-142" | Finds a worktree by ticket, branch or repository |
+| "handle my Offleash comments" | Reads your comments and works on them |
+| "group this review by feature" | Replaces the groups with its own |
+| "review https://github.com/a/b/pull/7 in Offleash" | Fetches a pull request and opens it |
+
+### Languages
+
+Links from a name to its code work in Java, TypeScript, C# and Rust. Files in other languages show up too, without those
+links.
 
 ## Review a pull request
 
-Give Claude the link: "review https://github.com/a/b/pull/7 in Offleash". `scripts/install.sh` also installs the skill
-for it, `offleash-pr`. Claude fetches the pull request into its own worktree, without a branch, and opens it.
+Give Claude the link: "review https://github.com/a/b/pull/7 in Offleash". The install guide also installs the
+skill for it, `offleash-pr`. Claude fetches the pull request into its own worktree, without a branch, and opens it.
 
 For someone else's pull request, the bar above the review says so. Your comments then stay in Offleash until you click
 "Finish review". Claude checks them, posts the ones that are right as one review from your account, and answers the ones
@@ -88,6 +108,8 @@ didn't do what you asked, doubts it, or wants you to decide.
 | ready | The agent is done for now, and the comment wakes it up |
 | stopped | The agent gets it when you tell it to go on |
 | closed | It waits until the session is opened again, or another agent opens the review |
+
+A session that is done waits a week at most for your comments.
 
 ## Pull requests on GitHub
 
@@ -142,6 +164,45 @@ Claude doesn't document this link; if it changes, change `sessionLink` in the sa
 
 `offleash` opens the inbox, and `offleash open <worktree folder> [<base branch or commit>]` a worktree. Both use the
 window that is already open.
+
+## Build it yourself
+
+You need git and [Rust](https://rustup.rs/). On Windows also the Visual Studio Build Tools with the "Desktop development
+with C++" workload, and on Linux a C compiler and the libraries that `.github/workflows/ci.yml` installs.
+`rust-toolchain.toml` picks the Rust version.
+
+```
+cargo run
+cargo test --workspace
+```
+
+The first build compiles GPUI and takes a while. To install what you built, run this, and again after every change you
+want to use:
+
+```
+bash scripts/install.sh
+```
+
+Then let Claude Code use it in all your projects, with the full path to the program. On Linux that is
+`/home/<you>/.cargo/bin/offleash`.
+
+```
+claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe mcp
+```
+
+For the hooks, copy the `hooks` part of `.claude/settings.json` to `~/.claude/settings.json`.
+
+For a release, set `version` in `Cargo.toml`, commit and push. When CI is green, push a tag with the same number, such as
+`0.1.0`. GitHub then makes a release for Windows and Linux. It tests again when CI did not pass for that commit.
+`bash scripts/package.sh` packs the one for your own system.
+
+## Documents
+
+- [The idea and tech stack](docs/idea.md)
+- [Product](PRODUCT.md) and [design](DESIGN.md)
+- [Architecture](docs/architecture.md)
+- [Decisions](docs/decisions.md)
+- [Roadmap](ROADMAP.md)
 
 ## License
 
