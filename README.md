@@ -61,7 +61,7 @@ Point at a line, click the plus button and write.
 - **Enter** sends the comment now.
 - **Ctrl+Enter** holds it, until you click "Send comments" to send them all together.
 
-With the [hooks](docs/install.md), Claude gets it by itself. Without them, tell Claude: "handle my Offleash comments". Its
+With the [hooks](#how-it-connects-to-claude-code), Claude gets it by itself. Without them, tell Claude: "handle my Offleash comments". Its
 answer shows at your comment, and the fix in the changes. An answer in orange needs you.
 
 ### What to ask Claude
@@ -78,6 +78,46 @@ answer shows at your comment, and the fix in the changes. An answer in orange ne
 
 Links from a name to its code work in Java, TypeScript, C# and Rust. Files in other languages show up too, without those
 links.
+
+## How it connects to Claude Code
+
+There are two connections. The [install guide](docs/install.md) sets up both.
+
+**The MCP server lets Claude use Offleash.** Claude Code starts `offleash mcp` by itself and gets these tools:
+
+| Tool | What Claude does with it |
+| --- | --- |
+| `open_review` | Opens a worktree or pull request, and starts Offleash when it is closed |
+| `list_worktrees` | Finds a worktree by ticket, branch or repository |
+| `get_comments` | Reads your open comments |
+| `resolve_comment` | Answers a comment, and says whether it needs you |
+| `get_groups`, `set_groups` | Reads the groups of a review, and replaces them with its own |
+| `set_pull_request_comments` | Shows what others said on a pull request as notes |
+
+This is enough to use Offleash. You only have to tell Claude when there are comments: "handle my Offleash comments".
+
+**The hooks bring your comments to Claude without asking.** They are optional. A hook is a command that Claude Code runs
+at a fixed moment, here `offleash hook` or `offleash wait`:
+
+| Hook | What it does |
+| --- | --- |
+| `UserPromptSubmit`, `PostToolBatch` | While Claude works: hands over new comments at its next step |
+| `Stop` | When Claude is done: hands over new comments, then waits, so a later comment wakes Claude up |
+| `StopFailure`, `Interrupt`, `SessionEnd` | Only update the status you see in the tab |
+
+A comment goes to the session that opened the review. When no session did, it goes to the next one that works in that
+worktree. The hooks run in all your projects, and say nothing when there is no comment.
+
+To check both, run `claude mcp list` in a terminal: `offleash` should be connected. In a Claude session, `/hooks` lists
+the hooks. Sessions that were already open have to be started again.
+
+**Another AI tool** can use the same server when it supports MCP. Most take something like this, with your own path:
+
+```json
+{ "mcpServers": { "offleash": { "command": "C:/Users/<you>/.offleash/offleash.exe", "args": ["mcp"] } } }
+```
+
+The hooks only work in Claude Code.
 
 ## Review a pull request
 
