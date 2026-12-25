@@ -20,8 +20,8 @@ the agent is still building, and reading a finished change without puzzling out 
 
 ## Positioning
 
-Changes appear in the order the code runs, across repos, live while they are being built. The order comes from git and
-from parsing the code; there is no AI in the program.
+Changes appear live while they are being built, and for a review in groups of files that belong together, with callers
+first. The groups come from git and from parsing the code; there is no AI in the program.
 
 ## Operating Context
 
