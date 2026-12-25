@@ -25,7 +25,7 @@ const PULL_REQUEST_COMMENTS: &str = include_str!("../agent-texts/pull-request-co
 
 #[derive(Debug, Error)]
 pub enum HookError {
-    #[error("the hook got something else than Claude Code's JSON: {0}")]
+    #[error("the hook got something else than the JSON it expects: {0}")]
     NotUnderstood(#[from] serde_json::Error),
     #[error(transparent)]
     Comments(#[from] CommentError),
