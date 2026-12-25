@@ -11,64 +11,38 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.tests.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Check that the tag is the version in Cargo.toml
         run: grep -qx "version = \"$GITHUB_REF_NAME\"" Cargo.toml
 
+      - name: Find out whether this commit was tested already
+        id: tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          echo "tested=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   check:
     needs: version
+    if: needs.version.outputs.tested != 'true'
     uses: ./.github/workflows/ci.yml
 
-  windows:
+  pack:
     needs: version
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build and pack
-        shell: bash
-        run: bash scripts/package.sh
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows
-          path: dist/*.zip
-          if-no-files-found: error
-
-  # A program runs on the Linux it was built on and on newer ones. This one has the oldest system libraries of what
-  # Offleash supports, so the same file also runs on Ubuntu and Fedora.
-  linux:
-    needs: version
-    runs-on: ubuntu-latest
-    container: almalinux:9
-    timeout-minutes: 60
-    steps:
-      - name: Install what the build needs
-        run: |
-          dnf install --assumeyes --enablerepo=crb gcc gcc-c++ git pkgconf-pkg-config \
-            libxkbcommon-x11-devel libxcb-devel fontconfig-devel freetype-devel
-          curl --proto '=https' --fail --silent --show-error https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - uses: actions/checkout@v7
-
-      - name: Build and pack
-        run: bash scripts/package.sh
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linux
-          path: dist/*.tar.gz
-          if-no-files-found: error
+    uses: ./.github/workflows/pack.yml
 
   release:
-    needs: [check, windows, linux]
+    needs: [check, pack]
+    # Without this, a check that was not needed would stop it too.
+    if: ${{ !failure() && !cancelled() && needs.pack.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

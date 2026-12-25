@@ -23,8 +23,8 @@ cargo test --workspace
 
 The first build compiles GPUI and takes a while.
 
-For a release, set `version` in `Cargo.toml`, commit, and push a tag with the same number, such as `0.1.0`. GitHub then
-tests it and makes a release for Windows and Linux. `bash scripts/package.sh` packs the one for your own system.
+For a release, set `version` in `Cargo.toml`, commit and push. When CI is green, push a tag with the same number, such as
+`0.1.0`. GitHub then makes a release for Windows and Linux. It tests again when CI did not pass for that commit. `bash scripts/package.sh` packs the one for your own system.
 
 ## Documents
 
