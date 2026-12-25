@@ -9,7 +9,7 @@ use offleash_core::installing::install_here;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
-use crate::setup::{Setup, show_strip};
+use crate::setup::{Setup, show_pop_up};
 
 pub enum Install {
     /// Nothing to ask or tell.
@@ -104,6 +104,6 @@ impl Setup {
                 (text, vec![close()])
             }
         };
-        Some(show_strip(text, buttons, cx))
+        Some(show_pop_up(text, buttons, cx))
     }
 }

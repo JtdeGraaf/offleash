@@ -56,6 +56,8 @@ setup:
     en: Offleash crashed the last time. What went wrong is in a file on this PC.
   show_crash:
     en: Show the file
+  outdated:
+    en: "%{version} is outdated"
   update_found:
     en: "Offleash %{version} is out."
   update:

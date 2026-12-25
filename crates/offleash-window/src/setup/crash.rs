@@ -8,7 +8,7 @@ use offleash_core::crashes::{find_new_crash, mark_crash_as_told};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
-use crate::setup::{Setup, show_strip};
+use crate::setup::{Setup, show_pop_up};
 
 impl Setup {
     pub(super) fn look_for_crash(&self, cx: &mut Context<Self>) {
@@ -45,6 +45,6 @@ impl Setup {
                 cx.notify();
             }));
         let text = Label::new(t!("setup.crashed").to_string());
-        Some(show_strip(text, vec![show, close], cx))
+        Some(show_pop_up(text, vec![show, close], cx))
     }
 }

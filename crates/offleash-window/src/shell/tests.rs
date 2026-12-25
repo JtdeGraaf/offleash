@@ -189,6 +189,10 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(!is_offered(window));
     });
+
+    // The tab bar keeps telling about it.
+    program.click("outdated");
+    program.wait_for("the offer again", |window, _| is_offered(window));
 }
 
 /// Gives back settings that look for updates there.
