@@ -1,0 +1,41 @@
+name: Something doesn't work
+description: Tell what went wrong in Offleash
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: What did you do, what happened, and what did you expect? A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Offleash
+      description: It is at the bottom of the inbox.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows or Linux?
+      description: On Linux, also which one, such as Ubuntu 24.04 with GNOME.
+    validations:
+      required: true
+  - type: input
+    id: ai-tool
+    attributes:
+      label: Which AI tool do you use with it?
+      description: Also tell whether you use it in a terminal, an editor or its own app.
+    validations:
+      required: true
+  - type: textarea
+    id: crash
+    attributes:
+      label: Did it crash?
+      description: >-
+        Then paste crash.txt here. It is in %APPDATA%\Offleash, or on Linux in ~/.local/share/Offleash. This page is
+        public, so take out names of folders that you don't want to share.
+      render: text

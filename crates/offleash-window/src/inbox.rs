@@ -22,6 +22,7 @@ use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
 use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
+use offleash_core::updates::{current_version, fill_in_problem_link};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -351,6 +352,33 @@ impl Inbox {
             .into_any_element()
     }
 
+    fn show_version(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let version = t!("inbox.version", version = current_version()).to_string();
+        let link = match &self.found {
+            Some(Ok(found)) => Some(fill_in_problem_link(&found.settings.problem_link)),
+            _ => None,
+        };
+        let tell = link.map(|link| {
+            Button::new("tell-about-problem")
+                .ghost()
+                .xsmall()
+                .label(t!("inbox.tell_about_problem").to_string())
+                .on_click(move |_, _, cx| cx.open_url(&link))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .text_color(cx.theme().muted_foreground)
+            .child(version)
+            .children(tell)
+    }
+
     fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(search) = &self.search {
             return search.clone();
@@ -514,6 +542,7 @@ impl Render for Inbox {
             .child(bar)
             .children(notice)
             .child(body)
+            .child(self.show_version(cx))
     }
 }
 

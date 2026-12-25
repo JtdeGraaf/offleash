@@ -81,6 +81,8 @@ pub struct Settings {
     pub updates: UpdateSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
+    /// Where to tell about a problem. `{version}` and `{system}` are filled in.
+    pub problem_link: String,
     /// Opens an AI session in its own program. `{session}` is filled in.
     pub session_link: String,
     /// Files nobody writes by hand. They come last and folded.

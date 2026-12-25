@@ -51,7 +51,7 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 
 - There is no AI in Offleash, and it never changes your code.
 - Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
-- It is a prototype.
+- It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
 ## More
 

@@ -16,6 +16,7 @@ use offleash_core::discussions::{About, Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
+use offleash_core::updates::current_version;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -85,6 +86,20 @@ fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
             .into_iter()
             .any(|entry| entry.file_stem().unwrap().eq_ignore_ascii_case("offleash"))
     );
+}
+
+#[gpui_kit::test]
+fn a_problem_goes_to_a_form_with_the_version_in_it(cx: &mut TestAppContext) {
+    let mut program = Program::start(cx);
+    program.wait_for("the link", |window, _| {
+        window.try_find("tell-about-problem").is_some()
+    });
+
+    program.click("tell-about-problem");
+
+    let link = program.cx.opened_url().unwrap();
+    let version = format!("version={}", current_version());
+    assert!(link.contains(&version), "{link}");
 }
 
 #[gpui_kit::test]

@@ -31,6 +31,7 @@
     "program": "code",
     "arguments": ["--goto", "{path}:{line}"]
   },
+  "problemLink": "https://github.com/JtdeGraaf/offleash/issues/new?template=problem.yml&version={version}&system={system}",
   "sessionLink": "claude://resume?session={session}",
   "generatedFiles": [
     "Cargo.lock",
