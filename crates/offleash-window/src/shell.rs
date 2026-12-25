@@ -122,10 +122,9 @@ impl Shell {
         data_folder: Arc<Path>,
         cx: &mut Context<Self>,
     ) -> Entity<Setup> {
-        let program = installation.program.clone();
         let setup = cx.new(|cx| Setup::new(installation, data_folder, cx));
-        cx.subscribe(&setup, move |shell, _, _: &RestartAsked, cx| {
-            shell.restart(program.clone(), cx);
+        cx.subscribe(&setup, |shell, _, asked: &RestartAsked, cx| {
+            shell.restart(asked.0.clone(), cx);
         })
         .detach();
         setup

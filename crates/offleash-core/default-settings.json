@@ -21,7 +21,7 @@
   "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
-  "offerStartMenu": true,
+  "offerSetup": true,
   "updates": {
     "check": true,
     "everyHours": 24,

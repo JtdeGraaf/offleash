@@ -7,6 +7,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::{Context, IntoElement, SharedString, Styled as _, Task};
+use offleash_core::installing::refresh_guide;
 use offleash_core::settings::Settings;
 use offleash_core::updates::{
     LeftToDo, Release, current_version, find_newer, install, remove_old_programs,
@@ -31,9 +32,14 @@ pub enum Update {
 
 impl Setup {
     pub(super) fn keep_looking_for_updates(&self, cx: &mut Context<Self>) -> Task<()> {
-        let (settings, program) = (self.settings.clone(), self.installation.program.clone());
+        let (settings, installation) = (self.settings.clone(), self.installation.clone());
         cx.spawn(async move |setup, cx| {
-            run_in_background(cx, move || remove_old_programs(&program)).await;
+            let tidying = run_in_background(cx, move || {
+                remove_old_programs(&installation.program);
+                // The next start tries it again.
+                let _ = refresh_guide(&installation);
+            });
+            tidying.await;
             loop {
                 let settings = settings.clone();
                 let looking = run_in_background(cx, move || {
@@ -84,7 +90,7 @@ impl Setup {
                     Ok(left) => {
                         // Otherwise the user reads first what is left to do.
                         if left == LeftToDo::default() {
-                            cx.emit(RestartAsked);
+                            setup.restart(cx);
                         }
                         Update::Installed(release, left)
                     }
@@ -94,6 +100,10 @@ impl Setup {
             });
         })
         .detach();
+    }
+
+    fn restart(&self, cx: &mut Context<Self>) {
+        cx.emit(RestartAsked(self.installation.program.clone()));
     }
 
     pub(super) fn show_update(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -118,7 +128,7 @@ impl Setup {
                     .primary()
                     .small()
                     .label(t!("setup.restart").to_string())
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RestartAsked)));
+                    .on_click(cx.listener(|setup, _, _, cx| setup.restart(cx)));
                 let text = Label::new(text_after_update(release, *left));
                 (text, vec![restart, show_news(release)])
             }
