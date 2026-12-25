@@ -73,8 +73,10 @@ open in your browser.
 
 ## Who made it
 
-Agents wrote almost all of this code. I decide what it does, try it, and merge the pull requests. Each of those has to pass
-the tests and checks on Windows and Linux. The [decisions](docs/decisions.md) tell what was built, dropped and why.
+I make this next to my day job, because I need it there. Agents wrote almost all of the code, and I have not read all of it.
+I decide what it does, try it, and keep the architecture in check. Tests guard the [architecture](docs/architecture.md), and
+every pull request has to pass them on Windows and Linux. The [decisions](docs/decisions.md) tell what was built, dropped and
+why.
 
 ## Good to know
 
