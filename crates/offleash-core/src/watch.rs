@@ -6,9 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use notify::event::ModifyKind;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{
+    Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
+};
 
 use crate::git::read_git;
+use crate::platform::with_slashes;
 use crate::settings::WatchSettings;
 use crate::standing::GitFolder;
 
@@ -59,7 +62,9 @@ pub fn watch_worktree(
     report: impl Fn(WatchEvent) + Send + 'static,
 ) -> notify::Result<WorktreeWatch> {
     let (sender, events) = channel();
-    let mut watcher = notify::recommended_watcher(sender)?;
+    // Linux also tells when a file is only read, and Offleash reads a lot of them.
+    let only_edits = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut watcher = RecommendedWatcher::new(sender, only_edits)?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
     let shared = Arc::new(Mutex::new(Some(watcher)));
 
@@ -170,7 +175,7 @@ impl Watching {
                 .iter()
                 .filter(|path| self.is_watched(path) && (is_moved || !path.is_dir()))
                 .filter_map(|path| path.strip_prefix(&self.root).ok())
-                .map(|path| path.to_string_lossy().replace('\\', "/"));
+                .map(|path| with_slashes(&path.to_string_lossy()));
             paths.extend(edited.filter(|path| !path.is_empty()));
         }
         EditedPaths::Known(paths)
@@ -188,7 +193,6 @@ impl Watching {
 
     fn is_edit(&self, event: &notify::Result<Event>) -> bool {
         match event {
-            Ok(event) if matches!(event.kind, EventKind::Access(_)) => false,
             Ok(event) => event.paths.iter().any(|path| self.is_watched(path)),
             // Too many events at once: something changed, only not known what.
             Err(_) => true,

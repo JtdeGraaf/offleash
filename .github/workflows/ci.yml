@@ -19,12 +19,21 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-  # Windows, because that is where Offleash runs.
   build-and-test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install the libraries a Linux window needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev libfreetype-dev
 
       - uses: Swatinem/rust-cache@v2
 

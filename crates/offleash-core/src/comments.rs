@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, par
 use thiserror::Error;
 
 use crate::database::{Database, DatabaseError, check_version, open_database, read_version};
+use crate::platform::without_path_mark;
 
 /// The comments no agent has seen yet.
 const UNSENT: &str = "closed_at IS NULL AND handled_at IS NULL AND sent_at IS NULL AND NOT is_held";
@@ -154,15 +155,9 @@ impl WorktreeKey {
         &self.0
     }
 
-    /// As the user knows it, without what Windows puts in front of a full path.
+    /// As the user knows it.
     pub fn folder(&self) -> &Path {
-        let is_drive = |path: &&str| path.as_bytes().get(1) == Some(&b':');
-        Path::new(
-            self.0
-                .strip_prefix(r"\\?\")
-                .filter(is_drive)
-                .unwrap_or(&self.0),
-        )
+        Path::new(without_path_mark(&self.0))
     }
 
     /// The worktree that `folder` is in. Null outside a worktree.

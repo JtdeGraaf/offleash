@@ -1,0 +1,28 @@
+{
+  "text": [
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    "Adwaita Sans",
+    "Inter",
+    "Ubuntu Sans",
+    "Ubuntu",
+    "Red Hat Text",
+    "Cantarell",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans"
+  ],
+  "code": [
+    "Cascadia Mono",
+    "Consolas",
+    "Adwaita Mono",
+    "JetBrains Mono",
+    "Ubuntu Sans Mono",
+    "Ubuntu Mono",
+    "Red Hat Mono",
+    "Source Code Pro",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono"
+  ]
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Offleash
+Comment=Review what AI agents change
+Exec="HOME/.offleash/offleash"
+Icon=HOME/.offleash/offleash.svg
+StartupWMClass=offleash
+Categories=Development;

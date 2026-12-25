@@ -50,8 +50,16 @@ fn only_one_module_opens_the_database() {
 
 #[test]
 fn only_one_module_starts_programs() {
-    assert_only_in(CORE, r"Command::new", &["program.rs"]);
+    assert_only_in(CORE, r"Command::new", &["platform/linux.rs", "program.rs"]);
     assert_only_in(WINDOW, r"Command::new", &[]);
+}
+
+#[test]
+fn only_one_module_knows_windows_from_linux() {
+    let pattern = r"cfg!?\((not\()?(windows|unix|target_)|os::(windows|unix|linux)|\.(exe|cmd)\b";
+    let platform = ["platform.rs", "platform/linux.rs", "platform/windows.rs"];
+    assert_only_in(CORE, pattern, &platform);
+    assert_only_in(WINDOW, pattern, &[]);
 }
 
 /// Tests pass their own folder in, so they never touch the user's data.

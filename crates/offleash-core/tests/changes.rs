@@ -1,8 +1,7 @@
 mod repository;
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write as _;
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -122,11 +121,15 @@ fn a_file_with_an_odd_name_is_in_the_list() {
     assert_eq!(paths, expected);
 }
 
+/// Only Windows lets a program do that.
+#[cfg(windows)]
 #[test]
 fn a_new_file_that_another_program_keeps_to_itself_is_in_the_list() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
     let worktree = worktree_with_one_commit();
     let path = worktree.path().join("locked.txt");
-    let _locked = File::options()
+    let _locked = fs::File::options()
         .write(true)
         .create_new(true)
         .share_mode(0)

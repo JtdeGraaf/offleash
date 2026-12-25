@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, init, point, px, size};
+use gpui_kit::{Modifiers, TestAppContext, Tiling, VisualTestContext, init, point, px, size};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentPlace, CommentStore, Side, WorktreeKey};
 use offleash_core::discussions::{About, Discussion, Discussions, Message};
@@ -38,6 +38,27 @@ struct Program<'a> {
     cx: &'a mut VisualTestContext,
     /// Fails the test when something slow happens in between the drawing.
     _screen: ScreenThread,
+}
+
+#[gpui_kit::test]
+fn a_desktop_without_title_bars_gets_one_from_offleash(cx: &mut TestAppContext) {
+    let mut program = Program::start(cx);
+    let has_title_bar = |program: &mut Program| {
+        program.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("title-bar").is_some()
+        })
+    };
+    assert!(!has_title_bar(&mut program));
+
+    let window = program.cx.update(|window, _| window.window_handle());
+    let tiling = Tiling::default();
+    let decorations = Decorations::Client { tiling };
+    program
+        .cx
+        .simulate_window_decorations_change(window, decorations);
+
+    assert!(has_title_bar(&mut program));
 }
 
 #[gpui_kit::test]

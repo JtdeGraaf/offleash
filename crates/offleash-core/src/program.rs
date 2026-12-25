@@ -7,11 +7,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use std::{env, thread};
 
+use crate::platform::{file_names, hide_console, is_program};
 use crate::screen_thread::expect_slow_work_allowed;
-
-/// Without this Windows opens a console for every command, because the app has none itself.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Even the whole history of a large repository takes less.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -27,21 +24,21 @@ pub(crate) enum ProgramError {
 pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     expect_slow_work_allowed();
     let mut command = Command::new(program);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    hide_console(&mut command);
     command
 }
 
 /// In the folders of `PATH`, never in the folder Offleash was started in. A full path is used as it is.
 pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     if Path::new(name).is_absolute() {
-        return Some(PathBuf::from(name)).filter(|program| program.is_file());
+        return Some(PathBuf::from(name)).filter(|program| is_program(program));
     }
     let folders = env::var_os("PATH")?;
+    let names = file_names(name);
     env::split_paths(&folders)
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
-        .find(|program| program.is_file())
+        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+        .find(|program| is_program(program))
 }
 
 /// What a program prints, when it was started with both of its outputs piped.

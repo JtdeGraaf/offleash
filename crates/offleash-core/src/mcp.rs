@@ -21,6 +21,7 @@ use crate::groups::group_changes;
 use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
+use crate::platform::with_slashes;
 use crate::sessions::{Sessions, current_session};
 use crate::settings::{Settings, SettingsFile};
 use crate::version::Version;
@@ -133,11 +134,7 @@ impl From<NewGroup> for ArrangedGroup {
         Self {
             title: on_one_line(&group.title),
             note: note.filter(|note| !note.is_empty()),
-            paths: group
-                .files
-                .iter()
-                .map(|file| file.replace('\\', "/"))
-                .collect(),
+            paths: group.files.iter().map(|file| with_slashes(file)).collect(),
         }
     }
 }
@@ -258,7 +255,7 @@ impl OffleashTools {
         let request = WindowRequest {
             worktree: Some(worktree.path),
             base: asked.base,
-            path: asked.file.map(|file| file.replace('\\', "/")),
+            path: asked.file.map(|file| with_slashes(&file)),
             line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, self.start_window).map_err(as_text)?;
