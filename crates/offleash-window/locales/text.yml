@@ -450,6 +450,22 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  not_on_this_pc:
+    en: "%{program} is not on this PC."
+  not_started:
+    en: "%{program} could not be started: %{reason}"
+  failed:
+    en: "%{program} says: %{reason}"
+  no_answer:
+    en: "%{program} was not done in %{seconds} seconds."
+  release_not_understood:
+    en: "GitHub gave an answer Offleash doesn't understand: %{reason}"
+  wrong_download:
+    en: The downloaded file is not the one that was released.
+  new_version_does_not_work:
+    en: "The new version doesn't work on this PC: %{reason}"
+  files_not_replaced:
+    en: "The files could not be replaced: %{reason}"
   no_editor:
     en: "%{program} is not on this PC. Choose your editor in the settings."
   no_file:

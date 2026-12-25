@@ -7,13 +7,14 @@ use std::process::{Command, Stdio};
 use std::{env, fs, thread};
 
 use offleash_core::installation::Installation;
-use offleash_core::updates::{UpdateError, current_version, find_newer, install};
+use offleash_core::updates::{LeftToDo, UpdateError, current_version, find_newer, install};
 use semver::Version;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_offleash");
+const HOOKS: &str = include_str!("../../../.claude/settings.json");
 
 #[test]
 fn a_new_version_takes_the_place_of_a_program_that_runs() {
@@ -29,9 +30,10 @@ fn a_new_version_takes_the_place_of_a_program_that_runs() {
     let newer = find_newer(&release.serve(true), &Version::new(0, 0, 1));
     let newer = newer.unwrap().unwrap();
 
-    install(&newer, &installation).unwrap();
+    let left = install(&newer, &installation).unwrap();
 
     assert_eq!(newer.version, current_version());
+    assert_eq!(left, LeftToDo::default());
     let started = Command::new(&installation.program).arg("version").output();
     let version = String::from_utf8(started.unwrap().stdout).unwrap();
     assert_eq!(version.trim(), current_version().to_string());
@@ -61,6 +63,7 @@ fn install_old_program() -> (TempDir, Installation) {
     let installation = Installation {
         program,
         start_menu: folder.path().join("menu"),
+        skill: folder.path().join("skill"),
     };
     (folder, installation)
 }
@@ -83,6 +86,8 @@ impl Released {
         fs::create_dir(&unpacked).unwrap();
         let program = Path::new(PROGRAM);
         fs::copy(program, unpacked.join(program.file_name().unwrap())).unwrap();
+        let hooks = HOOKS.replace(".cargo/bin/offleash", ".offleash/offleash");
+        fs::write(unpacked.join("hooks.json"), hooks).unwrap();
         let status = Command::new(find_tar(is_windows))
             .args(["-a", "-cf", &name, &packed])
             .current_dir(folder.path())

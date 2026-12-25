@@ -11,6 +11,8 @@ pub struct Installation {
     pub program: PathBuf,
     /// The folder with a file for each program in the start menu.
     pub start_menu: PathBuf,
+    /// Where Claude Code finds the skill of Offleash.
+    pub skill: PathBuf,
 }
 
 impl Installation {
@@ -19,6 +21,7 @@ impl Installation {
         Some(Self {
             program: env::current_exe().ok()?,
             start_menu: dirs::data_dir()?.join(START_MENU_FOLDER),
+            skill: dirs::home_dir()?.join(".claude/skills/offleash-pr"),
         })
     }
 

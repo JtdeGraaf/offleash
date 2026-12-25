@@ -5,6 +5,7 @@ use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::pull_requests::PullRequestError;
 use offleash_core::settings::SettingsError;
+use offleash_core::updates::UpdateError;
 use offleash_core::window::WindowError;
 use rust_i18n::t;
 
@@ -104,6 +105,28 @@ impl ErrorText for CommentError {
             Self::NotFound(id) => t!("error.comment_not_found", id = id).to_string(),
             Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
         }
+    }
+}
+
+impl ErrorText for UpdateError {
+    fn text(&self) -> String {
+        match self {
+            Self::ProgramNotFound(program) => t!("error.not_on_this_pc", program = program),
+            Self::NotStarted(program, reason) => {
+                t!("error.not_started", program = program, reason = reason)
+            }
+            Self::Failed(program, reason) => {
+                t!("error.failed", program = program, reason = reason)
+            }
+            Self::NoAnswer(program, seconds) => {
+                t!("error.no_answer", program = program, seconds = seconds)
+            }
+            Self::NotUnderstood(reason) => t!("error.release_not_understood", reason = reason),
+            Self::WrongFile => t!("error.wrong_download"),
+            Self::DoesNotWork(reason) => t!("error.new_version_does_not_work", reason = reason),
+            Self::Files(reason) => t!("error.files_not_replaced", reason = reason),
+        }
+        .to_string()
     }
 }
 
