@@ -30,6 +30,8 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
+semver = "1.0.28"
+sha2 = "0.11.3"
 tempfile.workspace = true
 
 [lints]

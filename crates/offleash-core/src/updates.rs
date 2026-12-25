@@ -1,21 +1,28 @@
-//! Finds a newer Offleash on GitHub. It sends nothing about the user or their code.
+//! Finds a newer Offleash on GitHub, and puts it in the place of this one. It sends nothing about the user or their code.
 
 use std::ffi::OsStr;
-use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use std::{fs, io};
 
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
-use crate::platform::release_file;
+use crate::installation::Installation;
+use crate::platform::{file_names, release_file};
 use crate::program::{ProgramError, find_system_program, hidden_command, take_answer_within};
 
-/// Every PC has it, also Windows.
+/// Every PC has these two, also Windows.
 const DOWNLOADER: &str = "curl";
+const UNPACKER: &str = "tar";
 const LONGEST_CHECK: Duration = Duration::from_secs(60);
+const LONGEST_INSTALL_STEP: Duration = Duration::from_secs(15 * 60);
+/// Beside the program, because a file only moves in one go on the same drive.
+const WORK_FOLDER: &str = "offleash-update";
+const PROGRAM: &str = "offleash";
 
 #[derive(Debug, Error)]
 pub enum UpdateError {
@@ -29,6 +36,12 @@ pub enum UpdateError {
     NoAnswer(String, u64),
     #[error("GitHub answered something unexpected: {0}")]
     NotUnderstood(#[from] serde_json::Error),
+    #[error("the downloaded file is not the one that was released")]
+    WrongFile,
+    #[error("the new version does not work on this PC: {0}")]
+    DoesNotWork(String),
+    #[error("the files could not be replaced: {0}")]
+    Files(#[from] io::Error),
 }
 
 /// A version that is newer than this one.
@@ -37,6 +50,7 @@ pub struct Release {
     pub version: Version,
     /// Tells what is new.
     pub page: String,
+    file: ReleasedFile,
 }
 
 pub fn current_version() -> Version {
@@ -56,11 +70,124 @@ fn read_newer(answer: &[u8], current: &Version) -> Result<Option<Release>, serde
         return Ok(None);
     }
     let name = release_file(&latest.tag_name.to_string());
-    let is_for_this_system = latest.assets.iter().any(|file| file.name == name);
-    Ok(is_for_this_system.then_some(Release {
+    let file = latest.assets.into_iter().find(|file| file.name == name);
+    Ok(file.map(|file| Release {
         version: latest.tag_name,
         page: latest.html_url,
+        file,
     }))
+}
+
+/// Replaces the program. The old one stays when anything goes wrong, and programs that run keep running.
+pub fn install(release: &Release, installation: &Installation) -> Result<(), UpdateError> {
+    let folder = installation.program.with_file_name(WORK_FOLDER);
+    remove_folder(&folder)?;
+    fs::create_dir_all(&folder)?;
+    let installed = install_from(&folder, release, installation);
+    // What stays behind is removed by the next update.
+    let _ = remove_folder(&folder);
+    installed
+}
+
+fn install_from(
+    folder: &Path,
+    release: &Release,
+    installation: &Installation,
+) -> Result<(), UpdateError> {
+    let archive = folder.join(&release.file.name);
+    download(&release.file, &archive)?;
+    let arguments = [
+        OsStr::new("-xf"),
+        archive.as_ref(),
+        "-C".as_ref(),
+        folder.as_ref(),
+    ];
+    run_system_program(UNPACKER, arguments, LONGEST_INSTALL_STEP)?;
+
+    let unpacked = find_unpacked(folder)?;
+    let program = unpacked.join(&file_names(PROGRAM)[0]);
+    check_program(&program, &release.version)?;
+    replace_program(&installation.program, &program)?;
+    Ok(())
+}
+
+fn download(file: &ReleasedFile, to: &Path) -> Result<(), UpdateError> {
+    let arguments = [
+        "--proto-redir".as_ref(),
+        "=https".as_ref(),
+        "-sSfL".as_ref(),
+        "-o".as_ref(),
+        to.as_os_str(),
+        OsStr::new(&file.browser_download_url),
+    ];
+    run_system_program(DOWNLOADER, arguments, LONGEST_INSTALL_STEP)?;
+    let hash = Sha256::digest(fs::read(to)?);
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    if file.digest != format!("sha256:{hash}") {
+        return Err(UpdateError::WrongFile);
+    }
+    Ok(())
+}
+
+/// The archive has one folder with everything in it.
+fn find_unpacked(folder: &Path) -> io::Result<PathBuf> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            return Ok(path);
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Such as when the company of the user blocks new programs.
+fn check_program(program: &Path, version: &Version) -> Result<(), UpdateError> {
+    let not_working = |error: UpdateError| UpdateError::DoesNotWork(error.to_string());
+    let answer = run(program, ["version"], LONGEST_CHECK).map_err(not_working)?;
+    let answer = String::from_utf8_lossy(&answer);
+    if answer.trim() != version.to_string() {
+        return Err(UpdateError::DoesNotWork(answer.trim().to_owned()));
+    }
+    Ok(())
+}
+
+/// Windows doesn't overwrite a program that runs, but it does give it another name.
+fn replace_program(program: &Path, new: &Path) -> io::Result<()> {
+    remove_old_programs(program);
+    let old = (0..)
+        .map(|number| program.with_file_name(format!("{}{number}", old_name(program))))
+        .find(|old| !old.exists())
+        .expect("there is always another number");
+    fs::rename(program, &old)?;
+    fs::rename(new, program).inspect_err(|_| {
+        // Without this, there would be no program at all.
+        let _ = fs::rename(&old, program);
+    })
+}
+
+/// Of earlier updates. One that still runs stays until the next time.
+pub fn remove_old_programs(program: &Path) {
+    let old_name = old_name(program);
+    let beside = program
+        .parent()
+        .and_then(|folder| fs::read_dir(folder).ok());
+    for file in beside.into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with(&old_name) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+fn old_name(program: &Path) -> String {
+    let name = program.file_name().unwrap_or_default();
+    format!("{}.old", name.to_string_lossy())
+}
+
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn run_system_program(
@@ -103,19 +230,24 @@ struct LatestRelease {
     assets: Vec<ReleasedFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct ReleasedFile {
     name: String,
+    browser_download_url: String,
+    /// Such as `sha256:fac24c…`.
+    digest: String,
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tempfile::TempDir;
 
     use super::*;
 
     fn latest(version: &str, file: &str) -> Vec<u8> {
-        let file = json!({ "name": file });
+        let file =
+            json!({ "name": file, "browser_download_url": "https://a/b", "digest": "sha256:1" });
         json!({ "tag_name": version, "html_url": "https://a", "assets": [file] })
             .to_string()
             .into_bytes()
@@ -134,5 +266,17 @@ mod tests {
         assert_eq!(find("0.9.0", &release_file("0.9.0")), None);
         assert_eq!(find("0.8.9", &release_file("0.8.9")), None);
         assert_eq!(find("0.10.0", "offleash-0.10.0-another-system.zip"), None);
+    }
+
+    #[test]
+    fn the_program_comes_back_when_the_new_one_can_not_take_its_place() {
+        let folder = TempDir::new().unwrap();
+        let program = folder.path().join("offleash");
+        fs::write(&program, "old").unwrap();
+
+        assert!(replace_program(&program, &folder.path().join("missing")).is_err());
+
+        assert_eq!(fs::read_to_string(&program).unwrap(), "old");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }
