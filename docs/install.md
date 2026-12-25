@@ -62,7 +62,7 @@ read here, stop and ask.
 - Repositories come into the inbox when you add them there, or when Claude opens one.
 - Without GitHub, everything works except the status of pull requests. For a pull request on Bitbucket, Claude needs
   its own way to read it, or you give it the branch: "open branch X against develop in Offleash".
-- F4 opens Visual Studio Code. For another editor, see "Your editor" in the README. For IntelliJ, add this to
+- F4 opens Visual Studio Code. For another editor, see "Your editor" in the [guide](https://github.com/JtdeGraaf/offleash/blob/main/docs/guide.md#your-editor). For IntelliJ, add this to
   `%APPDATA%\Offleash\settings.json`, with your own path:
 
   ```json

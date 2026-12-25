@@ -1,0 +1,137 @@
+# Guide
+
+The basics are in the [README](../README.md). This is the rest.
+
+## Keys
+
+| Key | What it does |
+| --- | --- |
+| F7, Shift+F7 | Next and previous change |
+| Alt+Enter | Mark the group as reviewed, go to the next |
+| Alt+Up, Alt+Down | Previous and next group |
+| Alt+Left, Alt+Right | Back and forward |
+| Alt+C | Comment on this change |
+| F4 | Open the line in your editor |
+| Ctrl+F, then Enter or F3 | Search |
+| Click on a name | Show its code under the line |
+| Ctrl+click on a name | Go to its code |
+| Click on a line number | Show the commits that changed the line |
+| Shift+click on another line number | Select lines to comment on |
+| Escape | Close what is open |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
+| Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
+
+## MCP and hooks
+
+Claude Code starts the MCP server itself, with `offleash mcp`. Claude then has these tools:
+
+| Tool | What it does |
+| --- | --- |
+| `open_review` | Opens a worktree or pull request |
+| `list_worktrees` | Finds a worktree by ticket, branch or repository |
+| `get_comments` | Reads your comments |
+| `resolve_comment` | Answers a comment |
+| `get_groups`, `set_groups` | Reads and changes the groups of a review |
+| `set_pull_request_comments` | Shows comments from the pull request as notes |
+
+A hook is a command that Claude Code runs at a fixed moment:
+
+| Hook | What it does |
+| --- | --- |
+| `UserPromptSubmit`, `PostToolBatch` | Gives Claude new comments while it works |
+| `Stop` | Gives new comments when Claude is done, and wakes it up for later ones, for a week at most |
+| `StopFailure`, `Interrupt`, `SessionEnd` | Updates the status in the tab |
+
+To check them: `claude mcp list` shows `offleash` as connected, and `/hooks` in Claude lists the hooks. Restart sessions
+that were already open.
+
+Other AI tools can use the MCP server, but not the hooks. Most need something like this:
+
+```json
+{ "mcpServers": { "offleash": { "command": "C:/Users/<you>/.offleash/offleash.exe", "args": ["mcp"] } } }
+```
+
+## Who gets a comment
+
+The session that opened the review. If there is none, the next session that works in that worktree.
+
+With the hooks, the tab shows what the session does:
+
+| Status | Your comment |
+| --- | --- |
+| working | Claude gets it at its next step |
+| ready | It wakes Claude up |
+| stopped | Claude gets it when you tell it to go on |
+| closed | It waits until the session is opened again, or another agent opens the review |
+
+An answer in orange needs you. Click the status to open the session in the Claude app. If it is busy in a terminal, stop
+it there first. That link is not documented by Claude. If it changes, change `sessionLink` in `settings.json`.
+
+## Pull requests
+
+Give Claude the link. It gets the code in its own worktree and opens it. Your branches stay as they are.
+
+For someone else's pull request:
+
+- Claude gets your comments only after you click "Finish review".
+- It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
+  "post it anyway" and finish the review again.
+- It is told not to change the code, and never to approve or ask for changes.
+- Is it your own work after all? Click the cross next to "Someone else's pull request".
+
+Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They are only
+as new as the last time Claude got them.
+
+With the [GitHub CLI](https://cli.github.com) you also see the status of pull requests, such as failed checks. Log in once
+with `gh auth login`. Offleash never sees your password.
+
+## Branches
+
+At the top you choose the branch, and what to compare it with. A stacked branch is compared with the one below it. A
+branch without a worktree works too, but is not live.
+
+## Your editor
+
+F4 opens Visual Studio Code. For another editor, change `settings.json` in `%APPDATA%\Offleash`, or on Linux in
+`~/.local/share/Offleash`. For Rider:
+
+```json
+"editor": {
+  "program": "C:/Program Files/JetBrains/JetBrains Rider 2026.1/bin/rider64.exe",
+  "arguments": ["--line", "{line}", "{path}"]
+}
+```
+
+## From a terminal
+
+- `offleash` opens the inbox.
+- `offleash open <worktree folder> [<base branch or commit>]` opens a worktree.
+
+## Build it yourself
+
+You need git and [Rust](https://rustup.rs/).
+
+- **Windows:** also the Visual Studio Build Tools, with "Desktop development with C++".
+- **Linux:** also a C compiler, and the libraries in `.github/workflows/ci.yml`.
+
+```
+cargo run
+cargo test --workspace
+```
+
+The first build takes a while. To install your build and connect it to Claude Code:
+
+```
+bash scripts/install.sh
+claude mcp add --scope user offleash -- C:/Users/<you>/.cargo/bin/offleash.exe mcp
+```
+
+On Linux the path is `/home/<you>/.cargo/bin/offleash`. For the hooks, copy the `hooks` part of `.claude/settings.json`
+to `~/.claude/settings.json`.
+
+## Make a release
+
+1. Set `version` in `Cargo.toml`, commit and push.
+2. When CI is green, push a tag with the same number, such as `0.1.0`.
+
+GitHub then makes the release for Windows and Linux. `bash scripts/package.sh` packs the one for your own system.
