@@ -1,10 +1,11 @@
 name: Code analysis
 
-# GitHub's own tools. They are free for public repositories, and don't work in a private one.
+# GitHub's own tools. They are free for public repositories.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   schedule:
     # New rules also find things in old code.
     - cron: "23 4 * * 1"
@@ -14,7 +15,6 @@ permissions:
 
 jobs:
   codeql:
-    if: ${{ !github.event.repository.private }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +39,7 @@ jobs:
 
   # Stops a pull request that adds a dependency with a known security problem.
   dependencies:
-    if: ${{ github.event_name == 'pull_request' && !github.event.repository.private }}
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
