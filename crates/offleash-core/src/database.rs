@@ -38,7 +38,9 @@ pub enum DatabaseError {
     Folder(#[source] io::Error),
     #[error("the database could not be read or written: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("the data was saved by a newer version of Offleash")]
+    #[error(
+        "the data was saved by a newer version of Offleash, so this session has to be started again to use it"
+    )]
     TooNew,
 }
 

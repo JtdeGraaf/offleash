@@ -2,9 +2,9 @@ use std::fs::File;
 use std::io::{self, Stdout, Write as _};
 use std::os::windows::io::AsHandle as _;
 use std::os::windows::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
+use std::{env, thread};
 
 use winsafe::co::{CLSCTX, CLSID, COINIT, HRESULT};
 use winsafe::prelude::*;
@@ -31,6 +31,16 @@ pub(crate) fn file_names(program: &str) -> Vec<String> {
     PROGRAM_ENDINGS
         .map(|ending| format!("{program}{ending}"))
         .into()
+}
+
+/// What `scripts/package.sh` calls the release for this system.
+pub(crate) fn release_file(version: &str) -> String {
+    format!("offleash-{version}-windows-x64.zip")
+}
+
+/// Where the programs of Windows itself are. Git can put others with the same name before them on `PATH`.
+pub(crate) fn system_folder() -> Option<PathBuf> {
+    env::var_os("SystemRoot").map(|folder| Path::new(&folder).join("System32"))
 }
 
 pub(crate) fn is_program(file: &Path) -> bool {

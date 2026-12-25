@@ -33,6 +33,7 @@ pub mod settings;
 mod stacks;
 mod standing;
 pub mod symbols;
+pub mod updates;
 pub mod version;
 pub mod watch;
 pub mod window;
