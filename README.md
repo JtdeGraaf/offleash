@@ -65,7 +65,8 @@ open in your browser.
 - There is no AI in Offleash, and it never changes your code.
 - It reads the repositories you add, or that your agent opens. Your comments stay on your PC, until your agent reads them.
 - It only goes online for GitHub: once a day for a new version, which you can turn off, and for the status of pull requests
-  when you have the [GitHub CLI](https://cli.github.com). It sends none of your code.
+  when you have the [GitHub CLI](https://cli.github.com). It collects no data and sends none of
+  your code.
 - The hooks are optional. They run in every project, to pass on your comments and to show what the agent is doing.
 - The program is not signed, so Windows can warn about it. A release can't be changed after it is out. To check that:
   `gh release verify 0.2.0 --repo JtdeGraaf/offleash`.
@@ -74,9 +75,12 @@ open in your browser.
 ## Who made it
 
 I make this next to my day job, because I need it there. Agents wrote almost all of the code, and I have not read all of it.
-I decide what it does, try it, and keep the architecture in check. Tests guard the [architecture](docs/architecture.md), and
-every pull request has to pass them on Windows and Linux. The [decisions](docs/decisions.md) tell what was built, dropped and
-why.
+For a tool that shows code, never changes it and collects no data, I think that is a fair trade.
+
+I put my time in what it does, how it works in daily use, and the [architecture](docs/architecture.md), which tests guard on
+every pull request. The [decisions](docs/decisions.md) tell what was built, dropped and why. The parts that need the most care
+are the [self-update](crates/offleash-core/src/updates.rs) and the [hooks](crates/offleash-core/src/agent.rs). If you read any
+of the code, start there.
 
 ## Good to know
 
