@@ -121,6 +121,52 @@ fn a_file_with_an_odd_name_is_in_the_list() {
     assert_eq!(paths, expected);
 }
 
+#[test]
+fn a_branch_with_a_file_name_in_an_old_encoding_still_shows_its_files() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    let blob = read_git(folder, &["rev-parse", "HEAD:notes.txt"]).unwrap();
+    let entries = format!(
+        "100644 blob {0}\tnotes.txt\0100644 blob {0}\tcaf",
+        blob.trim_end()
+    );
+    let entries = [entries.as_bytes(), b"\xe9.txt\0"].concat();
+    let tree = run_git_with_input(folder, &["mktree", "-z"], entries);
+    let commit = run_git_with_input(folder, &["commit-tree", &tree, "-p", "HEAD"], "odd");
+    let version = Version::Branch {
+        name: "odd".to_owned(),
+        commit,
+    };
+
+    let changes = read_version(folder, &version, "HEAD").unwrap();
+    let files = version.list_files(folder).unwrap();
+
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, "caf\u{fffd}.txt");
+    assert_eq!(files, ["caf\u{fffd}.txt", "notes.txt"]);
+}
+
+/// Only Linux can have such a file on disk.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_file_with_a_name_in_an_old_encoding_does_not_hide_the_others() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join(OsStr::from_bytes(b"caf\xe9.txt")), "one").unwrap();
+    fs::write(folder.join("new.txt"), "two").unwrap();
+
+    let changes = read(folder, "HEAD").unwrap();
+    let files = Version::Worktree.list_files(folder).unwrap();
+
+    let mut paths: Vec<&str> = changes.iter().map(|file| file.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["caf\u{fffd}.txt", "new.txt"]);
+    assert_eq!(files, ["caf\u{fffd}.txt", "new.txt", "notes.txt"]);
+}
+
 /// Only Windows lets a program do that.
 #[cfg(windows)]
 #[test]
@@ -373,7 +419,7 @@ fn read_version(folder: &Path, version: &Version, base: &str) -> Result<Vec<File
 }
 
 /// What git answers, on one line.
-fn run_git_with_input(folder: &Path, arguments: &[&str], input: &str) -> String {
+fn run_git_with_input(folder: &Path, arguments: &[&str], input: impl AsRef<[u8]>) -> String {
     let mut git = Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .arg("-C")
@@ -383,11 +429,7 @@ fn run_git_with_input(folder: &Path, arguments: &[&str], input: &str) -> String 
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    git.stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    git.stdin.take().unwrap().write_all(input.as_ref()).unwrap();
     let output = git.wait_with_output().unwrap();
     assert!(output.status.success());
     String::from_utf8(output.stdout)

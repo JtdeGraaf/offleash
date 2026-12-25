@@ -10,7 +10,7 @@ use notify::{
     Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
 };
 
-use crate::git::read_git;
+use crate::git::read_git_names;
 use crate::platform::with_slashes;
 use crate::settings::WatchSettings;
 use crate::standing::GitFolder;
@@ -225,7 +225,7 @@ fn stop(watcher: &SharedWatcher) {
 fn read_ignored(root: &Path) -> HashSet<PathBuf> {
     let list = |arguments: &[&str]| {
         // Without the list more events count as edits, which only costs time.
-        read_git(root, arguments).unwrap_or_default()
+        read_git_names(root, arguments).unwrap_or_default()
     };
     let ignored = list(&[
         "ls-files",
@@ -237,11 +237,9 @@ fn read_ignored(root: &Path) -> HashSet<PathBuf> {
     ]);
     let not_added = list(&["ls-files", "--others", "--exclude-standard", "-z"]);
     // Another repository is the only folder git names here. The files are new ones.
-    let repositories = not_added
-        .split_terminator('\0')
-        .filter(|path| path.ends_with('/'));
+    let repositories = not_added.iter().filter(|path| path.ends_with('/'));
     ignored
-        .split_terminator('\0')
+        .iter()
         .chain(repositories)
         .map(|path| root.join(path.trim_end_matches('/')))
         .collect()
