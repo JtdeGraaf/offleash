@@ -23,7 +23,7 @@ The basics are in the [README](../README.md). This is the rest.
 
 ## MCP and hooks
 
-Claude Code starts the MCP server itself, with `offleash mcp`. Claude then has these tools:
+Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then has these tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -38,8 +38,8 @@ A hook is a command that Claude Code runs at a fixed moment:
 
 | Hook | What it does |
 | --- | --- |
-| `UserPromptSubmit`, `PostToolBatch` | Gives Claude new comments while it works |
-| `Stop` | Gives new comments when Claude is done, and wakes it up for later ones, for a week at most |
+| `UserPromptSubmit`, `PostToolBatch` | Gives the agent new comments while it works |
+| `Stop` | Gives new comments when the agent is done, and wakes it up for later ones, for a week at most |
 | `StopFailure`, `Interrupt`, `SessionEnd` | Updates the status in the tab |
 
 To check them: `claude mcp list` shows `offleash` as connected, and `/hooks` in Claude lists the hooks. Restart sessions
@@ -62,28 +62,28 @@ With the hooks, the tab shows what the session does:
 
 | Status | Your comment |
 | --- | --- |
-| working | Claude gets it at its next step |
-| ready | It wakes Claude up |
-| stopped | Claude gets it when you tell it to go on |
+| working | The agent gets it at its next step |
+| ready | It wakes the agent up |
+| stopped | The agent gets it when you tell it to go on |
 | closed | It waits until the session is opened again, or another agent opens the review |
 
-An answer in orange needs you. Click the status to open the session in the Claude app. If it is busy in a terminal, stop
+An answer in orange needs you. Click the status to open the session. This works with the Claude app. If it is busy in a terminal, stop
 it there first. That link is not documented by Claude. If it changes, change `sessionLink` in `settings.json`.
 
 ## Pull requests
 
-Give Claude the link. It gets the code in its own worktree and opens it. Your branches stay as they are.
+Give your agent the link. It gets the code in its own worktree and opens it. Your branches stay as they are.
 
 For someone else's pull request:
 
-- Claude gets your comments only after you click "Finish review".
+- Your agent gets your comments only after you click "Finish review".
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
   "post it anyway" and finish the review again.
 - It is told not to change the code, and never to approve or ask for changes.
 - Is it your own work after all? Click the cross next to "Someone else's pull request".
 
 Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They are only
-as new as the last time Claude got them.
+as new as the last time your agent got them.
 
 With the [GitHub CLI](https://cli.github.com) you also see the status of pull requests, such as failed checks. Log in once
 with `gh auth login`. Offleash never sees your password.
