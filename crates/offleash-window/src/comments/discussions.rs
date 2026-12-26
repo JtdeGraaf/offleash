@@ -6,10 +6,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{App, Div, ElementId, ParentElement as _, SharedString, Styled as _, div};
-use offleash_core::discussions::{About, Discussion, Message};
+use offleash_core::discussions::{Discussion, Message};
 use rust_i18n::t;
 
-use crate::comments::line::CommentedLine;
+use crate::comments::line::ShownAbout;
 use crate::time::text_for_age;
 
 /// How much of a message the mark shows under the pointer.
@@ -18,8 +18,7 @@ const LETTERS_IN_MARK: usize = 200;
 #[derive(Clone)]
 pub struct ShownDiscussion {
     pub discussion: Discussion,
-    /// Null when it is not about a line.
-    line: Option<CommentedLine>,
+    about: ShownAbout,
     pub is_open: bool,
 }
 
@@ -32,17 +31,11 @@ pub struct DiscussionMark {
 
 impl ShownDiscussion {
     pub(super) fn new(discussion: Discussion, files: &[DiffFile]) -> Self {
-        let line = match &discussion.about {
-            About::Lines(place) => {
-                let mut line = CommentedLine::from(place);
-                line.find_again(files);
-                Some(line)
-            }
-            About::PullRequest | About::File(_) => None,
-        };
+        let mut about = ShownAbout::from(&discussion.about);
+        about.find_again(files);
         Self {
             discussion,
-            line,
+            about,
             is_open: false,
         }
     }
@@ -53,36 +46,30 @@ impl ShownDiscussion {
         let Some(before) = shown.iter().find(|one| one.discussion.link() == link) else {
             return Self::new(discussion, files);
         };
-        let line = if before.discussion.about == discussion.about {
-            before.line.clone()
+        let about = if before.discussion.about == discussion.about {
+            before.about.clone()
         } else {
-            Self::new(discussion.clone(), files).line
+            Self::new(discussion.clone(), files).about
         };
         Self {
             discussion,
-            line,
+            about,
             is_open: before.is_open,
         }
     }
 
     pub(super) fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
-        if let Some(line) = &mut self.line {
-            line.follow_code(before, now);
-        }
+        self.about.follow_code(before, now);
     }
 
     /// Null when it is about the pull request as a whole.
     pub fn path(&self) -> Option<&str> {
-        match &self.discussion.about {
-            About::PullRequest => None,
-            About::File(path) => Some(path),
-            About::Lines(place) => Some(&place.path),
-        }
+        self.discussion.about.path()
     }
 
     /// Null when its line is not among the changes.
     pub fn position(&self) -> Option<&DiffLinePosition> {
-        self.line.as_ref()?.shown_position()
+        self.about.line()?.shown_position()
     }
 
     /// Where it opens between the code. Null when it is about the pull request as a whole.
@@ -91,10 +78,7 @@ impl ShownDiscussion {
         id: ElementId,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> Option<DiffAnnotation> {
-        match &self.line {
-            Some(line) => Some(line.annotation(id, place_on_page)),
-            None => Some(DiffAnnotation::file(id, self.path()?.to_owned())),
-        }
+        self.about.annotation(id, place_on_page)
     }
 
     /// The first message on one line.
@@ -209,7 +193,7 @@ pub fn show_author(message: &Message, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use gpui_kit::component::diff::DiffSide;
-    use offleash_core::comments::{CommentPlace, Side};
+    use offleash_core::comments::{About, CommentPlace, Side};
 
     use super::*;
 
@@ -220,7 +204,7 @@ mod tests {
             on_line(2, "https://a/1", false),
             on_line(2, "https://a/2", false),
             on_line(1, "https://a/3", true),
-            ShownDiscussion::new(discussion(About::PullRequest, "https://a/4", false), &files),
+            ShownDiscussion::new(discussion(About::Everything, "https://a/4", false), &files),
             ShownDiscussion::new(
                 discussion(About::File("a.txt".to_owned()), "https://a/5", false),
                 &files,

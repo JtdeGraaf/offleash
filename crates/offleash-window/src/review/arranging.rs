@@ -56,8 +56,8 @@ impl LoadedReview {
         let commented = self
             .comments
             .read(cx)
-            .draft_line()
-            .map(|line| line.path().clone());
+            .draft_about()
+            .and_then(|about| about.path().cloned());
         self.live.replace_groups(grouped, commented, cx);
         cx.notify();
     }

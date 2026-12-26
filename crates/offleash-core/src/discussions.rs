@@ -9,23 +9,16 @@ use rusqlite::{Row, TransactionBehavior, params};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::comments::{CommentPlace, Side, WorktreeKey, as_time, side_from, side_name};
+use crate::comments::{About, CommentPlace, Side, WorktreeKey, as_time, side_from, side_name};
 use crate::database::{Database, DatabaseError, open_database};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Discussion {
+    /// A file too when the line is gone.
     pub about: About,
     pub is_resolved: bool,
     /// The first one started it. There is always one.
     pub messages: Vec<Message>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum About {
-    PullRequest,
-    /// The path. Also for a line that is gone.
-    File(String),
-    Lines(CommentPlace),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +97,7 @@ pub fn read_discussions(file: &Path) -> Result<Vec<Discussion>, DiscussionMistak
 
 fn check(number: usize, written: WrittenDiscussion) -> Result<Discussion, DiscussionMistake> {
     let about = match (written.line, written.file, written.side, written.code) {
-        (None, None, ..) => About::PullRequest,
+        (None, None, ..) => About::Everything,
         (None, Some(path), ..) => About::File(path),
         (Some(line), Some(path), Some(side), Some(code)) => About::Lines(CommentPlace {
             path,
@@ -200,7 +193,7 @@ impl Discussions {
         )?;
         for discussion in discussions {
             let (path, place) = match &discussion.about {
-                About::PullRequest => (None, None),
+                About::Everything => (None, None),
                 About::File(path) => (Some(path), None),
                 About::Lines(place) => (Some(&place.path), Some(place)),
             };
@@ -244,7 +237,7 @@ impl Discussions {
 
 fn read_about(row: &Row) -> rusqlite::Result<About> {
     let Some(path) = row.get(1)? else {
-        return Ok(About::PullRequest);
+        return Ok(About::Everything);
     };
     let Some(line) = row.get::<_, Option<i64>>(3)? else {
         return Ok(About::File(path));

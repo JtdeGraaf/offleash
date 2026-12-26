@@ -195,7 +195,7 @@ impl LoadedReview {
                 panel.show_comments(history, session, cx);
                 panel.show_discussions(discussions, cx);
             });
-            let has_draft = comments.read(cx).draft_line().is_some();
+            let has_draft = comments.read(cx).draft_about().is_some();
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;
             review.had_draft = has_draft;

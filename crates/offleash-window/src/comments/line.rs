@@ -1,13 +1,77 @@
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::{ElementId, SharedString};
-use offleash_core::comments::{CommentPlace, Side};
+use offleash_core::comments::{About, CommentPlace, Side};
 use similar::{Algorithm, capture_diff_slices};
+
+/// What a comment is about, as it is on screen.
+#[derive(Clone)]
+pub enum ShownAbout {
+    Everything,
+    /// The path.
+    File(SharedString),
+    Line(CommentedLine),
+}
+
+impl From<&About> for ShownAbout {
+    fn from(about: &About) -> Self {
+        match about {
+            About::Everything => Self::Everything,
+            About::File(path) => Self::File(path.clone().into()),
+            About::Lines(place) => Self::Line(place.into()),
+        }
+    }
+}
+
+impl ShownAbout {
+    /// Null when it is about everything.
+    pub fn path(&self) -> Option<&SharedString> {
+        match self {
+            Self::Everything => None,
+            Self::File(path) => Some(path),
+            Self::Line(line) => Some(line.position.path()),
+        }
+    }
+
+    /// Null when it is not about a line.
+    pub fn line(&self) -> Option<&CommentedLine> {
+        match self {
+            Self::Everything | Self::File(_) => None,
+            Self::Line(line) => Some(line),
+        }
+    }
+
+    pub(super) fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
+        if let Self::Line(line) = self {
+            line.follow_code(before, now);
+        }
+    }
+
+    /// Finds the line without knowing what happened, such as after a restart.
+    pub(super) fn find_again(&mut self, files: &[DiffFile]) {
+        if let Self::Line(line) = self {
+            line.find_again(files);
+        }
+    }
+
+    /// Where it is between the code. Null when it is about everything.
+    pub(super) fn annotation(
+        &self,
+        id: ElementId,
+        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
+    ) -> Option<DiffAnnotation> {
+        match self {
+            Self::Everything => None,
+            Self::File(path) => Some(DiffAnnotation::file(id, path.clone())),
+            Self::Line(line) => Some(line.annotation(id, place_on_page)),
+        }
+    }
+}
 
 /// The line a comment is about, wherever edits move it.
 #[derive(Clone)]
-pub(super) struct CommentedLine {
+pub struct CommentedLine {
     /// The last line, for a comment on several.
-    pub(super) position: DiffLinePosition,
+    pub position: DiffLinePosition,
     lines_above: usize,
     code: SharedString,
     /// The line is not among the changes, so the comment moves to the top of the file.
@@ -97,7 +161,6 @@ impl CommentedLine {
         self.move_to(new_lines.get(new_index).map(|(line, _)| *line));
     }
 
-    /// Finds the line without knowing what happened, such as after a restart.
     pub(super) fn find_again(&mut self, files: &[DiffFile]) {
         let lines = self.lines_in(files);
         let own_line = self.position.line();

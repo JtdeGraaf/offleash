@@ -153,7 +153,7 @@ impl LoadedReview {
                 return;
             }
             // Escape is for the comment first.
-            if review.comments.read(cx).draft_line().is_some() || review.peek.is_none() {
+            if review.comments.read(cx).draft_about().is_some() || review.peek.is_none() {
                 cx.propagate();
             } else {
                 review.close_opened(cx);
@@ -193,15 +193,18 @@ impl LoadedReview {
     fn has_loose_draft(&self, cx: &App) -> bool {
         let live = &self.live;
         let comments = self.comments.read(cx);
-        let Some(line) = comments.draft_line() else {
+        let Some(about) = comments.draft_about() else {
             return false;
+        };
+        let Some(path) = about.path() else {
+            return !matches!(live.page, Page::Overview);
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
             let mut files = diff.files().iter();
-            files.any(|file| file.path() == line.path()) && !diff.is_file_collapsed(line.path())
+            files.any(|file| file.path() == path) && !diff.is_file_collapsed(path)
         });
-        let is_gone = !live.files.contains_key(line.path().as_str());
+        let is_gone = !live.files.contains_key(path.as_str());
         !is_on_page && (is_gone || comments.has_tried_to_leave())
     }
 
