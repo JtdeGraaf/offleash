@@ -22,6 +22,7 @@ pub mod look;
 pub mod mcp;
 pub mod messages;
 pub mod moved;
+pub mod news;
 pub mod open_tabs;
 pub mod origin;
 mod patch;
