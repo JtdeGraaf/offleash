@@ -251,7 +251,12 @@ fn find_all_used(module: &str, uses: &BTreeMap<String, BTreeSet<String>>) -> BTr
 fn collect_names(settings: &Value, names: &mut BTreeSet<String>) {
     for (name, value) in settings.as_object().into_iter().flatten() {
         names.insert(name.clone());
-        collect_names(value, names);
+        // In here are names of file types, which `previews.rs` checks.
+        let types = value.as_object().filter(|_| name == "types");
+        match types {
+            Some(types) => types.values().for_each(|one| collect_names(one, names)),
+            None => collect_names(value, names),
+        }
     }
 }
 

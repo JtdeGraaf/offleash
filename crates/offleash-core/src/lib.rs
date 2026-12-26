@@ -3,7 +3,6 @@
 pub mod agent;
 pub mod answers;
 pub mod arrangement;
-pub mod assets;
 pub mod branches;
 pub mod changes;
 pub mod commented;
@@ -32,6 +31,7 @@ pub mod origin;
 pub mod outline;
 mod patch;
 pub mod platform;
+pub mod previews;
 mod program;
 pub mod pull_requests;
 pub mod renamed;

@@ -13,8 +13,8 @@ use gpui_kit::{
     ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px, rems,
 };
-use offleash_core::assets::{Asset, AssetFile, read_asset};
 use offleash_core::git::GitError;
+use offleash_core::previews::{Preview, PreviewedFile, read_preview};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -67,22 +67,6 @@ impl Previews {
 }
 
 impl ShownPreview {
-    fn new(path: &str, asset: Asset) -> Self {
-        let format = format_of(path);
-        let show = |file: AssetFile| {
-            let picture = format.zip(file.picture);
-            ShownFile {
-                size: file.size,
-                image: picture
-                    .map(|(format, content)| Arc::new(Image::from_bytes(format, content))),
-            }
-        };
-        Self {
-            before: asset.before.map(show),
-            now: asset.now.map(show),
-        }
-    }
-
     fn has_picture(&self) -> bool {
         let mut files = self.before.iter().chain(&self.now);
         files.any(|file| file.image.is_some())
@@ -92,6 +76,29 @@ impl ShownPreview {
         let files = self.before.into_iter().chain(self.now);
         for image in files.filter_map(|file| file.image) {
             image.remove_asset(cx);
+        }
+    }
+}
+
+impl From<Preview> for ShownPreview {
+    fn from(preview: Preview) -> Self {
+        let Preview::Files { before, now } = preview;
+        Self {
+            before: before.map(ShownFile::from),
+            now: now.map(ShownFile::from),
+        }
+    }
+}
+
+impl From<PreviewedFile> for ShownFile {
+    fn from(file: PreviewedFile) -> Self {
+        let image = file.picture.and_then(|picture| {
+            let format = image_format(&picture.format)?;
+            Some(Arc::new(Image::from_bytes(format, picture.content)))
+        });
+        Self {
+            size: file.size,
+            image,
         }
     }
 }
@@ -158,7 +165,7 @@ impl LoadedReview {
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         self.read_preview_of(path, cx);
-        let height = px(self.live.settings.assets.height as f32);
+        let height = px(self.live.settings.previews.height as f32);
         let known = self.previews.0.get(path.as_str());
         let content = match known.and_then(|known| known.shown.as_ref()) {
             // As high as a picture, so the code below it stays in place.
@@ -211,10 +218,10 @@ impl LoadedReview {
             }
         }
         let (source, change) = (self.live.source.clone(), change.clone());
-        let settings = self.live.settings.assets.clone();
+        let settings = self.live.settings.previews.clone();
         cx.spawn(async move |review, cx| {
             let work = move || {
-                let read = read_asset(&source.root, &source.version, &change, &settings);
+                let read = read_preview(&source.root, &source.version, &change, &settings);
                 (change, read)
             };
             let (change, read) = run_in_background(cx, work).await;
@@ -230,7 +237,7 @@ impl LoadedReview {
         &mut self,
         path: &str,
         patch: &str,
-        read: Result<Asset, GitError>,
+        read: Result<Preview, GitError>,
         cx: &mut Context<Self>,
     ) {
         let known = self.previews.0.get_mut(path);
@@ -239,7 +246,7 @@ impl LoadedReview {
             return;
         };
         let shown = match read {
-            Ok(asset) => Ok(ShownPreview::new(path, asset)),
+            Ok(preview) => Ok(ShownPreview::from(preview)),
             Err(error) => {
                 let text = t!("preview.not_read", reason = error.text());
                 Err(text.to_string().into())
@@ -307,9 +314,8 @@ fn show_in_folder(path: &str, file: PathBuf) -> Button {
 }
 
 /// Null for a kind of picture that can't be shown.
-fn format_of(path: &str) -> Option<ImageFormat> {
-    let (_, ending) = path.rsplit_once('.')?;
-    Some(match ending.to_ascii_lowercase().as_str() {
+fn image_format(name: &str) -> Option<ImageFormat> {
+    Some(match name {
         "png" => ImageFormat::Png,
         "jpg" | "jpeg" => ImageFormat::Jpeg,
         "webp" => ImageFormat::Webp,

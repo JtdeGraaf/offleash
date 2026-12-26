@@ -1,5 +1,6 @@
 mod grouping;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -101,7 +102,7 @@ pub struct Settings {
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
-    pub assets: AssetSettings,
+    pub previews: PreviewSettings,
     pub file_kinds: FileKinds,
     pub grouping: GroupingSettings,
     pub history: HistorySettings,
@@ -167,16 +168,23 @@ pub struct MovedCodeSettings {
     pub most_places: usize,
 }
 
-/// Files that are looked at instead of read. Every file that git calls binary is one as well.
+/// Files that show more than their changed lines.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct AssetSettings {
-    #[serde(deserialize_with = "read_file_patterns")]
-    pub pictures: GlobSet,
-    /// In bytes. Of a larger one only the size is shown.
-    pub largest_picture: u64,
+pub struct PreviewSettings {
     /// Of a picture between the code. Smaller ones are not made larger.
     pub height: usize,
+    /// By the names in `previews.rs`.
+    pub types: HashMap<String, PreviewedType>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PreviewedType {
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub files: GlobSet,
+    /// In bytes. A larger one is not read.
+    pub largest_file: u64,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.
