@@ -12,23 +12,30 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use crate::notice::show_closable_notice;
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::Step;
-use crate::review::view::{show_message, show_notice};
+use crate::review::view::show_message;
 use crate::review::{Content, Review};
 
 impl Render for Review {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Without focus somewhere, the keys for back and forward would do nothing.
-        if window.focused(cx).is_none() {
+        // The code or the draft takes it when there is one. Without focus here, the keys would do nothing.
+        let wants_focus = std::mem::take(&mut self.wants_focus) && self.loaded().is_none();
+        if wants_focus || window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
         self.make_pickers(window, cx);
         let page = div().flex().flex_col().size_full().track_focus(&self.focus);
-        let notice = self.notice.iter().map(|notice| show_notice(notice, cx));
-        let notice: Vec<_> = notice.collect();
+        let close = cx.listener(|review, _, _, cx| {
+            review.notice = None;
+            cx.notify();
+        });
+        let notice = self.notice.as_ref();
+        let notice = notice.map(|text| show_closable_notice("close-bar-notice", text, cx, close));
         let body = match &self.content {
-            Content::Message(text) => show_message(text.clone()),
+            Content::Loading => show_message(t!("review.loading").to_string().into()),
+            Content::Failed(reason) => show_message(reason.clone()),
             Content::Changes(loaded) => loaded.clone().into_any_element(),
         };
         page.child(self.show_bar(window, cx))
