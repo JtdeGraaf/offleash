@@ -70,6 +70,17 @@ shows it, and `shell.rs` starts the new version.
 `setup.rs` shows them as pop-ups in the lower right. They stay until the user closes them. `setup/history.rs` keeps each of
 them behind the bell in the tab bar, through `messages.rs` in the core. An outdated version stays in sight in the tab bar.
 
+## Settings
+
+`setup/menu.rs` is the menu behind the gear, for settings that are only on or off. All others are in the file, which the menu
+opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
+
+## Notifications
+
+`news.rs` in the core compares the comments and sessions with the last time it looked, and `notifying.rs` in the window
+shows what is new through the system. Nothing is shown while Offleash is in front. A click asks for the worktree, the same
+way an AI tool does.
+
 ## Crashes
 
 `crashes.rs` saves a crash of any command of the program in the data folder, and the window tells about it the next time it
@@ -89,6 +100,9 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
   of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
+- "Since your comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
+  was when the user sent a comment. Another comment replaces that only when the agent has none left to do, or the first
+  fix would disappear from the page.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
@@ -135,6 +149,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   it. The inbox compares it with the last edit.
 - The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them
   after every change. What an AI tool asked for goes before what was on screen the last time.
+- A comment is about lines, a whole file or everything (`About` in `comments.rs`). Only one about lines has code to find
+  again after an edit.
 - Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
   AI tools keep the whole change.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
