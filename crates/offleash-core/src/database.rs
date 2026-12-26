@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 17] = [
+const STEPS: [&str; 18] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -29,6 +29,7 @@ const STEPS: [&str; 17] = [
     include_str!("../database/15-discussions.sql"),
     include_str!("../database/16-messages.sql"),
     include_str!("../database/17-about.sql"),
+    include_str!("../database/18-commented-changes.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -161,6 +162,7 @@ mod tests {
         "362cb8370469ab86",
         "bfd0d38ad76d1c83",
         "e75224fb8f2360df",
+        "b26c5d24b16ae35c",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -171,7 +173,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 10] = [
+    const SAVED: [Saved; 11] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -239,6 +241,13 @@ mod tests {
             insert: "INSERT INTO messages (text, told_at) VALUES ('It crashed', 1)",
             read: "SELECT text || told_at FROM messages",
             expected: "It crashed1",
+        },
+        Saved {
+            version: 18,
+            insert: "INSERT INTO commented_changes (worktree, comparison, path, patch)
+                     VALUES ('shop', 'login since main', 'a.rs', '+1')",
+            read: "SELECT path || patch FROM commented_changes",
+            expected: "a.rs+1",
         },
     ];
 

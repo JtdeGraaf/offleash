@@ -42,15 +42,19 @@ pub fn follow_renames(
             "UPDATE discussions SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
             names,
         )?;
-        transaction.execute(
-            "UPDATE OR IGNORE reviewed_files SET comparison = ?3 || substr(comparison, length(?2) + 1)
-             WHERE worktree = ?1 AND substr(comparison, 1, length(?2)) = ?2",
-            params![
-                worktree.as_str(),
-                start_of_comparison(Some(name)),
-                start_of_comparison(Some(branch))
-            ],
-        )?;
+        for table in ["reviewed_files", "commented_changes"] {
+            transaction.execute(
+                &format!(
+                    "UPDATE OR IGNORE {table} SET comparison = ?3 || substr(comparison, length(?2) + 1)
+                     WHERE worktree = ?1 AND substr(comparison, 1, length(?2)) = ?2"
+                ),
+                params![
+                    worktree.as_str(),
+                    start_of_comparison(Some(name)),
+                    start_of_comparison(Some(branch))
+                ],
+            )?;
+        }
     }
     transaction.commit()?;
     Ok(())

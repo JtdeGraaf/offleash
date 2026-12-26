@@ -148,18 +148,30 @@ impl<'a> Patch<'a> {
     }
 }
 
-/// A patch from the new code of one patch to the new code of another. Null when a patch leaves out part of the file,
-/// or when the new code is the same.
+/// What is between two versions of a change.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Between {
+    /// The new code is the same.
+    Same,
+    /// A patch leaves out part of the file.
+    NotKnown,
+    Patch(String),
+}
+
+/// From the new code of one patch to the new code of another.
 pub(crate) fn patch_between(
     path: &str,
     before: &str,
     now: &str,
     lines_around_change: usize,
-) -> Option<String> {
-    let before = whole_new_code(&Patch::read(before), lines_around_change)?;
-    let now = whole_new_code(&Patch::read(now), lines_around_change)?;
+) -> Between {
+    let (before, now) = (Patch::read(before), Patch::read(now));
+    let whole = |patch| whole_new_code(patch, lines_around_change);
+    let (Some(before), Some(now)) = (whole(&before), whole(&now)) else {
+        return Between::NotKnown;
+    };
     if before == now {
-        return None;
+        return Between::Same;
     }
     let mut patch = format!(
         "--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n",
@@ -177,7 +189,7 @@ pub(crate) fn patch_between(
         };
         writeln!(patch, "{sign}{}", line.value()).expect("writing to a string never fails");
     }
-    Some(patch)
+    Between::Patch(patch)
 }
 
 /// A patch that shows lines with only other spaces as unchanged.
@@ -306,21 +318,24 @@ mod tests {
         let between = |before, now, around| patch_between("a", before, now, around);
 
         assert_eq!(
-            between(reviewed, now, 9).unwrap(),
-            "--- a/a\n+++ b/a\n@@ -1,4 +1,4 @@\n one\n 2\n-extra\n+changed\n three\n"
+            between(reviewed, now, 9),
+            Between::Patch(
+                "--- a/a\n+++ b/a\n@@ -1,4 +1,4 @@\n one\n 2\n-extra\n+changed\n three\n"
+                    .to_owned()
+            )
         );
-        assert_eq!(between(reviewed, reviewed, 9), None);
+        assert_eq!(between(reviewed, reviewed, 9), Between::Same);
         // One unchanged line at the end can mean that more was left out.
-        assert_eq!(between(reviewed, now, 1), None);
+        assert_eq!(between(reviewed, now, 1), Between::NotKnown);
         let starts_later = now.replace("@@ -1,3 +1,4 @@", "@@ -5,3 +5,4 @@");
-        assert_eq!(between(reviewed, &starts_later, 9), None);
+        assert_eq!(between(reviewed, &starts_later, 9), Between::NotKnown);
         assert_eq!(
             between(
                 reviewed,
                 "deleted file mode 100644\n@@ -1 +0,0 @@\n-one\n",
                 9
             ),
-            None
+            Between::NotKnown
         );
     }
 

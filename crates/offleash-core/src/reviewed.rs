@@ -7,7 +7,7 @@ use rusqlite::params;
 use crate::changes::FileChange;
 use crate::comments::{WorktreeKey, as_time, seconds_now};
 use crate::database::{Database, DatabaseError, check_version, open_database};
-use crate::patch::patch_between;
+use crate::patch::{Between, patch_between};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewState {
@@ -78,7 +78,10 @@ impl ReviewedFiles {
             return None;
         }
         let reviewed = self.changes.get(&change.path)?.patch.as_ref()?;
-        let patch = patch_between(&change.path, reviewed, &change.patch, lines_around_change)?;
+        let between = patch_between(&change.path, reviewed, &change.patch, lines_around_change);
+        let Between::Patch(patch) = between else {
+            return None;
+        };
         Some(FileChange {
             patch,
             ..change.clone()
