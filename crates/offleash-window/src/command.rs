@@ -25,14 +25,15 @@ pub fn hook() -> Result<(), Box<dyn Error>> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let folder = find_data_folder()?;
-    let settings = SettingsFile::in_folder(&folder).read()?;
+    let settings = SettingsFile::in_folder(&folder).read_or_defaults();
     match answer_hook(
         &input,
         &folder,
         settings.longest_hook_text,
         session_process(),
+        print_now,
     ) {
-        Ok(answer) => print!("{}", answer.unwrap_or_default()),
+        Ok(()) => {}
         // The comments go along the next time.
         Err(HookError::Comments(CommentError::Database(error))) if error.is_busy() => {}
         Err(error) => return Err(error.into()),
@@ -44,12 +45,7 @@ pub fn hook() -> Result<(), Box<dyn Error>> {
 pub fn wait() -> Result<(), Box<dyn Error>> {
     let input = io::read_to_string(io::stdin())?;
     let folder = find_data_folder()?;
-    let settings = SettingsFile::in_folder(&folder).read()?;
-    let hand_over = |text: &str| {
-        let mut output = io::stdout();
-        output.write_all(text.as_bytes())?;
-        output.flush()
-    };
+    let settings = SettingsFile::in_folder(&folder).read_or_defaults();
     let pause = || {
         thread::sleep(Duration::from_millis(settings.refresh_milliseconds));
         check_reader(&io::stdout())
@@ -59,12 +55,19 @@ pub fn wait() -> Result<(), Box<dyn Error>> {
         &folder,
         settings.longest_hook_text,
         pause,
-        hand_over,
+        print_now,
     )?;
     if waited == Waited::HandedOver {
         exit(WAKE);
     }
     Ok(())
+}
+
+/// Fails when nobody reads it any more.
+fn print_now(text: &str) -> io::Result<()> {
+    let mut output = io::stdout();
+    output.write_all(text.as_bytes())?;
+    output.flush()
 }
 
 /// Offers the MCP tools to the program that started this one.

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{TransactionBehavior, params};
 
+use crate::comments::WorktreeKey;
 use crate::database::{Database, DatabaseError, open_database};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,21 @@ pub struct SavedTabs {
     pub tabs: Vec<SavedTab>,
     /// Null for the inbox.
     pub shown: Option<usize>,
+}
+
+impl SavedTabs {
+    /// What the worktree is compared with on screen. Null when no tab shows the branch that is checked out there.
+    pub fn find_base(&self, worktree: &WorktreeKey, branch: Option<&str>) -> Option<String> {
+        let is_same = |tab: &&SavedTab| {
+            tab.is_checked_out
+                && tab.branch.as_deref() == branch
+                && WorktreeKey::find(&tab.folder).as_ref() == Some(worktree)
+        };
+        // The same worktree can be open twice, with two bases.
+        let shown = self.shown.and_then(|shown| self.tabs.get(shown));
+        let mut tabs = shown.into_iter().chain(&self.tabs);
+        tabs.find(is_same).map(|tab| tab.base.clone())
+    }
 }
 
 pub struct OpenTabs(Database);

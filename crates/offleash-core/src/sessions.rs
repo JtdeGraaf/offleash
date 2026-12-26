@@ -168,6 +168,16 @@ impl Sessions {
         Ok(())
     }
 
+    /// From now on the comments are for whoever asks, or works in the worktree.
+    pub fn unlink(&self, worktree: &WorktreeKey) -> Result<(), DatabaseError> {
+        check_version(&self.0)?;
+        self.0.execute(
+            "DELETE FROM review_sessions WHERE worktree = ?1",
+            [worktree.as_str()],
+        )?;
+        Ok(())
+    }
+
     /// Null when no session opened it, such as when the user did.
     pub fn session_of(
         &self,
