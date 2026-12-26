@@ -59,7 +59,8 @@
   ],
   "assets": {
     "pictures": ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.svg", "*.bmp", "*.tif", "*.tiff", "*.ico"],
-    "largestPicture": 20000000
+    "largestPicture": 20000000,
+    "height": 240
   },
   "fileKinds": {
     "translations": [

@@ -297,6 +297,17 @@ group:
     en: "Usually changes along, but not this time:"
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
+asset:
+  before:
+    en: Before
+  now:
+    en: Now
+  show_in_folder:
+    en: Show in folder
+  not_a_picture:
+    en: This picture can't be shown
+  not_read:
+    en: "This file could not be read: %{reason}"
 discussion:
   on_pull_request:
     en: On the pull request

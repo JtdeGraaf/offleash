@@ -168,6 +168,8 @@ pub struct AssetSettings {
     pub pictures: GlobSet,
     /// In bytes. Of a larger one only the size is shown.
     pub largest_picture: u64,
+    /// Of a picture between the code. Smaller ones are not made larger.
+    pub height: usize,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.

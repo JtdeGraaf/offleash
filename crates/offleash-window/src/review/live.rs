@@ -12,6 +12,7 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::{App, Context, Entity, SharedString, Window, px};
 use offleash_core::arrangement::ArrangedGroup;
+use offleash_core::assets::is_asset;
 use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::companions::MissingFile;
@@ -62,6 +63,8 @@ pub(super) struct LiveChanges {
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
+    /// The files that are more than text, such as pictures.
+    pub(super) asset_paths: HashSet<String>,
     /// Files that changed again after their review, with only what is new.
     pub(super) since_review: HashMap<String, OnlyNew>,
     pub(super) since_comments: SinceComments,
@@ -158,6 +161,7 @@ impl LiveChanges {
             side_panel,
             reviewed: read.reviewed,
             reviewed_paths: Rc::default(),
+            asset_paths: HashSet::new(),
             since_review: HashMap::new(),
             since_comments: SinceComments::new(read.commented),
             without_spaces: HashMap::new(),
@@ -398,6 +402,9 @@ impl LiveChanges {
             .filter(|change| change.state == ReviewState::Reviewed)
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
+        let changes = self.changes.files().iter();
+        let assets = changes.filter(|change| is_asset(change, &self.settings.assets));
+        self.asset_paths = assets.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());

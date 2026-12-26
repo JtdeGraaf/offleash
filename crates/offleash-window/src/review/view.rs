@@ -584,8 +584,13 @@ impl LoadedReview {
             .collect()
     }
 
-    /// The code that was opened in place.
-    fn show_between(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<BetweenCode> {
+    /// Pictures, and the code that was opened in place.
+    fn show_between(
+        &self,
+        live: &LiveChanges,
+        state: &Entity<DiffState>,
+        cx: &Context<Self>,
+    ) -> Vec<BetweenCode> {
         let review = cx.entity();
         let opened = self
             .peek
@@ -596,7 +601,10 @@ impl LoadedReview {
                 place: DiffAnnotation::line(OPENED_CODE, line),
                 show: Box::new(move |cx| review.update(cx, |review, cx| review.show_opened(cx))),
             });
-        opened.into_iter().collect()
+        self.show_assets_in(state, cx)
+            .into_iter()
+            .chain(opened)
+            .collect()
     }
 
     fn show_changed_code(
@@ -671,7 +679,7 @@ impl LoadedReview {
                 diff,
                 state,
                 move |position, cx| commented.read(cx).as_new_line(position),
-                self.show_between(live, cx),
+                self.show_between(live, state, cx),
                 |line| live.place_on_page(line),
                 cx,
             ))

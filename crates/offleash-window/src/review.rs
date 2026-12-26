@@ -1,4 +1,5 @@
 mod arranging;
+mod assets;
 mod bar;
 mod comparing;
 mod groups;

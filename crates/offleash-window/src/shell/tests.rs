@@ -1190,6 +1190,23 @@ fn an_answer_leads_to_the_line_the_agent_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_picture_and_the_size_of_other_files_are_shown_between_the_code(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("logo.svg"), "<svg/>").unwrap();
+    fs::write(worktree.path().join("sound.ogg"), "\0music").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("alt-down");
+    program.press("alt-down");
+
+    assert_eq!(program.shown_paths(), ["logo.svg", "sound.ogg"]);
+    for button in ["show in folder logo.svg", "show in folder sound.ogg"] {
+        program.wait_for(button, |window, _| window.try_find(button).is_some());
+    }
+}
+
+#[gpui_kit::test]
 fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
     let folder = TempDir::new().unwrap();
     let mut program = Program::start(cx);
