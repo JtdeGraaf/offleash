@@ -28,6 +28,8 @@ The basics are in the [README](../README.md). This is the rest.
 - **On a whole file:** click "Comment" above the file.
 - **On all changes:** click "Comment on all changes" on the start page.
 
+An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
+
 When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
 It starts again when you send a comment and the agent has none left to do.
 

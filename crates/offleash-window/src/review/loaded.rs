@@ -21,7 +21,7 @@ use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
-use crate::comments::{Comments, CommentsSent, SavedIn, ShownCode, follow_line};
+use crate::comments::{Comments, CommentsSent, PlaceChosen, SavedIn, ShownCode, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
@@ -211,6 +211,10 @@ impl LoadedReview {
         .detach();
         cx.subscribe(&comments, |review, _, _: &CommentsSent, cx| {
             review.remember_commented(cx)
+        })
+        .detach();
+        cx.subscribe(&comments, |review, _, chosen: &PlaceChosen, cx| {
+            review.show_line(chosen.0.clone(), cx);
         })
         .detach();
         comments

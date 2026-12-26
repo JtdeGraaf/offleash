@@ -1,5 +1,6 @@
 mod discussions;
 mod line;
+mod places;
 mod saved_in;
 
 use std::time::{Duration, SystemTime};
@@ -24,6 +25,7 @@ pub use crate::comments::discussions::{
 use crate::comments::discussions::{find_marks, show_discussion};
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::{ShownAbout, follow_line};
+use crate::comments::places::{AnswerPlace, find_places, show_places};
 use crate::comments::saved_in::ReadComments;
 pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
@@ -60,6 +62,7 @@ pub struct Comments {
 struct SavedComment {
     comment: Comment,
     about: ShownAbout,
+    places: Vec<AnswerPlace>,
     /// Null when the line in the database is the newest.
     line_being_saved: Option<usize>,
 }
@@ -103,6 +106,11 @@ pub struct OpenedUnder {
 pub struct CommentsSent;
 
 impl EventEmitter<CommentsSent> for Comments {}
+
+/// The user wants to see a line that an agent changed.
+pub struct PlaceChosen(pub DiffLinePosition);
+
+impl EventEmitter<PlaceChosen> for Comments {}
 
 impl Comments {
     /// Reads the comments, and again whenever an agent changed something.
@@ -293,6 +301,8 @@ impl Comments {
         let saved = comments.into_iter().map(|comment| {
             let shown = find_shown(comment.id);
             let mut saved = SavedComment::from(comment);
+            let places = shown.map_or(&[][..], |shown| &shown.places);
+            saved.places = find_places(&saved.comment, places, &self.files);
             match shown {
                 None => saved.about.find_again(&self.files),
                 // Another tab with the same code moved it already.
@@ -400,6 +410,7 @@ impl Comments {
         }
         for saved in &mut self.saved {
             saved.about.follow_code(&before, &self.files);
+            places::follow_code(&mut saved.places, &before, &self.files);
         }
         for discussion in &mut self.discussions {
             discussion.follow_code(&before, &self.files);
@@ -725,11 +736,12 @@ impl Comments {
                     .into_any_element();
             }
             (ElementId::NamedInteger(_, number), _) => {
-                let comment = &self.saved[*number as usize].comment;
+                let saved = &self.saved[*number as usize];
+                let comment = &saved.comment;
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    show_saved(comment, self.session, cx)
+                    show_saved(saved, self.session, cx)
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
@@ -859,8 +871,12 @@ fn text_for_status(comment: &Comment, session: Option<SessionStatus>) -> (String
     (text.to_string(), needs_user)
 }
 
-/// What the user and an agent said to each other, in that order.
-pub fn show_conversation(comment: &Comment, cx: &App) -> Vec<AnyElement> {
+/// What the user and an agent said to each other, in that order. `show_below` adds something to an answer, counted from 0.
+pub fn show_conversation(
+    comment: &Comment,
+    show_below: impl Fn(usize) -> Option<Div>,
+    cx: &App,
+) -> Vec<AnyElement> {
     let earlier = comment.earlier.iter();
     let quiet = cx.theme().success;
     let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer), quiet));
@@ -871,9 +887,10 @@ pub fn show_conversation(comment: &Comment, cx: &App) -> Vec<AnyElement> {
     };
     let last = (&comment.text, comment.answer.as_ref(), last_color);
     let mut parts = Vec::new();
-    for (text, answer, color) in earlier.chain([last]) {
+    for (number, (text, answer, color)) in earlier.chain([last]).enumerate() {
         parts.push(div().child(text.clone()).into_any_element());
         parts.extend(answer.map(|answer| show_answer(answer.clone(), color).into_any_element()));
+        parts.extend(show_below(number).map(IntoElement::into_any_element));
     }
     parts
 }
@@ -912,10 +929,11 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
 }
 
 fn show_saved(
-    comment: &Comment,
+    saved: &SavedComment,
     session: Option<SessionStatus>,
     cx: &Context<Comments>,
 ) -> AnyElement {
+    let comment = &saved.comment;
     let id = comment.id;
     let number = id as usize;
     let close = Button::new(("close-comment", number))
@@ -966,7 +984,11 @@ fn show_saved(
         .flex_col()
         .gap_1()
         .children(lines)
-        .children(show_conversation(comment, cx))
+        .children(show_conversation(
+            comment,
+            |answer| show_places(id, &saved.places, answer, cx),
+            cx,
+        ))
         .child(
             div()
                 .flex()
@@ -986,6 +1008,7 @@ impl From<Comment> for SavedComment {
         Self {
             about: ShownAbout::from(&comment.about),
             comment,
+            places: Vec::new(),
             line_being_saved: None,
         }
     }

@@ -691,7 +691,7 @@ fn show_comment(
             let text = t!("panel.in_branch", branch = branch).to_string();
             div().truncate().text_color(quiet).child(text)
         }))
-        .children(show_conversation(comment, cx))
+        .children(show_conversation(comment, |_| None, cx))
         .child(
             div()
                 .flex()
