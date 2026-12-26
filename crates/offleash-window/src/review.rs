@@ -11,6 +11,7 @@ mod navigation;
 mod overview;
 mod past;
 mod searching;
+mod since_comments;
 mod stepping;
 mod view;
 

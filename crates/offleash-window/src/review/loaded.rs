@@ -11,6 +11,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
 };
 use offleash_core::changes::{Edit, FileChange};
+use offleash_core::commented::CommentedStore;
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadReview, Source};
 use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
@@ -20,7 +21,7 @@ use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
-use crate::comments::{Comments, SavedIn, ShownCode, follow_line};
+use crate::comments::{Comments, CommentsSent, SavedIn, ShownCode, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
@@ -37,6 +38,7 @@ pub struct LoadedReview {
     pub(super) live: LiveChanges,
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
+    pub(super) commented: BackgroundStore<CommentedStore>,
     settings: BackgroundStore<SettingsFile>,
     /// The branch that is built right on top of this one.
     pub(super) next_in_stack: Option<String>,
@@ -102,6 +104,7 @@ impl LoadedReview {
             discussions,
             arrangements,
             reviewed,
+            commented,
             watch,
         } = read;
         let source = &read.source;
@@ -150,6 +153,7 @@ impl LoadedReview {
             live,
             comments,
             reviewed: BackgroundStore::new(reviewed, cx),
+            commented: BackgroundStore::new(commented, cx),
             settings: BackgroundStore::new(settings, cx),
             next_in_stack: None,
             peek: None,
@@ -203,6 +207,10 @@ impl LoadedReview {
                 review.move_along(worktree, cx);
             }
             cx.notify();
+        })
+        .detach();
+        cx.subscribe(&comments, |review, _, _: &CommentsSent, cx| {
+            review.remember_commented(cx)
         })
         .detach();
         comments
@@ -389,7 +397,7 @@ impl LoadedReview {
                 .and_then(|line| follow_line(&line, &before, &shown));
         }
         live.replace_files(&live.diff, shown, &edited, cx);
-        live.refresh_group(&edited, cx);
+        live.refresh_own_page(&edited, cx);
         if let Some(edit) = live.find_edit_to_jump_to(edits) {
             if self.is_following {
                 let lines_above = live.settings.lines_above_edit;
@@ -449,6 +457,7 @@ impl LoadedReview {
         live.settings.hide_spaces = is_on;
         live.find_without_spaces();
         live.find_since_review();
+        live.find_since_comments();
         live.refresh_diffs(cx);
         live.list_changes(cx);
         self.link = None;
@@ -529,7 +538,7 @@ impl LoadedReview {
         }
         live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         live.find_since_review();
-        live.refresh_group(&paths.iter().cloned().collect(), cx);
+        live.refresh_own_page(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
         self.remember_progress();
         cx.notify();

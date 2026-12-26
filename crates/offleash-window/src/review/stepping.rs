@@ -97,7 +97,7 @@ impl LiveChanges {
     }
 
     pub(super) fn change_on_page(&self, path: &str) -> Option<&FileChange> {
-        self.since_review_on_page(path)
+        self.only_new_on_page(path)
             .or_else(|| self.find_shown_change(path))
     }
 
@@ -117,7 +117,9 @@ impl LiveChanges {
             (Page::Group(shown), Step::Next) => (shown.number + 1..count).find(has_stops),
             (Page::Group(shown), Step::Previous) => (0..shown.number).rev().find(has_stops),
             (Page::Overview, Step::Next) => (0..count).find(has_stops),
-            (Page::Overview, Step::Previous) | (Page::AllChanges, _) => None,
+            (Page::Overview, Step::Previous) | (Page::AllChanges | Page::SinceComments(_), _) => {
+                None
+            }
         }
     }
 }

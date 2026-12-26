@@ -398,6 +398,43 @@ fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let edit = |file: &str, text: &str| fs::write(worktree.path().join(file), text).unwrap();
+    edit("same.txt", "same");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let choice = "since-comments";
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    // Nothing is new yet.
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(choice).is_none());
+    });
+
+    edit("fixed.txt", "fixed");
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+
+    // Another edit is shown at once, the latest first.
+    edit("other.txt", "other");
+    program.wait_until("the edit", |program| {
+        program.shown_paths() == ["other.txt", "fixed.txt"]
+    });
+
+    // While the agent is still busy, a second comment doesn't start again.
+    program.click(choice);
+    program.write_comment("And this?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["other.txt", "fixed.txt"]);
+}
+
+#[gpui_kit::test]
 fn a_comment_that_can_not_be_saved_keeps_its_text(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

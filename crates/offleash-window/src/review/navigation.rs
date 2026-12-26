@@ -40,6 +40,7 @@ pub(super) struct MadeRoom {
 enum PageSpot {
     Overview,
     AllChanges(Option<DiffLinePosition>),
+    SinceComments(Option<DiffLinePosition>),
     /// A group by its files, because its number can change with every edit.
     Group(Vec<String>, Option<DiffLinePosition>),
 }
@@ -66,7 +67,7 @@ impl LoadedReview {
             return position;
         }
         let path = position.path().clone();
-        let new_line = live.new_line_since_review(&position).or_else(|| {
+        let new_line = live.new_line_of_only_new(&position).or_else(|| {
             let change = live.find_shown_change(&path)?;
             change.new_line_of(position.line())
         });
@@ -302,7 +303,7 @@ impl LoadedReview {
                 self.open_group(number, cx);
                 // What is new since a review doesn't have the old lines of the base.
                 if position.side() == DiffSide::Original
-                    && self.live.since_review_on_page(position.path()).is_some()
+                    && self.live.only_new_on_page(position.path()).is_some()
                 {
                     self.show_whole_change(position.path(), true, cx);
                 }
@@ -419,6 +420,7 @@ impl LoadedReview {
                 PageSpot::Group(paths, top(&shown.diff))
             }
             Page::AllChanges => PageSpot::AllChanges(top(&live.diff)),
+            Page::SinceComments(diff) => PageSpot::SinceComments(top(diff)),
         };
         let opened = self.peek.as_ref().and_then(|peek| {
             let opened = match &peek.content {
@@ -460,6 +462,10 @@ impl LoadedReview {
             }
             PageSpot::AllChanges(top) => {
                 self.show_all_changes(cx);
+                top
+            }
+            PageSpot::SinceComments(top) => {
+                self.open_since_comments(cx);
                 top
             }
             PageSpot::Group(paths, top) => {
