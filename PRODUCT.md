@@ -39,7 +39,7 @@ IDE, or fills the screen for a review. Three views: inbox, live view and review 
 
 ## Evidence on Hand
 
-No screens exist beyond an empty window. Example content for designs must be marked as made up.
+The [demo](docs/images/demo.webp) and the screenshots in pull requests show the app. Example content for designs must be marked as made up.
 
 ## Product Principles
 

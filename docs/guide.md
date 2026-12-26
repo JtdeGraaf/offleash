@@ -54,6 +54,16 @@ my Offleash comments" yourself. Most tools need something like this:
 { "mcpServers": { "offleash": { "command": "C:/Users/<you>/.offleash/offleash.exe", "args": ["mcp"] } } }
 ```
 
+Codex has its own format, in `~/.codex/config.toml`. Not tried yet:
+
+```toml
+[mcp_servers.offleash]
+command = "C:/Users/<you>/.offleash/offleash.exe"
+args = ["mcp"]
+# Only on Linux. Without these, Offleash can't find your screen.
+env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "DBUS_SESSION_BUS_ADDRESS"]
+```
+
 ## Who gets a comment
 
 The session that opened the review. If there is none, the next session that works in that worktree.

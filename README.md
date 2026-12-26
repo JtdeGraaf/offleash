@@ -54,22 +54,25 @@ Commenting on a diff and letting the agent fix it is not new. This is what Offle
 
 - One inbox for all your worktrees, and every edit live while the agent works.
 - Large changes in groups that belong together, made without AI.
-- A real Windows app.
+- A light desktop app, made for Windows first.
 
-Another tool can fit you better. [Diffity](https://github.com/nilbuild/diffity) runs on Mac and Linux, and posts reviews to
+Another tool can fit you better. [GitWarren](https://github.com/klarluft/gitwarren-app) also has a desktop app, and reaches
+code on other machines. [Diffity](https://github.com/nilbuild/diffity) runs on Mac and Linux, and posts reviews to
 GitHub. [difit](https://github.com/yoshiko-pg/difit) and [diffx](https://github.com/wong2/diffx) start with one command and
 open in your browser.
 
 ## Is it safe
 
 - There is no AI in Offleash, and it never changes your code.
-- It reads the repositories you add, or that your agent opens. Your comments stay on your PC, until your agent reads them.
-- It only goes online for GitHub: once a day for a new version, which you can turn off, and for the status of pull requests
+- It reads the repositories you add, or that your agent opens. Your comments stay on your PC, until your agent
+  reads them. Then your AI tool sends them to its maker, with the lines of code they are about.
+- It only goes online for GitHub: for a new version, at the start and once a day, which you can turn off, and for the status of pull requests
   when you have the [GitHub CLI](https://cli.github.com). It collects no data and sends none of
   your code.
 - The hooks are optional. They run in every project, to pass on your comments and to show what the agent is doing.
 - The program is not signed, so Windows can warn about it. A release can't be changed after it is out. To check that:
-  `gh release verify 0.2.0 --repo JtdeGraaf/offleash`.
+  `gh release verify-asset 0.2.0 <the file you downloaded> --repo JtdeGraaf/offleash`.
+- An update is checked with a hash, but file and hash both come from this GitHub account. So you trust the account.
 - You can [remove it](docs/install.md#remove) again.
 
 ## Who made it
@@ -84,7 +87,7 @@ of the code, start there.
 
 ## Good to know
 
-- Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
+- Clicking a name works in Java, TypeScript, JavaScript, C# and Rust. Other files show up too.
 - It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
 ## More
