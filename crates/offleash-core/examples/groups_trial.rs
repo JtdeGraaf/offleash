@@ -17,15 +17,7 @@ fn main() {
     let base = env::args().nth(2).expect("pass a base branch or commit");
     let root = Path::new(&folder);
     let settings = SettingsFile::find().unwrap().read().unwrap();
-    let lines_around = settings.hidden_lines_around_change;
-    let files = read_changes(
-        root,
-        &Version::Worktree,
-        &base,
-        lines_around,
-        &settings.generated_files,
-    )
-    .unwrap();
+    let files = read_changes(root, &Version::Worktree, &base, &settings).unwrap();
     let changes = Changes::new(files);
     let index = Index::of_repository(root, &Version::Worktree, Languages::load().unwrap()).unwrap();
 
