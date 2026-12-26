@@ -297,7 +297,7 @@ group:
     en: "Usually changes along, but not this time:"
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
-asset:
+preview:
   before:
     en: Before
   now:

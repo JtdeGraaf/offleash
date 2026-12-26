@@ -30,16 +30,16 @@ const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
 
 /// What was read so far, by path. A file is read when it first comes on screen.
 #[derive(Default)]
-pub(super) struct Assets(HashMap<String, KnownAsset>);
+pub(super) struct Previews(HashMap<String, KnownPreview>);
 
-struct KnownAsset {
+struct KnownPreview {
     /// The change it was read for.
     patch: String,
     /// Null while it is being read for the first time.
-    shown: Option<Result<ShownAsset, SharedString>>,
+    shown: Option<Result<ShownPreview, SharedString>>,
 }
 
-struct ShownAsset {
+struct ShownPreview {
     before: Option<ShownFile>,
     now: Option<ShownFile>,
 }
@@ -50,23 +50,23 @@ struct ShownFile {
     image: Option<Arc<Image>>,
 }
 
-impl Assets {
+impl Previews {
     /// Null while it is being read, and when that failed.
-    fn find(&self, path: &str) -> Option<&ShownAsset> {
+    fn find(&self, path: &str) -> Option<&ShownPreview> {
         self.0.get(path)?.shown.as_ref()?.as_ref().ok()
     }
 
     /// Pictures stay in memory until they are let go of.
     pub(super) fn forget_all(&mut self, cx: &mut App) {
         for known in take(&mut self.0).into_values() {
-            if let Some(Ok(asset)) = known.shown {
-                asset.forget(cx);
+            if let Some(Ok(preview)) = known.shown {
+                preview.forget(cx);
             }
         }
     }
 }
 
-impl ShownAsset {
+impl ShownPreview {
     fn new(path: &str, asset: Asset) -> Self {
         let format = format_of(path);
         let show = |file: AssetFile| {
@@ -112,10 +112,10 @@ impl RenderOnce for Thumbnail {
 
 impl LoadedReview {
     fn show_thumbnail(&mut self, path: String, cx: &mut Context<Self>) -> Button {
-        self.read_asset(&path, cx);
-        let asset = self.assets.find(&path);
+        self.read_preview_of(&path, cx);
+        let preview = self.previews.find(&path);
         // Of a deleted one there is only the old picture.
-        let file = asset.and_then(|asset| asset.now.as_ref().or(asset.before.as_ref()));
+        let file = preview.and_then(|preview| preview.now.as_ref().or(preview.before.as_ref()));
         let picture = file.and_then(|file| file.image.clone());
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         Button::new(SharedString::from(format!("thumbnail {path}")))
@@ -135,48 +135,51 @@ impl LoadedReview {
     }
 
     /// One under the header of every file that is more than text.
-    pub(super) fn show_assets_in(
+    pub(super) fn show_previews_in(
         &self,
         state: &Entity<DiffState>,
         cx: &Context<Self>,
     ) -> Vec<BetweenCode> {
         let paths = state.read(cx).files().iter().map(|file| file.path());
-        let assets = paths.filter(|path| self.live.asset_paths.contains(path.as_str()));
-        assets
+        let previewed = paths.filter(|path| self.live.previewed_paths.contains(path.as_str()));
+        previewed
             .map(|path| {
                 let (review, path) = (cx.entity(), path.clone());
-                let id = SharedString::from(format!("asset {path}"));
+                let id = SharedString::from(format!("preview {path}"));
                 BetweenCode {
                     place: DiffAnnotation::file(id, path.clone()),
                     show: Box::new(move |cx| {
-                        review.update(cx, |review, cx| review.show_asset(&path, cx))
+                        review.update(cx, |review, cx| review.show_preview(&path, cx))
                     }),
                 }
             })
             .collect()
     }
 
-    fn show_asset(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
-        self.read_asset(path, cx);
+    fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        self.read_preview_of(path, cx);
         let height = px(self.live.settings.assets.height as f32);
-        let known = self.assets.0.get(path.as_str());
+        let known = self.previews.0.get(path.as_str());
         let content = match known.and_then(|known| known.shown.as_ref()) {
             // As high as a picture, so the code below it stays in place.
             None => div().h(height),
             Some(Err(reason)) => div().child(reason.clone()),
-            Some(Ok(asset)) => {
-                let before = asset.before.as_ref();
-                let now = asset.now.as_ref();
+            Some(Ok(preview)) => {
+                let before = preview.before.as_ref();
+                let now = preview.now.as_ref();
                 div()
                     .flex()
                     .gap_4()
-                    .when(asset.has_picture(), |files| files.h(height))
-                    .children(before.map(|file| show_file(&t!("asset.before"), file, cx)))
-                    .children(now.map(|file| show_file(&t!("asset.now"), file, cx)))
+                    .when(preview.has_picture(), |files| files.h(height))
+                    .children(before.map(|file| show_file(&t!("preview.before"), file, cx)))
+                    .children(now.map(|file| show_file(&t!("preview.now"), file, cx)))
             }
         };
-        let is_on_disk =
-            self.is_live() && self.assets.find(path).is_some_and(|one| one.now.is_some());
+        let is_on_disk = self.is_live()
+            && self
+                .previews
+                .find(path)
+                .is_some_and(|one| one.now.is_some());
         let file = self.live.source.root.join(path.as_str());
         div()
             .flex()
@@ -192,19 +195,19 @@ impl LoadedReview {
     }
 
     /// Reads it again after it changed. Until then the last one stays on screen.
-    pub(super) fn read_asset(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn read_preview_of(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(change) = self.live.find_change(path) else {
             return;
         };
-        match self.assets.0.get_mut(path) {
+        match self.previews.0.get_mut(path) {
             Some(known) if known.patch == change.patch => return,
             Some(known) => known.patch.clone_from(&change.patch),
             None => {
-                let known = KnownAsset {
+                let known = KnownPreview {
                     patch: change.patch.clone(),
                     shown: None,
                 };
-                self.assets.0.insert(path.to_owned(), known);
+                self.previews.0.insert(path.to_owned(), known);
             }
         }
         let (source, change) = (self.live.source.clone(), change.clone());
@@ -217,28 +220,28 @@ impl LoadedReview {
             let (change, read) = run_in_background(cx, work).await;
             // The review can be closed by now.
             let _ = review.update(cx, |review, cx| {
-                review.take_over_asset(&change.path, &change.patch, read, cx);
+                review.take_over_preview(&change.path, &change.patch, read, cx);
             });
         })
         .detach();
     }
 
-    fn take_over_asset(
+    fn take_over_preview(
         &mut self,
         path: &str,
         patch: &str,
         read: Result<Asset, GitError>,
         cx: &mut Context<Self>,
     ) {
-        let known = self.assets.0.get_mut(path);
+        let known = self.previews.0.get_mut(path);
         // It can have changed again in the meantime.
         let Some(known) = known.filter(|known| known.patch == patch) else {
             return;
         };
         let shown = match read {
-            Ok(asset) => Ok(ShownAsset::new(path, asset)),
+            Ok(asset) => Ok(ShownPreview::new(path, asset)),
             Err(error) => {
-                let text = t!("asset.not_read", reason = error.text());
+                let text = t!("preview.not_read", reason = error.text());
                 Err(text.to_string().into())
             }
         };
@@ -290,7 +293,7 @@ fn show_picture(image: Arc<Image>) -> impl IntoElement {
         .max_h_full()
         .object_fit(ObjectFit::Contain)
         .with_fallback(|| {
-            let text = t!("asset.not_a_picture").to_string();
+            let text = t!("preview.not_a_picture").to_string();
             div().child(text).into_any_element()
         })
 }
@@ -299,7 +302,7 @@ fn show_in_folder(path: &str, file: PathBuf) -> Button {
     Button::new(SharedString::from(format!("show in folder {path}")))
         .link()
         .xsmall()
-        .label(t!("asset.show_in_folder").to_string())
+        .label(t!("preview.show_in_folder").to_string())
         .on_click(move |_, _, cx| cx.reveal_path(&file))
 }
 

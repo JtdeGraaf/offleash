@@ -11,11 +11,11 @@ use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
-use crate::review::assets::Thumbnail;
 use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
+use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
@@ -97,7 +97,7 @@ impl LoadedReview {
             return row;
         }
         let paths = &live.groups[number].paths;
-        let pictures = paths.iter().filter(|path| live.is_picture(path));
+        let pictures = paths.iter().filter(|path| live.has_picture(path));
         let pictures: Vec<Thumbnail> = pictures
             .take(live.settings.pictures_on_overview)
             .map(|path| Thumbnail {
