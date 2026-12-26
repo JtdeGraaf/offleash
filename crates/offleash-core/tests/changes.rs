@@ -1,9 +1,7 @@
 mod repository;
 
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use offleash_core::changes::{ChangeStart, Changes, Edit, FileChange, read_changes};
@@ -13,7 +11,7 @@ use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use tempfile::TempDir;
 
-use repository::{commit, run_git, worktree_with_one_commit};
+use repository::{commit, run_git, run_git_with_input, worktree_with_one_commit};
 
 #[test]
 fn read_changes_covers_commits_and_edits_since_the_branch_started() {
@@ -416,26 +414,6 @@ fn read_version(folder: &Path, version: &Version, base: &str) -> Result<Vec<File
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
     read_changes(folder, version, base, 3, &settings.generated_files)
-}
-
-/// What git answers, on one line.
-fn run_git_with_input(folder: &Path, arguments: &[&str], input: impl AsRef<[u8]>) -> String {
-    let mut git = Command::new("git")
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-        .arg("-C")
-        .arg(folder)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    git.stdin.take().unwrap().write_all(input.as_ref()).unwrap();
-    let output = git.wait_with_output().unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
 }
 
 #[test]

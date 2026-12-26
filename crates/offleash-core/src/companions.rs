@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::changes::FileChange;
-use crate::git::{GitError, read_git};
+use crate::git::{GitError, read_git_with_names};
 use crate::settings::{HistorySettings, Settings};
 use crate::version::Version;
 
@@ -37,7 +37,7 @@ impl PastChanges {
         let Ok(Some(start)) = version.find_start(root, base) else {
             return Ok(Self::default());
         };
-        let log = read_git(
+        let log = read_git_with_names(
             root,
             &[
                 "log",

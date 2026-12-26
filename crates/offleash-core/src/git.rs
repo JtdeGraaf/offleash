@@ -40,12 +40,16 @@ pub fn read_git(folder: &Path, arguments: &[&str]) -> Result<String, GitError> {
     String::from_utf8(run_git(folder, arguments)?).map_err(|_| GitError::NotUtf8)
 }
 
-/// Runs a git command that lists file names with a zero after each one. On Linux a name can be in an old encoding. Such a
-/// file can't be opened with the name given here, but it doesn't hide the others.
+/// Runs a git command that prints file names as they are. On Linux a name can be in an old encoding. Such a file can't be
+/// opened with the name given here, but it doesn't hide the others.
+pub(crate) fn read_git_with_names(folder: &Path, arguments: &[&str]) -> Result<String, GitError> {
+    Ok(String::from_utf8_lossy(&run_git(folder, arguments)?).into_owned())
+}
+
+/// The file names from a git command that puts a zero after each one.
 pub(crate) fn read_git_names(folder: &Path, arguments: &[&str]) -> Result<Vec<String>, GitError> {
-    let listing = run_git(folder, arguments)?;
-    let names = String::from_utf8_lossy(&listing);
-    Ok(names.split_terminator('\0').map(str::to_owned).collect())
+    let listing = read_git_with_names(folder, arguments)?;
+    Ok(listing.split_terminator('\0').map(str::to_owned).collect())
 }
 
 /// The top folder of the worktree that `folder` is in. Paths from git count from there.
