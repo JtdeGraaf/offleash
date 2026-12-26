@@ -1,7 +1,7 @@
 use offleash_core::changes::FileChange;
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
-use offleash_core::outline::{Declaration, outline_changes};
+use offleash_core::outline::{Declaration, outline_changes, pick_telling};
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
 
@@ -111,6 +111,16 @@ fn tests_and_files_without_code_have_nothing_to_tell() {
 
     assert_eq!(outline("src/test/CartTest.java", patch), [""; 0]);
     assert_eq!(outline("src/cart.txt", patch), [""; 0]);
+}
+
+#[test]
+fn the_most_telling_ones_keep_their_order() {
+    let all = read("src/Cart.java", CART);
+
+    let picked = pick_telling(all.clone(), 2, |one| one);
+
+    assert_eq!(picked, [all[1].clone(), all[2].clone()]);
+    assert_eq!(pick_telling(all.clone(), 10, |one| one), all);
 }
 
 fn outline(path: &str, lines: &str) -> Vec<String> {

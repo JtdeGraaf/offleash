@@ -22,6 +22,8 @@
   "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
   "commitsOnOverview": 8,
+  "declarationsOnOverview": 6,
+  "picturesOnOverview": 6,
   "longestSummary": 800,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "offerSetup": true,

@@ -22,6 +22,18 @@ The basics are in the [README](../README.md). This is the rest.
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
+## The start page
+
+A review opens with what to read first:
+
+- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Ask for a
+  summary" to get one. It says so when files changed after it.
+- **Needs your answer:** questions from your agent. Click one to go to its line.
+- **The code:** each group, with the types and methods that are new, changed or gone. Click one to go there.
+- **Easy to miss:** settings and database changes, with the changed lines.
+
+Pictures show how they were and how they are now. Of other files without text you see the size.
+
 ## Comments
 
 - **On a line:** click the plus next to it.

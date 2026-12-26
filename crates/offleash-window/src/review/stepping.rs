@@ -3,9 +3,8 @@
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, Context, SharedString, Window};
 use offleash_core::changes::FileChange;
-use offleash_core::comments::Side;
 
-use crate::jump::jump_to_line;
+use crate::jump::{diff_side, jump_to_line};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
@@ -245,10 +244,7 @@ impl LoadedReview {
 
 fn stops_in(file: usize, change: &FileChange) -> impl Iterator<Item = Stop> + '_ {
     change.change_starts().into_iter().map(move |start| {
-        let side = match start.side {
-            Side::Old => DiffSide::Original,
-            Side::New => DiffSide::Modified,
-        };
+        let side = diff_side(start.side);
         Stop {
             line: DiffLinePosition::new(change.path.clone(), side, start.line),
             order: (file, start.new_line),

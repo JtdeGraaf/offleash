@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-26 · The start page shows what changed, with a summary by the agent
+
+The start page shows the new, changed and gone types and methods of each group, questions from an agent, and changed
+pictures. The code comes before the settings. Offleash finds those itself. An agent can add a short summary through MCP. It is always marked as written by the
+agent, says when files changed after it, and hides nothing. There is still no AI in the program.
+**Why:** the start page only had names of files and counts, which the side panel shows too. Jan wants to see things worth
+reading there, with a short summary as an option. On a real change of 142 files, settings filled the whole first screen.
+
 ## 2026-12-25 · Offleash installs itself, without a separate installer
 
 An unpacked program offers to copy itself to `~/.offleash`. Connecting the AI tool stays a text that the user gives to

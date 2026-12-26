@@ -370,6 +370,8 @@ overview:
     en: "Waiting for an agent: %{count}"
   discussions:
     en: "On the pull request: %{count}"
+  questions:
+    en: Needs your answer
   easy_to_miss:
     en: Easy to miss
   code:
@@ -409,6 +411,15 @@ summary:
     en: Ask for a new summary
   request:
     en: Write a short summary of these changes with set_summary.
+outline:
+  new:
+    en: New
+  changed:
+    en: Changed
+  gone:
+    en: Gone
+  more:
+    en: "%{count} more"
 panel:
   in_branch:
     en: "in %{branch}"

@@ -94,7 +94,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `assets.rs` pictures and other files without text, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
@@ -105,6 +105,10 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   fix would disappear from the page.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
+- A picture, or another file without text, is shown under the header of its file. `assets.rs` in the core reads it from git
+  and from disk, only when it comes on screen. Offleash never opens such a file with another program.
+- An answer can have the lines an agent changed for it. `answers.rs` checks that they exist, and `comments/places.rs`
+  shows them as links that stay with their code.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
   `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
@@ -215,6 +219,10 @@ changed file is in exactly one group.
 
 The start page also shows the first changed lines of what is easy to miss: settings, and changes to a database, which
 stay in the group of their code.
+
+It also shows what changed in each group. `outline.rs` in the core compares the types and methods of the old and the new
+code, both taken from the patch, and tells which are new, changed or gone. Tests are left out. An AI tool can put a short
+text above it with `set_summary` (`summary.rs`). Without one the titles of the commits are there (`commits.rs`).
 
 An AI tool can arrange the groups with `set_groups`; `arrangement.rs` checks and saves them. Files it left out, and files
 that changed later, still get groups of our own, so no change gets lost. What is easy to miss is always worked out by

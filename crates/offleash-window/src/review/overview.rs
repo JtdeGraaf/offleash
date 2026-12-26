@@ -11,9 +11,11 @@ use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
+use crate::review::assets::Thumbnail;
 use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::review::outline::show_outline;
 use crate::review::summary::show_what_it_is_about;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
@@ -26,7 +28,7 @@ impl LoadedReview {
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
             groups()
                 .filter(move |(_, group)| is_wanted(group.kind))
-                .map(|(number, group)| show_group(number, group, cx))
+                .map(|(number, group)| self.show_group_to_read(number, group, live, cx))
                 .collect::<Vec<_>>()
         };
         let files = |is_setting: bool| {
@@ -73,12 +75,77 @@ impl LoadedReview {
                     .p_4()
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
-                    .children(easy_to_miss)
+                    .children(self.show_questions(cx))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
+                    .children(easy_to_miss)
                     .children(section(t!("overview.rest").to_string(), rest)),
             )
             .into_any_element()
+    }
+
+    /// A group with what to read first in it. One that is reviewed needs no more attention.
+    fn show_group_to_read(
+        &self,
+        number: usize,
+        group: &ListedGroup,
+        live: &LiveChanges,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let row = show_group(number, group, cx);
+        if group.is_reviewed() {
+            return row;
+        }
+        let paths = &live.groups[number].paths;
+        let pictures = paths.iter().filter(|path| live.is_picture(path));
+        let pictures: Vec<Thumbnail> = pictures
+            .take(live.settings.pictures_on_overview)
+            .map(|path| Thumbnail {
+                review: cx.entity(),
+                path: path.clone(),
+            })
+            .collect();
+        let pictures = (!pictures.is_empty())
+            .then(|| div().flex().flex_wrap().gap_2().pb_2().children(pictures));
+        let content = div()
+            .pl_6()
+            .w_full()
+            .children(show_outline(live, paths, cx))
+            .children(pictures);
+        div().w_full().child(row).child(content).into_any_element()
+    }
+
+    /// What agents want to know from the user. Null when there is nothing.
+    fn show_questions(&self, cx: &Context<Self>) -> Option<Div> {
+        let questions = self.comments.read(cx).questions().map(|comment| {
+            let id = comment.id;
+            let answer = comment.answer.clone().unwrap_or_default();
+            let path = comment.about.path().unwrap_or_default();
+            let file = path.rsplit('/').next().unwrap_or(path);
+            Button::new(("question", id as usize))
+                .ghost()
+                .small()
+                .w_full()
+                .overflow_hidden()
+                .accessibility_label(answer.clone())
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().child(answer))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(file.to_owned()),
+                        ),
+                )
+                .on_click(cx.listener(move |review, _, _, cx| review.show_comment(id, cx)))
+        });
+        let questions: Vec<Button> = questions.collect();
+        let has_any = !questions.is_empty();
+        has_any.then(|| show_section(t!("overview.questions").to_string(), cx).children(questions))
     }
 
     /// How much is reviewed, with the buttons to go on.

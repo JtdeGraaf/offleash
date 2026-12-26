@@ -1,5 +1,6 @@
 //! What a change is about: the types and methods that are new, changed or gone.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
@@ -54,6 +55,30 @@ pub fn outline_changes(
         (!found.is_empty()).then(|| (change.path.clone(), found))
     });
     to_read.collect()
+}
+
+/// The ones that say most, in the order they were in: types that came or went, then the methods in
+/// which most changed.
+pub fn pick_telling<T>(
+    mut declarations: Vec<T>,
+    most: usize,
+    as_declaration: impl Fn(&T) -> &Declaration,
+) -> Vec<T> {
+    let mut order: Vec<usize> = (0..declarations.len()).collect();
+    order.sort_by_key(|&number| {
+        let declaration = as_declaration(&declarations[number]);
+        let rank = match (declaration.is_type, declaration.fate) {
+            (true, Fate::New | Fate::Gone) => 0,
+            (false, _) => 1,
+            // Only something small, such as a field.
+            (true, Fate::Changed) => 2,
+        };
+        (rank, Reverse(declaration.changed_lines))
+    });
+    let picked: HashSet<usize> = order.into_iter().take(most).collect();
+    let mut number = 0..;
+    declarations.retain(|_| number.next().is_some_and(|number| picked.contains(&number)));
+    declarations
 }
 
 /// In the order of the file, with what is gone at the end.

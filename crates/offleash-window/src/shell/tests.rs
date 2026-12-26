@@ -1234,6 +1234,19 @@ fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_start_page_leads_to_a_changed_method(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let code = "class Cart {\n    int total() {\n        return 1;\n    }\n}\n";
+    fs::write(worktree.path().join("Cart.java"), code).unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.click("New Cart.java:2");
+
+    assert_eq!(program.shown_paths(), ["Cart.java"]);
+}
+
+#[gpui_kit::test]
 fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
     let folder = TempDir::new().unwrap();
     let mut program = Program::start(cx);
