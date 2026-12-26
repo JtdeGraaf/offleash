@@ -10,8 +10,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
-    Styled as _, Subscription, Task, Window, div,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use offleash_core::comments::{About, Comment, CommentCounts, CommentError, Side};
 use offleash_core::sessions::SessionStatus;
@@ -347,18 +347,9 @@ impl Comments {
         &self,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> Vec<DiffAnnotation> {
-        // The text field takes the place of what is being edited.
-        let edited = self.draft.as_ref().and_then(|draft| match draft.purpose {
-            Purpose::Edit { id, .. } => Some(id),
-            Purpose::New | Purpose::ReplyTo(_) => None,
-        });
-        let saved = self.saved.iter().enumerate();
-        let saved = saved
-            .filter(|(_, saved)| Some(saved.comment.id) != edited)
-            .filter_map(|(number, saved)| {
-                let id = (SAVED_ID, number).into();
-                saved.about.annotation(id, &place_on_page)
-            });
+        let saved = self
+            .saved_to_show()
+            .filter_map(|(id, saved)| saved.about.annotation(id, &place_on_page));
         let draft = self
             .draft
             .iter()
@@ -370,6 +361,30 @@ impl Comments {
                 one.annotation((DISCUSSION_ID, number).into(), &place_on_page)
             });
         discussions.chain(saved).chain(draft).collect()
+    }
+
+    /// The text field takes the place of what is being edited.
+    fn saved_to_show(&self) -> impl Iterator<Item = (ElementId, &SavedComment)> {
+        let edited = self.draft.as_ref().and_then(|draft| match draft.purpose {
+            Purpose::Edit { id, .. } => Some(id),
+            Purpose::New | Purpose::ReplyTo(_) => None,
+        });
+        let saved = self.saved.iter().enumerate();
+        saved
+            .filter(move |(_, saved)| Some(saved.comment.id) != edited)
+            .map(|(number, saved)| ((SAVED_ID, number).into(), saved))
+    }
+
+    /// What has no place between the code.
+    fn show_on_everything(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let saved = self.saved_to_show();
+        let saved = saved.map(|(id, saved)| (id, &saved.about));
+        let draft = self.draft_about().map(|about| (DRAFT_ID.into(), about));
+        saved
+            .chain(draft)
+            .filter(|(_, about)| matches!(about, ShownAbout::Everything))
+            .map(|(id, _)| self.show(&id, cx))
+            .collect()
     }
 
     /// Keeps comments with their code after edits above it.
@@ -445,6 +460,19 @@ impl Comments {
     ) {
         let line = CommentedLine::at(line, files);
         self.start(ShownAbout::Line(line), Purpose::New, window, cx);
+    }
+
+    pub fn start_on_file(
+        &mut self,
+        path: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start(ShownAbout::File(path), Purpose::New, window, cx);
+    }
+
+    pub fn start_on_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(ShownAbout::Everything, Purpose::New, window, cx);
     }
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -761,6 +789,19 @@ impl Comments {
             .tooltip(t!("comment.hold_reason").to_string())
             .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
         vec![send, hold]
+    }
+}
+
+/// The comments on all changes together, with the one that is being written.
+#[derive(IntoElement)]
+pub struct CommentsOnEverything(pub Entity<Comments>);
+
+impl RenderOnce for CommentsOnEverything {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let comments = self
+            .0
+            .update(cx, |comments, cx| comments.show_on_everything(cx));
+        div().flex().flex_col().children(comments)
     }
 }
 

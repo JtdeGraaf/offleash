@@ -1,7 +1,7 @@
 //! Goes from one change to the next, through all groups.
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use offleash_core::changes::FileChange;
 use offleash_core::comments::Side;
 
@@ -190,10 +190,34 @@ impl LoadedReview {
         cx.notify();
     }
 
-    /// Starts a comment on the change the reader stepped to.
+    pub(super) fn comment_on_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comments.update(cx, |comments, cx| {
+            comments.start_on_everything(window, cx);
+        });
+    }
+
+    pub(super) fn comment_on_file(
+        &mut self,
+        path: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(diff) = self.live.shown_diff() {
+            // The text field is under the name of the file.
+            diff.update(cx, |diff, cx| diff.set_file_collapsed(&path, false, cx));
+        }
+        self.comments.update(cx, |comments, cx| {
+            comments.start_on_file(path, window, cx);
+        });
+    }
+
+    /// Starts a comment on the change the reader stepped to, and on the start page on everything.
     pub(super) fn comment_on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let live = &self.live;
         let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
+            if !live.changes.files().is_empty() {
+                self.comment_on_everything(window, cx);
+            }
             return;
         };
         let Some(line) = self.shown_change(diff).cloned() else {

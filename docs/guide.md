@@ -10,7 +10,7 @@ The basics are in the [README](../README.md). This is the rest.
 | Alt+Enter | Mark the group as reviewed, go to the next |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
-| Alt+C | Comment on this change |
+| Alt+C | Comment on this change. On the start page: on all changes |
 | F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search |
 | Click on a name | Show its code under the line |

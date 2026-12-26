@@ -197,7 +197,8 @@ impl LoadedReview {
             return false;
         };
         let Some(path) = about.path() else {
-            return !matches!(live.page, Page::Overview);
+            // Without changes there is no start page.
+            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
@@ -618,7 +619,7 @@ impl LoadedReview {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let edit = is_live.then(|| show_edit_button(path.clone(), &review));
+                let buttons = show_file_buttons(&path, is_live, &review);
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
@@ -638,7 +639,7 @@ impl LoadedReview {
                             .child(t!("review.since_review").to_string())
                     }))
                     .children(choice)
-                    .children(edit)
+                    .child(buttons)
                     .child(checkbox)
             });
         let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
@@ -686,6 +687,29 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
             .text_color(cx.theme().muted_foreground)
             .child(note),
     )
+}
+
+fn show_file_buttons(path: &SharedString, is_live: bool, review: &Entity<LoadedReview>) -> Div {
+    let edit = is_live.then(|| show_edit_button(path.clone(), review));
+    div()
+        .flex()
+        .gap_2()
+        .child(show_comment_button(path.clone(), review))
+        .children(edit)
+}
+
+fn show_comment_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
+    let review = review.clone();
+    Button::new(SharedString::from(format!("comment on {path}")))
+        .ghost()
+        .xsmall()
+        .label(t!("review.comment").to_string())
+        .tooltip(t!("review.comment_reason").to_string())
+        .on_click(move |_, window, cx| {
+            review.update(cx, |review, cx| {
+                review.comment_on_file(path.clone(), window, cx);
+            });
+        })
 }
 
 fn show_edit_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {

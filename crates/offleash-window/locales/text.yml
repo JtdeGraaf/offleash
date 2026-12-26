@@ -333,6 +333,8 @@ origin:
   other_path:
     en: "It was in %{path} then"
 overview:
+  comment:
+    en: Comment on all changes
   start:
     en: Start reviewing
   continue:
@@ -457,6 +459,10 @@ window:
   close_tab:
     en: "Close %{title}"
 review:
+  comment:
+    en: Comment
+  comment_reason:
+    en: On the whole file
   loading:
     en: Reading the changes…
   empty:
