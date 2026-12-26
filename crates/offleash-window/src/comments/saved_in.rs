@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use offleash_core::comments::{
-    Comment, CommentError, CommentPlace, CommentStore, NewComment, WorktreeKey,
+    About, Comment, CommentError, CommentStore, NewComment, WorktreeKey,
 };
 use offleash_core::discussions::{Discussion, Discussions};
 use offleash_core::git::read_git;
@@ -68,12 +68,7 @@ impl SavedIn {
         Ok(changed)
     }
 
-    pub(super) fn add(
-        &self,
-        place: &CommentPlace,
-        text: &str,
-        is_held: bool,
-    ) -> Result<(), CommentError> {
+    pub(super) fn add(&self, about: &About, text: &str, is_held: bool) -> Result<(), CommentError> {
         // A new repository has no commit yet.
         let tip = self.code.version.tip();
         let commit = read_git(&self.root, &["rev-parse", "--verify", tip])
@@ -82,7 +77,7 @@ impl SavedIn {
         let comment = NewComment {
             commit: &commit,
             branch: self.code.branch.as_deref(),
-            place,
+            about,
             text,
             is_held,
         };

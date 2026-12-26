@@ -8,7 +8,7 @@ use offleash_core::agent::{
     self, HookError, Waited, read_comments, resolve_comment, wait_for_comments,
 };
 use offleash_core::comments::{
-    CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
+    About, CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
 };
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
@@ -526,17 +526,17 @@ fn comment(data: &TempDir, worktree: &Path, text: &str) {
 }
 
 fn save_comment(data: &TempDir, worktree: &Path, text: &str, is_held: bool) {
-    let place = CommentPlace {
+    let about = About::Lines(CommentPlace {
         path: "src/Page.java".to_owned(),
         side: Side::New,
         line: 12,
         lines_above: 0,
         code: "save();".to_owned(),
-    };
+    });
     let comment = NewComment {
         commit: "abc123",
         branch: None,
-        place: &place,
+        about: &about,
         text,
         is_held,
     };

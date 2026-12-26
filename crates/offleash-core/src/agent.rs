@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::comments::{Comment, CommentError, CommentStore, Exchange, Side, WorktreeKey};
+use crate::comments::{About, Comment, CommentError, CommentStore, Exchange, Side, WorktreeKey};
 use crate::database::DatabaseError;
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
@@ -324,25 +324,23 @@ pub fn describe(
         None => String::new(),
     };
     for comment in comments {
-        let place = &comment.place;
-        let removed = match place.side {
-            Side::Old => " (a removed line)",
-            Side::New => "",
-        };
         let branch = match comment.branch.as_deref() {
             Some(branch) if checked_out != Some(branch) => {
                 format!(" in branch {branch}, not the one checked out here")
             }
             _ => String::new(),
         };
-        write!(
+        writeln!(
             text,
-            "Comment {} on {}{removed}{branch}\nCode: {}\n",
+            "Comment {} on {}{branch}",
             comment.id,
-            place.text_with(&on_one_line(&place.path)),
-            on_one_line(place.code.trim())
+            describe_place(&comment.about)
         )
         .expect("writing to a string never fails");
+        if let Some(place) = comment.about.lines() {
+            writeln!(text, "Code: {}", on_one_line(place.code.trim()))
+                .expect("writing to a string never fails");
+        }
         if pull_request.is_some() {
             writeln!(text, "Commit: {}", comment.commit).expect("writing to a string never fails");
         }
@@ -358,6 +356,20 @@ pub fn describe(
             .expect("writing to a string never fails");
     }
     text
+}
+
+fn describe_place(about: &About) -> String {
+    match about {
+        About::Everything => "all changes".to_owned(),
+        About::File(path) => format!("the whole file {}", on_one_line(path)),
+        About::Lines(place) => {
+            let removed = match place.side {
+                Side::Old => " (a removed line)",
+                Side::New => "",
+            };
+            format!("{}{removed}", place.text_with(&on_one_line(&place.path)))
+        }
+    }
 }
 
 /// Names and code can come from someone else. A new line in them could make their words look like the user's.

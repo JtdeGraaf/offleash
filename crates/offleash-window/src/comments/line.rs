@@ -23,6 +23,14 @@ impl From<&About> for ShownAbout {
 }
 
 impl ShownAbout {
+    pub(super) fn to_save(&self) -> About {
+        match self {
+            Self::Everything => About::Everything,
+            Self::File(path) => About::File(path.to_string()),
+            Self::Line(line) => About::Lines(line.place()),
+        }
+    }
+
     /// Null when it is about everything.
     pub fn path(&self) -> Option<&SharedString> {
         match self {
@@ -132,7 +140,7 @@ impl CommentedLine {
     }
 
     /// Finds the line after an edit, also when the edit changed that very line.
-    pub(super) fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
+    fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
         let old_lines = self.lines_in(before);
         let new_lines = self.lines_in(now);
         let old_index = old_lines
@@ -161,7 +169,7 @@ impl CommentedLine {
         self.move_to(new_lines.get(new_index).map(|(line, _)| *line));
     }
 
-    pub(super) fn find_again(&mut self, files: &[DiffFile]) {
+    fn find_again(&mut self, files: &[DiffFile]) {
         let lines = self.lines_in(files);
         let own_line = self.position.line();
         let nearest_with_same_code = lines
