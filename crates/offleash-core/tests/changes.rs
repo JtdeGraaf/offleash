@@ -466,3 +466,47 @@ fn a_copied_file_is_a_new_one_whatever_the_user_set() {
     paths.sort_unstable();
     assert_eq!(paths, ["a copy.txt", "notes.txt"]);
 }
+
+#[test]
+fn a_new_file_without_text_has_the_same_change_after_it_is_committed() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["branch", "base"]);
+    fs::write(folder.join("logo.png"), b"\0one").unwrap();
+    fs::write(folder.join("__init__.py"), "").unwrap();
+    let fingerprints = || {
+        let mut changes = read(folder, "base").unwrap();
+        changes.sort_by(|one, other| one.path.cmp(&other.path));
+        let fingerprints = changes.iter().map(FileChange::fingerprint);
+        fingerprints.collect::<Vec<_>>()
+    };
+    let new = fingerprints();
+
+    commit(folder);
+    assert_eq!(fingerprints(), new);
+
+    fs::write(folder.join("logo.png"), b"\0two").unwrap();
+    let edited = fingerprints();
+    assert_eq!(edited[0], new[0]);
+    assert_ne!(edited[1], new[1]);
+}
+
+/// Windows needs special rights to make a link, but git can have one.
+#[test]
+fn a_file_that_became_a_link_is_one_change() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    let target = run_git_with_input(folder, &["hash-object", "-w", "--stdin"], "other.txt");
+    let entry = format!("120000 blob {target}\tnotes.txt\0");
+    let tree = run_git_with_input(folder, &["mktree", "-z"], entry);
+    let commit = run_git_with_input(folder, &["commit-tree", &tree, "-p", "HEAD"], "link");
+    let version = Version::Branch {
+        name: "link".to_owned(),
+        commit,
+    };
+
+    let changes = read_version(folder, &version, "HEAD").unwrap();
+
+    assert_eq!(changed_lines(&changes), ["-first", "+other.txt"]);
+    assert_eq!(changes.len(), 1);
+}
