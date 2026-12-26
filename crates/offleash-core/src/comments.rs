@@ -20,6 +20,10 @@ pub enum CommentError {
     NotFound(i64),
     #[error("an agent has seen comment {0} already")]
     AlreadySeen(i64),
+    #[error(
+        "the user replied to comment {0} and you have not read it yet. Read it with `get_comments` first"
+    )]
+    UnseenReply(i64),
 }
 
 impl From<rusqlite::Error> for CommentError {
@@ -302,8 +306,8 @@ impl CommentStore {
         )
     }
 
-    pub(crate) fn has_unsent(&self, worktree: &WorktreeKey) -> Result<bool, CommentError> {
-        Ok(!self.select(worktree, UNSENT)?.is_empty())
+    pub(crate) fn read_unsent(&self, worktree: &WorktreeKey) -> Result<Vec<Comment>, CommentError> {
+        self.select(worktree, UNSENT)
     }
 
     /// Open comments no agent has seen yet, which count as seen from now on. `take` says how many of them.
@@ -352,7 +356,8 @@ impl CommentStore {
         let count = self.to_change()?.execute(
             "UPDATE comments SET handled_at = ?3, sent_at = coalesce(sent_at, ?3), answer = ?4,
                                  needs_user = ?5
-             WHERE id = ?1 AND worktree = ?2 AND closed_at IS NULL AND handled_at IS NULL",
+             WHERE id = ?1 AND worktree = ?2 AND closed_at IS NULL AND handled_at IS NULL
+                   AND NOT is_held",
             params![id, worktree.0, seconds_now(), answer, needs_user],
         )?;
         if count == 0 {

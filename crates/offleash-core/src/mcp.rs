@@ -11,7 +11,7 @@ use rmcp::transport::stdio;
 use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::agent::{describe, describe_groups, describe_worktrees, read_comments};
+use crate::agent::{self, describe, describe_groups, describe_worktrees, read_comments};
 use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentStore, WorktreeKey};
@@ -21,6 +21,7 @@ use crate::groups::group_changes;
 use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
+use crate::open_tabs::OpenTabs;
 use crate::platform::with_slashes;
 use crate::sessions::{Sessions, current_session};
 use crate::settings::{Settings, SettingsFile};
@@ -151,7 +152,7 @@ struct SetPullRequestComments {
     file: PathBuf,
 }
 
-/// The changes of a worktree since its base.
+/// The changes of a worktree, compared with the same base as the user sees.
 struct ChangedWorktree {
     root: PathBuf,
     base: String,
@@ -201,10 +202,17 @@ impl OffleashTools {
             needs_user,
         } = asked;
         let worktree = find_key(&folder)?;
-        CommentStore::open(&self.data_folder)
-            .map_err(as_text)?
-            .resolve(&worktree, id, answer.trim(), needs_user)
-            .map_err(as_text)?;
+        let session = current_session();
+        let session = session.as_deref();
+        agent::resolve_comment(
+            &self.data_folder,
+            &worktree,
+            session,
+            id,
+            answer.trim(),
+            needs_user,
+        )
+        .map_err(as_text)?;
         Ok(format!("Comment {id} is marked as handled."))
     }
 
@@ -246,12 +254,14 @@ impl OffleashTools {
         }
         // The hook does this as well, and knows it better after Claude Code continued an older session. But not every
         // project has the hook.
-        if let Some(session) = current_session() {
-            let key = find_key(&worktree.path)?;
-            Sessions::open(&self.data_folder)
-                .and_then(|mut sessions| sessions.link(&session, Some(&asked.session_name), &key))
-                .map_err(as_text)?;
-        }
+        let key = find_key(&worktree.path)?;
+        Sessions::open(&self.data_folder)
+            .and_then(|mut sessions| match current_session() {
+                Some(session) => sessions.link(&session, Some(&asked.session_name), &key),
+                // This AI tool doesn't say which session it is. The comments are no longer for an earlier one.
+                None => sessions.unlink(&key),
+            })
+            .map_err(as_text)?;
         let request = WindowRequest {
             worktree: Some(worktree.path),
             base: asked.base,
@@ -347,18 +357,25 @@ impl OffleashTools {
             .read()
             .map_err(as_text)?;
         let worktree = find_worktree(folder, &settings).map_err(as_text)?;
+        let key = find_key(&worktree.path)?;
+        // The user or an AI tool can have chosen another one than Offleash finds by itself.
+        let shown_base = OpenTabs::open(&self.data_folder)
+            .and_then(|tabs| tabs.read())
+            .map_err(as_text)?
+            .find_base(&key, worktree.branch.as_deref());
+        let base = shown_base.unwrap_or(worktree.base);
         let changes = read_changes(
             &worktree.path,
             &Version::Worktree,
-            &worktree.base,
+            &base,
             settings.hidden_lines_around_change,
             &settings.generated_files,
         )
         .map_err(as_text)?;
         Ok(ChangedWorktree {
-            key: find_key(&worktree.path)?,
+            key,
             root: worktree.path,
-            base: worktree.base,
+            base,
             settings,
             changes,
         })
