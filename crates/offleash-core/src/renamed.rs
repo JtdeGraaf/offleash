@@ -35,6 +35,10 @@ pub fn follow_renames(
             names,
         )?;
         transaction.execute(
+            "UPDATE OR IGNORE summaries SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
+            names,
+        )?;
+        transaction.execute(
             "UPDATE comments SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
             names,
         )?;

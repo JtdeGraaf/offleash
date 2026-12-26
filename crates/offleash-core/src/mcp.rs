@@ -26,6 +26,7 @@ use crate::open_tabs::OpenTabs;
 use crate::platform::with_slashes;
 use crate::sessions::{Sessions, current_session};
 use crate::settings::{Settings, SettingsFile};
+use crate::summary::{Summaries, check_summary};
 use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
@@ -151,6 +152,16 @@ impl From<NewGroup> for ArrangedGroup {
             paths: group.files.iter().map(|file| with_slashes(file)).collect(),
         }
     }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SetSummary {
+    /// Any folder in the worktree.
+    folder: PathBuf,
+    /// At most five short sentences of plain text: what someone who uses the program notices, how it works now, and what
+    /// to look at closely. Not a list of files, and never that something needs no review.
+    summary: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -332,6 +343,29 @@ impl OffleashTools {
             groups.len(),
             worktree.changes.len() - grouped
         ))
+    }
+
+    #[tool(
+        description = "Shows your summary of the changes in a worktree above everything else in its review. It takes the place of the summary before it, and an empty one removes that."
+    )]
+    fn set_summary(
+        &self,
+        Parameters(SetSummary { folder, summary }): Parameters<SetSummary>,
+    ) -> Result<String, String> {
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let summary = summary.trim();
+        check_summary(summary, settings.longest_summary).map_err(as_text)?;
+        let (worktree, branch) = (find_key(&folder)?, read_branch(&folder));
+        Summaries::open(&self.data_folder)
+            .and_then(|mut summaries| summaries.save(&worktree, branch.as_deref(), summary))
+            .map_err(as_text)?;
+        Ok(if summary.is_empty() {
+            "The summary is removed.".to_owned()
+        } else {
+            "The user sees your summary at the top of the review.".to_owned()
+        })
     }
 
     #[tool(
