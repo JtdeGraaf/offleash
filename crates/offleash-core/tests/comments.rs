@@ -4,8 +4,8 @@ use std::fs;
 
 use offleash_core::agent::describe;
 use offleash_core::comments::{
-    About, Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewComment,
-    Side, WorktreeKey,
+    About, Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewAnswer,
+    NewComment, Side, WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
@@ -75,16 +75,18 @@ fn a_worktree_is_found_from_any_folder_in_it_and_never_from_the_one_around_it() 
 fn an_agent_resolves_a_comment_once_and_only_in_its_own_worktree() {
     let (worktree, other) = (worktree_with_one_commit(), worktree_with_one_commit());
     let data = TempDir::new().unwrap();
-    let store = open(&data);
+    let mut store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
     let other_key = WorktreeKey::find(other.path()).unwrap();
     add(&store, &key, "Rename this");
 
-    let elsewhere = store.resolve(&other_key, 1, "Done", false);
+    let elsewhere = store.resolve(&other_key, 1, &NewAnswer::new("Done", false));
     assert!(matches!(elsewhere, Err(CommentError::NotFound(1))));
-    store.resolve(&key, 1, "Renamed", false).unwrap();
+    store
+        .resolve(&key, 1, &NewAnswer::new("Renamed", false))
+        .unwrap();
     assert!(matches!(
-        store.resolve(&key, 1, "Again", false),
+        store.resolve(&key, 1, &NewAnswer::new("Again", false)),
         Err(CommentError::NotFound(1))
     ));
 
@@ -105,7 +107,9 @@ fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     assert_eq!(store.take_unsent(&key, <[_]>::len).unwrap().len(), 2);
 
     store.close(1).unwrap();
-    store.resolve(&key, 2, "Done", false).unwrap();
+    store
+        .resolve(&key, 2, &NewAnswer::new("Done", false))
+        .unwrap();
     store.reply(2, "Not like that", false).unwrap();
 
     let sent_again = store.take_unsent(&key, <[_]>::len).unwrap();
@@ -113,6 +117,7 @@ fn a_closed_comment_is_gone_and_a_reply_is_sent_with_what_was_said_before() {
     let earlier = Exchange {
         text: "second".to_owned(),
         answer: "Done".to_owned(),
+        places: Vec::new(),
     };
     assert_eq!(sent_again[0].earlier, [earlier]);
     assert!(describe(&sent_again, None, None).ends_with(
@@ -154,8 +159,12 @@ fn an_answer_that_needs_the_user_counts_as_such_until_the_reply() {
     for text in ["first", "second", "third"] {
         add(&store, &key, text);
     }
-    store.resolve(&key, 1, "I doubt it", true).unwrap();
-    store.resolve(&key, 2, "Done", false).unwrap();
+    store
+        .resolve(&key, 1, &NewAnswer::new("I doubt it", true))
+        .unwrap();
+    store
+        .resolve(&key, 2, &NewAnswer::new("Done", false))
+        .unwrap();
 
     let doubted = CommentCounts {
         waiting: 1,
@@ -234,7 +243,9 @@ fn comments_on_someone_elses_pull_request_are_always_held() {
     store.start_pull_request_review(&key, LINK).unwrap();
     assert_eq!(held(&store), [""; 0]);
 
-    store.resolve(&key, 1, "I doubt it", false).unwrap();
+    store
+        .resolve(&key, 1, &NewAnswer::new("I doubt it", false))
+        .unwrap();
     store.reply(1, "post it anyway", false).unwrap();
     assert_eq!(held(&store), ["post it anyway"]);
 }
@@ -322,10 +333,12 @@ fn a_file_name_or_code_can_not_pose_as_the_user() {
 #[test]
 fn closing_a_comment_can_be_undone() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let store = open(&data);
+    let mut store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
     add(&store, &key, "Why?");
-    store.resolve(&key, 1, "Because", false).unwrap();
+    store
+        .resolve(&key, 1, &NewAnswer::new("Because", false))
+        .unwrap();
     let before = store.read(&key).unwrap();
 
     store.close(1).unwrap();
@@ -338,14 +351,18 @@ fn closing_a_comment_can_be_undone() {
 #[test]
 fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let store = open(&data);
+    let mut store = open(&data);
     let key = WorktreeKey::find(worktree.path()).unwrap();
     for text in ["closed", "answered", "waiting"] {
         add(&store, &key, text);
     }
-    store.resolve(&key, 1, "Done", false).unwrap();
+    store
+        .resolve(&key, 1, &NewAnswer::new("Done", false))
+        .unwrap();
     store.close(1).unwrap();
-    store.resolve(&key, 2, "Also done", false).unwrap();
+    store
+        .resolve(&key, 2, &NewAnswer::new("Also done", false))
+        .unwrap();
 
     let history = store.read_all(&key).unwrap();
 
@@ -359,7 +376,7 @@ fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
 #[test]
 fn the_next_review_for_the_user_starts_with_decisions_and_goes_round() {
     let data = TempDir::new().unwrap();
-    let store = open(&data);
+    let mut store = open(&data);
     let worktrees: Vec<TempDir> = (0..4).map(|_| worktree_with_one_commit()).collect();
     let keys: Vec<WorktreeKey> = worktrees
         .iter()
@@ -369,7 +386,9 @@ fn the_next_review_for_the_user_starts_with_decisions_and_goes_round() {
         add(&store, key, "Why?");
         if let Some(needs_user) = needs_user {
             let id = store.read(key).unwrap()[0].id;
-            store.resolve(key, id, "Because", needs_user).unwrap();
+            store
+                .resolve(key, id, &NewAnswer::new("Because", needs_user))
+                .unwrap();
         }
     }
     let next = |current: Option<&WorktreeKey>| store.next_for_user(current).unwrap();
@@ -389,10 +408,12 @@ fn the_next_review_for_the_user_starts_with_decisions_and_goes_round() {
 fn a_review_is_never_the_next_after_itself() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let key = WorktreeKey::find(worktree.path()).unwrap();
-    let store = open(&data);
+    let mut store = open(&data);
     add(&store, &key, "Why?");
     let id = store.read(&key).unwrap()[0].id;
-    store.resolve(&key, id, "Because", false).unwrap();
+    store
+        .resolve(&key, id, &NewAnswer::new("Because", false))
+        .unwrap();
 
     assert_eq!(store.next_for_user(Some(&key)).unwrap(), None);
     assert_eq!(store.next_for_user(None).unwrap(), Some(key));
