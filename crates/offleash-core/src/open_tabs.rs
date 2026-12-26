@@ -6,6 +6,7 @@ use rusqlite::{TransactionBehavior, params};
 
 use crate::comments::WorktreeKey;
 use crate::database::{Database, DatabaseError, open_database};
+use crate::git::GitError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedTab {
@@ -16,6 +17,14 @@ pub struct SavedTab {
     /// False for a branch that is looked at as it is in git.
     pub is_checked_out: bool,
     pub base: String,
+}
+
+impl SavedTab {
+    /// Whether it can never open again. Anything else can be better the next time, such as a git that gave no answer.
+    pub fn is_gone(&self, reason: &GitError) -> bool {
+        matches!(reason, GitError::NotFound(_) | GitError::NotAWorktree(_))
+            || !self.folder.join(".git").exists()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

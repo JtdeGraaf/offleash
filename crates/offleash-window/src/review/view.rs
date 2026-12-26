@@ -23,6 +23,7 @@ use rust_i18n::t;
 
 use crate::comments::{Comments, OpenedUnder};
 use crate::jump::jump_to_line;
+use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
@@ -88,6 +89,10 @@ impl Render for LoadedReview {
             cx.defer_in(window, Self::leave_hidden_draft);
         }
         self.update_search(cx);
+        if std::mem::take(&mut self.wants_focus_on_draft) {
+            self.comments
+                .update(cx, |comments, cx| comments.focus_draft(window, cx));
+        }
         if std::mem::take(&mut self.wants_focus_on_code) {
             match self.live.shown_diff() {
                 Some(diff) => diff.focus_handle(cx).focus(window, cx),
@@ -102,8 +107,15 @@ impl Render for LoadedReview {
         let unsaved = comments
             .has_tried_to_leave()
             .then(|| SharedString::from(t!("review.not_saved_yet").to_string()));
-        let notices = self.notice.iter().chain(comments.problem()).chain(&unsaved);
-        let notices: Vec<Div> = notices.map(|notice| show_notice(notice, cx)).collect();
+        let passing = self.not_refreshed.iter().chain(comments.problem());
+        let passing = passing.chain(&unsaved).map(|text| show_notice(text, cx));
+        let close = cx.listener(|review, _, _, cx| {
+            review.notice = None;
+            cx.notify();
+        });
+        let notice = self.notice.as_ref();
+        let notice = notice.map(|text| show_closable_notice("close-notice", text, cx, close));
+        let notices: Vec<Div> = notice.into_iter().chain(passing).collect();
         div()
             .flex()
             .flex_col()
@@ -705,12 +717,6 @@ fn show_since_review_choice(
                 review.show_whole_change(&path, is_since_review, cx);
             });
         })
-}
-
-/// Something the reader has to know, above the code.
-pub(super) fn show_notice(text: &SharedString, cx: &App) -> Div {
-    let text = Label::new(text.clone()).text_color(cx.theme().warning);
-    div().flex_none().px_3().py_1().child(text)
 }
 
 pub(super) fn show_message(text: SharedString) -> AnyElement {

@@ -160,6 +160,12 @@ impl Comments {
         draft.is_some_and(|draft| draft.input.focus_handle(cx).is_focused(window))
     }
 
+    pub fn focus_draft(&self, window: &mut Window, cx: &mut App) {
+        if let Some(draft) = &self.draft {
+            draft.input.focus_handle(cx).focus(window, cx);
+        }
+    }
+
     /// The line that is being commented on.
     pub fn draft_line(&self) -> Option<&DiffLinePosition> {
         self.draft.as_ref().map(|draft| &draft.line.position)
