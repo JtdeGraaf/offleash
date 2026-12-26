@@ -24,6 +24,8 @@ pub(super) enum FileKind {
 pub(super) struct ChangedFile<'a> {
     pub path: &'a str,
     pub kind: FileKind,
+    /// In a top folder with what the user sees, such as `frontend`.
+    pub is_on_screen_side: bool,
     /// The language family. Null for a file the index can't read.
     pub family: Option<&'a str>,
     pub edits: Vec<Edit>,
@@ -51,9 +53,12 @@ impl<'a> ChangedFile<'a> {
                 words.extend(line_words);
             }
         }
+        let line_count = patch.changed_lines().count();
+        let kinds = &settings.file_kinds;
         Self {
             path: &change.path,
-            kind: find_kind(change, index, language, &settings.file_kinds),
+            kind: find_kind(change, index, language, line_count > 0, kinds),
+            is_on_screen_side: kinds.screen_folders.is_match(top_folder_of(&change.path)),
             family: language.map(|language| language.family.as_str()),
             edits: if is_new_or_gone {
                 Vec::new()
@@ -61,7 +66,7 @@ impl<'a> ChangedFile<'a> {
                 read_edits(&patch, language, &settings.grouping.repeated_edits)
             },
             is_new_or_gone,
-            line_count: patch.changed_lines().count(),
+            line_count,
             words,
             changed_words,
         }
@@ -73,16 +78,17 @@ impl<'a> ChangedFile<'a> {
         parts
     }
 
-    /// The side of the repository it is on, such as `frontend`.
     pub fn top_folder(&self) -> &'a str {
-        self.path
-            .split_once('/')
-            .map_or("", |(top_folder, _)| top_folder)
+        top_folder_of(self.path)
+    }
+
+    pub fn name(&self) -> &'a str {
+        self.path.rsplit('/').next().unwrap_or(self.path)
     }
 
     /// The file name up to the first dot.
     pub fn stem(&self) -> &'a str {
-        let name = self.path.rsplit('/').next().unwrap_or(self.path);
+        let name = self.name();
         match name.split_once('.') {
             Some((stem, _)) if !stem.is_empty() => stem,
             _ => name,
@@ -98,10 +104,16 @@ impl<'a> ChangedFile<'a> {
     }
 }
 
+fn top_folder_of(path: &str) -> &str {
+    path.split_once('/')
+        .map_or("", |(top_folder, _)| top_folder)
+}
+
 fn find_kind(
     change: &FileChange,
     index: &Index,
     language: Option<&Language>,
+    has_text: bool,
     kinds: &FileKinds,
 ) -> FileKind {
     let path = change.path.as_str();
@@ -121,8 +133,10 @@ fn find_kind(
         FileKind::BesideCode
     } else if kinds.docs.is_match(path) {
         FileKind::Docs
-    } else {
+    } else if kinds.settings.is_match(path) || !has_text {
         FileKind::Settings
+    } else {
+        FileKind::BesideCode
     }
 }
 

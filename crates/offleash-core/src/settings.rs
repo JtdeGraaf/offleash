@@ -162,6 +162,9 @@ pub struct FileKinds {
     /// Changes to a database, which can't be undone by going back to the old code.
     #[serde(deserialize_with = "read_file_patterns")]
     pub migrations: GlobSet,
+    /// Every other file counts as code, because nobody should miss that.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub settings: GlobSet,
     /// Top folders with what the user sees, which are read before the rest.
     #[serde(deserialize_with = "read_file_patterns")]
     pub screen_folders: GlobSet,

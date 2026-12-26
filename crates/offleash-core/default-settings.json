@@ -58,7 +58,13 @@
       "**/messages*.properties", "*.resx",
       "**/locales/**", "**/locale/**", "**/i18n/**", "**/translations/**", "**/lang/**"
     ],
-    "docs": ["*.md", "*.adoc", "**/docs/**/*.txt", "README*", "LICENSE*", "NOTICE*"],
+    "docs": ["*.md", "*.adoc", "*.rst", "**/docs/**/*.txt", "README*", "LICENSE*", "NOTICE*"],
+    "settings": [
+      "*.json", "*.jsonc", "*.json5", "*.yml", "*.yaml", "*.toml", "*.xml", "*.ini", "*.cfg", "*.conf", "*.config",
+      "*.properties", "*.env", "*.plist", "*.props", "*.targets", "*.csproj", "*.fsproj", "*.vbproj", "*.sln",
+      "*.slnx", "*.gradle", "*.mod", "*.sum", "*.lock", "*.cmake", "*.txt", "*.csv", "*.svg", "*.desktop", "*.rc",
+      "*.tres", "*.godot", ".*", "Dockerfile*", "Makefile", "Gemfile", "Procfile", "Jenkinsfile", "CODEOWNERS"
+    ],
     "besideCode": [
       "*.approved.txt",
       "*.sql", "*.html", "*.css", "*.scss", "*.vue", "*.xaml", "*.axaml", "*.tscn", "*.graphql", "*.proto", "*.scm",
