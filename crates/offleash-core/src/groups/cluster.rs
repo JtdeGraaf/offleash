@@ -138,7 +138,10 @@ fn find_subject(
         .filter(|(stem, _)| stem.len() >= settings.shortest_name && is_named_after(test_name, stem))
         .max_by_key(|(stem, _)| stem.len());
     if let Some((_, code)) = by_name {
-        return code.first().copied();
+        return code.iter().copied().reduce(|best, one| {
+            let is_closer = how_close(sources, test, one) > how_close(sources, test, best);
+            if is_closer { one } else { best }
+        });
     }
 
     let mut used: Vec<(f64, usize)> = live
@@ -153,6 +156,16 @@ fn find_subject(
         [(most, code), (next, _), ..] if *most >= settings.clearly_more * next => Some(*code),
         _ => None,
     }
+}
+
+/// Between files with the same name: `orders.service.spec.ts` is about `orders.service.ts`, not about
+/// `orders.controller.ts`. After that the closest folder counts.
+fn how_close(sources: &Sources, test: usize, code: usize) -> (usize, f64) {
+    let (test, code) = (&sources.files[test], &sources.files[code]);
+    let parts = test.name().split('.').zip(code.name().split('.'));
+    let same_parts = parts.take_while(|(one, other)| one == other).count();
+    let by_folder = compare_folders(test, code, &sources.settings.likeness);
+    (same_parts, by_folder)
 }
 
 fn find_only_implementations(sources: &Sources, live: &[usize]) -> Vec<(usize, usize)> {
@@ -280,7 +293,8 @@ impl<'a> Joining<'a> {
                         let by_mention = 1. - f64::exp(-mentioned[one][other]);
                         let by_folder =
                             compare_folders(file_of(one), file_of(other), &settings.likeness);
-                        let is_across = file_of(one).top_folder() != file_of(other).top_folder();
+                        let is_across =
+                            file_of(one).is_on_screen_side != file_of(other).is_on_screen_side;
                         let weight = if is_across {
                             settings.likeness.weight_across_sides
                         } else {
