@@ -28,6 +28,7 @@ mod patch;
 pub mod platform;
 mod program;
 pub mod pull_requests;
+pub mod renamed;
 pub mod reviewed;
 pub mod screen_thread;
 pub mod search;

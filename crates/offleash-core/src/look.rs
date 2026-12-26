@@ -18,6 +18,7 @@ use crate::inbox::{Worktree, find_worktree, read_branch};
 use crate::index::{Index, IndexUpdate};
 use crate::language::Languages;
 use crate::moved::{MovedCode, find_moved_code};
+use crate::renamed::follow_renames;
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::version::Version;
@@ -159,7 +160,10 @@ pub fn look_first(
         version: version.clone(),
         past: Arc::new(past),
     };
-    let worktree = WorktreeKey::find(&root).ok_or(GitError::NotAWorktree(root))?;
+    let worktree = WorktreeKey::find(&root).ok_or_else(|| GitError::NotAWorktree(root.clone()))?;
+    if let Some(branch) = branch {
+        follow_renames(&data_folder, &root, &worktree, branch)?;
+    }
     let arrangements = Arrangements::open(&data_folder)?;
     // An AI tool arranges the changes in the worktree, not those of another branch.
     let arranged = match version {
