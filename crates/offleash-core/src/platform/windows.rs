@@ -67,6 +67,11 @@ pub fn check_reader(output: &Stdout) -> io::Result<()> {
     output.write(&[]).map(|_| ())
 }
 
+/// Windows always has a place for a window.
+pub fn check_screen() -> io::Result<()> {
+    Ok(())
+}
+
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
 pub fn start_alone(program: &Path) -> io::Result<()> {
     open::that_detached(program)

@@ -1,7 +1,8 @@
 //! Keeps what went wrong when Offleash crashes, in a file that stays on this PC. The user decides whether to send it.
 
 use std::backtrace::Backtrace;
-use std::panic::{PanicHookInfo, set_hook, take_hook};
+use std::fmt::Display;
+use std::panic::{set_hook, take_hook};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -25,6 +26,11 @@ pub fn keep_crashes(data_folder: &Path) {
     }));
 }
 
+/// The same for a window that could not open. Without one, nobody sees why.
+pub fn keep_failure(data_folder: &Path, reason: &dyn Display) {
+    let _ = fs::write(data_folder.join(NEW), describe(reason));
+}
+
 /// Null when there is nothing to tell.
 pub fn find_new_crash(data_folder: &Path) -> Option<PathBuf> {
     Some(data_folder.join(NEW)).filter(|file| file.is_file())
@@ -37,7 +43,7 @@ pub fn mark_crash_as_told(data_folder: &Path) -> io::Result<PathBuf> {
     Ok(told)
 }
 
-fn describe(crash: &PanicHookInfo) -> String {
+fn describe(crash: &dyn Display) -> String {
     // Only the command, because what follows it is a folder of the user.
     let command = env::args().nth(1).unwrap_or_else(|| "window".to_owned());
     format!(

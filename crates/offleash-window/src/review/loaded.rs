@@ -18,7 +18,7 @@ use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
 
-use crate::background::{BackgroundStore, run_in_background};
+use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::comments::{Comments, SavedIn, ShownCode, follow_line};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
@@ -81,9 +81,6 @@ pub enum LoadedEvent {
 }
 
 impl EventEmitter<LoadedEvent> for LoadedReview {}
-
-/// After git failed, such as on a file that another program had open.
-const TIME_UNTIL_RETRY: Duration = Duration::from_secs(2);
 
 impl LoadedReview {
     pub fn new(

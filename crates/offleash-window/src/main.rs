@@ -23,11 +23,10 @@ use std::env;
 use std::error::Error;
 use std::process::exit;
 
-use gpui_kit::{
-    AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, application, init, open_window,
-};
-use offleash_core::crashes::keep_crashes;
+use gpui_kit::{AppContext as _, TitlebarOptions, WindowOptions, application, init, open_window};
+use offleash_core::crashes::{keep_crashes, keep_failure};
 use offleash_core::installation::Installation;
+use offleash_core::platform::check_screen;
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -77,6 +76,9 @@ fn show_window() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
 
+    // Without one the window library starts all the same, and nobody could open Offleash any more.
+    check_screen()?;
+
     application().with_assets(Icons).run(|cx| {
         let screen = ScreenThread::begin();
         cx.on_app_quit(move |_| {
@@ -97,12 +99,21 @@ fn show_window() -> Result<(), Box<dyn Error>> {
             app_id: Some(APP_ID.to_owned()),
             ..Default::default()
         };
-        open_window(options, cx, |window, cx| {
+        let failures = data_folder.clone();
+        let opening = open_window(options, cx, |window, cx| {
             // A debug build is only for trying things out.
             let installation = Installation::find().filter(|_| !cfg!(debug_assertions));
             cx.new(|cx| Shell::new(lock, data_folder.into(), installation, window, cx))
+        });
+        cx.spawn(async move |_| {
+            if let Err(error) = opening.await {
+                eprintln!("offleash: {error}");
+                keep_failure(&failures, &error);
+                // Going on would keep every later start from opening a window.
+                exit(1);
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
     });
     Ok(())
 }

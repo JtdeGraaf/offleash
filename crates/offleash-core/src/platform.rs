@@ -12,4 +12,4 @@ pub(crate) use system::{
     START_MENU_ENTRY, START_MENU_FOLDER, file_names, hide_console, is_program, release_file,
     system_folder, with_slashes, without_path_mark, write_start_menu_entry,
 };
-pub use system::{check_reader, start_alone};
+pub use system::{check_reader, check_screen, start_alone};

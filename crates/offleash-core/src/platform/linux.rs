@@ -1,14 +1,17 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind, Stdout};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
+use std::{env, thread};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const MAY_RUN: u32 = 0o111;
+/// Each of them names a screen.
+const SCREEN_VARIABLES: [&str; 3] = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"];
 /// In the folder for app data.
 pub(crate) const START_MENU_FOLDER: &str = "applications";
 pub(crate) const START_MENU_ENTRY: &str = "offleash.desktop";
@@ -59,6 +62,22 @@ pub fn check_reader(output: &Stdout) -> io::Result<()> {
         return Err(ErrorKind::BrokenPipe.into());
     }
     Ok(())
+}
+
+/// Fails when a window has nowhere to go, such as when an AI tool passes on only a few variables.
+pub fn check_screen() -> io::Result<()> {
+    check_screen_in(|name| env::var_os(name))
+}
+
+fn check_screen_in(read: impl Fn(&str) -> Option<OsString>) -> io::Result<()> {
+    let has_value = |name: &str| read(name).is_some_and(|value| !value.is_empty());
+    if SCREEN_VARIABLES.into_iter().any(has_value) {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "Offleash is closed, and this program can't open its window: DISPLAY and WAYLAND_DISPLAY are not set. \
+         Start Offleash from the start menu, and what was asked for opens there",
+    ))
 }
 
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
@@ -118,6 +137,18 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(is_program(&file));
         assert!(!is_program(folder.path()));
+    }
+
+    #[test]
+    fn a_window_needs_a_screen() {
+        let with = |known: &'static str, value: &'static str| {
+            check_screen_in(move |name| (name == known).then(|| value.into())).is_ok()
+        };
+
+        assert!(with("DISPLAY", ":0"));
+        assert!(with("WAYLAND_DISPLAY", "wayland-0"));
+        assert!(!with("DISPLAY", ""));
+        assert!(!with("HOME", "/home/jan"));
     }
 
     #[test]
