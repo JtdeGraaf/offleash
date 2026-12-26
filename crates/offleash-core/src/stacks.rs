@@ -154,7 +154,14 @@ fn is_new_at(root: &Path, name: &str, commit: &str) -> bool {
     let branch = format!("refs/heads/{name}");
     let history = read_git(
         root,
-        &["log", "--walk-reflogs", "--format=%H", &branch, "--"],
+        &[
+            "log",
+            "--walk-reflogs",
+            "--no-show-signature",
+            "--format=%H",
+            &branch,
+            "--",
+        ],
     );
     // Without a history there is nothing that says so.
     history.is_ok_and(|history| history.lines().last() == Some(commit))
