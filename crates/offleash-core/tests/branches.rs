@@ -100,8 +100,8 @@ fn a_branch_that_is_not_checked_out_is_read_from_git() {
     let index = Index::of_repository(folder, &version, Languages::load().unwrap()).unwrap();
     let indexed: Vec<_> = index.files().keys().collect();
     assert_eq!(indexed, ["Step1.java", "Step2.java"]);
-    let generated = default_settings().generated_files;
-    let changes = read_changes(folder, &version, &base, 3, &generated).unwrap();
+    let settings = default_settings();
+    let changes = read_changes(folder, &version, &base, &settings).unwrap();
     let paths: Vec<_> = changes.iter().map(|change| change.path.as_str()).collect();
     assert_eq!(paths, ["Step2.java"]);
 }
@@ -228,8 +228,8 @@ fn base_of(folder: &Path) -> String {
 }
 
 fn changed_paths(folder: &Path, version: &Version, base: &str) -> Vec<String> {
-    let generated = default_settings().generated_files;
-    let changes = read_changes(folder, version, base, 3, &generated).unwrap();
+    let settings = default_settings();
+    let changes = read_changes(folder, version, base, &settings).unwrap();
     changes.into_iter().map(|change| change.path).collect()
 }
 

@@ -9,6 +9,7 @@
   "linesAboveEdit": 4,
   "linesAroundChange": 3,
   "hiddenLinesAroundChange": 2000,
+  "largestNewFile": 2000000,
   "linesToUnfold": 20,
   "mostSearchHits": 2000,
   "refreshMilliseconds": 500,

@@ -1,6 +1,7 @@
 //! A review of which everything is read. It keeps up with the edits in the worktree.
 
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -286,29 +287,32 @@ impl LoadedReview {
             let _watch = watch;
             let mut unread: Option<EditedPaths> = None;
             loop {
-                let event = if unread.is_some() {
+                let first = if unread.is_some() {
                     cx.background_executor().timer(TIME_UNTIL_RETRY).await;
-                    events.try_recv().ok()
+                    None
                 } else {
                     let Ok(event) = events.recv().await else {
                         return;
                     };
                     Some(event)
                 };
-                let edited = match event {
-                    Some(WatchEvent::Edited(paths)) => Some(paths),
-                    Some(WatchEvent::Gone) => {
+                // Reading can take longer than an agent needs for the next edits. They are all read at once.
+                let waiting = iter::from_fn(|| events.try_recv().ok());
+                for event in first.into_iter().chain(waiting) {
+                    let WatchEvent::Edited(paths) = event else {
                         let _ = review.update(cx, |review, cx| {
                             review.is_gone = true;
                             review.not_refreshed = Some(t!("review.gone").to_string().into());
                             cx.notify();
                         });
                         return;
-                    }
-                    None => None,
-                };
-                let known = unread.take().into_iter().chain(edited);
-                let Some(paths) = known.reduce(EditedPaths::and) else {
+                    };
+                    unread = Some(match unread.take() {
+                        Some(earlier) => earlier.and(paths),
+                        None => paths,
+                    });
+                }
+                let Some(paths) = unread.take() else {
                     continue;
                 };
                 let (source, looked_at) = (source.clone(), paths.clone());
@@ -522,10 +526,8 @@ impl LoadedReview {
         let live = &mut self.live;
         for path in paths {
             live.shown_whole.remove(path);
-            if let Some(change) = live.find_change(path) {
-                live.fold(change, cx);
-            }
         }
+        live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         live.find_since_review();
         live.refresh_group(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
