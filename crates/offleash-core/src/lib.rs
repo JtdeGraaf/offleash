@@ -28,6 +28,7 @@ pub mod moved;
 pub mod news;
 pub mod open_tabs;
 pub mod origin;
+pub mod outline;
 mod patch;
 pub mod platform;
 mod program;
