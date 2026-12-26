@@ -11,7 +11,7 @@ use std::{env, fs, thread};
 use offleash_core::agent::{HookError, Waited, answer_hook, wait_for_comments};
 use offleash_core::comments::{CommentError, WorktreeKey};
 use offleash_core::mcp::{StartWindow, ask_for_window, serve};
-use offleash_core::platform::{check_reader, start_alone};
+use offleash_core::platform::{check_reader, check_screen, start_alone};
 use offleash_core::sessions::{Sessions, current_session, session_process};
 use offleash_core::settings::{SettingsFile, find_data_folder};
 use offleash_core::updates::current_version;
@@ -96,7 +96,10 @@ pub fn open(folder: &str, base: Option<&String>) -> Result<(), Box<dyn Error>> {
 fn start_window() -> io::Result<StartWindow> {
     // Looked up now, because an update gives this program another name.
     let program = env::current_exe()?;
-    Ok(Arc::new(move || start_alone(&program)))
+    Ok(Arc::new(move || {
+        check_screen()?;
+        start_alone(&program)
+    }))
 }
 
 /// An update asks a new version for it, to see that it works.

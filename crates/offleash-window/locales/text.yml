@@ -23,6 +23,8 @@ inbox:
     en: "Remove %{path}"
   choose_repository:
     en: Choose a repository
+  no_folder_window:
+    en: "This desktop can't open a window to choose a folder: %{reason}. Ask your AI tool to open Offleash in the repository, or add it to repositories in settings.json."
   answered:
     en: "answers for you: %{count}"
   needs_user:

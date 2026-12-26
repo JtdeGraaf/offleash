@@ -63,7 +63,10 @@ pub fn watch_worktree(
 ) -> notify::Result<WorktreeWatch> {
     let (sender, events) = channel();
     // Linux also tells when a file is only read, and Offleash reads a lot of them.
-    let only_edits = Config::default().with_event_kinds(EventKindMask::CORE);
+    let only_edits = Config::default()
+        .with_event_kinds(EventKindMask::CORE)
+        // A link can lead out of the worktree, such as the packages of pnpm.
+        .with_follow_symlinks(false);
     let mut watcher = RecommendedWatcher::new(sender, only_edits)?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
     let shared = Arc::new(Mutex::new(Some(watcher)));
@@ -162,7 +165,7 @@ impl Watching {
     fn paths_in(&self, edits: &[notify::Result<Event>]) -> EditedPaths {
         let mut paths = BTreeSet::new();
         for edit in edits {
-            let Ok(event) = edit else {
+            let Some(event) = known_event(edit) else {
                 return EditedPaths::Unknown;
             };
             // Windows also reports every folder an edited file is in. Only a new or moved one matters.
@@ -192,11 +195,7 @@ impl Watching {
     }
 
     fn is_edit(&self, event: &notify::Result<Event>) -> bool {
-        match event {
-            Ok(event) => event.paths.iter().any(|path| self.is_watched(path)),
-            // Too many events at once: something changed, only not known what.
-            Err(_) => true,
-        }
+        known_event(event).is_none_or(|event| event.paths.iter().any(|path| self.is_watched(path)))
     }
 
     fn is_watched(&self, path: &Path) -> bool {
@@ -208,6 +207,11 @@ impl Watching {
     fn is_gone(&self) -> bool {
         !self.root.join(".git").exists()
     }
+}
+
+/// Null when too much happened at once: something changed, only not known what.
+fn known_event(event: &notify::Result<Event>) -> Option<&Event> {
+    event.as_ref().ok().filter(|event| !event.need_rescan())
 }
 
 fn is_delete(event: &notify::Result<Event>) -> bool {
@@ -243,4 +247,21 @@ fn read_ignored(root: &Path) -> HashSet<PathBuf> {
         .chain(repositories)
         .map(|path| root.join(path.trim_end_matches('/')))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use notify::event::Flag;
+
+    use super::*;
+
+    #[test]
+    fn lost_events_count_as_an_unknown_edit() {
+        let edit = Event::new(EventKind::Any).add_path("page.txt".into());
+        let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+
+        assert_eq!(known_event(&Ok(edit.clone())), Some(&edit));
+        assert_eq!(known_event(&Ok(lost)), None);
+        assert_eq!(known_event(&Err(notify::Error::generic("full"))), None);
+    }
 }
