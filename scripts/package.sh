@@ -16,6 +16,7 @@ cp "target/release/$program_file" docs/install.md "$folder/"
 mv "$folder/install.md" "$folder/INSTALL.md"
 cp -r skills/offleash-pr "$folder/skills/"
 cp LICENSE NOTICE "$folder/"
+bash scripts/licences.sh > "$folder/THIRD-PARTY-LICENCES.txt"
 # The hooks of this repository, for the folder that the guide installs to.
 {
   echo "{"
