@@ -20,8 +20,8 @@ the agent is still building, and reading a finished change without puzzling out 
 
 ## Positioning
 
-Changes appear in the order the code runs, across repos, live while they are being built. The order comes from git and
-from parsing the code; there is no AI in the program.
+Changes appear live while they are being built, and for a review in groups of files that belong together, with callers
+first. The groups come from git and from parsing the code; there is no AI in the program.
 
 ## Operating Context
 
@@ -39,7 +39,7 @@ IDE, or fills the screen for a review. Three views: inbox, live view and review 
 
 ## Evidence on Hand
 
-No screens exist beyond an empty window. Example content for designs must be marked as made up.
+The [demo](docs/images/demo.webp) and the screenshots in pull requests show the app. Example content for designs must be marked as made up.
 
 ## Product Principles
 

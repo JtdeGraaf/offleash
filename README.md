@@ -18,8 +18,8 @@ Not for vibe coders. If you don't look at the code, you don't need this.
 
 ## Install
 
-1. Download Offleash for Windows from the [releases](https://github.com/JtdeGraaf/offleash/releases). On Linux,
-   [build it yourself](docs/guide.md#build-it-yourself). Linux is new and not tried on a real PC yet.
+1. Download Offleash for Windows or Linux from the [releases](https://github.com/JtdeGraaf/offleash/releases). Linux is
+   new and not tried on a real PC yet.
 2. Follow the [install guide](docs/install.md). Your AI tool does most of it.
 3. Start a new session.
 
@@ -27,7 +27,8 @@ Not for vibe coders. If you don't look at the code, you don't need this.
 
 1. **Open.** Ask your agent: "open this in Offleash".
 2. **Watch.** Click "Follow" to see every edit as it happens.
-3. **Review.** Click "Start reviewing". Changes are in the order the code runs. Click a name to see its code.
+3. **Review.** Click "Start reviewing". You go through groups of files that belong together, with callers
+   first and tests beside their code. Click a name to see its code.
 4. **Comment.** Click the plus next to a line. Enter sends it. Ctrl+Enter keeps it until you send them all.
 5. **Fix.** The agent changes the code and answers your comment.
 
@@ -47,10 +48,46 @@ The install guide sets up both. [More about MCP and hooks](docs/guide.md#mcp-and
 In theory, any AI tool that supports MCP works. I have only used and tested it with Claude Code, and the hooks are made for
 that one. [Set up another tool](docs/guide.md#other-ai-tools).
 
-## Good to know
+## Why not another tool
+
+Commenting on a diff and letting the agent fix it is not new. This is what Offleash is for:
+
+- One inbox for all your worktrees, and every edit live while the agent works.
+- Large changes in groups that belong together, made without AI.
+- A light desktop app, made for Windows first.
+
+Another tool can fit you better. [GitWarren](https://github.com/klarluft/gitwarren-app) also has a desktop app, and reaches
+code on other machines. [Diffity](https://github.com/nilbuild/diffity) runs on Mac and Linux, and posts reviews to
+GitHub. [difit](https://github.com/yoshiko-pg/difit) and [diffx](https://github.com/wong2/diffx) start with one command and
+open in your browser.
+
+## Is it safe
 
 - There is no AI in Offleash, and it never changes your code.
-- Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
+- It reads the repositories you add, or that your agent opens. Your comments stay on your PC, until your agent
+  reads them. Then your AI tool sends them to its maker, with the lines of code they are about.
+- It only goes online for GitHub: for a new version, at the start and once a day, which you can turn off, and for the status of pull requests
+  when you have the [GitHub CLI](https://cli.github.com). It collects no data and sends none of
+  your code.
+- The hooks are optional. They run in every project, to pass on your comments and to show what the agent is doing.
+- The program is not signed, so Windows can warn about it. A release can't be changed after it is out. To check that:
+  `gh release verify-asset 0.2.0 <the file you downloaded> --repo JtdeGraaf/offleash`.
+- An update is checked with a hash, but file and hash both come from this GitHub account. So you trust the account.
+- You can [remove it](docs/install.md#remove) again.
+
+## Who made it
+
+I make this next to my day job, because I need it there. Agents wrote almost all of the code, and I have not read all of it.
+For a tool that shows code, never changes it and collects no data, I think that is a fair trade.
+
+I put my time in what it does, how it works in daily use, and the [architecture](docs/architecture.md), which tests guard on
+every pull request. The [decisions](docs/decisions.md) tell what was built, dropped and why. The parts that need the most care
+are the [self-update](crates/offleash-core/src/updates.rs) and the [hooks](crates/offleash-core/src/agent.rs). If you read any
+of the code, start there.
+
+## Good to know
+
+- Clicking a name works in Java, TypeScript, JavaScript, C# and Rust. Other files show up too.
 - It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
 ## More
