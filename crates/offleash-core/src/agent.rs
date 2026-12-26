@@ -441,6 +441,7 @@ pub fn describe_groups(groups: &[Group]) -> String {
             GroupKind::Arranged => "arranged by an AI tool",
             GroupKind::Code => "code",
             GroupKind::OtherTests => "tests without their code",
+            GroupKind::Assets => "pictures and other files without text",
             GroupKind::Docs => "documentation",
             GroupKind::Translations => "translations",
             GroupKind::RepeatedEdit => "the same small edit in many files",

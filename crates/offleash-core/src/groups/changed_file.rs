@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
+use crate::assets::is_asset;
 use crate::changes::FileChange;
 use crate::groups::quiet::{Edit, read_edits};
 use crate::index::Index;
-use crate::language::Language;
 use crate::patch::{LineKind, Patch};
-use crate::settings::{FileKinds, Settings};
+use crate::settings::Settings;
 
 /// What a file is for, which decides where it goes in a review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub(super) enum FileKind {
     /// Belongs next to code, such as a database script or a style sheet.
     BesideCode,
     Generated,
+    /// Such as a picture.
+    Asset,
     Translations,
     Docs,
     Settings,
@@ -57,7 +59,7 @@ impl<'a> ChangedFile<'a> {
         let kinds = &settings.file_kinds;
         Self {
             path: &change.path,
-            kind: find_kind(change, index, language, line_count > 0, kinds),
+            kind: find_kind(change, index, line_count > 0, settings),
             is_on_screen_side: kinds.screen_folders.is_match(top_folder_of(&change.path)),
             family: language.map(|language| language.family.as_str()),
             edits: if is_new_or_gone {
@@ -109,22 +111,20 @@ fn top_folder_of(path: &str) -> &str {
         .map_or("", |(top_folder, _)| top_folder)
 }
 
-fn find_kind(
-    change: &FileChange,
-    index: &Index,
-    language: Option<&Language>,
-    has_text: bool,
-    kinds: &FileKinds,
-) -> FileKind {
+fn find_kind(change: &FileChange, index: &Index, has_text: bool, settings: &Settings) -> FileKind {
+    let kinds = &settings.file_kinds;
     let path = change.path.as_str();
     if change.is_generated {
         return FileKind::Generated;
+    }
+    if is_asset(change, &settings.assets) {
+        return FileKind::Asset;
     }
     if index.is_test_file(path) {
         return FileKind::Test;
     }
     // By its extension: a deleted file is not in the index and is still code.
-    if language.is_some() {
+    if index.language_of(path).is_some() {
         return FileKind::Code;
     }
     if kinds.translations.is_match(path) {

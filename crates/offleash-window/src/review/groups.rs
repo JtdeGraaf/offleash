@@ -387,6 +387,7 @@ fn title_of(group: &Group) -> String {
             }
         }
         GroupKind::OtherTests => t!("group.other_tests").to_string(),
+        GroupKind::Assets => t!("group.assets").to_string(),
         GroupKind::Docs => t!("group.docs").to_string(),
         GroupKind::Translations => t!("group.translations").to_string(),
         GroupKind::RepeatedEdit => t!("group.repeated_edit").to_string(),

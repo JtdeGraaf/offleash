@@ -273,6 +273,8 @@ group:
     en: Settings
   other_tests:
     en: Other tests
+  assets:
+    en: Pictures and other files
   docs:
     en: Documentation
   translations:

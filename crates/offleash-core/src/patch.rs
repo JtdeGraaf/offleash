@@ -132,6 +132,21 @@ impl<'a> Patch<'a> {
         self.has_header("deleted file mode")
     }
 
+    /// Without lines to show.
+    pub fn is_binary(&self) -> bool {
+        self.has_header("Binary files ")
+    }
+
+    /// The names git has for the old and the new content. Null for the side where there is no file, and for both when only
+    /// something else changed, such as the path.
+    pub fn content_ids(&self) -> Option<(Option<&'a str>, Option<&'a str>)> {
+        let mut lines = self.header.lines();
+        let ids = lines.find_map(|line| line.strip_prefix("index "))?;
+        let (before, now) = ids.split(' ').next()?.split_once("..")?;
+        let known = |id: &'a str| id.contains(|digit| digit != '0').then_some(id);
+        Some((known(before), known(now)))
+    }
+
     /// Null when the file kept its name.
     pub fn renamed_from(&self) -> Option<String> {
         let mut lines = self.header.lines();
