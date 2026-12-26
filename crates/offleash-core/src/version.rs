@@ -26,9 +26,13 @@ impl Version {
         })
     }
 
-    /// The last commit it has in common with `base`. Null when they have nothing in common.
+    /// The last commit it has in common with `base`. Null when they have nothing in common, or there is no commit yet.
     pub(crate) fn find_start(&self, root: &Path, base: &str) -> Result<Option<String>, GitError> {
-        let base = find_commit(root, base)?;
+        let base = match find_commit(root, base) {
+            // Nothing is committed in this repository yet.
+            Err(GitError::NotFound(name)) if name == "HEAD" => return Ok(None),
+            commit => commit?,
+        };
         match read_git(root, &["merge-base", &base, self.tip()]) {
             Ok(commit) => Ok(Some(commit.trim_end().to_owned())),
             // Git says nothing when there is no such commit.

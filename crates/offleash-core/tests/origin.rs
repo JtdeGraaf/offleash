@@ -151,3 +151,20 @@ fn find(folder: &Path, path: &str, side: Side, line: usize) -> LineOrigin {
     let change = changes.iter().find(is_wanted).unwrap();
     find_line_origin(folder, &Version::Worktree, "base", change, side, line, 2).unwrap()
 }
+
+#[test]
+fn a_line_in_an_old_encoding_is_found_without_starting_a_converter() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["config", "diff.old.textconv", "no-such-program"]);
+    fs::write(folder.join(".gitattributes"), "*.txt diff=old\n").unwrap();
+    fs::write(folder.join("menu.txt"), b"caf\xe9\n").unwrap();
+    commit_with_message(folder, "feat: coffee");
+    run_git(folder, &["branch", "base"]);
+    fs::write(folder.join("menu.txt"), "tea\n").unwrap();
+
+    assert_eq!(
+        title(find(folder, "menu.txt", Side::Old, 1)),
+        "feat: coffee"
+    );
+}
