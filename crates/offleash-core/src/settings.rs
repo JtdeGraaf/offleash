@@ -84,6 +84,7 @@ pub struct Settings {
     /// How many messages of Offleash can be read again.
     pub kept_messages: usize,
     pub updates: UpdateSettings,
+    pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
     /// Where to tell about a problem. `{version}` and `{system}` are filled in.
@@ -117,6 +118,15 @@ pub struct UpdateSettings {
     pub every_hours: u64,
     /// Tells about the latest release, in the way of GitHub.
     pub source: String,
+}
+
+/// What the system tells while the user works in another program.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NotificationSettings {
+    pub show: bool,
+    /// An agent that stopped after less than this is not worth telling. Its answers to comments always are.
+    pub shortest_work_seconds: u64,
 }
 
 /// How much of git's history is read, and when a file counts as one that usually changes along with another.
@@ -253,6 +263,10 @@ impl SettingsFile {
 
     pub fn set_check_for_updates(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("updates", "check", Value::Bool(is_on))
+    }
+
+    pub fn set_show_notifications(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save_in("notifications", "show", Value::Bool(is_on))
     }
 
     /// Makes an empty one when there is none yet, so an editor has something to open.

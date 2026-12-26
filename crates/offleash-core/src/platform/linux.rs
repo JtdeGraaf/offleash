@@ -80,6 +80,11 @@ fn check_screen_in(read: impl Fn(&str) -> Option<OsString>) -> io::Result<()> {
     ))
 }
 
+/// Linux finds the icon with it, in `offleash.desktop`.
+pub fn app_id(_: &Path) -> String {
+    "offleash".to_owned()
+}
+
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
 pub fn start_alone(program: &Path) -> io::Result<()> {
     let mut started = Command::new(program)

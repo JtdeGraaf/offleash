@@ -127,10 +127,21 @@ settings:
     en: Look for new versions
   check_for_updates_hint:
     en: At the start and once a day. Nothing is installed until you click Update.
+  show_notifications:
+    en: Show notifications
+  show_notifications_hint:
+    en: When an agent answers you, needs you or stops, while you are in another program.
   open_file:
     en: All settings
   open_file_hint:
     en: Opens settings.json. Most changes count after a restart.
+notification:
+  needs_user:
+    en: "Needs you: %{count}"
+  answered:
+    en: "Answers for you: %{count}"
+  stopped:
+    en: The agent stopped.
 pull_request:
   merged:
     en: merged
