@@ -1,3 +1,4 @@
+mod jumping;
 mod restoring;
 mod tab_strip;
 mod tabs;
@@ -33,7 +34,10 @@ use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 
-actions!(shell, [NextTab, PreviousTab, CloseTab, ReopenTab]);
+actions!(
+    shell,
+    [NextTab, PreviousTab, CloseTab, ReopenTab, NextForUser]
+);
 
 const KEY_CONTEXT: &str = "Shell";
 
@@ -43,6 +47,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-t", ReopenTab, Some(KEY_CONTEXT)),
+        KeyBinding::new("f8", NextForUser, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -526,6 +531,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &PreviousTab, _, cx| {
                 shell.show(shell.tabs.next(Step::Previous), cx);
             }))
+            .on_action(cx.listener(|shell, _: &NextForUser, _, cx| shell.show_next_for_user(cx)))
             .on_action(cx.listener(|shell, _: &ReopenTab, _, cx| shell.reopen_review(cx)))
             .on_action(cx.listener(|shell, _: &CloseTab, _, cx| {
                 if let Some(shown) = shell.tabs.shown() {

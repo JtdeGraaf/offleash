@@ -129,7 +129,25 @@ pub struct CommentCounts {
     pub needs_user: usize,
 }
 
+/// How much the user is waited for. The most comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WaitsForUser {
+    ForDecision,
+    ForReading,
+    No,
+}
+
 impl CommentCounts {
+    pub fn waits_for_user(&self) -> WaitsForUser {
+        if self.needs_user > 0 {
+            return WaitsForUser::ForDecision;
+        }
+        if self.answered > 0 {
+            return WaitsForUser::ForReading;
+        }
+        WaitsForUser::No
+    }
+
     pub fn of<'a>(comments: impl IntoIterator<Item = &'a Comment>) -> Self {
         let mut counts = Self::default();
         for comment in comments.into_iter().filter(|comment| !comment.is_closed) {
@@ -296,6 +314,30 @@ impl CommentStore {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(counts)
+    }
+
+    /// The review after `current` that waits for the user, and after the last one the first again. Null when there is no
+    /// other one.
+    pub fn next_for_user(
+        &self,
+        current: Option<&WorktreeKey>,
+    ) -> Result<Option<WorktreeKey>, CommentError> {
+        let counts = self.count_by_worktree()?.into_iter();
+        let mut waiting: Vec<(WaitsForUser, WorktreeKey)> = counts
+            .map(|(worktree, counts)| (counts.waits_for_user(), worktree))
+            .filter(|(waits, _)| *waits != WaitsForUser::No)
+            // The comments stay when a worktree is deleted.
+            .filter(|(_, worktree)| worktree.folder().is_dir())
+            .collect();
+        waiting.sort_by(|(waits, worktree), (others, other)| {
+            (waits, worktree.as_str()).cmp(&(others, other.as_str()))
+        });
+        let is_current = |(_, worktree): &(WaitsForUser, WorktreeKey)| Some(worktree) == current;
+        if let Some(here) = waiting.iter().position(is_current) {
+            waiting.rotate_left(here + 1);
+            waiting.pop();
+        }
+        Ok(waiting.into_iter().next().map(|(_, worktree)| worktree))
     }
 
     /// What an agent still has to do.

@@ -14,7 +14,7 @@ use gpui_kit::{
     px, size,
 };
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
-use offleash_core::comments::{CommentPlace, CommentStore, Side, WorktreeKey};
+use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::{About, Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
@@ -22,6 +22,7 @@ use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::updates::current_version;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
+use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
@@ -974,6 +975,75 @@ fn an_answer_is_told_by_the_system_and_a_click_opens_its_review(cx: &mut TestApp
     program.cx.simulate_system_notification_response(clicked);
     program.wait_until("the review", |program| program.shown_tab() == Some(0));
     assert_eq!(program.tabs(), ["first", "second"]);
+}
+
+#[gpui_kit::test]
+fn a_review_with_an_answer_is_above_newer_work_in_the_inbox(cx: &mut TestAppContext) {
+    let (older, newer) = (worktree_on_branch("older"), worktree_on_branch("newer"));
+    let data = TempDir::new().unwrap();
+    run_slow_work(|| {
+        let store = CommentStore::open(data.path()).unwrap();
+        let comment = NewComment {
+            commit: "abc123",
+            branch: Some("older"),
+            place: &CommentPlace {
+                path: "notes.txt".to_owned(),
+                side: Side::New,
+                line: 1,
+                lines_above: 0,
+                code: "first".to_owned(),
+            },
+            text: "Why?",
+            is_held: false,
+        };
+        store.add(&key_of(&older), &comment).unwrap();
+        store.resolve(&key_of(&older), 1, "Because", false).unwrap();
+    });
+    let repositories = json!([newer.path(), older.path()]);
+    let settings = SETTINGS.replacen('{', &format!(r#"{{ "repositories": {repositories},"#), 1);
+
+    let mut program = Program::open_window(data, None, &settings, cx);
+
+    let ids = [&older, &newer].map(|worktree| {
+        let listed = run_slow_work(|| read_folder_of(worktree));
+        SharedString::from(listed.display().to_string())
+    });
+    program.wait_for("both worktrees", |window, _| {
+        ids.iter().all(|id| window.try_find(id.clone()).is_some())
+    });
+    let tops = program.cx.update(|window, _| {
+        ids.clone()
+            .map(|id| window.try_find(id).unwrap().bounds().origin.y)
+    });
+    assert!(tops[0] < tops[1]);
+}
+
+/// As git writes it, which the inbox shows.
+fn read_folder_of(worktree: &TempDir) -> PathBuf {
+    let settings = SettingsFile::in_folder(worktree.path()).read().unwrap();
+    find_worktree(worktree.path(), &settings).unwrap().path
+}
+
+#[gpui_kit::test]
+fn f8_goes_to_the_review_that_waits_for_the_user(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the comment", |program| program.comments(&first).len() == 1);
+    program.answer_comment(&first);
+    program.open(&second);
+    assert_eq!(program.shown_tab(), Some(1));
+
+    program.press("f8");
+    program.wait_until("the review", |program| program.shown_tab() == Some(0));
+
+    program.press("f8");
+    program.wait_for("the notice", |window, _| {
+        window.try_find("close-window-notice").is_some()
+    });
+    assert_eq!(program.shown_tab(), Some(0));
 }
 
 #[gpui_kit::test]
