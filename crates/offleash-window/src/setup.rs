@@ -3,6 +3,7 @@
 mod crash;
 mod history;
 mod installing;
+mod menu;
 mod updating;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use semver::Version;
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::setup::installing::Install;
+use crate::setup::menu::Menu;
 use crate::setup::updating::Update;
 
 pub struct Setup {
@@ -38,6 +40,7 @@ pub struct Setup {
     /// What went wrong the last time.
     crash: Option<PathBuf>,
     install: Install,
+    menu: Menu,
     start_menu: StartMenu,
     update: Update,
     /// Stays after its pop-up is closed.
@@ -81,6 +84,7 @@ impl Setup {
             installation,
             crash: None,
             install: Install::Quiet,
+            menu: Menu::default(),
             start_menu: StartMenu::Quiet,
             update: Update::None,
             newer: None,

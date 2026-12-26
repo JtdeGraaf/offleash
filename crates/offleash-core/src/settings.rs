@@ -7,7 +7,7 @@ use std::{env, fs, io};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 use crate::screen_thread::expect_slow_work_allowed;
@@ -251,6 +251,19 @@ impl SettingsFile {
         self.save("hideSpaces", Value::Bool(is_on))
     }
 
+    pub fn set_check_for_updates(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save_in("updates", "check", Value::Bool(is_on))
+    }
+
+    /// Makes an empty one when there is none yet, so an editor has something to open.
+    pub fn make_file(&self) -> Result<&Path, SettingsError> {
+        let _lock = self.lock()?;
+        if !self.0.exists() {
+            self.write(&Map::new())?;
+        }
+        Ok(&self.0)
+    }
+
     pub fn set_offer_setup(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("offerSetup", Value::Bool(is_on))
     }
@@ -258,6 +271,17 @@ impl SettingsFile {
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {
         let _lock = self.lock()?;
         self.write_one(name, value)
+    }
+
+    /// The other settings of the group stay as they are.
+    fn save_in(&self, group: &str, name: &str, value: Value) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        // A mistake in the file is told about, and stays as the user wrote it.
+        self.read()?;
+        let mut own_values = self.read_own_values()?;
+        let own_group = own_values.entry(group).or_insert_with(|| json!({}));
+        own_group[name] = value;
+        self.write(&own_values)
     }
 
     /// The window and an AI tool can both change a setting. Without this, one of the two could be lost.

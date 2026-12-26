@@ -78,6 +78,18 @@ impl Setup {
         })
     }
 
+    /// After the user turned it on or off.
+    pub(super) fn look_for_updates_again(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        self._looking_for_updates = self.keep_looking_for_updates(cx);
+        if !is_on {
+            self.newer = None;
+            if matches!(self.update, Update::Found(_) | Update::Failed(..)) {
+                self.update = Update::None;
+            }
+        }
+        cx.notify();
+    }
+
     fn tell_about(&mut self, found: Option<Release>, cx: &mut Context<Self>) {
         let Some(release) = found else {
             return;
