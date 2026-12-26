@@ -30,6 +30,7 @@ use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
 use crate::peek::Peek;
 use crate::review::ShownPlace;
+use crate::review::arranging::FromAgent;
 use crate::review::assets::Assets;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
@@ -107,6 +108,7 @@ impl LoadedReview {
             comments,
             discussions,
             arrangements,
+            summaries,
             reviewed,
             commented,
             watch,
@@ -125,13 +127,13 @@ impl LoadedReview {
         let mut updates = Vec::new();
         // A branch in git stays as it is.
         if let Some(watch) = watch {
-            let worktree = read.worktree.clone();
-            updates.push(Self::follow_arrangements(
+            let from_agent = FromAgent {
                 arrangements,
-                worktree,
-                refresh_time,
-                cx,
-            ));
+                summaries,
+                worktree: read.worktree.clone(),
+                branch: source.branch.clone(),
+            };
+            updates.push(Self::follow_agent(from_agent, refresh_time, cx));
             match watch {
                 Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
                 Err(reason) => {

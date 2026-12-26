@@ -1,14 +1,17 @@
 mod repository;
 
+use std::fs;
 use std::time::Duration;
 
 use offleash_core::changes::FileChange;
 use offleash_core::comments::WorktreeKey;
+use offleash_core::commits::{CommitTitles, read_commit_titles};
 use offleash_core::renamed::follow_renames;
 use offleash_core::summary::{Summaries, TooLong, check_summary};
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
-use repository::{run_git, worktree_with_one_commit};
+use repository::{commit_with_message, run_git, worktree_with_one_commit};
 
 #[test]
 fn every_branch_has_its_own_summary() {
@@ -62,7 +65,8 @@ fn a_summary_tells_how_many_files_changed_after_it() {
     let second = Duration::from_secs(1);
     let times = [
         Some(summary.written_at - second),
-        Some(summary.written_at + second),
+        Some(summary.written_at + second / 2),
+        Some(summary.written_at + second * 2),
         None,
     ];
     let changes = times.map(|changed_at| FileChange {
@@ -80,4 +84,27 @@ fn a_long_summary_is_refused() {
     assert_eq!(check_summary("éé", 2), Ok(()));
     let too_long = TooLong { length: 3, most: 2 };
     assert_eq!(check_summary("ééé", 2), Err(too_long));
+}
+
+#[test]
+fn the_titles_of_the_latest_commits_are_read_in_the_order_they_were_made() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    run_git(folder, &["switch", "--quiet", "--create", "work"]);
+    for title in ["one", "two\n\nWith more to say", "three"] {
+        fs::write(folder.join("notes.txt"), title).unwrap();
+        commit_with_message(folder, title);
+    }
+
+    let read = |most| read_commit_titles(folder, &Version::Worktree, "main", most).unwrap();
+
+    assert_eq!(read(2), titles(&["two", "three"], 1));
+    assert_eq!(read(3), titles(&["one", "two", "three"], 0));
+}
+
+fn titles(latest: &[&str], earlier: usize) -> CommitTitles {
+    CommitTitles {
+        latest: latest.iter().map(|title| (*title).to_owned()).collect(),
+        earlier,
+    }
 }

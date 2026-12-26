@@ -22,6 +22,7 @@ use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
+use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
@@ -1204,6 +1205,32 @@ fn a_picture_and_the_size_of_other_files_are_shown_between_the_code(cx: &mut Tes
     for button in ["show in folder logo.svg", "show in folder sound.ogg"] {
         program.wait_for(button, |window, _| window.try_find(button).is_some());
     }
+}
+
+#[gpui_kit::test]
+fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let save = |program: &Program, text| {
+        run_slow_work(|| {
+            let mut summaries = Summaries::open(program.data.path()).unwrap();
+            let key = key_of(&worktree);
+            summaries.save(&key, Some("first"), text).unwrap();
+        });
+    };
+    let can_ask = |window: &Window| window.try_find("ask-for-summary").is_some();
+
+    save(&program, "Short");
+    program.wait_for("the summary", |window, _| !can_ask(window));
+    save(&program, "");
+    program.wait_for("no summary", |window, _| can_ask(window));
+    program.click("ask-for-summary");
+
+    program.wait_for("asking once", |window, _| !can_ask(window));
+    let store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
+    let comments = run_slow_work(|| store.read(&key_of(&worktree)).unwrap());
+    assert!(comments[0].text.contains("set_summary"));
 }
 
 #[gpui_kit::test]

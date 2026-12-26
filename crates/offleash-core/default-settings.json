@@ -21,6 +21,7 @@
   "openedCodeHeight": 340,
   "openedCommitHeight": 240,
   "settingsLinesOnOverview": 3,
+  "commitsOnOverview": 8,
   "longestSummary": 800,
   "commentStarts": ["--", "#", "//", "/*", "<!--"],
   "offerSetup": true,
