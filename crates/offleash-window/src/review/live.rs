@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -470,7 +471,15 @@ fn read_diff_files(changes: &[FileChange]) -> Result<HashMap<String, DiffFile>, 
 }
 
 pub(super) fn read_diff_file(change: &FileChange) -> Result<DiffFile, DiffParseError> {
-    let file = DiffFile::parse(&change.patch)?.into_iter().next();
+    // A file without text shows what git wrote about it. The names git has for its content say nothing to a reader.
+    let has_text = change.patch.lines().any(|line| line.starts_with("@@"));
+    let patch = if has_text {
+        Cow::Borrowed(&change.patch)
+    } else {
+        let lines = change.patch.split_inclusive('\n');
+        Cow::Owned(lines.filter(|line| !line.starts_with("index ")).collect())
+    };
+    let file = DiffFile::parse(&patch)?.into_iter().next();
     Ok(file.expect("a patch that can be read has a file in it"))
 }
 

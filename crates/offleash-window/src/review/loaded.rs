@@ -12,8 +12,10 @@ use gpui_kit::{
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
+use offleash_core::comments::CommentStore;
+use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
-use offleash_core::look::{Latest, LatestLook, LookError, ReadReview, Source};
+use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
 use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
 use offleash_core::settings::{SettingsError, SettingsFile};
 use offleash_core::version::Version;
@@ -110,17 +112,7 @@ impl LoadedReview {
         let source = &read.source;
         let refresh_time = Duration::from_millis(read.settings.refresh_milliseconds);
         let shown = in_order(&read.changes, &files);
-        let saved_in = SavedIn {
-            store: comments,
-            discussions,
-            worktree: read.worktree.clone(),
-            root: source.root.clone(),
-            code: ShownCode {
-                version: source.version.clone(),
-                branch: source.branch.clone(),
-            },
-            known_version: None,
-        };
+        let saved_in = find_comments(&read, comments, discussions);
         let settings = SettingsFile::in_folder(&source.data_folder);
         let comments = Self::connect_comments(saved_in, shown.clone(), refresh_time, cx);
         let diff = cx.new(|cx| new_diff(shown, &read.settings, cx));
@@ -546,5 +538,20 @@ impl LoadedReview {
         live.list_changes(cx);
         self.remember_progress();
         cx.notify();
+    }
+}
+
+fn find_comments(read: &ReadChanges, store: CommentStore, discussions: Discussions) -> SavedIn {
+    let source = &read.source;
+    SavedIn {
+        store,
+        discussions,
+        worktree: read.worktree.clone(),
+        root: source.root.clone(),
+        code: ShownCode {
+            version: source.version.clone(),
+            branch: source.branch.clone(),
+        },
+        known_version: None,
     }
 }

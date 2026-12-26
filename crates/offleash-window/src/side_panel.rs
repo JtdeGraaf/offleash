@@ -621,15 +621,19 @@ fn show_changed_again(cx: &Context<SidePanel>) -> impl IntoElement {
         .child(t!("panel.changed_since").to_string())
 }
 
-/// How many lines were added and removed.
-pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> impl IntoElement {
+/// How many lines were added and removed. Null for a file without lines, such as a picture.
+pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> Option<Div> {
+    if (added, removed) == (0, 0) {
+        return None;
+    }
     let count = |color, text| div().text_color(color).child(text);
-    div()
+    let counts = div()
         .flex()
         .flex_none()
         .gap_2()
         .child(count(theme.success, format!("+{added}")))
-        .child(count(theme.danger, format!("−{removed}")))
+        .child(count(theme.danger, format!("−{removed}")));
+    Some(counts)
 }
 
 /// `shown_branch` is null when a commit is checked out.
@@ -816,7 +820,7 @@ fn show_change(change: &ListedChange, list: ChangeList, cx: &Context<SidePanel>)
                 .child(folder.to_owned()),
         )
         .children(changed_again)
-        .child(show_counts(change.added, change.removed, cx.theme()));
+        .children(show_counts(change.added, change.removed, cx.theme()));
 
     let toggled_path = path.clone();
     let mark = Checkbox::new(SharedString::from(format!("reviewed {path}")))
