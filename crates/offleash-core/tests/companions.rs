@@ -9,7 +9,7 @@ use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
 use tempfile::TempDir;
 
-use repository::{commit, run_git, worktree_with_one_commit};
+use repository::{commit, run_git, run_git_with_input, worktree_with_one_commit};
 
 #[test]
 fn names_a_file_that_nearly_always_changes_along() {
@@ -61,6 +61,29 @@ fn says_nothing_about_files_that_are_gone_or_changed_in_one_big_commit() {
     fs::write(folder.join("1.java"), "changed").unwrap();
 
     assert_eq!(find_missing(folder), []);
+}
+
+#[test]
+fn a_file_name_in_an_old_encoding_in_the_past_does_not_stop_it() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    for round in 0..5 {
+        change(folder, &["Room.java", "Room.sql"], round);
+    }
+    // Windows can't have such a file on disk, so these commits are made without one.
+    let blob = run_git_with_input(folder, &["hash-object", "-w", "--stdin"], "one");
+    let entry = [format!("100644 blob {blob}\tcaf").as_bytes(), b"\xe9.txt\0"].concat();
+    let odd_tree = run_git_with_input(folder, &["mktree", "-z"], entry);
+    let odd = run_git_with_input(folder, &["commit-tree", &odd_tree, "-p", "HEAD"], "odd");
+    let after = run_git_with_input(folder, &["commit-tree", "HEAD^{tree}", "-p", &odd], "after");
+    run_git(folder, &["update-ref", "HEAD", &after]);
+    run_git(folder, &["branch", "base"]);
+    fs::write(folder.join("Room.java"), "changed").unwrap();
+
+    let missing = find_missing(folder);
+
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].path, "Room.sql");
 }
 
 fn change(folder: &Path, paths: &[&str], round: usize) {

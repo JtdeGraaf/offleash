@@ -3,8 +3,9 @@
 //! Real repositories to test with.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
 
@@ -47,4 +48,24 @@ pub fn run_git(folder: &Path, arguments: &[&str]) {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+/// What git answers, on one line.
+pub fn run_git_with_input(folder: &Path, arguments: &[&str], input: impl AsRef<[u8]>) -> String {
+    let mut git = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git.stdin.take().unwrap().write_all(input.as_ref()).unwrap();
+    let output = git.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
 }
