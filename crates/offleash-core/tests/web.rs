@@ -1,10 +1,13 @@
+//! These need a browser that is on this PC, as the pull request checks have.
+
 mod repository;
 
-use std::fs;
-use std::net::TcpStream;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::thread;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
 
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::{PagesAnswer, WebApps, find_web_app};
@@ -19,7 +22,46 @@ use repository::{commit, run_git, worktree_with_one_commit};
 /// The system stops them just after it was asked.
 const LONGEST_STOP: Duration = Duration::from_secs(5);
 
-/// Git is on every PC that runs the tests, and it can also be a server. As a browser it writes what it was asked.
+/// A small PC is too busy to answer in time when every test has browsers at once.
+static ONE_TEST: Mutex<()> = Mutex::new(());
+
+const PORT: &str = "TEST_PORT";
+
+/// Not a test, but the web app of the tests. It shows `page.txt`, and `/stop` stops it.
+#[test]
+#[ignore = "the tests start it themselves"]
+fn serve() {
+    let Ok(port) = env::var(PORT) else {
+        return;
+    };
+    fs::write("node_modules/port.txt", &port).unwrap();
+    let server = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    for visitor in server.incoming() {
+        thread::spawn(|| answer(visitor.unwrap()));
+    }
+}
+
+fn answer(mut visitor: TcpStream) {
+    let lines = BufReader::new(visitor.try_clone().unwrap()).lines();
+    let asked: Vec<String> = lines
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let asked = asked.join("\n").to_lowercase();
+    if asked.starts_with("get /stop ") {
+        process::exit(0);
+    }
+    let is_right = asked.contains("host: localhost:5173");
+    let page = fs::read_to_string("page.txt").unwrap();
+    let page = if is_right { &page } else { "another address" };
+    // The browser can be gone already.
+    let _ = write!(
+        visitor,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    );
+}
+
 #[test]
 fn both_versions_run_at_the_same_address() {
     let worktree = worktree_with_an_app();
@@ -34,15 +76,8 @@ fn both_versions_run_at_the_same_address() {
     };
     let names: Vec<&str> = pages.iter().map(|page| page.page.as_str()).collect();
     assert_eq!(names, ["/", "/settings"]);
-    let rendered = &pages[1].rendered;
-    let asked = |picture: &Option<_>| {
-        let picture: &offleash_core::previews::Picture = picture.as_ref().unwrap();
-        let text = String::from_utf8(picture.content.clone()).unwrap();
-        let (address, server) = text.trim().split_once(' ').unwrap();
-        assert_eq!(address, "http://localhost:5173/settings");
-        server.to_owned()
-    };
-    let servers = [asked(&rendered.before), asked(&rendered.now)];
+    assert!(pages.iter().all(|page| !page.rendered.looks_the_same()));
+    let servers = servers_in(data.path());
     assert_ne!(servers[0], servers[1]);
     assert!(
         servers
@@ -60,28 +95,23 @@ fn both_versions_run_at_the_same_address() {
 fn a_server_that_stopped_by_itself_starts_again() {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
-    let stop = data.path().join("stop");
-    let path = stop.to_string_lossy().replace('\\', "/");
-    let serve = format!(
-        "alias.serve=!f() {{ \"$(git --exec-path)/git-daemon\" --listen=127.0.0.1 --port=$1 & \
-         until [ -e '{path}' ]; do sleep 0.1; done; kill $!; }}; f"
-    );
-    let mut app = app_in(root);
-    app["start"] = json!(["git", "-c", serve, "serve", "{port}"]);
-    let settings = settings_with(&app);
+    let settings = settings_with(&app_in(root));
     let mut apps = WebApps::new(data.path().to_owned());
-    let mut find_server = || {
-        let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
-        server_of(&pages)
+    let mut find_servers = || {
+        render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+        servers_in(data.path())
     };
-    let first = find_server();
-    assert_eq!(find_server(), first);
+    let first = find_servers();
+    assert_eq!(find_servers(), first);
 
-    fs::write(&stop, "").unwrap();
-    wait_until(|| TcpStream::connect(&first).is_err());
-    fs::remove_file(&stop).unwrap();
+    for server in &first {
+        let mut visitor = TcpStream::connect(server).unwrap();
+        visitor.write_all(b"GET /stop HTTP/1.1\r\n\r\n").unwrap();
+        wait_until(|| TcpStream::connect(server).is_err());
+    }
 
-    wait_until(|| find_server() != first);
+    let second = find_servers();
+    assert!(first.iter().all(|server| !second.contains(server)));
 }
 
 #[test]
@@ -149,14 +179,10 @@ fn wait_until(mut is_so: impl FnMut() -> bool) {
     }
 }
 
-/// Where the browser was sent for the first page of the version now.
-fn server_of(pages: &PagesAnswer) -> String {
-    let PagesAnswer::Rendered(pages) = pages else {
-        panic!("it needs no more trust");
-    };
-    let picture = pages[0].rendered.now.as_ref().unwrap();
-    let text = String::from_utf8(picture.content.clone()).unwrap();
-    text.trim().split_once(' ').unwrap().1.to_owned()
+/// Of both versions.
+fn servers_in(data_folder: &Path) -> Vec<String> {
+    let ports = read_copies(data_folder, "web/node_modules/port.txt").into_iter();
+    ports.map(|port| format!("127.0.0.1:{port}")).collect()
 }
 
 fn worktree_with_an_app() -> TempDir {
@@ -178,8 +204,8 @@ fn app_in(root: &Path) -> Value {
         "folder": "web",
         "install": ["git", "-c", install, "install"],
         "installWhenChanged": ["package.json"],
-        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"],
-        "environment": {},
+        "start": [env::current_exe().unwrap(), "serve", "--exact", "--ignored"],
+        "environment": { PORT: "{port}" },
         "address": "http://localhost:5173",
         "pages": ["/", "/settings"],
     })
@@ -187,12 +213,7 @@ fn app_in(root: &Path) -> Value {
 
 fn settings_with(app: &Value) -> Settings {
     let data = TempDir::new().unwrap();
-    let look = "alias.look=!f() { echo \"$2 $3\" > \"$1\"; }; f";
-    let own = json!({ "rendering": { "web": {
-        "browsers": ["git"],
-        "pictureArguments": ["-c", look, "look", "{picture}", "{address}", "{server}"],
-        "apps": [app],
-    } } });
+    let own = json!({ "rendering": { "web": { "apps": [app] } } });
     fs::write(data.path().join("settings.json"), own.to_string()).unwrap();
     SettingsFile::in_folder(data.path()).read().unwrap()
 }
@@ -203,6 +224,8 @@ fn render(
     settings: &Settings,
     allowed: Option<Trust>,
 ) -> Result<PagesAnswer, RenderingError> {
+    // Another test can have failed.
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let version = Version::Worktree;
     let code = Compared {
         root,
