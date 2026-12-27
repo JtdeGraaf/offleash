@@ -32,6 +32,13 @@ pub enum ArrangementMistake {
     NotChanged(Vec<String>),
 }
 
+/// Changed files the AI tool has said nothing about. Nobody has to explain generated ones.
+pub fn count_without_group(changes: &[FileChange], groups: &[ArrangedGroup]) -> usize {
+    let grouped: HashSet<&String> = groups.iter().flat_map(|group| &group.paths).collect();
+    let is_left = |change: &&FileChange| !change.is_generated && !grouped.contains(&change.path);
+    changes.iter().filter(is_left).count()
+}
+
 pub fn check_arrangement(
     groups: &[ArrangedGroup],
     changes: &[FileChange],

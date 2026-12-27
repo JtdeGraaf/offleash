@@ -143,6 +143,10 @@ settings:
     en: Show notifications
   show_notifications_hint:
     en: When an agent answers you, needs you or stops, while you are in another program.
+  ask_for_explanations:
+    en: Let agents explain their changes
+  ask_for_explanations_hint:
+    en: An agent that opens a review groups the files, names the groups and writes a summary. This costs it some extra work.
   open_file:
     en: All settings
   open_file_hint:

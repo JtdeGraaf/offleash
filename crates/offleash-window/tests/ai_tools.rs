@@ -268,6 +268,31 @@ fn a_mistake_in_the_settings_does_not_stop_comments() {
 }
 
 #[test]
+fn an_ai_tool_is_asked_to_explain_a_large_change_until_it_has_done_so() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let shown = json!({ "folder": folder, "session_name": "Notes" });
+    let names: Vec<String> = (1..=5).map(|number| format!("{number}.txt")).collect();
+    for name in &names[..4] {
+        fs::write(folder.join(name), "new").unwrap();
+    }
+    let answer = tool.call("open_review", &shown);
+    assert_eq!(answer.lines().count(), 1, "{answer}");
+    fs::write(folder.join(&names[4]), "new").unwrap();
+
+    let answer = tool.call("open_review", &shown);
+
+    assert!(answer.contains("5 changed files"), "{answer}");
+    assert!(answer.contains("`set_groups`"), "{answer}");
+    let groups = json!([{ "title": "Take notes", "files": names }]);
+    tool.call("set_groups", &json!({ "folder": folder, "groups": groups }));
+    let answer = tool.call("open_review", &shown);
+    assert_eq!(answer.lines().count(), 1, "{answer}");
+}
+
+#[test]
 fn a_folder_without_git_can_not_be_shown() {
     let (folder, data) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let _lock = claim_window(data.path()).unwrap().unwrap();

@@ -1,7 +1,7 @@
 mod repository;
 
 use offleash_core::arrangement::{
-    ArrangedGroup, ArrangementMistake, Arrangements, check_arrangement,
+    ArrangedGroup, ArrangementMistake, Arrangements, check_arrangement, count_without_group,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::comments::WorktreeKey;
@@ -37,12 +37,7 @@ fn saved_groups_keep_their_order_and_take_the_place_of_earlier_ones() {
 
 #[test]
 fn groups_with_a_mistake_are_refused() {
-    let changes = ["a", "b"].map(|path| FileChange {
-        path: path.to_owned(),
-        patch: String::new(),
-        changed_at: None,
-        is_generated: false,
-    });
+    let changes = ["a", "b"].map(changed);
     let check = |groups: &[ArrangedGroup]| check_arrangement(groups, &changes);
     let names = |paths: &[&str]| paths.iter().map(|path| (*path).to_owned()).collect();
 
@@ -64,6 +59,25 @@ fn groups_with_a_mistake_are_refused() {
         check(&[group("One", &["a", "b"]), group("Two", &["a"])]),
         Err(ArrangementMistake::Repeated(names(&["a"])))
     );
+}
+
+#[test]
+fn only_files_without_a_group_still_need_an_explanation() {
+    let mut changes = ["a", "b", "c", "yarn.lock"].map(changed);
+    changes[3].is_generated = true;
+
+    assert_eq!(count_without_group(&changes, &[]), 3);
+    let groups = [group("One", &["a"]), group("Two", &["c", "gone"])];
+    assert_eq!(count_without_group(&changes, &groups), 1);
+}
+
+fn changed(path: &str) -> FileChange {
+    FileChange {
+        path: path.to_owned(),
+        patch: String::new(),
+        changed_at: None,
+        is_generated: false,
+    }
 }
 
 fn group(title: &str, paths: &[&str]) -> ArrangedGroup {

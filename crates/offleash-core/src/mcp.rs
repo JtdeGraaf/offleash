@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::agent::{self, describe, describe_groups, describe_worktrees, read_comments};
 use crate::answers::find_place;
-use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
+use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement, count_without_group};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentPlace, CommentStore, NewAnswer, WorktreeKey};
 use crate::discussions::{Discussions, read_discussions};
@@ -31,6 +31,8 @@ use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
+/// With `{count}` for the number of files.
+const EXPLAIN_CHANGES: &str = include_str!("../agent-texts/explain-changes.md");
 
 /// Starts the program that shows the window.
 pub type StartWindow = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
@@ -276,6 +278,7 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
+        let explain = self.ask_to_explain(&asked);
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
             self.start_pull_request_review(&worktree.path, link)?;
@@ -297,7 +300,11 @@ impl OffleashTools {
             line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, &self.start_window).map_err(as_text)?;
-        Ok(format!("Offleash shows {shown}."))
+        let shows = format!("Offleash shows {shown}.");
+        Ok(match explain {
+            Some(request) => format!("{shows}\n\n{request}"),
+            None => shows,
+        })
     }
 
     #[tool(
@@ -307,7 +314,7 @@ impl OffleashTools {
         &self,
         Parameters(GetGroups { folder }): Parameters<GetGroups>,
     ) -> Result<String, String> {
-        let worktree = self.read_changed_worktree(&folder)?;
+        let worktree = self.read_changed_worktree(&folder, None)?;
         if worktree.changes.is_empty() {
             return Ok(format!("There are no changes since {}.", worktree.base));
         }
@@ -328,7 +335,7 @@ impl OffleashTools {
         &self,
         Parameters(SetGroups { folder, groups }): Parameters<SetGroups>,
     ) -> Result<String, String> {
-        let worktree = self.read_changed_worktree(&folder)?;
+        let worktree = self.read_changed_worktree(&folder, None)?;
         let groups: Vec<ArrangedGroup> = groups.into_iter().map(ArrangedGroup::from).collect();
         check_arrangement(&groups, &worktree.changes).map_err(as_text)?;
         Arrangements::open(&self.data_folder)
@@ -403,7 +410,30 @@ impl OffleashTools {
             .map_err(as_text)
     }
 
-    fn read_changed_worktree(&self, folder: &Path) -> Result<ChangedWorktree, String> {
+    /// Null for a small change, and for one the agent explained already. The review opens just as well without it, so a
+    /// problem is not told.
+    fn ask_to_explain(&self, asked: &OpenReview) -> Option<String> {
+        // The work of someone else is not this agent's to explain.
+        if asked.pull_request.is_some() {
+            return None;
+        }
+        let worktree = self
+            .read_changed_worktree(&asked.folder, asked.base.clone())
+            .ok()?;
+        let wanted = &worktree.settings.explanations;
+        let arrangements = Arrangements::open(&self.data_folder).ok()?;
+        let arranged = arrangements.read(&worktree.key).ok()?;
+        let count = count_without_group(&worktree.changes, &arranged);
+        let is_wanted = wanted.ask && count >= wanted.fewest_files;
+        is_wanted.then(|| EXPLAIN_CHANGES.replace("{count}", &count.to_string()))
+    }
+
+    /// `base` is null to compare with what the review on screen does.
+    fn read_changed_worktree(
+        &self,
+        folder: &Path,
+        base: Option<String>,
+    ) -> Result<ChangedWorktree, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()
             .map_err(as_text)?;
@@ -414,7 +444,7 @@ impl OffleashTools {
             .and_then(|tabs| tabs.read())
             .map_err(as_text)?
             .find_base(&key, worktree.branch.as_deref());
-        let base = shown_base.unwrap_or(worktree.base);
+        let base = base.or(shown_base).unwrap_or(worktree.base);
         let changes =
             read_changes(&worktree.path, &Version::Worktree, &base, &settings).map_err(as_text)?;
         Ok(ChangedWorktree {

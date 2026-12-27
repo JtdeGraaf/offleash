@@ -93,6 +93,7 @@ pub struct Settings {
     /// How many messages of Offleash can be read again.
     pub kept_messages: usize,
     pub updates: UpdateSettings,
+    pub explanations: ExplanationSettings,
     pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -129,6 +130,15 @@ pub struct UpdateSettings {
     pub every_hours: u64,
     /// Tells about the latest release, in the way of GitHub.
     pub source: String,
+}
+
+/// When an agent that opens a review is asked to group, name and sum up its changes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExplanationSettings {
+    pub ask: bool,
+    /// With fewer files the code explains itself. Only counts files the agent has not put in a group yet.
+    pub fewest_files: usize,
 }
 
 /// What the system tells while the user works in another program.
@@ -442,6 +452,10 @@ impl SettingsFile {
 
     pub fn set_show_notifications(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("notifications", "show", Value::Bool(is_on))
+    }
+
+    pub fn set_ask_for_explanations(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save_in("explanations", "ask", Value::Bool(is_on))
     }
 
     /// Makes an empty one when there is none yet, so an editor has something to open.

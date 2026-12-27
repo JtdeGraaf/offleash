@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · The agent groups, names and explains its own changes
+
+When an agent opens a review of five files or more, the answer of `open_review` asks it for groups, names and a summary.
+It stops asking when every file has a group. Offleash's own groups are what the user sees until then, or without an agent.
+The user can turn it off, because it costs the agent some work. There is still no AI in the program.
+**Why:** Jan says that ideally an agent groups and names the changes. It could do that already, but only did when Jan
+asked for it. File names say little to someone who doesn't know the code.
+
 ## 2026-12-27 · The inbox is in the order of what comes next
 
 Its sections are "Needs you", "Ready to review", "With an agent" and "Nothing to do". `next_step.rs` in the core decides

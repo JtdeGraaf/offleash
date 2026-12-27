@@ -33,6 +33,10 @@
     "everyHours": 24,
     "source": "https://api.github.com/repos/JtdeGraaf/offleash/releases/latest"
   },
+  "explanations": {
+    "ask": true,
+    "fewestFiles": 5
+  },
   "notifications": {
     "show": true,
     "shortestWorkSeconds": 60

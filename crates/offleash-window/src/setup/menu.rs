@@ -29,15 +29,21 @@ pub(super) struct Menu {
 enum Choice {
     CheckForUpdates,
     ShowNotifications,
+    AskForExplanations,
 }
 
 impl Choice {
-    const ALL: [Self; 2] = [Self::CheckForUpdates, Self::ShowNotifications];
+    const ALL: [Self; 3] = [
+        Self::AskForExplanations,
+        Self::CheckForUpdates,
+        Self::ShowNotifications,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Self::CheckForUpdates => "check-for-updates",
             Self::ShowNotifications => "show-notifications",
+            Self::AskForExplanations => "ask-for-explanations",
         }
     }
 
@@ -45,6 +51,7 @@ impl Choice {
         match self {
             Self::CheckForUpdates => t!("settings.check_for_updates").to_string(),
             Self::ShowNotifications => t!("settings.show_notifications").to_string(),
+            Self::AskForExplanations => t!("settings.ask_for_explanations").to_string(),
         }
     }
 
@@ -52,6 +59,7 @@ impl Choice {
         match self {
             Self::CheckForUpdates => t!("settings.check_for_updates_hint").to_string(),
             Self::ShowNotifications => t!("settings.show_notifications_hint").to_string(),
+            Self::AskForExplanations => t!("settings.ask_for_explanations_hint").to_string(),
         }
     }
 
@@ -59,6 +67,7 @@ impl Choice {
         match self {
             Self::CheckForUpdates => settings.updates.check,
             Self::ShowNotifications => settings.notifications.show,
+            Self::AskForExplanations => settings.explanations.ask,
         }
     }
 
@@ -66,6 +75,7 @@ impl Choice {
         match self {
             Self::CheckForUpdates => file.set_check_for_updates(is_on),
             Self::ShowNotifications => file.set_show_notifications(is_on),
+            Self::AskForExplanations => file.set_ask_for_explanations(is_on),
         }
     }
 }
@@ -129,7 +139,7 @@ impl Setup {
             let _ = setup.update(cx, |setup, cx| match choice {
                 Choice::CheckForUpdates => setup.look_for_updates_again(is_on, cx),
                 // The next one looks at the settings itself.
-                Choice::ShowNotifications => {}
+                Choice::ShowNotifications | Choice::AskForExplanations => {}
             });
         })
         .detach();

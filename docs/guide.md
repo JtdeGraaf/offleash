@@ -120,6 +120,8 @@ Reviews that need you are at the top of the inbox. F8 goes to the next one.
 
 Click the gear at the top right to turn these on or off:
 
+- **Let agents explain their changes.** An agent that opens a review with five files or more groups them, gives the groups
+  names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
 - **Look for new versions.** Off means Offleash never asks GitHub for one.
 - **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
   agent stopped is only told after a minute of work or more.
