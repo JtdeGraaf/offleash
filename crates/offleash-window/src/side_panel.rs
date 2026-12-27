@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative, rems, uniform_list,
+    Styled as _, Window, div, relative, rems, transparent_black, uniform_list,
 };
 use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::{TreeRow, search_files, show_tree};
@@ -542,13 +542,24 @@ fn show_overview_row(is_shown: bool, cx: &Context<SidePanel>) -> AnyElement {
         .accessibility_label(t!("panel.overview").to_string())
         .child(div().w_full().child(t!("panel.overview").to_string()))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::OverviewChosen)));
+    show_marked(is_shown, cx).child(row).into_any_element()
+}
+
+/// A row that stands out when its page is on screen.
+fn show_marked(is_shown: bool, cx: &Context<SidePanel>) -> Div {
+    let theme = cx.theme();
+    let (background, edge) = if is_shown {
+        (theme.accent, theme.list_active_border)
+    } else {
+        (transparent_black(), transparent_black())
+    };
     div()
         .flex()
         .w_full()
-        .rounded(cx.theme().radius)
-        .when(is_shown, |row| row.bg(cx.theme().list_active))
-        .child(row)
-        .into_any_element()
+        .rounded(theme.radius)
+        .border_l_2()
+        .border_color(edge)
+        .bg(background)
 }
 
 fn show_group(
@@ -602,13 +613,9 @@ fn show_group(
         .tooltip(group.title.clone())
         .child(text)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::GroupChosen(number))));
-    div()
-        .flex()
-        .w_full()
+    show_marked(is_shown, cx)
         .items_center()
         .pl_1()
-        .rounded(cx.theme().radius)
-        .when(is_shown, |row| row.bg(cx.theme().list_active))
         .child(checkbox)
         .child(row)
         .into_any_element()

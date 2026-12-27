@@ -178,8 +178,11 @@ impl LoadedReview {
         cx: &Context<Self>,
     ) -> Vec<BetweenCode> {
         let pages = self.pages.read(cx);
-        let paths = state.read(cx).files().iter().map(|file| file.path());
-        let previewed = paths.filter(|path| {
+        let state = state.read(cx);
+        let paths = state.files().iter().map(|file| file.path());
+        // A picture under a file that was reviewed only hides the next one.
+        let unfolded = paths.filter(|path| !state.is_file_collapsed(path));
+        let previewed = unfolded.filter(|path| {
             self.live.previewed_paths.contains(path.as_str()) || pages.has_code(path, cx)
         });
         // The parts tell about the whole change, so they don't fit with only the new lines.

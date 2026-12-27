@@ -4,8 +4,8 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffDecoration, DiffHunkSeparator, DiffLinePosition, DiffLineRange,
-    DiffSide, DiffSpanHighlight, DiffState,
+    Diff, DiffAnnotation, DiffDecoration, DiffFileStatus, DiffHunkSeparator, DiffLinePosition,
+    DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -650,7 +650,8 @@ impl LoadedReview {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let buttons = show_file_buttons(&path, is_live, &review);
+                let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
+                let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
@@ -720,8 +721,8 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
     )
 }
 
-fn show_file_buttons(path: &SharedString, is_live: bool, review: &Entity<LoadedReview>) -> Div {
-    let edit = is_live.then(|| show_edit_button(path.clone(), review));
+fn show_file_buttons(path: &SharedString, can_edit: bool, review: &Entity<LoadedReview>) -> Div {
+    let edit = can_edit.then(|| show_edit_button(path.clone(), review));
     div()
         .flex()
         .gap_2()
