@@ -211,10 +211,18 @@ pub struct RenderingSettings {
     pub web: WebSettings,
 }
 
-/// Web apps, of which the user looks at the pages.
+/// Pages of web apps, before and now. Both versions run at the same time.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebSettings {
+    /// Written like the programs of a renderer.
+    pub browsers: Vec<String>,
+    /// Of a page, in pixels.
+    pub width: usize,
+    pub height: usize,
+    /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to
+    /// open `{server}` when it is asked for `{site}`.
+    pub picture_arguments: Vec<String>,
     pub longest_install_seconds: u64,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
