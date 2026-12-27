@@ -24,6 +24,9 @@ const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
+        if let Some(pages) = self.show_used_pages(cx) {
+            return pages;
+        }
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
             groups()
