@@ -1,12 +1,13 @@
 use std::fs::File;
-use std::io::{self, Stdout, Write as _};
-use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
+use std::io::{self, PipeReader, PipeWriter, Stdout, Write as _, pipe};
+use std::os::windows::io::{AsHandle as _, AsRawHandle};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::{env, thread};
 
 use win32job::{ExtendedLimitInfo, Job};
+use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use winsafe::co::{CLSCTX, CLSID, COINIT, HRESULT};
 use winsafe::prelude::*;
 use winsafe::{CoCreateInstance, CoInitializeEx, IPersistFile, IShellLink, IUnknown};
@@ -43,6 +44,43 @@ impl Family {
         }
         Ok((first, Self { _job: job }))
     }
+}
+
+/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them.
+pub(crate) fn start_with_pipes(
+    mut command: Command,
+) -> io::Result<(Family, PipeReader, PipeWriter)> {
+    let (questions, writer) = pipe()?;
+    let (reader, answers) = pipe()?;
+    let number = |pipe: &dyn AsRawHandle| pipe.as_raw_handle() as usize;
+    let pipes = format!(
+        "--remote-debugging-io-pipes={},{}",
+        number(&questions),
+        number(&answers)
+    );
+    command
+        .args(["--remote-debugging-pipe", &pipes])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Only while it starts. Any program that starts at the same moment would get them too.
+    pass_on(&questions, true)?;
+    pass_on(&answers, true)?;
+    let started = Family::start(&mut command);
+    pass_on(&questions, false)?;
+    pass_on(&answers, false)?;
+    Ok((started?.1, reader, writer))
+}
+
+/// Whether a program that is started gets this pipe too.
+#[expect(unsafe_code, reason = "no library offers this")]
+fn pass_on(pipe: &impl AsRawHandle, is_passed_on: bool) -> io::Result<()> {
+    let flags = if is_passed_on { HANDLE_FLAG_INHERIT } else { 0 };
+    // Safe, because the pipe is open for as long as it is borrowed.
+    let is_set = unsafe { SetHandleInformation(pipe.as_raw_handle(), HANDLE_FLAG_INHERIT, flags) };
+    if is_set == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// How the file of a program can be called. `code` is `code.cmd`.

@@ -5167,6 +5167,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "win32job",
+ "windows-sys 0.61.2",
  "winsafe",
 ]
 

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, ErrorKind, Stdout};
+use std::io::{self, ErrorKind, PipeReader, PipeWriter, Stdout, pipe};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,9 @@ pub(crate) const START_MENU_FOLDER: &str = "applications";
 pub(crate) const START_MENU_ENTRY: &str = "offleash.desktop";
 const ENTRY_TEXT: &str = include_str!("../../assets/offleash.desktop");
 const ICON: &str = include_str!("../../../offleash-window/assets/icon/offleash.svg");
+
+/// A browser expects its pipes at 3 and 4.
+const MOVE_PIPES: &str = r#"exec 3<&0 4>&1 </dev/null >/dev/null; exec "$0" "$@""#;
 
 /// Linux opens no console.
 pub(crate) fn hide_console(_: &mut Command) {}
@@ -38,6 +41,26 @@ impl Drop for Family {
         // This fails when all of it has stopped already.
         let _ = kill_process_group(self.0, Signal::KILL);
     }
+}
+
+/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them.
+pub(crate) fn start_with_pipes(command: Command) -> io::Result<(Family, PipeReader, PipeWriter)> {
+    let (questions, writer) = pipe()?;
+    let (reader, answers) = pipe()?;
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", MOVE_PIPES])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .arg("--remote-debugging-pipe")
+        .stdin(questions)
+        .stdout(answers)
+        .stderr(Stdio::null());
+    if let Some(folder) = command.get_current_dir() {
+        shell.current_dir(folder);
+    }
+    let (_, family) = Family::start(&mut shell)?;
+    Ok((family, reader, writer))
 }
 
 /// How the file of a program can be called.
