@@ -27,6 +27,7 @@ pub mod mcp;
 pub mod messages;
 pub mod moved;
 pub mod news;
+pub mod next_step;
 pub mod open_tabs;
 pub mod origin;
 pub mod outline;

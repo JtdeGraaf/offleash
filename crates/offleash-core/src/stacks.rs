@@ -14,6 +14,8 @@ pub(crate) struct Branch {
     name_on_server: Option<String>,
     commit: String,
     changed_at: SystemTime,
+    /// The title of its last commit.
+    title: String,
 }
 
 /// All branches, and the commits in them that are not in the main branch yet.
@@ -61,6 +63,12 @@ impl Stacks {
     pub fn changed_at(&self, name: &str) -> Option<SystemTime> {
         let mut branches = self.branches.iter();
         Some(branches.find(|branch| branch.name == name)?.changed_at)
+    }
+
+    pub fn last_commit_of(&self, name: &str) -> Option<String> {
+        let mut branches = self.branches.iter();
+        let branch = branches.find(|branch| branch.name == name)?;
+        Some(branch.title.clone())
     }
 
     /// Branches this one is built on, the closest first.
@@ -198,42 +206,46 @@ fn list_branches(root: &Path) -> Result<Vec<Branch>, GitError> {
             "for-each-ref",
             "--sort=refname",
             "--sort=-committerdate",
-            "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)",
+            "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)%09%(contents:subject)",
             "refs/heads",
             "refs/remotes",
         ],
     )?;
-    let refs: Vec<(&str, &str, SystemTime)> = listing
+    let refs: Vec<(&str, &str, SystemTime, &str)> = listing
         .lines()
         .filter_map(|line| {
-            let mut parts = line.split('\t');
+            let mut parts = line.splitn(5, '\t');
             let (name, commit) = (parts.next()?, parts.next()?);
             let seconds = parts.next()?.parse().ok()?;
             let is_other_name = !parts.next()?.is_empty();
             let changed_at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-            (!is_other_name).then_some((name, commit, changed_at))
+            let title = parts.next()?;
+            (!is_other_name).then_some((name, commit, changed_at, title))
         })
         .collect();
     let local: HashSet<(&str, &str)> = refs
         .iter()
-        .filter_map(|&(name, commit, _)| Some((name.strip_prefix("refs/heads/")?, commit)))
+        .filter_map(|&(name, commit, ..)| Some((name.strip_prefix("refs/heads/")?, commit)))
         .collect();
-    let branches = refs.iter().filter_map(|&(name, commit, changed_at)| {
-        let (name, name_on_server) = match name.strip_prefix("refs/remotes/") {
-            None => (name.strip_prefix("refs/heads/")?, None),
-            Some(name) => (name, Some(name.split_once('/')?.1)),
-        };
-        // Pushed and nothing new since: one of the two is enough.
-        if name_on_server.is_some_and(|name| local.contains(&(name, commit))) {
-            return None;
-        }
-        Some(Branch {
-            name: name.to_owned(),
-            name_on_server: name_on_server.map(str::to_owned),
-            commit: commit.to_owned(),
-            changed_at,
-        })
-    });
+    let branches = refs
+        .iter()
+        .filter_map(|&(name, commit, changed_at, title)| {
+            let (name, name_on_server) = match name.strip_prefix("refs/remotes/") {
+                None => (name.strip_prefix("refs/heads/")?, None),
+                Some(name) => (name, Some(name.split_once('/')?.1)),
+            };
+            // Pushed and nothing new since: one of the two is enough.
+            if name_on_server.is_some_and(|name| local.contains(&(name, commit))) {
+                return None;
+            }
+            Some(Branch {
+                name: name.to_owned(),
+                name_on_server: name_on_server.map(str::to_owned),
+                commit: commit.to_owned(),
+                changed_at,
+                title: title.to_owned(),
+            })
+        });
     Ok(branches.collect())
 }
 

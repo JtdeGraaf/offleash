@@ -25,6 +25,8 @@ pub struct Worktree {
     pub base: String,
     /// The last commit or edit. Null when git could not read the worktree.
     pub last_change: Option<SystemTime>,
+    /// The title of its last commit. Null when a commit is checked out, or there is none yet.
+    pub last_commit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +126,7 @@ fn read_details(
         Worktree {
             ticket: name.and_then(|name| find_ticket(name, &repository, settings)),
             last_change: read_last_change(&path, committed_at).ok(),
+            last_commit: name.and_then(|name| stacks.last_commit_of(name)),
             base: stacks.find_base(&path, &commit, name),
             repository,
             branch,
