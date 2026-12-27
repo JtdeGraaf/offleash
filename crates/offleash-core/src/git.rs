@@ -7,6 +7,28 @@ use thiserror::Error;
 
 use crate::program::{ProgramError, hidden_command, take_answer};
 
+/// Every command of git that Offleash uses. None of them can change a repository, and that is a promise to the user.
+const READING: [&str; 17] = [
+    "blame",
+    "cat-file",
+    "config --get-regexp",
+    "diff",
+    "for-each-ref",
+    // Only counts what an id would be. Nothing is written without `-w`.
+    "hash-object -t",
+    "log",
+    "ls-files",
+    "ls-tree",
+    "merge-base",
+    "reflog show",
+    "rev-list",
+    "rev-parse",
+    "show",
+    "show-ref",
+    "status",
+    "worktree list",
+];
+
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("git could not be started: {0}")]
@@ -123,7 +145,23 @@ pub(crate) fn run_git_with_input(
     Ok(answer?)
 }
 
+/// `symbolic-ref` also changes a branch when it gets a second name.
+fn only_reads(arguments: &[&str]) -> bool {
+    let mut words = arguments;
+    while let ["-c", _, rest @ ..] = words {
+        words = rest;
+    }
+    if let ["symbolic-ref", "--quiet", _] | ["symbolic-ref", "--quiet", "--short", _] = words {
+        return true;
+    }
+    let command = words.join(" ");
+    let mut known = READING.iter();
+    known.any(|start| format!("{command} ").starts_with(&format!("{start} ")))
+}
+
 fn git(folder: &Path, arguments: &[&str]) -> Command {
+    // The tests run every command, so a new one that writes never gets into a release.
+    debug_assert!(only_reads(arguments), "git {arguments:?} is not in READING");
     let mut git = hidden_command("git");
     // Without the first two, even `git status` or `git diff` can lock the worktree and break an agent's commit.
     git.arg("--no-optional-locks")
@@ -139,4 +177,24 @@ fn git(folder: &Path, arguments: &[&str]) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     git
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_that_write_are_refused() {
+        assert!(only_reads(&["-c", "core.quotePath=false", "diff", "--"]));
+        assert!(only_reads(&["symbolic-ref", "--quiet", "HEAD"]));
+        for writing in [
+            &["commit", "--all"][..],
+            &["worktree", "add", "folder"],
+            &["symbolic-ref", "HEAD", "refs/heads/main"],
+            &["hash-object", "-w", "file"],
+            &["-c", "a=b", "switch", "main"],
+        ] {
+            assert!(!only_reads(writing), "{writing:?}");
+        }
+    }
 }

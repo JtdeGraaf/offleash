@@ -5175,7 +5175,6 @@ version = "0.2.0"
 dependencies = [
  "async-channel",
  "embed-resource",
- "globset",
  "gpui-kit",
  "offleash-core",
  "rusqlite",

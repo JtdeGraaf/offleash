@@ -6,10 +6,10 @@ crates/
   offleash-window/   the GPUI window; builds the `offleash` program
 ```
 
-- **`offleash-window` depends on `offleash-core`, never the other way round.** The core has to keep running in the
-  system tray without a window, and stays testable without one.
+- **`offleash-window` depends on `offleash-core`, never the other way round.** The core also runs without a window,
+  for the MCP server and the hooks, and is tested without one.
 - **The window only shows and forwards.** Rules, git, parsing, storage and MCP belong in the core.
-- **`gpui-kit` is the only window dependency.** It brings the matching GPUI with it, so don't add `gpui` separately.
+- **`gpui-kit` is the only window library.** It brings the matching GPUI with it, so don't add `gpui` separately.
 - **Nothing slow runs on the thread that draws the window.** Git, the database and files are read through
   `background.rs`. `screen_thread.rs` in the core stops a debug build, and so every test, that does it anyway.
 
@@ -20,7 +20,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Rule | Checked by |
 | --- | --- |
 | Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
-| The core has no window library | `tests/architecture.rs` |
+| The core has no window library, and the window uses no other library than the ones listed | `tests/architecture.rs` |
+| Every git command only reads | A list in `git.rs`, checked in every test that runs git |
 | Only `database.rs` opens the database, and only `program.rs` and `platform/` start programs | `tests/architecture.rs` |
 | Only `platform.rs` knows whether it runs on Windows or Linux | `tests/architecture.rs` |
 | The window reads no files, and has no colours in code | `tests/architecture.rs` |
@@ -237,14 +238,15 @@ Their limits are in the settings, under `history` and `movedCode`.
 
 An agent may be working in any worktree the app watches, so:
 
-- Every git command goes through `read_git` in `crates/offleash-core/src/git.rs`, which adds `--no-optional-locks`.
-  Only pass it commands that read. Pull request fetches write to the clone and will need their own function.
+- Every git command goes through `read_git` in `crates/offleash-core/src/git.rs`, which adds `--no-optional-locks`
+  and turns off what else can lock the index, start a program or ask for a password. A command that is not in its list of
+  reading commands fails the tests.
 - Read a file and close it at once.
 - `watch.rs` waits for a short pause in the edits before anything is read. While files are only being deleted it keeps
   waiting, because a git command running in a folder stops Windows from deleting it.
 - After a change here, run `cargo run -p offleash-core --release --example watch_trial -- inbox`. No command may fail.
 - Stop watching a folder as soon as it is gone.
-- Comments, plans and the index live in the app's own data folder.
+- Comments, marks and settings live in the app's own data folder. The index is only in memory.
 
 ## Errors and texts
 

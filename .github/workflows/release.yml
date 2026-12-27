@@ -27,7 +27,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          # Only a run on main counts. A pull request can change what is tested.
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push --status success \
+            --json databaseId --jq length)
           echo "tested=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   check:
@@ -40,9 +42,11 @@ jobs:
     uses: ./.github/workflows/pack.yml
 
   release:
-    needs: [check, pack]
+    needs: [version, check, pack]
     # Without this, a check that was not needed would stop it too.
-    if: ${{ !failure() && !cancelled() && needs.pack.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.pack.result == 'success' && needs.version.result == 'success'
+      && (needs.check.result == 'success' || needs.version.outputs.tested == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

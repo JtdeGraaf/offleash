@@ -42,6 +42,33 @@ fn the_core_knows_no_window() {
     assert_only_in(CORE, r"\bgpui", &[]);
 }
 
+/// The window only shows. Anything else it needs comes from the core.
+#[test]
+fn the_window_uses_no_other_libraries() {
+    let manifest = fs::read_to_string(crate_folder(WINDOW).join("Cargo.toml")).unwrap();
+    let after = manifest.split("\n[dependencies]\n").nth(1).unwrap();
+    let dependencies = after.split("\n[").next().unwrap();
+    let names = dependencies.lines().filter(|line| !line.is_empty());
+    let names: Vec<&str> = names
+        .map(|line| line.split(['.', ' ']).next().unwrap())
+        .collect();
+
+    assert_eq!(
+        names,
+        [
+            "async-channel",
+            "gpui-kit",
+            "offleash-core",
+            "rust-i18n",
+            "semver",
+            "serde",
+            "serde_json",
+            "similar",
+            "thiserror",
+        ]
+    );
+}
+
 #[test]
 fn only_one_module_opens_the_database() {
     assert_only_in(CORE, r"Connection::open", &["database.rs"]);
