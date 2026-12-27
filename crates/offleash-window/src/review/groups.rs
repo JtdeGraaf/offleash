@@ -11,6 +11,7 @@ use rust_i18n::t;
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
+use crate::review::pages::WebPages;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 
 /// What the main part of the review shows.
@@ -254,7 +255,7 @@ impl LoadedReview {
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
         // It would take the place of the start page.
-        self.pages.stop_using();
+        self.pages.update(cx, WebPages::stop_using);
         self.show_page(Page::Overview, cx);
     }
 

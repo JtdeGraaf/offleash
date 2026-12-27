@@ -206,7 +206,7 @@ impl LoadedReview {
             // Without changes there is no start page, and a page that is used takes its place.
             return !matches!(live.page, Page::Overview)
                 || live.changes.files().is_empty()
-                || self.pages.is_used();
+                || self.pages.read(cx).is_used();
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);

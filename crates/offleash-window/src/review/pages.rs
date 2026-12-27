@@ -8,10 +8,12 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Entity, Global, InteractiveElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    App, ClickEvent, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use offleash_core::changes::Changes;
+use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
 use offleash_core::running::RunningError;
 use offleash_core::settings::WebApp;
@@ -23,9 +25,7 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::other_programs::{OtherPrograms, show_choices};
-use crate::review::live::LiveChanges;
-use crate::review::loaded::LoadedReview;
+use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::review::using_pages::UsedPages;
 use crate::sections::show_section_with;
 use crate::side_by_side::Pictures;
@@ -46,7 +46,7 @@ impl SharedWebApps {
     }
 }
 
-pub(super) struct ShownPages {
+pub struct WebPages {
     pub(super) source: Source,
     pub(super) programs: Entity<OtherPrograms>,
     /// Null when the user set up no app for this repository, or until that is known.
@@ -60,10 +60,117 @@ pub(super) struct ShownPages {
     pub(super) shown: Shown,
     /// Null while the user only looks.
     pub(super) used: Option<UsedPages>,
+    pub(super) on_comment: Box<OnComment>,
+}
+
+/// The user wants to write about this place.
+type OnComment = dyn Fn(PagePlace, &mut Window, &mut App);
+
+/// The browser of the user did not open, and why.
+pub struct NotOpened(pub String);
+
+impl EventEmitter<NotOpened> for WebPages {}
+
+impl WebPages {
+    pub fn new(
+        source: Source,
+        changes: &Changes,
+        programs: Entity<OtherPrograms>,
+        on_comment: impl Fn(PagePlace, &mut Window, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.subscribe(&programs, |pages, _, event, cx| {
+            if matches!(event, OtherProgramsEvent::Allowed) {
+                pages.go_on_after_yes(cx);
+            }
+        })
+        .detach();
+        // The servers would go on after the review.
+        cx.on_release(|pages, cx| {
+            pages.forget_pictures(cx);
+            drop(pages.stop());
+        })
+        .detach();
+        cx.on_app_quit(|pages, _| pages.stop()).detach();
+        let running = SharedWebApps::find(&source.data_folder, cx);
+        let pages = Self {
+            source,
+            programs,
+            app: None,
+            running,
+            used_by: UsedBy(cx.entity_id().as_u64()),
+            code: mark_of(changes),
+            busy_with: None,
+            shown: Shown::Nothing,
+            used: None,
+            on_comment: Box::new(on_comment),
+        };
+        pages.find_app(cx);
+        pages
+    }
+
+    fn find_app(&self, cx: &mut Context<Self>) {
+        let root = self.source.root.clone();
+        let settings = self.programs.read(cx).settings.web.clone();
+        let finding = run_in_background(cx, move || find_web_app(&root, &settings));
+        cx.spawn(async move |pages, cx| {
+            // Git tells about its problems elsewhere in the review.
+            let Ok(Some(app)) = finding.await else {
+                return;
+            };
+            let _ = pages.update(cx, |pages, cx| {
+                pages.app = Some(app);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stop(&self) -> impl Future<Output = ()> + use<> {
+        let used_by = self.used_by;
+        self.running.run(move |apps| apps.stop(used_by))
+    }
+
+    /// Without one there is nothing to show.
+    pub fn has_app(&self) -> bool {
+        self.app.is_some()
+    }
+
+    /// They need all the room then.
+    pub fn is_used(&self) -> bool {
+        self.used.is_some()
+    }
+
+    /// Whether the file changes how a page looks.
+    pub fn has_code(&self, path: &str, cx: &App) -> bool {
+        let settings = &self.programs.read(cx).settings.web;
+        let app = self.app.as_ref();
+        app.is_some_and(|app| app.has_page_code(path, settings))
+    }
+
+    /// Pictures of earlier code are then marked as old.
+    pub fn follow_code(&mut self, changes: &Changes, cx: &mut Context<Self>) {
+        self.code = mark_of(changes);
+        cx.notify();
+    }
+
+    /// Back to the pictures.
+    pub fn stop_using(&mut self, cx: &mut Context<Self>) {
+        self.used = None;
+        cx.notify();
+    }
+}
+
+fn mark_of(changes: &Changes) -> u64 {
+    let mut mark = DefaultHasher::new();
+    for change in changes.files() {
+        change.patch.hash(&mut mark);
+    }
+    mark.finish()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PageWork {
+pub(super) enum PageWork {
     Pictures,
     SignIn,
 }
@@ -95,69 +202,6 @@ impl From<RenderedPage> for PageInPictures {
     }
 }
 
-impl ShownPages {
-    pub(super) fn new(
-        source: Source,
-        changes: &Changes,
-        programs: Entity<OtherPrograms>,
-        cx: &mut Context<LoadedReview>,
-    ) -> Self {
-        let running = SharedWebApps::find(&source.data_folder, cx);
-        Self {
-            source,
-            programs,
-            app: None,
-            running,
-            used_by: UsedBy(cx.entity_id().as_u64()),
-            code: mark_of(changes),
-            busy_with: None,
-            shown: Shown::Nothing,
-            used: None,
-        }
-    }
-
-    /// The servers would go on after the review.
-    pub(super) fn stop(&self) -> impl Future<Output = ()> + use<> {
-        let used_by = self.used_by;
-        self.running.run(move |apps| apps.stop(used_by))
-    }
-
-    /// Without one there is nothing to show.
-    pub fn has_app(&self) -> bool {
-        self.app.is_some()
-    }
-
-    /// They need all the room then.
-    pub fn is_used(&self) -> bool {
-        self.used.is_some()
-    }
-
-    /// Whether the file changes how a page looks.
-    pub fn has_code(&self, path: &str, cx: &App) -> bool {
-        let settings = &self.programs.read(cx).settings.web;
-        let app = self.app.as_ref();
-        app.is_some_and(|app| app.has_page_code(path, settings))
-    }
-
-    /// Pictures of earlier code are then marked as old.
-    pub fn follow_code(&mut self, changes: &Changes) {
-        self.code = mark_of(changes);
-    }
-
-    /// Back to the pictures.
-    pub fn stop_using(&mut self) {
-        self.used = None;
-    }
-}
-
-fn mark_of(changes: &Changes) -> u64 {
-    let mut mark = DefaultHasher::new();
-    for change in changes.files() {
-        change.patch.hash(&mut mark);
-    }
-    mark.finish()
-}
-
 /// One line when it was the same before.
 fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
     let tell = |problem: &PageProblem| match problem {
@@ -175,37 +219,16 @@ fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
     before.into_iter().chain(now).collect()
 }
 
-impl ShownPages {
+impl WebPages {
     pub(super) fn forget_pictures(&mut self, cx: &mut App) {
         if let Shown::Pages(pages, _) = replace(&mut self.shown, Shown::Nothing) {
             pages.into_iter().for_each(|page| page.pictures.forget(cx));
         }
     }
-}
-
-impl LoadedReview {
-    pub(super) fn find_pages(live: &LiveChanges, cx: &mut Context<Self>) {
-        let (root, settings) = (
-            live.source.root.clone(),
-            live.settings.rendering.web.clone(),
-        );
-        let finding = run_in_background(cx, move || find_web_app(&root, &settings));
-        cx.spawn(async move |review, cx| {
-            // Git tells about its problems elsewhere in the review.
-            let Ok(Some(app)) = finding.await else {
-                return;
-            };
-            let _ = review.update(cx, |review, cx| {
-                review.pages.app = Some(app);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 
     /// Empty when there is no app to look at.
     pub(super) fn show_pictures(&self, cx: &Context<Self>) -> Div {
-        let Some(app) = &self.pages.app else {
+        let Some(app) = &self.app else {
             return div();
         };
         let quiet = cx.theme().muted_foreground;
@@ -214,26 +237,26 @@ impl LoadedReview {
                 .link()
                 .xsmall()
                 .label(text)
-                .on_click(cx.listener(move |review, _, _, cx| review.work_on_pages(work, cx)))
+                .on_click(cx.listener(move |pages, _, _, cx| pages.work_on_pages(work, cx)))
         };
         let make = |text: String| work("make pages", text, PageWork::Pictures);
-        let has_tried = matches!(self.pages.shown, Shown::Pages(..) | Shown::Problem(_));
-        let sign_in = (has_tried && self.pages.busy_with.is_none())
+        let has_tried = matches!(self.shown, Shown::Pages(..) | Shown::Problem(_));
+        let sign_in = (has_tried && self.busy_with.is_none())
             .then(|| work("sign in", t!("pages.sign_in").to_string(), PageWork::SignIn));
         let section = show_section_with(t!("pages.title").to_string(), sign_in, cx);
         let links = div().flex().gap_4();
-        let links = match self.pages.busy_with {
+        let links = match self.busy_with {
             Some(PageWork::Pictures) => links.text_color(quiet).child(t!("pages.busy").to_string()),
             Some(PageWork::SignIn) => links
                 .text_color(quiet)
                 .child(t!("pages.signing_in").to_string()),
-            None => match &self.pages.shown {
+            None => match &self.shown {
                 Shown::Nothing => {
                     let text = t!("pages.show", pages = app.pages.join(", "));
                     links.child(make(text.to_string()))
                 }
                 Shown::Question(_) => links,
-                Shown::Pages(_, code) if *code != self.pages.code => {
+                Shown::Pages(_, code) if *code != self.code => {
                     links.child(make(t!("pages.changed").to_string()))
                 }
                 Shown::Pages(..) | Shown::Problem(_) => {
@@ -241,7 +264,7 @@ impl LoadedReview {
                 }
             },
         };
-        let shown = match &self.pages.shown {
+        let shown = match &self.shown {
             Shown::Nothing => div(),
             Shown::Question(trust) => {
                 let commands = [&app.install, &app.start].map(|command| command.join(" "));
@@ -251,8 +274,8 @@ impl LoadedReview {
                     Trust::WorkOfOthers => t!("pages.work_of_others", commands = commands),
                     Trust::NotGiven | Trust::Given => t!("pages.not_trusted", commands = commands),
                 };
-                let no = cx.listener(|review, _, _, cx| {
-                    review.pages.shown = Shown::Nothing;
+                let no = cx.listener(|pages, _, _, cx| {
+                    pages.shown = Shown::Nothing;
                     cx.notify();
                 });
                 show_choices(&self.programs, "pages", text.to_string(), *trust, no)
@@ -281,8 +304,8 @@ impl LoadedReview {
         let problems = tell_problems(problems);
         let is_as_before = pictures.looks_the_same && problems.is_empty();
         let use_it = |page: String| {
-            cx.listener(move |review, _: &ClickEvent, window, cx| {
-                review.use_page(page.clone(), window, cx);
+            cx.listener(move |pages, _: &ClickEvent, window, cx| {
+                pages.use_page(page.clone(), window, cx);
             })
         };
         let open = Button::new(SharedString::from(format!("use page {page}")))
@@ -322,24 +345,24 @@ impl LoadedReview {
 
     pub(super) fn go_on_after_yes(&mut self, cx: &mut Context<Self>) {
         // Only when the pages asked for that yes.
-        if matches!(self.pages.shown, Shown::Question(_)) {
-            self.pages.shown = Shown::Nothing;
+        if matches!(self.shown, Shown::Question(_)) {
+            self.shown = Shown::Nothing;
             self.work_on_pages(PageWork::Pictures, cx);
         }
     }
 
     fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
-        let Some(app) = self.pages.app.clone() else {
+        let Some(app) = self.app.clone() else {
             return;
         };
-        self.pages.busy_with = Some(work);
+        self.busy_with = Some(work);
         let programs = self.programs.read(cx);
         let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
         let limits = programs.settings.limits();
-        let source = self.pages.source.clone();
-        let code = self.pages.code;
-        let used_by = self.pages.used_by;
-        let working = self.pages.running.run(move |apps| {
+        let source = self.source.clone();
+        let code = self.code;
+        let used_by = self.used_by;
+        let working = self.running.run(move |apps| {
             let review = AppInReview {
                 code: source.compared(),
                 app: &app,
@@ -355,12 +378,12 @@ impl LoadedReview {
             }
             apps.render(review)
         });
-        cx.spawn(async move |review, cx| {
+        cx.spawn(async move |pages, cx| {
             let answer: Result<PagesAnswer, RunningError> = working.await;
-            let _ = review.update(cx, |review, cx| {
-                review.pages.forget_pictures(cx);
-                review.pages.busy_with = None;
-                review.pages.shown = match answer {
+            let _ = pages.update(cx, |pages, cx| {
+                pages.forget_pictures(cx);
+                pages.busy_with = None;
+                pages.shown = match answer {
                     Ok(PagesAnswer::Rendered(pages)) => {
                         let pages = pages.into_iter().map(PageInPictures::from);
                         Shown::Pages(pages.collect(), code)
@@ -373,5 +396,14 @@ impl LoadedReview {
         })
         .detach();
         cx.notify();
+    }
+}
+
+impl Render for WebPages {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.used {
+            Some(used) => self.show_used(used, cx).into_any_element(),
+            None => self.show_pictures(cx).into_any_element(),
+        }
     }
 }
