@@ -31,6 +31,7 @@ use crate::jump::jump_to_line;
 use crate::peek::Peek;
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
+use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::pages::ShownPages;
@@ -58,6 +59,8 @@ pub struct LoadedReview {
     pub(super) previews: Previews,
     pub(super) rendered: RenderedFiles,
     pub(super) pages: ShownPages,
+    /// The picture that covers the page.
+    pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
     pub(super) is_following: bool,
     pub(super) notice: Option<SharedString>,
@@ -167,6 +170,7 @@ impl LoadedReview {
             previews: Previews::default(),
             rendered: RenderedFiles::new(cx),
             pages,
+            large: None,
             is_following: false,
             notice,
             not_refreshed: None,

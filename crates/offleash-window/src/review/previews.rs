@@ -9,7 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, IntoElement, ObjectFit,
+    AnyElement, App, Context, Div, Entity, Image, ImageFormat, Img, IntoElement, ObjectFit,
     ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px, rems,
 };
@@ -22,6 +22,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::comments::BetweenCode;
 use crate::error_text::ErrorText as _;
+use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
 use crate::review::parts::show_parts;
 
@@ -66,6 +67,22 @@ impl Previews {
             ShownPreview::Files(files) => Some(files),
             ShownPreview::Tree(_) => None,
         }
+    }
+
+    /// Before and now, with a title. Empty for anything but a picture.
+    pub(super) fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
+        let Some(files) = self.find_files(path) else {
+            return Vec::new();
+        };
+        let sides = [
+            (t!("preview.before"), &files.before),
+            (t!("preview.now"), &files.now),
+        ];
+        let sides = sides.into_iter().filter_map(|(title, file)| {
+            let file = file.as_ref()?;
+            Some((heading_of(&title, file), file.image.clone()?))
+        });
+        sides.collect()
     }
 
     /// Pictures stay in memory until they are let go of.
@@ -227,12 +244,19 @@ impl LoadedReview {
         let files = self.previews.find_files(path);
         let is_on_disk = self.is_live() && files.is_some_and(|files| files.now.is_some());
         let file = self.live.source.root.join(path.as_str());
+        let content = content.w_full();
+        let content = if files.is_some_and(ShownFiles::has_picture) {
+            let large = LargePicture::File(path.clone());
+            self.show_clickable(content, large, cx).into_any_element()
+        } else {
+            content.into_any_element()
+        };
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap_1()
-            .child(content.w_full())
+            .child(content)
             .children(is_on_disk.then(|| show_in_folder(path, file)))
     }
 
@@ -298,7 +322,7 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let picture = file.image.clone();
     let picture = picture.map(|image| show_box(Some(image), cx).flex_1().min_h_0());
-    let heading = format!("{title} · {}", text_for_size(file.size));
+    let heading = heading_of(title, file);
     div()
         .flex()
         .flex_col()
@@ -309,8 +333,34 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
         .children(picture)
 }
 
+fn heading_of(title: &str, file: &ShownFile) -> String {
+    format!("{title} · {}", text_for_size(file.size))
+}
+
+/// A picture as high as its place, with a title above it.
+pub(super) fn show_side(title: String, picture: Div, cx: &App) -> Div {
+    let title = div().text_color(cx.theme().muted_foreground).child(title);
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(title)
+        .child(picture.flex_1().min_h_0())
+}
+
 /// Null while the picture is being read.
 pub(super) fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
+    show_around(image.map(show_picture), cx)
+}
+
+/// Also makes a picture larger than it is.
+pub(super) fn show_large_box(image: Arc<Image>, cx: &App) -> Div {
+    show_around(Some(show_picture(image).size_full()), cx)
+}
+
+fn show_around(picture: Option<Img>, cx: &App) -> Div {
     let background = cx.theme().muted_foreground.opacity(BACKGROUND_STRENGTH);
     div()
         .relative()
@@ -324,12 +374,12 @@ pub(super) fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .children(image.map(show_picture)),
+                .children(picture),
         )
 }
 
 /// As large as fits, and never larger than it is.
-fn show_picture(image: Arc<Image>) -> impl IntoElement {
+fn show_picture(image: Arc<Image>) -> Img {
     img(image)
         .max_w_full()
         .max_h_full()

@@ -293,6 +293,7 @@ impl LoadedReview {
     /// Goes to a line between all changes when they are on screen, or else in its group. Code that is not among the
     /// changes opens below them.
     pub(super) fn show_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
+        self.large = None;
         self.remember_spot(cx);
         let live = &self.live;
         let position = live.as_shown_line(&position);

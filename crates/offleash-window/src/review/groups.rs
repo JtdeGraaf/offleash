@@ -298,6 +298,7 @@ impl LoadedReview {
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.large = None;
         self.leave_since_comments();
         let live = &mut self.live;
         live.page = page;

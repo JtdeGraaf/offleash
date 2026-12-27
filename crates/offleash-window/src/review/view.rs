@@ -155,6 +155,9 @@ impl LoadedReview {
                 review.close_search(cx);
                 return;
             }
+            if review.close_large(cx) {
+                return;
+            }
             // Escape is for the comment first.
             if review.comments.read(cx).draft_about().is_some() || review.peek.is_none() {
                 cx.propagate();
@@ -546,7 +549,14 @@ impl LoadedReview {
             .children(show_group_note(live, cx))
             .children(show_missing(live, cx))
             .children(self.show_search(cx))
-            .child(div().flex_1().min_h_0().child(page));
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(page)
+                    .children(self.show_large(cx)),
+            );
         let panels = v_resizable("review").child(resizable_panel().child(page));
         let below = self
             .peek

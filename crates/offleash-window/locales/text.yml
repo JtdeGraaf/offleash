@@ -302,6 +302,8 @@ preview:
     en: Before
   now:
     en: Now
+  close:
+    en: "Back to the review (Escape)"
   show_in_folder:
     en: Show in folder
   not_a_picture:
