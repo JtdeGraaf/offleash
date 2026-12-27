@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
+use crate::platform::without_path_mark;
 use crate::screen_thread::expect_slow_work_allowed;
 pub use crate::settings::grouping::{
     DatabaseScripts, GroupNames, GroupSize, GroupingSettings, Likeness, MentionSettings,
@@ -103,6 +104,7 @@ pub struct Settings {
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
     pub previews: PreviewSettings,
+    pub rendering: RenderingSettings,
     pub file_kinds: FileKinds,
     pub grouping: GroupingSettings,
     pub history: HistorySettings,
@@ -187,6 +189,14 @@ pub struct PreviewedType {
     pub files: GlobSet,
     /// In bytes. A larger one is not read.
     pub largest_file: u64,
+}
+
+/// Pictures of files, made by other programs on this PC.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RenderingSettings {
+    /// Only their files are opened with other programs. A repository can't put itself here.
+    pub trusted_repositories: Vec<PathBuf>,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.
@@ -283,6 +293,17 @@ impl SettingsFile {
         self.write_one("repositories", listed)
     }
 
+    pub fn trust_repository(&self, repository: &Path) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut trusted = self.read()?.rendering.trusted_repositories;
+        let repository = without_path_mark(&repository.to_string_lossy()).into();
+        if trusted.contains(&repository) {
+            return Ok(());
+        }
+        trusted.push(repository);
+        self.write_in("rendering", "trustedRepositories", json!(trusted))
+    }
+
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("sideBySide", Value::Bool(is_on))
     }
@@ -320,6 +341,11 @@ impl SettingsFile {
     /// The other settings of the group stay as they are.
     fn save_in(&self, group: &str, name: &str, value: Value) -> Result<(), SettingsError> {
         let _lock = self.lock()?;
+        self.write_in(group, name, value)
+    }
+
+    /// Only while it is locked.
+    fn write_in(&self, group: &str, name: &str, value: Value) -> Result<(), SettingsError> {
         // A mistake in the file is told about, and stays as the user wrote it.
         self.read()?;
         let mut own_values = self.read_own_values()?;

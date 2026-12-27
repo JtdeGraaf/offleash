@@ -18,6 +18,20 @@ pub enum Version {
     Branch { name: String, commit: String },
 }
 
+/// A version, and the branch it is compared with.
+#[derive(Debug, Clone, Copy)]
+pub struct Compared<'a> {
+    pub root: &'a Path,
+    pub version: &'a Version,
+    pub base: &'a str,
+}
+
+impl Compared<'_> {
+    pub(crate) fn find_start(&self) -> Result<Option<String>, GitError> {
+        self.version.find_start(self.root, self.base)
+    }
+}
+
 impl Version {
     pub fn of_branch(root: &Path, name: &str) -> Result<Self, GitError> {
         Ok(Self::Branch {
