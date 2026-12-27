@@ -65,6 +65,7 @@ enum LinkIn {
 }
 
 pub fn bind_keys(cx: &mut App) {
+    crate::review::live_page::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),

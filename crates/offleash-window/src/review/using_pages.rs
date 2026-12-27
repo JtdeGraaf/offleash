@@ -24,11 +24,20 @@ pub(super) enum UsedPages {
 pub(super) struct OpenPages {
     /// Null for a version that has no such app.
     sides: Sides<Option<Entity<ShownPage>>>,
+    /// The only one that is shown, so it is larger.
+    only: Option<Side>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Before,
+    Now,
 }
 
 impl OpenPages {
-    fn all(&self) -> impl Iterator<Item = &Entity<ShownPage>> {
-        self.sides.before.iter().chain(&self.sides.now)
+    fn all(&self) -> impl Iterator<Item = (Side, &Entity<ShownPage>)> {
+        let before = self.sides.before.iter().map(|page| (Side::Before, page));
+        before.chain(self.sides.now.iter().map(|page| (Side::Now, page)))
     }
 }
 
@@ -67,7 +76,7 @@ impl LoadedReview {
                         for page in sides.before.iter().chain(&sides.now) {
                             cx.observe(page, |_, _, cx| cx.notify()).detach();
                         }
-                        Some(UsedPages::Open(OpenPages { sides }))
+                        Some(UsedPages::Open(OpenPages { sides, only: None }))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         review.pages.forget(cx);
@@ -106,16 +115,13 @@ impl LoadedReview {
                 let back = show_action("page back", t!("pages.back").to_string());
                 let back = back.on_click(cx.listener(|review, _, _, cx| {
                     if let Some(UsedPages::Open(open)) = &review.pages.used {
-                        open.all().for_each(|page| page.read(cx).go_back());
+                        open.all().for_each(|(_, page)| page.read(cx).go_back());
                     }
                 }));
-                let OpenPages { sides } = open;
-                let before = sides.before.iter();
-                let before = before.map(|page| show_used_side(&t!("preview.before"), page, cx));
-                let now = sides.now.iter();
-                let now = now.map(|page| show_used_side(&t!("preview.now"), page, cx));
-                let sides = div().flex().items_start().gap_4().w_full();
-                let sides = sides.children(before).children(now);
+                let shown = open.all();
+                let shown = shown.filter(|(side, _)| open.only.is_none_or(|only| only == *side));
+                let sides = shown.map(|(side, page)| show_used_side(side, page, open, cx));
+                let sides = div().flex().items_start().gap_4().w_full().children(sides);
                 div()
                     .flex()
                     .flex_col()
@@ -129,9 +135,29 @@ impl LoadedReview {
     }
 }
 
-fn show_used_side(title: &str, page: &Entity<ShownPage>, cx: &Context<LoadedReview>) -> Div {
+fn show_used_side(
+    side: Side,
+    page: &Entity<ShownPage>,
+    open: &OpenPages,
+    cx: &Context<LoadedReview>,
+) -> Div {
+    let (id, title) = match side {
+        Side::Before => ("only before", t!("preview.before")),
+        Side::Now => ("only now", t!("preview.now")),
+    };
+    let (text, next) = match open.only {
+        Some(_) => (t!("pages.both"), None),
+        None => (t!("pages.only_this"), Some(side)),
+    };
+    let choose =
+        show_action(id, text.to_string()).on_click(cx.listener(move |review, _, _, cx| {
+            if let Some(UsedPages::Open(open)) = &mut review.pages.used {
+                open.only = next;
+                cx.notify();
+            }
+        }));
     let quiet = cx.theme().muted_foreground;
-    let title = div().flex_none().text_color(quiet).child(title.to_owned());
+    let title = div().flex_none().text_color(quiet).child(title.to_string());
     let shown = page.read(cx);
     let address = shown.address.clone();
     let address = div().flex_1().min_w_0().truncate().child(address);
@@ -142,7 +168,7 @@ fn show_used_side(title: &str, page: &Entity<ShownPage>, cx: &Context<LoadedRevi
         .flex_1()
         .min_w_0()
         .gap_1()
-        .child(heading.child(title).child(address))
+        .child(heading.child(title).child(address).child(choose))
         .child(page.clone())
 }
 

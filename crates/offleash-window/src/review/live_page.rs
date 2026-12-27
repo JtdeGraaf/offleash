@@ -1,30 +1,46 @@
 //! A page of a web app that the user can use. It shows the pictures of a browser, and passes on what the user does.
 
+mod typing;
+
 use std::mem::take;
 use std::sync::Arc;
 
-use async_channel::{Receiver, unbounded};
+use async_channel::{Receiver, Sender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _,
-    StyledImage as _, SvgRenderer, Window, canvas, div, img, px,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, FocusHandle, Focusable, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels, Point, Render,
+    RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _, SvgRenderer, Window,
+    canvas, div, img, px, rems,
 };
 use offleash_core::rendering::web::live::{Input, Listener, LiveEvent, LivePage, Spot};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 
+const KEY_CONTEXT: &str = "LivePage";
+/// For the bars above the page and the space below it.
+const REST_OF_WINDOW_REMS: f32 = 9.;
+/// They mean something else in Offleash, but the page has to get them.
+const KEYS_FOR_THE_PAGE: [&str; 4] = ["escape", "tab", "shift-tab", "ctrl-f"];
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(KEYS_FOR_THE_PAGE.map(|key| KeyBinding::new(key, NoAction {}, Some(KEY_CONTEXT))));
+}
+
 /// What comes from the browser, ready to show.
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
     Ended,
+    Copied(String),
 }
 
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
+    /// For what happens on the thread of the page.
+    news: Sender<News>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
     focus: FocusHandle,
@@ -38,9 +54,15 @@ pub(super) struct ShownPage {
     bounds: Bounds<Pixels>,
 }
 
+pub(super) struct Channel {
+    sender: Sender<News>,
+    news: Receiver<News>,
+}
+
 /// The browser works on another thread, and so does reading its pictures.
-pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Receiver<News>) {
+pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Channel) {
     let (sender, news) = unbounded();
+    let to_page = sender.clone();
     let listener = move |event| {
         let one = match event {
             LiveEvent::Picture(picture) => {
@@ -59,16 +81,23 @@ pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Receiver<News>) {
         // The page can be closed by now.
         let _ = sender.try_send(one);
     };
-    (Box::new(listener), news)
+    (
+        Box::new(listener),
+        Channel {
+            sender: to_page,
+            news,
+        },
+    )
 }
 
 impl ShownPage {
     pub(super) fn new(
         page: LivePage,
-        news: Receiver<News>,
+        channel: Channel,
         size: (usize, usize),
         cx: &mut Context<Self>,
     ) -> Self {
+        let Channel { sender, news } = channel;
         cx.spawn(async move |shown, cx| {
             while let Ok(one) = news.recv().await {
                 let is_open = shown.update(cx, |shown, cx| shown.take_over(one, cx));
@@ -81,6 +110,7 @@ impl ShownPage {
         cx.on_release(|shown, cx| shown.forget_picture(cx)).detach();
         Self {
             page: BackgroundStore::new(page, cx),
+            news: sender,
             is_pressed: false,
             focus: cx.focus_handle(),
             picture: None,
@@ -99,6 +129,8 @@ impl ShownPage {
             }
             News::Address(address) => self.address = address.into(),
             News::Ended => self.has_ended = true,
+            News::Copied(text) if text.is_empty() => {}
+            News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         }
         cx.notify();
     }
@@ -117,6 +149,18 @@ impl ShownPage {
 
     fn send(&self, input: Input) {
         drop(self.page.run(move |page| page.send(&input)));
+    }
+
+    /// What comes out of it is told later.
+    fn do_next(&self, work: impl FnOnce(&LivePage) -> Option<News> + Send + 'static) {
+        let news = self.news.clone();
+        let doing = self.page.run(move |page| {
+            if let Some(one) = work(page) {
+                // The page can be closed by now.
+                let _ = news.try_send(one);
+            }
+        });
+        drop(doing);
     }
 
     /// The page is drawn smaller or larger than it is.
@@ -167,13 +211,19 @@ impl Focusable for ShownPage {
 }
 
 impl Render for ShownPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ratio = self.size.0 as f32 / self.size.1 as f32;
+        let rest = rems(REST_OF_WINDOW_REMS).to_pixels(window.rem_size());
+        // Scrolling is for the page, so all of it has to be in the window.
+        let highest = window.viewport_size().height - rest;
         let shown = cx.entity();
         let place = canvas(
             |_, _, _| (),
-            move |bounds, (), _, cx| {
+            move |bounds, (), window, cx| {
                 shown.update(cx, |shown, _| shown.bounds = bounds);
+                let focus = shown.read(cx).focus.clone();
+                let input = ElementInputHandler::new(bounds, shown);
+                window.handle_input(&focus, input, cx);
             },
         );
         let picture = self.picture.clone();
@@ -188,9 +238,11 @@ impl Render for ShownPage {
         });
         div()
             .id("live page")
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .relative()
             .w_full()
+            .max_w(highest * ratio)
             .aspect_ratio(ratio)
             .border_1()
             .border_color(cx.theme().border)
@@ -200,6 +252,7 @@ impl Render for ShownPage {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_move(cx.listener(Self::move_to))
             .on_scroll(cx.listener(Self::scroll))
+            .on_key_down(cx.listener(Self::press_key))
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
             .children(ended)
