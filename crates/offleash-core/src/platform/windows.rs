@@ -1,11 +1,12 @@
 use std::fs::File;
 use std::io::{self, Stdout, Write as _};
-use std::os::windows::io::AsHandle as _;
+use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::{env, thread};
 
+use win32job::{ExtendedLimitInfo, Job};
 use winsafe::co::{CLSCTX, CLSID, COINIT, HRESULT};
 use winsafe::prelude::*;
 use winsafe::{CoCreateInstance, CoInitializeEx, IPersistFile, IShellLink, IUnknown};
@@ -21,6 +22,27 @@ const PATH_MARK: &str = r"\\?\";
 /// Without this Windows opens a console for every command, because the app has none itself.
 pub(crate) fn hide_console(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// A program with everything it starts. All of it stops when this is gone, also when Offleash was stopped by force.
+pub(crate) struct Family {
+    _job: Job,
+}
+
+impl Family {
+    pub(crate) fn start(command: &mut Command) -> io::Result<(Child, Self)> {
+        let job = Job::create_with_limit_info(ExtendedLimitInfo::new().limit_kill_on_job_close());
+        let job = job.map_err(io::Error::other)?;
+        let mut first = command.spawn()?;
+        if let Err(error) = job.assign_process(first.as_raw_handle() as isize) {
+            // It can have stopped already, and then there is nothing to stop.
+            if first.try_wait()?.is_none() {
+                first.kill()?;
+                return Err(io::Error::other(error));
+            }
+        }
+        Ok((first, Self { _job: job }))
+    }
 }
 
 /// How the file of a program can be called. `code` is `code.cmd`.

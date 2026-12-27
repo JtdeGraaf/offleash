@@ -4,10 +4,11 @@ use std::io::{self, ErrorKind, Stdout};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::{env, thread};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::{Pid, Signal, kill_process_group};
 
 const MAY_RUN: u32 = 0o111;
 /// Each of them names a screen.
@@ -20,6 +21,24 @@ const ICON: &str = include_str!("../../../offleash-window/assets/icon/offleash.s
 
 /// Linux opens no console.
 pub(crate) fn hide_console(_: &mut Command) {}
+
+/// A program with everything it starts. All of it stops when this is gone.
+pub(crate) struct Family(Pid);
+
+impl Family {
+    pub(crate) fn start(command: &mut Command) -> io::Result<(Child, Self)> {
+        let first = command.process_group(0).spawn()?;
+        let family = Self(Pid::from_child(&first));
+        Ok((first, family))
+    }
+}
+
+impl Drop for Family {
+    fn drop(&mut self) {
+        // This fails when all of it has stopped already.
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}
 
 /// How the file of a program can be called.
 pub(crate) fn file_names(program: &str) -> Vec<String> {

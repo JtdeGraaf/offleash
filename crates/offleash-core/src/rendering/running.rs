@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::platform::Family;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::rendering::RenderingError;
 
@@ -36,10 +37,8 @@ pub fn make_command(
 
 /// What the program says. `name` is what the user calls it.
 pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String, RenderingError> {
-    let running = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    // Godot and many others only start another program, which has to stop too when it takes too long.
+    let (running, _family) = Family::start(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|error| failed(name, &error.to_string()))?;
     match take_answer_within(running, longest) {
         Ok(said) => Ok(String::from_utf8_lossy(&said).into_owned()),
