@@ -27,6 +27,7 @@ pub mod look;
 pub mod mcp;
 pub mod messages;
 pub mod moved;
+pub mod named_places;
 pub mod news;
 pub mod next_review;
 pub mod next_step;
