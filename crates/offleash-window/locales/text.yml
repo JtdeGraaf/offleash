@@ -360,6 +360,10 @@ pages:
     en: "Only this one"
   both:
     en: "Show both"
+  ok:
+    en: "OK"
+  cancel:
+    en: "Cancel"
   stopped:
     en: "The browser stopped. Go back to the review, and open the page again."
   sign_in:

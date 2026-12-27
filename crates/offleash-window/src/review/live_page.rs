@@ -1,5 +1,6 @@
 //! A page of a web app that the user can use. It shows the pictures of a browser, and passes on what the user does.
 
+mod asking;
 mod typing;
 
 use std::mem::take;
@@ -14,7 +15,10 @@ use gpui_kit::{
     RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _, SvgRenderer, Window,
     canvas, div, img, px, rems,
 };
-use offleash_core::rendering::web::live::{Input, Listener, LiveEvent, LivePage, Spot};
+use offleash_core::rendering::web::elements::{Choices, Pointed, Target};
+use offleash_core::rendering::web::live::{
+    Answerer, Input, Listener, LiveEvent, LivePage, Question, Spot,
+};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
@@ -33,14 +37,21 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
+    Question(Question),
+    Answered,
     Ended,
+    Pointed(Pointed),
     Copied(String),
 }
 
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
+    answerer: BackgroundStore<Answerer>,
     /// For what happens on the thread of the page.
     news: Sender<News>,
+    /// The list that is open, and how to find it again.
+    choosing: Option<(Target, Choices)>,
+    question: Option<Question>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
     focus: FocusHandle,
@@ -74,8 +85,8 @@ pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Channel) {
                 News::Picture(picture)
             }
             LiveEvent::Address(address) => News::Address(address),
-            // The next step shows them.
-            LiveEvent::Question(_) | LiveEvent::Answered => return,
+            LiveEvent::Question(question) => News::Question(question),
+            LiveEvent::Answered => News::Answered,
             LiveEvent::Ended => News::Ended,
         };
         // The page can be closed by now.
@@ -109,8 +120,11 @@ impl ShownPage {
         .detach();
         cx.on_release(|shown, cx| shown.forget_picture(cx)).detach();
         Self {
+            answerer: BackgroundStore::new(page.answerer(), cx),
             page: BackgroundStore::new(page, cx),
             news: sender,
+            choosing: None,
+            question: None,
             is_pressed: false,
             focus: cx.focus_handle(),
             picture: None,
@@ -128,7 +142,13 @@ impl ShownPage {
                 self.picture = Some(picture);
             }
             News::Address(address) => self.address = address.into(),
+            News::Question(question) => self.question = Some(question),
+            News::Answered => self.question = None,
             News::Ended => self.has_ended = true,
+            News::Pointed(pointed) => {
+                let choices = pointed.choices;
+                self.choosing = choices.map(|choices| (pointed.target, choices));
+            }
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         }
@@ -181,8 +201,13 @@ impl ShownPage {
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         cx.stop_propagation();
+        if self.question.is_some() {
+            return;
+        }
+        self.choosing = None;
         self.is_pressed = true;
-        self.send(Input::Press(self.spot(event.position), event.click_count));
+        let (spot, clicks) = (self.spot(event.position), event.click_count);
+        self.do_next(move |page| page.press(spot, clicks).map(News::Pointed));
     }
 
     /// Also outside of the page, after it was pressed inside.
@@ -255,6 +280,8 @@ impl Render for ShownPage {
             .on_key_down(cx.listener(Self::press_key))
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
+            .children(self.show_choices(cx))
+            .children(self.show_question(cx))
             .children(ended)
     }
 }
