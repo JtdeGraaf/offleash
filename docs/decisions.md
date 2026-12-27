@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Types are links too, and a guess says that it is one
+
+A click on a type shows its declaration, and a click on a declaration shows where the type is used. Each language says in
+`symbols.scm` where a type can be mentioned (`@mention`). When only the name of a method fits, Offleash shows the places
+and says it isn't sure, also when there is one.
+**Why:** a tester clicked `problems.is_empty()` and got `Inbox::is_empty`, without a word that it was a guess. Reading new
+code also starts with its types, and those could not be clicked.
+
 ## 2026-12-27 · F8 goes to what comes next, also when nobody asks for the user
 
 F8 goes to a question, then to an answer, and then to the next review that is ready. It opens at the comment itself.

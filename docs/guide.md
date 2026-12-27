@@ -13,8 +13,8 @@ The basics are in the [README](../README.md). This is the rest.
 | Alt+C | Comment on this change. On the start page: on all changes |
 | F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search |
-| Click on a name | Show its code under the line |
-| Ctrl+click on a name | Go to its code |
+| Click on a method or a type | Show its code under the line. On the line that declares it: show where it is used |
+| Ctrl+click on a method or a type | Go to its code |
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select lines to comment on |
 | Escape | Close what is open |

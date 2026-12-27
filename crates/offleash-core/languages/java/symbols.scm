@@ -41,3 +41,8 @@
 (interface_declaration
   name: (identifier) @child.name
   (extends_interfaces (type_list (_) @child.parent)))
+
+(type_identifier) @mention
+(method_invocation object: (identifier) @mention)
+(field_access object: (identifier) @mention)
+(method_reference . (identifier) @mention)

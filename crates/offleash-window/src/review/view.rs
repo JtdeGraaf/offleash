@@ -24,7 +24,7 @@ use rust_i18n::t;
 use crate::comments::{BetweenCode, Comments};
 use crate::jump::jump_to_line;
 use crate::notice::{show_closable_notice, show_notice};
-use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
+use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
@@ -357,11 +357,9 @@ impl LoadedReview {
                     .into_any_element(),
                 div().into_any_element(),
             ),
-            PeekContent::Choice(places, way) => (
-                div()
-                    .child(t!("review.places", count = places.len()).to_string())
-                    .into_any_element(),
-                show_choice(places, *way, peek.under.clone(), height, cx).into_any_element(),
+            PeekContent::Choice(choice) => (
+                div().child(choice.title()).into_any_element(),
+                show_choice(choice, peek.under.clone(), height, cx).into_any_element(),
             ),
             PeekContent::File(state) => {
                 let path = state.read(cx).files()[0].path().clone();
@@ -795,14 +793,14 @@ pub(super) fn show_message(text: SharedString) -> AnyElement {
 }
 
 fn show_choice(
-    places: &[FoundPlace],
-    way: WayToOpen,
+    choice: &PlaceChoice,
     under: Option<DiffLinePosition>,
     height: Pixels,
     cx: &Context<LoadedReview>,
 ) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
-    let buttons = places.iter().enumerate().map(|(number, found)| {
+    let way = choice.way;
+    let buttons = choice.places.iter().enumerate().map(|(number, found)| {
         let (chosen, under) = (found.place.clone(), under.clone());
         let name = found.place.path.rsplit('/').next().unwrap_or_default();
         let place = format!("{name}:{}", found.place.line);

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Entity, SharedString};
-use offleash_core::index::Place;
+use offleash_core::index::{Place, Target};
 use offleash_core::look::Source;
 use offleash_core::origin::LineHistory;
 use rust_i18n::t;
@@ -21,12 +21,31 @@ pub struct Peek {
 
 pub enum PeekContent {
     Message(SharedString),
-    /// Several places, and what happens with the one the reader picks.
-    Choice(Rc<[FoundPlace]>, WayToOpen),
+    Choice(PlaceChoice),
     /// Where the line above it comes from.
     Commits(ShownCommits),
     /// A whole file.
     File(Entity<DiffState>),
+}
+
+/// Places the reader picks from.
+#[derive(Clone)]
+pub struct PlaceChoice {
+    pub places: Rc<[FoundPlace]>,
+    /// Only their name fits.
+    pub is_guess: bool,
+    /// What happens with the one they pick.
+    pub way: WayToOpen,
+}
+
+impl PlaceChoice {
+    pub fn title(&self) -> String {
+        let count = self.places.len();
+        if self.is_guess {
+            return t!("review.guessed_places", count = count).to_string();
+        }
+        t!("review.places", count = count).to_string()
+    }
 }
 
 pub struct FoundPlace {
@@ -54,7 +73,11 @@ impl PeekContent {
     pub fn show(read: ReadCode, lines_above: usize, cx: &mut App) -> Self {
         match read {
             ReadCode::Nothing(text) => Self::Message(text),
-            ReadCode::Choice(places, way) => Self::Choice(places.into(), way),
+            ReadCode::Choice(places, is_guess, way) => Self::Choice(PlaceChoice {
+                places: places.into(),
+                is_guess,
+                way,
+            }),
             ReadCode::File(files, position) => Self::File(cx.new(|cx| {
                 let mut state = DiffState::new(files, cx);
                 jump_to_line(&mut state, &position, lines_above, cx);
@@ -90,13 +113,15 @@ impl PeekContent {
 pub enum ReadCode {
     /// With the reason.
     Nothing(SharedString),
-    Choice(Vec<FoundPlace>, WayToOpen),
+    /// With whether it is a guess.
+    Choice(Vec<FoundPlace>, bool, WayToOpen),
     /// A whole file, and the line it is about.
     File(Vec<DiffFile>, DiffLinePosition),
 }
 
 impl ReadCode {
-    pub fn choice(source: &Source, places: Vec<Place>, way: WayToOpen) -> Self {
+    pub fn choice(source: &Source, target: Target, way: WayToOpen) -> Self {
+        let Target { places, is_guess } = target;
         let paths: BTreeSet<String> = places.iter().map(|place| place.path.clone()).collect();
         // The places say enough without their code.
         let files: HashMap<String, Vec<u8>> = source
@@ -113,7 +138,7 @@ impl ReadCode {
             code: code_at(&place).unwrap_or_default().into(),
             place,
         });
-        Self::Choice(found.collect(), way)
+        Self::Choice(found.collect(), is_guess, way)
     }
 
     pub fn at(source: &Source, place: &Place) -> Self {

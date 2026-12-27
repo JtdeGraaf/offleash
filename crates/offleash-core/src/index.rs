@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use crate::files::list_files;
 use crate::git::GitError;
 use crate::language::{Language, Languages};
-use crate::symbols::{Call, Inheritance, Method, Receiver, Symbols, read_symbols};
+use crate::symbols::{Call, Inheritance, Mention, Method, Receiver, Symbols, Type, read_symbols};
 use crate::version::Version;
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
@@ -26,6 +26,8 @@ pub struct Index {
     files: BTreeMap<String, Symbols>,
     declared_in: HashMap<String, BTreeSet<String>>,
     called_in: HashMap<String, BTreeSet<String>>,
+    /// Names that can be one of a type.
+    mentioned_in: HashMap<String, BTreeSet<String>>,
     /// Where types extend or implement a type, by its name.
     inherited_in: HashMap<String, BTreeSet<String>>,
 }
@@ -37,9 +39,12 @@ pub struct IndexUpdate {
     files: Vec<(String, Symbols)>,
 }
 
-struct Target {
-    places: Vec<Place>,
-    is_guess: bool,
+/// What a name leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub places: Vec<Place>,
+    /// Only the name fits, so it can be something else.
+    pub is_guess: bool,
 }
 
 impl Target {
@@ -65,6 +70,7 @@ impl Index {
             files: BTreeMap::new(),
             declared_in: HashMap::new(),
             called_in: HashMap::new(),
+            mentioned_in: HashMap::new(),
             inherited_in: HashMap::new(),
         }
     }
@@ -138,6 +144,9 @@ impl Index {
         for call in &symbols.calls {
             forget(&mut self.called_in, &call.name, path);
         }
+        for mention in &symbols.mentions {
+            forget(&mut self.mentioned_in, &mention.name, path);
+        }
         for inheritance in &symbols.inheritances {
             forget(&mut self.inherited_in, &inheritance.parent, path);
         }
@@ -152,18 +161,58 @@ impl Index {
         self.names_in(path, line)
             .filter(move |name| match name {
                 Name::Called(call) => !self.find_definitions(path, call).is_empty(),
-                Name::Declared(_) => true,
+                Name::Mentioned(mention) => {
+                    !self.find_declared_type(path, &mention.name).is_empty()
+                }
+                Name::Declared(_) | Name::DeclaredType(_) => true,
             })
             .map(|name| name.columns())
     }
 
-    /// Where the name at a position leads: from a call to its method, from a method to its callers.
-    pub fn follow_link(&self, path: &str, line: usize, column: usize) -> Vec<Place> {
+    /// Where the name at a position leads: from a call to its method and from a method to its callers, and the same for
+    /// a type and where it is used.
+    pub fn follow_link(&self, path: &str, line: usize, column: usize) -> Target {
         match self.name_at(path, line, column) {
-            Some(Name::Called(call)) => self.find_definitions(path, call),
-            Some(Name::Declared(method)) => self.find_callers(path, method),
-            None => Vec::new(),
+            Some(Name::Called(call)) => self.find_target(path, call),
+            Some(Name::Declared(method)) => Target::sure(self.find_callers(path, method)),
+            Some(Name::DeclaredType(declared)) => Target::sure(self.find_mentions(path, declared)),
+            Some(Name::Mentioned(mention)) => {
+                Target::sure(self.find_declared_type(path, &mention.name))
+            }
+            None => Target::sure(Vec::new()),
         }
+    }
+
+    /// Without what only adds to it, such as an `impl`.
+    fn find_declared_type(&self, from: &str, name: &str) -> Vec<Place> {
+        let mut places = self.types_where(name, |declared| !declared.is_addition);
+        places.retain(|place| self.can_call(from, &place.path));
+        // The closest one is meant when the name is used more than once.
+        if let Some(own) = places.iter().find(|place| place.path == from) {
+            return vec![own.clone()];
+        }
+        places
+    }
+
+    /// One place for each line.
+    fn find_mentions(&self, path: &str, declared: &Type) -> Vec<Place> {
+        let own = Place {
+            path: path.to_owned(),
+            line: declared.line,
+        };
+        let mentioning = self.mentioned_in.get(&declared.name).into_iter().flatten();
+        let places: BTreeSet<Place> = mentioning
+            .filter(|from| self.find_declared_type(from, &declared.name).contains(&own))
+            .flat_map(|from| {
+                let mentions = self.files[from].mentions.iter();
+                let mentions = mentions.filter(|mention| mention.name == declared.name);
+                mentions.map(|mention| Place {
+                    path: from.clone(),
+                    line: mention.line,
+                })
+            })
+            .collect();
+        places.into_iter().filter(|place| *place != own).collect()
     }
 
     fn name_at(&self, path: &str, line: usize, column: usize) -> Option<Name<'_>> {
@@ -176,7 +225,16 @@ impl Index {
             let calls = symbols.calls.iter().filter(move |call| call.line == line);
             let methods = symbols.methods.iter();
             let methods = methods.filter(move |method| method.line == line);
-            calls.map(Name::Called).chain(methods.map(Name::Declared))
+            let types = symbols.types.iter();
+            let types = types.filter(move |one| one.line == line && !one.is_addition);
+            let mentions = symbols.mentions.iter();
+            let mentions = mentions.filter(move |mention| mention.line == line);
+            // The first one that fits is followed, and a new object is a call as well as a type.
+            calls
+                .map(Name::Called)
+                .chain(methods.map(Name::Declared))
+                .chain(types.map(Name::DeclaredType))
+                .chain(mentions.map(Name::Mentioned))
         })
     }
 
@@ -448,6 +506,10 @@ impl Index {
     }
 
     fn find_type(&self, name: &str) -> Vec<Place> {
+        self.types_where(name, |_| true)
+    }
+
+    fn types_where(&self, name: &str, accepts: impl Fn(&Type) -> bool) -> Vec<Place> {
         self.declared_in
             .get(name)
             .into_iter()
@@ -456,7 +518,7 @@ impl Index {
                 self.files[path]
                     .types
                     .iter()
-                    .filter(|declared| declared.name == name)
+                    .filter(|declared| declared.name == name && accepts(declared))
                     .map(|declared| Place {
                         path: path.clone(),
                         line: declared.line,
@@ -566,6 +628,9 @@ impl Index {
         for call in &symbols.calls {
             remember(&mut self.called_in, &call.name, path);
         }
+        for mention in &symbols.mentions {
+            remember(&mut self.mentioned_in, &mention.name, path);
+        }
         for inheritance in &symbols.inheritances {
             remember(&mut self.inherited_in, &inheritance.parent, path);
         }
@@ -627,6 +692,8 @@ fn read_file(root: &Path, path: &str, languages: &Languages) -> Option<Symbols> 
 enum Name<'a> {
     Called(&'a Call),
     Declared(&'a Method),
+    DeclaredType(&'a Type),
+    Mentioned(&'a Mention),
 }
 
 impl Name<'_> {
@@ -634,6 +701,8 @@ impl Name<'_> {
         let (start, name) = match self {
             Name::Called(call) => (call.column, &call.name),
             Name::Declared(method) => (method.column, &method.name),
+            Name::DeclaredType(declared) => (declared.column, &declared.name),
+            Name::Mentioned(mention) => (mention.column, &mention.name),
         };
         start..start + name.len()
     }

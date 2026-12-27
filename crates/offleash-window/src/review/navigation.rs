@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
 use gpui_kit::{App, Context, Entity};
@@ -12,7 +11,7 @@ use crate::background::run_in_background;
 use crate::comments::ShownAbout;
 use crate::error_text::ErrorText as _;
 use crate::jump::jump_to_line;
-use crate::peek::{FoundPlace, Peek, PeekContent, ReadCode, WayToOpen, position_of};
+use crate::peek::{Peek, PeekContent, PlaceChoice, ReadCode, WayToOpen, position_of};
 use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::scroll_to_top;
@@ -27,7 +26,7 @@ pub(super) struct Spot {
 
 enum OpenedSpot {
     Code(Place),
-    Choice(Rc<[FoundPlace]>, WayToOpen),
+    Choice(PlaceChoice),
 }
 
 /// The page moved up to show what opened under a line.
@@ -237,20 +236,20 @@ impl LoadedReview {
     ) {
         let live = &self.live;
         let line = position.position();
-        let places = live
+        let target = live
             .index
             .follow_link(line.path(), line.line(), position.offset());
-        match places.as_slice() {
+        match target.places.as_slice() {
             [] => {
                 let content = PeekContent::Message(t!("review.no_usages").to_string().into());
                 self.open_peek(Peek { content, under });
             }
-            [place] => {
+            [place] if !target.is_guess => {
                 self.open_place(place, way, under, cx);
                 return;
             }
             _ => {
-                let read = move |source: &Source| ReadCode::choice(source, places, way);
+                let read = move |source: &Source| ReadCode::choice(source, target, way);
                 self.read_and_open(read, 0, under, cx);
             }
         }
@@ -444,7 +443,7 @@ impl LoadedReview {
                     path: file.read(cx).files().first()?.path().to_string(),
                     line: top(file).map_or(1, |top| top.line()),
                 }),
-                PeekContent::Choice(places, way) => OpenedSpot::Choice(places.clone(), *way),
+                PeekContent::Choice(choice) => OpenedSpot::Choice(choice.clone()),
                 PeekContent::Message(_) | PeekContent::Commits(_) => return None,
             };
             Some((opened, peek.under.clone()))
@@ -506,8 +505,8 @@ impl LoadedReview {
             Some((OpenedSpot::Code(place), under)) => {
                 self.read_and_open(move |source| ReadCode::at(source, &place), 0, under, cx);
             }
-            Some((OpenedSpot::Choice(places, way), under)) => self.open_peek(Peek {
-                content: PeekContent::Choice(places, way),
+            Some((OpenedSpot::Choice(choice), under)) => self.open_peek(Peek {
+                content: PeekContent::Choice(choice),
                 under,
             }),
             None => {}

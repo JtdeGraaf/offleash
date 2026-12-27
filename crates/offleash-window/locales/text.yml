@@ -710,6 +710,8 @@ review:
     en: Go to this change
   places:
     en: "%{count} places"
+  guessed_places:
+    en: "Not sure, only the name is the same: %{count}"
   close:
     en: Close
   file_not_read:

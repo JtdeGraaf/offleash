@@ -1,5 +1,5 @@
-(impl_item type: (type_identifier) @type.name) @type
-(impl_item type: (generic_type type: (type_identifier) @type.name)) @type
+(impl_item type: (type_identifier) @type.name) @type @type.addition
+(impl_item type: (generic_type type: (type_identifier) @type.name)) @type @type.addition
 (trait_item name: (type_identifier) @type.name) @type
 
 (function_item name: (identifier) @method.name) @method
@@ -39,3 +39,7 @@
 
 (const_item name: (identifier) @constant.name)
 (static_item name: (identifier) @constant.name)
+
+(type_identifier) @mention
+(scoped_identifier path: (identifier) @mention)
+(scoped_type_identifier path: (identifier) @mention)

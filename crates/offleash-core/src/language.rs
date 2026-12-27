@@ -11,7 +11,7 @@ use crate::settings::read_exact_file_patterns;
 static LANGUAGE_FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages");
 const DESCRIPTION_FILE: &str = "language.json";
 /// The names a symbols query can use, which `symbols.rs` reads. A name with a dot is a part of the whole.
-const SYMBOL_CAPTURES: [&str; 12] = [
+const SYMBOL_CAPTURES: [&str; 14] = [
     "type",
     "type.name",
     "constant.name",
@@ -23,6 +23,8 @@ const SYMBOL_CAPTURES: [&str; 12] = [
     "method.name",
     "call.name",
     "call.new",
+    "mention",
+    "type.addition",
     "call.receiver",
 ];
 /// What the quiet queries call the code they find.
