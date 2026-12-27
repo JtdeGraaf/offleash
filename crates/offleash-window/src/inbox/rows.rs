@@ -12,9 +12,10 @@ use offleash_core::comments::CommentCounts;
 use offleash_core::inbox::{Entry, Worktree};
 use offleash_core::next_step::{NextStep, Standing};
 use offleash_core::pull_requests::PullRequest;
+use offleash_core::saved_reviews::ReviewSoFar;
 use rust_i18n::t;
 
-use crate::inbox::{Found, Inbox, ReviewSoFar, WorktreeOpened, ticket_text, worktree_name};
+use crate::inbox::{Found, Inbox, WorktreeOpened, ticket_text, worktree_name};
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::sections::show_section;
 use crate::session::{show_status, status_hint};

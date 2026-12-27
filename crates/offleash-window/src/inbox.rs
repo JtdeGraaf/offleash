@@ -1,6 +1,6 @@
 mod rows;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -16,15 +16,14 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, rems,
 };
 use offleash_core::change_size::ChangeSizes;
-use offleash_core::comments::{CommentCounts, CommentStore, WaitsForUser, WorktreeKey};
+use offleash_core::comments::{CommentCounts, WaitsForUser};
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
 use offleash_core::next_step::{NextStep, Standing};
 use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
-use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
-use offleash_core::sessions::{LinkedSession, Sessions};
+use offleash_core::saved_reviews::{ReviewSoFar, SavedReviews};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use offleash_core::updates::{current_version, fill_in_problem_link};
 use rust_i18n::t;
@@ -77,41 +76,6 @@ struct ReadPullRequests {
     problem: Option<SharedString>,
 }
 
-/// What the user did with a worktree.
-#[derive(Clone)]
-struct ReviewSoFar {
-    /// The AI session that opened it.
-    session: Option<LinkedSession>,
-    /// It is someone else's pull request.
-    is_someone_elses: bool,
-    comments: CommentCounts,
-    /// With when it was on screen. Null for one that never was.
-    progress: Option<(Progress, SystemTime)>,
-}
-
-/// The reviews of all worktrees, as they are saved.
-#[derive(Default)]
-struct SavedReviews {
-    comments: HashMap<WorktreeKey, CommentCounts>,
-    others_pull_requests: HashSet<WorktreeKey>,
-    progress: ProgressByBranch,
-    sessions: HashMap<WorktreeKey, LinkedSession>,
-}
-
-impl SavedReviews {
-    fn of(&self, worktree: &Worktree) -> Option<ReviewSoFar> {
-        let key = WorktreeKey::find(&worktree.path)?;
-        let comments = self.comments.get(&key).copied().unwrap_or_default();
-        let branch = worktree.branch.clone().unwrap_or_default();
-        Some(ReviewSoFar {
-            session: self.sessions.get(&key).cloned(),
-            is_someone_elses: self.others_pull_requests.contains(&key),
-            comments,
-            progress: self.progress.get(&(key, branch)).copied(),
-        })
-    }
-}
-
 impl Found {
     fn take_over(&mut self, folder: &Path, read: Result<ReadRepository, SharedString>) {
         for (known, last_read) in &mut self.repositories {
@@ -159,16 +123,14 @@ impl Found {
     }
 
     fn standing_of(&self, worktree: &Worktree) -> Standing {
-        let review = self.review_of(worktree);
-        let session = review.and_then(|review| review.session.as_ref());
-        Standing {
-            comments: review.map(|review| review.comments).unwrap_or_default(),
-            session: session.and_then(|session| session.status),
-            progress: review.and_then(|review| review.progress),
-            size: self
-                .read_repositories()
-                .find_map(|read| read.sizes.of(worktree)),
-        }
+        let mut read = self.read_repositories();
+        let size = read.find_map(|read| read.sizes.of(worktree));
+        let unknown = Standing {
+            size,
+            ..Standing::default()
+        };
+        self.review_of(worktree)
+            .map_or(unknown, |review| review.standing(size))
     }
 
     /// Of the worktree that needs the user most.
@@ -610,22 +572,7 @@ fn read_settings_and_reviews(
     data_folder: &Path,
 ) -> Result<(Settings, SavedReviews), SettingsError> {
     let settings = SettingsFile::in_folder(data_folder).read()?;
-    // What can't be read is told about when the worktree is opened.
-    let comments = CommentStore::open(data_folder).ok();
-    let comments = comments.as_ref();
-    let reviews = SavedReviews {
-        comments: comments
-            .and_then(|store| store.count_by_worktree().ok())
-            .unwrap_or_default(),
-        others_pull_requests: comments
-            .and_then(|store| store.read_pull_request_reviews().ok())
-            .unwrap_or_default(),
-        progress: read_progress(data_folder).unwrap_or_default(),
-        sessions: Sessions::open(data_folder)
-            .and_then(|sessions| sessions.by_worktree())
-            .unwrap_or_default(),
-    };
-    Ok((settings, reviews))
+    Ok((settings, SavedReviews::read(data_folder)))
 }
 
 fn read_aside(
