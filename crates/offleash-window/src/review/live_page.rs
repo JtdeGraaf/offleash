@@ -5,6 +5,7 @@ mod typing;
 
 use std::mem::take;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
@@ -13,11 +14,11 @@ use gpui_kit::{
     Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels,
     Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _,
-    SvgRenderer, Window, canvas, div, img, px, rems,
+    SvgRenderer, Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use offleash_core::rendering::web::elements::{Pointed, Target};
 use offleash_core::rendering::web::live::{
-    Answerer, Input, Listener, LiveEvent, LivePage, Question, Spot,
+    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
 };
 use rust_i18n::t;
 
@@ -25,8 +26,8 @@ use crate::background::BackgroundStore;
 use crate::review::live_page::asking::OpenList;
 
 const KEY_CONTEXT: &str = "LivePage";
-/// For the bars above the page and the space below it.
-const REST_OF_WINDOW_REMS: f32 = 9.;
+/// While the user drags the edge of the window, the page would only fall behind.
+const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
 const KEYS_FOR_THE_PAGE: [&str; 4] = ["escape", "tab", "shift-tab", "ctrl-f"];
 
@@ -45,6 +46,7 @@ pub(super) enum News {
     Did(Did),
     Pointed(Pointed),
     Copied(String),
+    Resized(PageSize),
     /// Whether what the user clicked in the other version is here too.
     Followed(bool),
 }
@@ -78,8 +80,12 @@ pub(super) struct ShownPage {
     picture: Option<Arc<RenderImage>>,
     pub(super) address: SharedString,
     has_ended: bool,
-    /// Width and height, in its own pixels.
-    size: (usize, usize),
+    size: PageSize,
+    /// What the page was asked to be. The same as `size` soon after.
+    wanted: PageSize,
+    /// In pixels of the page. Null when it is as wide as the room there is for it.
+    width: Option<usize>,
+    resizing: Option<Task<()>>,
     /// Where it was drawn last.
     bounds: Bounds<Pixels>,
 }
@@ -124,7 +130,7 @@ impl ShownPage {
     pub(super) fn new(
         page: LivePage,
         channel: Channel,
-        size: (usize, usize),
+        size: PageSize,
         cx: &mut Context<Self>,
     ) -> Self {
         let Channel { sender, news } = channel;
@@ -151,6 +157,9 @@ impl ShownPage {
             address: SharedString::default(),
             has_ended: false,
             size,
+            wanted: size,
+            width: None,
+            resizing: None,
             bounds: Bounds::default(),
         }
     }
@@ -172,6 +181,7 @@ impl ShownPage {
             },
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            News::Resized(size) => self.size = size,
             News::Followed(is_here) => self.is_lost = !is_here,
         }
         cx.notify();
@@ -240,10 +250,35 @@ impl ShownPage {
         }
     }
 
-    /// The page is drawn smaller or larger than it is.
+    pub(super) fn set_width(&mut self, width: Option<usize>, cx: &mut Context<Self>) {
+        self.width = width;
+        cx.notify();
+    }
+
+    /// The page always fills the place it is drawn in.
+    fn fill(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.bounds = bounds;
+        let wanted = size_for(bounds, self.width);
+        if wanted == self.wanted {
+            return;
+        }
+        self.wanted = wanted;
+        self.resizing = Some(cx.spawn(async move |shown, cx| {
+            cx.background_executor().timer(TIME_UNTIL_RESIZE).await;
+            // The page can be closed by now.
+            let _ = shown.update(cx, |shown, _| {
+                shown.do_next(move |page| {
+                    let resized = page.resize(wanted);
+                    resized.is_ok().then_some(News::Resized(wanted))
+                });
+            });
+        }));
+    }
+
+    /// The page is drawn smaller than it is when it is wider than its place.
     fn scale(&self) -> f32 {
         let width = f32::from(self.bounds.size.width).max(1.);
-        self.size.0 as f32 / width
+        self.size.width / width
     }
 
     fn spot(&self, position: Point<Pixels>) -> Spot {
@@ -287,6 +322,16 @@ impl ShownPage {
     }
 }
 
+fn size_for(bounds: Bounds<Pixels>, width: Option<usize>) -> PageSize {
+    // Zero until it was drawn.
+    let shown = bounds.size.map(|length| f32::from(length).max(1.));
+    let width = width.map_or(shown.width, |width| width as f32);
+    PageSize {
+        width,
+        height: shown.height * width / shown.width,
+    }
+}
+
 impl Focusable for ShownPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -294,16 +339,12 @@ impl Focusable for ShownPage {
 }
 
 impl Render for ShownPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ratio = self.size.0 as f32 / self.size.1 as f32;
-        let rest = rems(REST_OF_WINDOW_REMS).to_pixels(window.rem_size());
-        // Scrolling is for the page, so all of it has to be in the window.
-        let highest = window.viewport_size().height - rest;
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = cx.entity();
         let place = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
-                shown.update(cx, |shown, _| shown.bounds = bounds);
+                shown.update(cx, |shown, cx| shown.fill(bounds, cx));
                 let focus = shown.read(cx).focus.clone();
                 let input = ElementInputHandler::new(bounds, shown);
                 window.handle_input(&focus, input, cx);
@@ -324,9 +365,8 @@ impl Render for ShownPage {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .relative()
-            .w_full()
-            .max_w(highest * ratio)
-            .aspect_ratio(ratio)
+            .size_full()
+            .when_some(self.width, |page, width| page.max_w(px(width as f32)))
             .border_1()
             .border_color(cx.theme().border)
             .overflow_hidden()
@@ -341,5 +381,25 @@ impl Render for ShownPage {
             .children(self.show_choices(cx))
             .children(self.show_question(cx))
             .children(ended)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::size;
+
+    use super::*;
+
+    #[test]
+    fn a_page_fills_its_place_at_every_width() {
+        let place = Bounds::new(Point::default(), size(px(640.), px(500.)));
+        let size_at = |width| {
+            let PageSize { width, height } = size_for(place, width);
+            (width, height)
+        };
+
+        assert_eq!(size_at(None), (640., 500.));
+        // It is drawn half as large, so there is more to see of it.
+        assert_eq!(size_at(Some(1280)), (1280., 1000.));
     }
 }

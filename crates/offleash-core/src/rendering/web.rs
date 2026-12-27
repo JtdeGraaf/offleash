@@ -43,6 +43,14 @@ pub struct Sides<T> {
     pub now: T,
 }
 
+/// What to open for the user to use.
+pub struct AskedPage {
+    /// As in the settings, such as `/settings`.
+    pub page: String,
+    /// How many pixels of the screen there are for each of the page.
+    pub sharpness: f32,
+}
+
 pub enum LiveAnswer {
     /// Null for a version that has no such app.
     Opened(Sides<Option<LivePage>>),
@@ -135,7 +143,7 @@ impl WebApps {
         app: &WebApp,
         settings: &RenderingSettings,
         allowed: Option<Trust>,
-        page: &str,
+        page: &AskedPage,
         listeners: Sides<Listener>,
     ) -> Result<LiveAnswer, RenderingError> {
         if let Some(trust) = find_missing_trust(code, &self.data_folder, settings, allowed)? {

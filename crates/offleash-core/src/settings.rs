@@ -220,18 +220,30 @@ pub struct WebSettings {
     /// Of a page, in pixels.
     pub width: usize,
     pub height: usize,
+    /// To choose from, for pages that the user can use.
+    pub live_widths: Vec<PageWidth>,
     /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to
     /// open `{server}` when it is asked for `{site}`.
     pub picture_arguments: Vec<String>,
     /// For a window in which the user signs in.
     pub sign_in_arguments: Vec<String>,
-    /// For pages that the user can use. How Offleash talks to the browser is added to them.
+    /// For pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
+    /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
     pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,
+}
+
+/// How wide a page can be, such as on a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PageWidth {
+    pub name: String,
+    /// In pixels of the page.
+    pub width: usize,
 }
 
 /// How to start the web app of a repository.

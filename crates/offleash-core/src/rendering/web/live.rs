@@ -25,6 +25,13 @@ pub struct Spot {
     pub y: f32,
 }
 
+/// Of the part of a page that is on screen, in pixels of the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
 /// What the user does with a page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
@@ -80,7 +87,7 @@ impl LivePage {
         name: &str,
         command: Command,
         address: &str,
-        size: (usize, usize),
+        size: PageSize,
         listen: Listener,
     ) -> Result<Self, RenderingError> {
         let started = Connection::start(command, follow(listen));
@@ -103,19 +110,28 @@ impl LivePage {
         Ok(page)
     }
 
-    fn show(&self, address: &str, (width, height): (usize, usize)) -> Result<(), String> {
-        let size =
-            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
-        self.ask("Emulation.setDeviceMetricsOverride", size)?;
+    fn show(&self, address: &str, size: PageSize) -> Result<(), String> {
         // Without it the page thinks that the user is somewhere else.
         self.ask(
             "Emulation.setFocusEmulationEnabled",
             json!({ "enabled": true }),
         )?;
         self.ask("Page.enable", json!({}))?;
-        let pictures = json!({ "format": "jpeg", "quality": PICTURE_QUALITY, "maxWidth": width, "maxHeight": height });
-        self.ask("Page.startScreencast", pictures)?;
+        self.resize(size)?;
         self.go_to(address)
+    }
+
+    /// The page moves its content to fit, as in a window of this size.
+    pub fn resize(&self, size: PageSize) -> Result<(), String> {
+        let (width, height) = (size.width.round(), size.height.round());
+        // Zero leaves the sharpness as it was when the browser started.
+        let metrics = json!({ "width": width as u32, "height": height as u32, "deviceScaleFactor": 0, "mobile": false });
+        self.ask("Emulation.setDeviceMetricsOverride", metrics)?;
+        // Without a new start, a page that is loading can keep its last picture.
+        self.ask("Page.stopScreencast", json!({}))?;
+        let pictures = json!({ "format": "jpeg", "quality": PICTURE_QUALITY });
+        self.ask("Page.startScreencast", pictures)?;
+        Ok(())
     }
 
     pub fn go_to(&self, address: &str) -> Result<(), String> {
@@ -341,6 +357,22 @@ mod tests {
         Rc::new(turn.unwrap_or_else(PoisonError::into_inner))
     }
 
+    fn size(width: f32, height: f32) -> PageSize {
+        PageSize { width, height }
+    }
+
+    /// Of a JPEG.
+    fn size_of(picture: &[u8]) -> (u16, u16) {
+        let mut place = 2;
+        loop {
+            let number = |from: usize| u16::from_be_bytes([picture[from], picture[from + 1]]);
+            if (0xffc0..=0xffc2).contains(&number(place)) {
+                return (number(place + 7), number(place + 5));
+            }
+            place += 2 + usize::from(number(place + 2));
+        }
+    }
+
     impl Opened {
         fn new() -> Self {
             Self::open(wait_for_turn())
@@ -379,6 +411,7 @@ mod tests {
             );
             command.args([
                 "--headless=new",
+                "--force-device-scale-factor=1.5",
                 "--disable-gpu",
                 "--no-first-run",
                 &folder,
@@ -387,7 +420,8 @@ mod tests {
             let (sender, events) = mpsc::channel();
             // The test can be over.
             let listen = Box::new(move |event| sender.send(event).unwrap_or_default());
-            let page = LivePage::open("browser", command, &address, (800, 600), listen).unwrap();
+            let page =
+                LivePage::open("browser", command, &address, size(800., 600.), listen).unwrap();
             let opened = Self {
                 page,
                 events,
@@ -453,6 +487,23 @@ mod tests {
             .page
             .send(&Input::Scroll(Spot { x: 400., y: 400. }, 0., 300.));
         opened.wait_for("scrollY", 300);
+    }
+
+    #[test]
+    fn a_page_gets_another_size_with_sharp_pictures() {
+        let opened = Opened::new();
+
+        opened.page.resize(size(390., 700.)).unwrap();
+
+        opened.wait_for("[innerWidth, innerHeight].join()", "390,700");
+        let mut sizes = Vec::new();
+        while sizes.last() != Some(&(390 * 3 / 2, 700 * 3 / 2)) {
+            match opened.events.recv_timeout(LONGEST_START) {
+                Ok(LiveEvent::Picture(picture)) => sizes.push(size_of(&picture)),
+                Ok(_) => {}
+                Err(_) => panic!("the pictures were {sizes:?}"),
+            }
+        }
     }
 
     #[test]

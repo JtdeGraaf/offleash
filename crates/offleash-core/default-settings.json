@@ -146,6 +146,7 @@
       ],
       "width": 1280,
       "height": 800,
+      "liveWidths": [{ "name": "Phone", "width": 390 }, { "name": "Tablet", "width": 820 }, { "name": "Desktop", "width": 1280 }],
       "pictureArguments": [
         "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--virtual-time-budget=15000", "--window-size={width},{height}",
@@ -157,7 +158,7 @@
       ],
       "liveArguments": [
         "--headless=new", "--disable-gpu", "--no-first-run", "--user-data-dir={profile}",
-        "--host-resolver-rules=MAP {site} {server}", "--window-size={width},{height}", "about:blank"
+        "--host-resolver-rules=MAP {site} {server}", "--force-device-scale-factor={sharpness}", "about:blank"
       ],
       "longestSignInSeconds": 900,
       "longestInstallSeconds": 600,
