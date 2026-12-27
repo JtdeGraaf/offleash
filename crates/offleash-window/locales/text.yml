@@ -210,6 +210,8 @@ time:
   days:
     en: "%{count} d ago"
 comment:
+  page_width:
+    en: "%{width} wide"
   on_everything:
     en: All changes
   placeholder:

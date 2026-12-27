@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
-use offleash_core::comments::CommentStore;
+use offleash_core::comments::{CommentStore, PagePlace};
 use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
@@ -81,6 +81,8 @@ pub struct LoadedReview {
     /// So Page Down works right after opening a group.
     pub(super) wants_focus_on_code: bool,
     pub(super) wants_focus_on_draft: bool,
+    /// What a chosen comment is about.
+    pub(super) wants_web_page: Option<PagePlace>,
     had_draft: bool,
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
@@ -184,6 +186,7 @@ impl LoadedReview {
             focus,
             wants_focus_on_code: false,
             wants_focus_on_draft: false,
+            wants_web_page: None,
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,

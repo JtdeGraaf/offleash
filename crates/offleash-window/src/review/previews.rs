@@ -210,7 +210,7 @@ impl LoadedReview {
                 .link()
                 .xsmall()
                 .label(t!("pages.from_code").to_string())
-                .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)))
+                .on_click(cx.listener(|review, _, _, cx| review.show_web_pages(cx)))
         });
         let change = self.live.find_change(path);
         let rendering = change.and_then(|change| {

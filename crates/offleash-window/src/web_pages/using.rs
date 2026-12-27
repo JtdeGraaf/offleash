@@ -207,6 +207,20 @@ impl WebPages {
         }
     }
 
+    /// Where a comment was made. A page that is there already stays as the user left it.
+    pub fn show_place(&mut self, place: &PagePlace, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(UsedPages::Open(open)) = &mut self.used else {
+            return self.use_page(place.page.clone(), window, cx);
+        };
+        open.mark(place.side, cx);
+        self.fill_in_address(window, cx);
+        let is_there =
+            matches!(&self.used, Some(UsedPages::Open(open)) if open.filled_in == place.page);
+        if !is_there {
+            self.go_to_page(&place.page, window, cx);
+        }
+    }
+
     /// In both versions, to compare them.
     fn go_to_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {

@@ -259,6 +259,12 @@ impl LoadedReview {
         self.show_page(Page::Overview, cx);
     }
 
+    /// The start page, or the page of the web app that the user left open on it.
+    pub(super) fn show_web_pages(&mut self, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
+        self.show_page(Page::Overview, cx);
+    }
+
     pub(super) fn show_all_changes(&mut self, cx: &mut Context<Self>) {
         self.show_page(Page::AllChanges, cx);
     }

@@ -870,13 +870,14 @@ impl RenderOnce for CommentsOnEverything {
     }
 }
 
-/// The page and which version of it.
+/// The page, which version of it, and how wide it was.
 pub fn text_for_page(place: &PagePlace) -> String {
     let version = match place.side {
         Side::Old => t!("preview.before"),
         Side::New => t!("preview.now"),
     };
-    format!("{} · {version}", place.page)
+    let width = t!("comment.page_width", width = place.width);
+    format!("{} · {version} · {width}", place.page)
 }
 
 /// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.

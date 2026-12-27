@@ -362,7 +362,11 @@ impl LoadedReview {
         };
         if comments.is_about_shown_code(comment) {
             match comments.find_about(id) {
-                Some(ShownAbout::Everything | ShownAbout::Page(_)) => self.show_overview(cx),
+                Some(ShownAbout::Everything) => self.show_overview(cx),
+                Some(ShownAbout::Page(place)) => {
+                    self.wants_web_page = Some(place.clone());
+                    self.show_web_pages(cx);
+                }
                 Some(ShownAbout::File(path)) => {
                     let path = path.to_string();
                     self.show_place(ShownPlace { path, line: None }, cx);

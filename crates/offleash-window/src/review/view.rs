@@ -90,6 +90,12 @@ impl Render for LoadedReview {
             cx.defer_in(window, Self::leave_hidden_draft);
         }
         self.update_search(cx);
+        if let Some(place) = self.wants_web_page.take() {
+            cx.defer_in(window, move |review, window, cx| {
+                let pages = review.pages.clone();
+                pages.update(cx, |pages, cx| pages.show_place(&place, window, cx));
+            });
+        }
         if std::mem::take(&mut self.wants_focus_on_draft) {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));
