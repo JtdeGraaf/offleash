@@ -58,6 +58,8 @@ pub enum PageProblem {
     Status(u16),
     /// What went wrong in the code of the page.
     Error(String),
+    /// There is no picture, because the page was still busy after this many seconds.
+    NeverReady(u64),
 }
 
 /// What `page.js` tells about a page that was opened.
@@ -71,8 +73,8 @@ struct HowItEnded {
 }
 
 pub struct PageOnPicture {
-    /// A PNG.
-    pub picture: Vec<u8>,
+    /// A PNG. Null when the page was never ready for one.
+    pub picture: Option<Vec<u8>>,
     pub problem: Option<PageProblem>,
 }
 
@@ -159,7 +161,10 @@ impl PictureMaker {
         let ended = serde_json::from_value(ended);
         let ended = ended.map_err(|error| failed(&self.name, &error.to_string()))?;
         let problem = find_problem(ended, lock(&self.page).error.take());
-        Ok(PageOnPicture { picture, problem })
+        Ok(PageOnPicture {
+            picture: Some(picture),
+            problem,
+        })
     }
 
     /// Some parts only appear after scrolling to them, and some pages scroll inside of a part.

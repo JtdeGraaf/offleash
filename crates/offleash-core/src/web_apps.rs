@@ -197,7 +197,7 @@ impl WebApps {
                 before: problem_of(&before).map(|one| one.with_page_of(review.app)),
                 now: problem_of(&now).map(|one| one.with_page_of(review.app)),
             };
-            let picture_of = |made: Option<PageOnPicture>| made.map(|made| made.picture);
+            let picture_of = |made: Option<PageOnPicture>| made?.picture;
             let height = review.settings.height;
             let part = find_change(picture_of(before), picture_of(now), height);
             let part = part.map_err(|error| failed(page, &error.to_string()))?;

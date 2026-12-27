@@ -356,6 +356,8 @@ pages:
     en: "the app went to %{address}"
   status:
     en: "the server answered with error %{status}"
+  never_ready:
+    en: "no picture, because the page was still loading after %{seconds} seconds"
   error:
     en: "the page has an error: %{error}"
   problem_in_both:

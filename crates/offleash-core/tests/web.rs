@@ -31,7 +31,8 @@ static ONE_TEST: Mutex<()> = Mutex::new(());
 
 const PORT: &str = "TEST_PORT";
 
-/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`. `/gone` is an error, and `/stop` stops it.
+/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`. `/gone` is an error,
+/// `/never` never answers, and `/stop` stops it.
 #[test]
 #[ignore = "the tests start it themselves"]
 fn serve() {
@@ -54,6 +55,9 @@ fn answer(mut visitor: TcpStream) {
     let asked = asked.join("\n").to_lowercase();
     if asked.starts_with("get /stop ") {
         process::exit(0);
+    }
+    if asked.starts_with("get /never ") {
+        thread::sleep(Duration::from_secs(600));
     }
     let is_right = asked.contains("host: localhost:5173");
     let name = asked.split([' ', '/']).nth(2).unwrap_or_default();
@@ -192,6 +196,29 @@ fn a_page_tells_why_its_picture_can_be_of_something_else() {
             (None, Some(PageProblem::Error("only now".to_owned()))),
         ]
     );
+}
+
+#[test]
+fn a_page_that_is_never_ready_does_not_hide_the_others() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut app = app_in(root);
+    app["pages"] = json!(["/never", "/"]);
+    let mut settings = settings_with(&app);
+    settings.rendering.longest_seconds = 15;
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+
+    let PagesAnswer::Rendered(pages) = pages else {
+        panic!("it needs no more trust");
+    };
+    let never = Some(PageProblem::NeverReady(15));
+    assert!(pages[0].rendered.now.is_none());
+    assert_eq!(pages[0].problems.before, never);
+    assert_eq!(pages[0].problems.now, never);
+    assert!(pages[1].rendered.now.is_some());
+    assert_eq!(pages[1].problems.now, None);
 }
 
 #[test]

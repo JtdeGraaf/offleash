@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use crate::platform::Family;
@@ -13,7 +13,7 @@ use crate::running::server::Server;
 use crate::running::{delete_after_stop, failed, make_command, run};
 use crate::web_apps::AskedPage;
 use crate::web_apps::live::{Listener, LivePage, PageSize};
-use crate::web_apps::pictures::{Drawing, PageOnPicture, PictureMaker};
+use crate::web_apps::pictures::{Drawing, PageOnPicture, PageProblem, PictureMaker};
 use crate::web_apps::version::Asked;
 
 /// The folder in which the browser remembers the user.
@@ -56,14 +56,28 @@ impl Browser<'_> {
                 Some(maker) => maker,
                 None => start(Drawing::Everything)?,
             };
-            if let Some(picture) = maker.make(&address, web)? {
-                pictures.push(picture);
-                running = Some(maker);
-                continue;
+            let started = Instant::now();
+            let made = match maker.make(&address, web) {
+                Ok(Some(picture)) => {
+                    running = Some(maker);
+                    Ok(Some(picture))
+                }
+                Ok(None) => {
+                    // Its folder can only be used again after it stopped.
+                    drop(maker);
+                    start(Drawing::Anything)?.make(&address, web)
+                }
+                Err(error) => Err(error),
+            };
+            match made {
+                Ok(picture) => pictures.extend(picture),
+                // The other pages can still be fine.
+                Err(_) if started.elapsed() >= longest => pictures.push(PageOnPicture {
+                    picture: None,
+                    problem: Some(PageProblem::NeverReady(longest.as_secs())),
+                }),
+                Err(error) => return Err(error),
             }
-            // Its folder can only be used again after it stopped.
-            drop(maker);
-            pictures.extend(start(Drawing::Anything)?.make(&address, web)?);
         }
         Ok(pictures)
     }
@@ -220,12 +234,13 @@ fn copy_profile(from: &Path, to: &Path) -> io::Result<()> {
 
 /// The name and port of an address.
 fn site_of(address: &str) -> String {
-    let site = address.split_once("://").map_or(address, |(_, site)| site);
+    let (scheme, site) = address.split_once("://").unwrap_or(("http", address));
     let site = site.split('/').next().unwrap_or(site);
     if site.contains(':') {
         site.to_owned()
     } else {
-        format!("{site}:80")
+        let port = if scheme == "https" { 443 } else { 80 };
+        format!("{site}:{port}")
     }
 }
 
@@ -258,5 +273,6 @@ mod tests {
     fn a_site_has_a_name_and_a_port() {
         assert_eq!(site_of("http://localhost:5173"), "localhost:5173");
         assert_eq!(site_of("http://shop.local/app"), "shop.local:80");
+        assert_eq!(site_of("https://shop.local/app"), "shop.local:443");
     }
 }

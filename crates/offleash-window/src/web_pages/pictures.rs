@@ -58,6 +58,7 @@ fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
         PageProblem::WentTo(address) => t!("pages.went_to", address = address).to_string(),
         PageProblem::Status(status) => t!("pages.status", status = status).to_string(),
         PageProblem::Error(error) => t!("pages.error", error = error).to_string(),
+        PageProblem::NeverReady(seconds) => t!("pages.never_ready", seconds = seconds).to_string(),
     };
     let before = problems.before.as_ref().map(tell);
     let now = problems.now.as_ref().map(tell);
@@ -172,7 +173,8 @@ impl WebPages {
             let quiet = div().text_color(cx.theme().muted_foreground);
             quiet.child(about.to_string())
         });
-        let shown = (!is_as_before).then(|| {
+        let has_pictures = !is_as_before && !pictures.sides().is_empty();
+        let shown = has_pictures.then(|| {
             let web = &self.programs.read(cx).settings.web;
             let height = web.shown_height as f32;
             // Two pages beside each other.
