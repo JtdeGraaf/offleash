@@ -58,6 +58,20 @@ pub enum LiveAnswer {
     NeedsTrust(Trust),
 }
 
+impl WebApp {
+    /// `page` is as in the settings, such as `/settings`.
+    pub fn address_of(&self, page: &str) -> String {
+        let page = page.trim_start_matches('/');
+        format!("{}/{page}", self.address.trim_end_matches('/'))
+    }
+
+    /// The other way around. An address outside of the app, such as where the user signs in, stays whole.
+    pub fn page_at<'a>(&self, address: &'a str) -> &'a str {
+        let page = address.strip_prefix(self.address.trim_end_matches('/'));
+        page.filter(|page| page.starts_with('/')).unwrap_or(address)
+    }
+}
+
 /// The app of this repository, when the user set one up.
 pub fn find_web_app(root: &Path, settings: &RenderingSettings) -> Result<Option<WebApp>, GitError> {
     let repository = find_repository(root)?;
@@ -224,5 +238,30 @@ impl WebApps {
         let hash = hash.finalize();
         let name = hash[..6].iter().map(|byte| format!("{byte:02x}"));
         self.data_folder.join(FOLDER).join(name.collect::<String>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_found_by_its_address() {
+        let app = WebApp {
+            repository: PathBuf::new(),
+            folder: String::new(),
+            install: Vec::new(),
+            install_when_changed: Vec::new(),
+            start: Vec::new(),
+            environment: Default::default(),
+            address: "http://localhost:5173/".to_owned(),
+            pages: Vec::new(),
+        };
+
+        assert_eq!(app.address_of("/cart"), "http://localhost:5173/cart");
+        assert_eq!(app.address_of("cart"), "http://localhost:5173/cart");
+        assert_eq!(app.page_at("http://localhost:5173/cart?a=1"), "/cart?a=1");
+        let elsewhere = "http://localhost:51730/cart";
+        assert_eq!(app.page_at(elsewhere), elsewhere);
     }
 }

@@ -15,6 +15,7 @@ use crate::rendering::web::connection::{Connection, Event, Running};
 use crate::rendering::web::keys::Key;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
+const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
 
@@ -144,15 +145,36 @@ impl LivePage {
 
     /// Stays where it is on the first page.
     pub fn go_back(&self) -> Result<(), String> {
-        let history = self.ask("Page.getNavigationHistory", json!({}))?;
+        if let Some(earlier) = self.find_earlier()? {
+            self.ask("Page.navigateToHistoryEntry", json!({ "entryId": earlier }))?;
+        }
+        Ok(())
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        // It can be closed by now.
+        self.find_earlier().is_ok_and(|earlier| earlier.is_some())
+    }
+
+    pub fn reload(&self) -> Result<(), String> {
+        self.ask("Page.reload", json!({}))?;
+        Ok(())
+    }
+
+    /// How the browser calls the page before this one.
+    fn find_earlier(&self) -> Result<Option<Value>, String> {
+        let started = Instant::now();
+        let history = loop {
+            match self.ask("Page.getNavigationHistory", json!({})) {
+                // For a moment there is no page, while it goes to another one.
+                Err(_) if started.elapsed() < LONGEST_SWITCH => thread::sleep(TIME_BETWEEN_TRIES),
+                answer => break answer?,
+            }
+        };
         let current = history["currentIndex"].as_u64().unwrap_or_default() as usize;
         // The browser starts with an empty page.
         let earlier = current.checked_sub(1).filter(|earlier| *earlier > 0);
-        if let Some(earlier) = earlier {
-            let entry = &history["entries"][earlier]["id"];
-            self.ask("Page.navigateToHistoryEntry", json!({ "entryId": entry }))?;
-        }
-        Ok(())
+        Ok(earlier.map(|earlier| history["entries"][earlier]["id"].clone()))
     }
 
     pub fn send(&self, input: &Input) {
@@ -507,6 +529,28 @@ mod tests {
     }
 
     #[test]
+    fn a_page_can_go_back_right_after_it_went_somewhere() {
+        let opened = Opened::new();
+        let first = opened.find("location.href");
+
+        for name in ["second", "third"] {
+            let address = format!("{}{name}", first.as_str().unwrap());
+            opened.page.go_to(&address).unwrap();
+            assert!(opened.page.can_go_back());
+        }
+    }
+
+    #[test]
+    fn a_page_forgets_what_the_user_did_when_it_loads_again() {
+        let opened = Opened::new();
+        opened.find("document.title = 'changed'");
+
+        opened.page.reload().unwrap();
+
+        opened.wait_for("document.title", "none");
+    }
+
+    #[test]
     fn what_a_browser_shows_outside_of_the_page_is_told() {
         let opened = Opened::new();
 
@@ -585,10 +629,12 @@ mod tests {
     fn the_user_can_go_to_another_page_and_back() {
         let opened = Opened::new();
 
+        assert!(!opened.page.can_go_back());
         opened.page.go_back().unwrap();
         opened.wait_for("location.pathname", "/");
         opened.click(205.);
         opened.wait_for("location.pathname", "/second");
+        assert!(opened.page.can_go_back());
         opened.page.go_back().unwrap();
         opened.wait_for("location.pathname", "/");
 
