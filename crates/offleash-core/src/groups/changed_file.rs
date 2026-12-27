@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use crate::assets::is_asset;
 use crate::changes::FileChange;
 use crate::groups::quiet::{Edit, read_edits};
 use crate::index::Index;
 use crate::patch::{LineKind, Patch};
+use crate::previews::is_looked_at;
 use crate::settings::Settings;
 
 /// What a file is for, which decides where it goes in a review.
@@ -117,7 +117,7 @@ fn find_kind(change: &FileChange, index: &Index, has_text: bool, settings: &Sett
     if change.is_generated {
         return FileKind::Generated;
     }
-    if is_asset(change, &settings.assets) {
+    if is_looked_at(change, &settings.previews) {
         return FileKind::Asset;
     }
     if index.is_test_file(path) {

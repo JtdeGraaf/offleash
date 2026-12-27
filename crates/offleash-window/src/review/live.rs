@@ -12,7 +12,6 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::{App, Context, Entity, SharedString, Window, px};
 use offleash_core::arrangement::ArrangedGroup;
-use offleash_core::assets::is_asset;
 use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
 use offleash_core::commits::CommitTitles;
@@ -26,6 +25,7 @@ use offleash_core::look::{
 };
 use offleash_core::moved::MovedCode;
 use offleash_core::outline::Declaration;
+use offleash_core::previews::{has_picture, is_looked_at};
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
 use offleash_core::summary::Summary;
@@ -323,7 +323,7 @@ impl LiveChanges {
     }
 
     pub(super) fn has_picture(&self, path: &str) -> bool {
-        self.settings.assets.pictures.is_match(path)
+        has_picture(path, &self.settings.previews)
     }
 
     /// All files, in the order of the changes.
@@ -418,7 +418,7 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         let changes = self.changes.files().iter();
-        let previewed = changes.filter(|change| is_asset(change, &self.settings.assets));
+        let previewed = changes.filter(|change| is_looked_at(change, &self.settings.previews));
         self.previewed_paths = previewed.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();
