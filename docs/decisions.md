@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · A type of file is one function, and there are few ways to show one
+
+A type of file has a function that reads one version of it, and gives a picture or a tree of parts. Comparing, drawing,
+limits and memory are the same for all types. Godot scenes are the first tree. They are read as text, without Godot.
+**Why:** Jan wants to add types such as sounds and 3D objects without changing much code. It doesn't have to look exact,
+as long as a change can be reviewed.
+
 ## 2026-12-26 · The start page shows what changed, with a summary by the agent
 
 The start page shows the new, changed and gone types and methods of each group, questions from an agent, and changed
