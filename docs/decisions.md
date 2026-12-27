@@ -3,6 +3,16 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Pictures and web pages are parts of their own
+
+Pictures by other programs, such as Godot and Blender, and the pages of web apps each have their own module in the core and
+in the window. They share only how a program is started on a copy (`running.rs`) and the question whether that may
+(`other_programs.rs`). The review gives them what they need and hears back what happened. A test keeps them apart, and no new
+file may add to the type of the review.
+**Why:** Both had grown into the review, so a change to web pages could break pictures, or the review itself. The test for
+circles only looked at modules at the top of a crate, and missed it. They stay in the same program, because plug-ins would need
+a fixed way to talk to each other, and nobody asks for them yet.
+
 ## 2026-12-27 · Pages are used inside Offleash, with the browser of the user
 
 The browser of the user runs without a window. Offleash shows its pictures and passes on clicks and keys. "Do the same in both"
