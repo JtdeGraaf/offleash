@@ -68,6 +68,10 @@
       "picture": {
         "files": ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.svg", "*.bmp", "*.tif", "*.tiff", "*.ico"],
         "largestFile": 20000000
+      },
+      "godotScene": {
+        "files": ["*.tscn"],
+        "largestFile": 2000000
       }
     }
   },

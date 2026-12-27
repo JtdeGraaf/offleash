@@ -5,6 +5,7 @@
 //! same for all types.
 
 mod content;
+mod godot_scene;
 mod picture;
 mod tree;
 
@@ -21,10 +22,16 @@ use crate::settings::{PreviewSettings, PreviewedType};
 use crate::version::Version;
 
 /// The first one that fits a file is used.
-const FILE_TYPES: &[FileType] = &[FileType {
-    name: "picture",
-    reader: Reader::Picture(picture::read),
-}];
+const FILE_TYPES: &[FileType] = &[
+    FileType {
+        name: "picture",
+        reader: Reader::Picture(picture::read),
+    },
+    FileType {
+        name: "godotScene",
+        reader: Reader::Tree(godot_scene::read),
+    },
+];
 
 struct FileType {
     /// The same as in the settings.
@@ -38,7 +45,6 @@ enum Reader {
     /// For files that are looked at instead of read.
     Picture(fn(&str, Vec<u8>) -> Option<Picture>),
     /// For files with parts in parts. Its lines are there to read as well.
-    #[expect(dead_code, reason = "scenes are the first")]
     Tree(fn(&str, Vec<u8>) -> Option<Tree>),
 }
 

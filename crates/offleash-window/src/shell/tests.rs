@@ -1208,6 +1208,23 @@ fn a_picture_and_the_size_of_other_files_are_shown_between_the_code(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let scene = "[gd_scene format=3]\n\n[node name=\"Shop\" type=\"Panel\"]\n";
+    fs::write(worktree.path().join("shop.tscn"), scene).unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("alt-down");
+    program.press("alt-down");
+    let node = "part shop.tscn Shop:3";
+    program.wait_for(node, |window, _| window.try_find(node).is_some());
+
+    program.click(node);
+
+    assert_eq!(program.shown_paths(), ["shop.tscn"]);
+}
+
+#[gpui_kit::test]
 fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

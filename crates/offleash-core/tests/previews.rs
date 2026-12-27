@@ -4,7 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use offleash_core::changes::{FileChange, read_changes};
-use offleash_core::previews::{Picture, Preview, PreviewedFile, is_looked_at, read_preview};
+use offleash_core::previews::{
+    PartChange, Picture, Preview, PreviewedFile, is_looked_at, read_preview,
+};
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::version::Version;
 use tempfile::TempDir;
@@ -71,6 +73,88 @@ fn only_the_size_is_known_of_other_files_and_of_too_large_pictures() {
     assert_eq!(read("sound.ogg"), new(only_size(6)));
     assert_eq!(read("huge.png"), new(only_size(50)));
     assert_eq!(read("code.rs"), None);
+}
+
+/// The ids of resources change here, which means nothing.
+#[test]
+fn a_scene_tells_which_nodes_changed() {
+    let before = r#"[gd_scene format=3 uid="uid://a"]
+
+[ext_resource type="PackedScene" path="res://Frame.tscn" id="1_frame"]
+[ext_resource type="Script" path="res://Shop.cs" id="2_shop"]
+
+[sub_resource type="StyleBoxFlat" id="Box_1"]
+bg_color = Color(1, 0, 0, 1)
+
+[node name="Shop" instance=ExtResource("1_frame")]
+script = ExtResource("2_shop")
+
+[node name="Title" type="Label" parent="Rows/Bar" index="0"]
+text = "Two
+lines"
+
+[node name="Buy" type="Button" parent="Rows/Bar" groups=["sale"]]
+theme/normal = SubResource("Box_1")
+"#;
+    let now = before
+        .replace("2_shop", "7_shop")
+        .replace("Box_1", "Box_9")
+        .replace("Color(1", "Color(0")
+        .replace("lines", "[node] = lines")
+        .replace('\n', "\r\n")
+        .replace("[\"sale\"]", "[\"sale\", \"big ones\"]");
+
+    let changes = compare_scenes(before, &now).unwrap();
+
+    let told: Vec<String> = changes.iter().map(tell).collect();
+    assert_eq!(
+        told,
+        [
+            "Shop (Frame.tscn) Same 9",
+            "Rows/Bar () Same 12",
+            "Title (Label) Changed 12 | text: \"Two\nlines\" > \"Two\n[node] = lines\"",
+            "Buy (Button) Changed 16 | groups: [\"sale\"] > [\"sale\", \"big ones\"] \
+             | theme/normal.bg_color: Color(1, 0, 0, 1) > Color(0, 0, 0, 1)",
+        ]
+    );
+}
+
+#[test]
+fn a_file_that_is_no_scene_has_no_nodes() {
+    let scene = "[gd_scene format=3]\n\n[node name=\"Shop\" type=\"Panel\"]\n";
+
+    assert_eq!(compare_scenes(scene, "nothing\n"), None);
+    assert_eq!(compare_scenes(scene, "[node name=\"Shop\"\n"), None);
+}
+
+fn compare_scenes(before: &str, now: &str) -> Option<Vec<PartChange>> {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("shop.tscn"), before).unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "--create", "work"]);
+    fs::write(folder.join("shop.tscn"), now).unwrap();
+    match read_all(folder, &Version::Worktree).pop() {
+        Some((_, Preview::Tree(changes))) => changes,
+        other => panic!("{other:?} is not a scene"),
+    }
+}
+
+fn tell(change: &PartChange) -> String {
+    let properties = change.properties.iter().map(|property| {
+        let [before, now] = [&property.before, &property.now].map(|value| value.as_deref());
+        let (before, now) = (before.unwrap_or("none"), now.unwrap_or("none"));
+        format!(" | {}: {before} > {now}", property.name)
+    });
+    let properties: String = properties.collect();
+    let PartChange {
+        name,
+        kind,
+        fate,
+        line,
+        ..
+    } = change;
+    format!("{name} ({kind}) {fate:?} {line}{properties}")
 }
 
 fn read_all(folder: &Path, version: &Version) -> Vec<(String, Preview)> {

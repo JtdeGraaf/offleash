@@ -94,7 +94,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page with `summary.rs` and `outline.rs`, `assets.rs` pictures and other files without text, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `previews.rs` and `parts.rs` what a file shows besides its lines, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
@@ -105,13 +105,32 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   fix would disappear from the page.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
-- A picture, or another file without text, is shown under the header of its file. `assets.rs` in the core reads it from git
-  and from disk, only when it comes on screen. Offleash never opens such a file with another program.
+- A picture, or what changed in a scene, is shown under the header of its file. See [File types](#file-types).
 - An answer can have the lines an agent changed for it. `answers.rs` checks that they exist, and `comments/places.rs`
   shows them as links that stay with their code.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
   `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
+
+## File types
+
+Some files show more than their lines. Reading a type of file is apart from showing it, so a new type needs no change in
+the window:
+
+1. A module in `previews/` in the core, with one function that reads **one version** of the file.
+2. A line in `FILE_TYPES` in `previews.rs`.
+3. Its patterns and largest size in the settings, under `previews.types`. A test fails when one of these is missing.
+
+The function gives one of two things, or null when it can't read the file:
+
+- A **picture**. The old and the new one are next to each other, and on the start page. It can also be drawn by the
+  function, such as the wave of a sound.
+- A **tree** of parts with a name, a type, properties and a line. `previews/tree.rs` finds which parts are new, changed,
+  moved or gone, and `review/parts.rs` draws them. The lines of the file stay below it.
+
+`previews/content.rs` reads the files from git and from disk, only when they come on screen. The function gets the content,
+so it needs no git, no files and no window. Another way to show something is a new kind of `Reader` and `Preview`, and then
+the compiler tells where the window has to draw it.
 
 ## Comments and AI tools
 

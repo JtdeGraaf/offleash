@@ -34,6 +34,8 @@ A review opens with what to read first:
 
 Pictures show how they were and how they are now. Of other files without text you see the size.
 
+A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
+
 ## Comments
 
 - **On a line:** click the plus next to it.
