@@ -156,7 +156,7 @@ impl LoadedReview {
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
         let (programs, rendered) = Self::connect_programs(&live, cx);
-        let pages = ShownPages::new(&live.source, cx);
+        let pages = ShownPages::new(live.source.clone(), &live.changes, programs.clone(), cx);
         Self::find_pages(&live, cx);
         Self {
             live,
@@ -201,7 +201,7 @@ impl LoadedReview {
     fn clean_up_at_the_end(cx: &mut Context<Self>) {
         cx.on_release(|review, cx| {
             review.previews.forget_all(cx);
-            review.pages.forget(cx);
+            review.pages.forget_pictures(cx);
             drop(review.pages.stop());
         })
         .detach();
@@ -424,6 +424,7 @@ impl LoadedReview {
         let edits = self.live.take_over(latest)?;
         self.not_refreshed = None;
         self.moved_to = None;
+        self.pages.follow_code(&self.live.changes);
         self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
