@@ -1265,6 +1265,29 @@ fn work_of_others_is_only_rendered_in_that_review(cx: &mut TestAppContext) {
     assert!(!program.shows("render always car.glb"));
 }
 
+/// The app can't start, so every test ends the same way.
+#[gpui_kit::test]
+fn pages_of_an_app_are_only_shown_after_the_user_says_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["not-on-this-pc"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    program.wait_until("the pages", |program| program.shows("make pages"));
+
+    program.click("make pages");
+    program.wait_until("the question", |program| program.shows("render once pages"));
+    program.click("render once pages");
+
+    program.wait_until("the answer", |program| {
+        !program.shows("render once pages") && program.shows("make pages")
+    });
+}
+
 fn worktree_with_a_model() -> TempDir {
     let worktree = worktree_on_branch("first");
     // As if the user made the commits.
