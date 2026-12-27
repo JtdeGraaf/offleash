@@ -81,6 +81,9 @@ pub struct Settings {
     pub comment_starts: Vec<String>,
     /// The latest ones are shown.
     pub commits_on_overview: usize,
+    /// New, changed and gone types and methods, for each group.
+    pub declarations_on_overview: usize,
+    pub pictures_on_overview: usize,
     /// In characters. An AI tool has to write a shorter one.
     pub longest_summary: usize,
     /// Whether to offer to install Offleash, and a place in the start menu.

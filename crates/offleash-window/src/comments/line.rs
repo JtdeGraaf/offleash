@@ -3,6 +3,8 @@ use gpui_kit::{ElementId, SharedString};
 use offleash_core::comments::{About, CommentPlace, Side};
 use similar::{Algorithm, capture_diff_slices};
 
+use crate::jump::diff_side;
+
 /// What a comment is about, as it is on screen.
 #[derive(Clone)]
 pub enum ShownAbout {
@@ -88,12 +90,8 @@ pub struct CommentedLine {
 
 impl From<&CommentPlace> for CommentedLine {
     fn from(place: &CommentPlace) -> Self {
-        let side = match place.side {
-            Side::Old => DiffSide::Original,
-            Side::New => DiffSide::Modified,
-        };
         Self {
-            position: DiffLinePosition::new(place.path.clone(), side, place.line),
+            position: DiffLinePosition::new(place.path.clone(), diff_side(place.side), place.line),
             lines_above: place.lines_above,
             code: place.code.clone().into(),
             is_lost: false,

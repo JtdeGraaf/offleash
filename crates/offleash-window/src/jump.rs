@@ -1,5 +1,13 @@
 use gpui_kit::Context;
-use gpui_kit::component::diff::{DiffLinePosition, DiffState};
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
+use offleash_core::comments::Side;
+
+pub fn diff_side(side: Side) -> DiffSide {
+    match side {
+        Side::Old => DiffSide::Original,
+        Side::New => DiffSide::Modified,
+    }
+}
 
 /// Shows some code above the line as well, as far as the diff has it.
 pub fn jump_to_line(

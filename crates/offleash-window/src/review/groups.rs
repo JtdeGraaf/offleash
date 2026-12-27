@@ -144,6 +144,7 @@ impl LiveChanges {
         self.easy_to_miss_paths = grouped.grouping.easy_to_miss;
         self.missing = grouped.missing;
         self.moved = grouped.moved;
+        self.outline = grouped.outline;
         self.count_change();
         if let Page::Group(shown) = &self.page {
             let paths = &before[shown.number].paths;

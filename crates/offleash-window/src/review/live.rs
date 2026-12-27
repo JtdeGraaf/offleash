@@ -25,6 +25,7 @@ use offleash_core::look::{
     look_first,
 };
 use offleash_core::moved::MovedCode;
+use offleash_core::outline::Declaration;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
 use offleash_core::summary::Summary;
@@ -62,6 +63,8 @@ pub(super) struct LiveChanges {
     /// Files that usually change along with one that did.
     pub(super) missing: Vec<MissingFile>,
     pub(super) moved: Vec<MovedCode>,
+    /// The types and methods that are new, changed or gone, by path.
+    pub(super) outline: HashMap<String, Vec<Declaration>>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
@@ -163,6 +166,7 @@ impl LiveChanges {
             easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
             missing: read.grouped.missing,
             moved: read.grouped.moved,
+            outline: read.grouped.outline,
             easy_to_miss: Vec::new(),
             page: Page::Overview,
             side_panel,
@@ -316,6 +320,10 @@ impl LiveChanges {
             Some(without) => Some(&without.file),
             None => self.files.get(path),
         }
+    }
+
+    pub(super) fn is_picture(&self, path: &str) -> bool {
+        self.settings.assets.pictures.is_match(path)
     }
 
     /// All files, in the order of the changes.

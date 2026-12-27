@@ -10,8 +10,8 @@ use gpui_kit::component::diff::{DiffAnnotation, DiffState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, Image, ImageFormat, IntoElement, ObjectFit,
-    ParentElement as _, SharedString, Styled as _, StyledImage as _, div, img,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::assets::{Asset, AssetFile, read_asset};
 use offleash_core::git::GitError;
@@ -24,6 +24,8 @@ use crate::review::loaded::LoadedReview;
 
 /// How strong the background of a picture is. Both dark and light pictures stand out on it.
 const BACKGROUND_STRENGTH: f32 = 0.35;
+/// Width and height.
+const THUMBNAIL_REMS: (f32, f32) = (9., 6.);
 const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
 
 /// What was read so far, by path. A file is read when it first comes on screen.
@@ -94,7 +96,44 @@ impl ShownAsset {
     }
 }
 
+/// A changed picture on the start page. A click goes to it.
+#[derive(IntoElement)]
+pub(super) struct Thumbnail {
+    pub(super) review: Entity<LoadedReview>,
+    pub(super) path: String,
+}
+
+impl RenderOnce for Thumbnail {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { review, path } = self;
+        review.update(cx, |review, cx| review.show_thumbnail(path, cx))
+    }
+}
+
 impl LoadedReview {
+    fn show_thumbnail(&mut self, path: String, cx: &mut Context<Self>) -> Button {
+        self.read_asset(&path, cx);
+        let asset = self.assets.find(&path);
+        // Of a deleted one there is only the old picture.
+        let file = asset.and_then(|asset| asset.now.as_ref().or(asset.before.as_ref()));
+        let picture = file.and_then(|file| file.image.clone());
+        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        Button::new(SharedString::from(format!("thumbnail {path}")))
+            .ghost()
+            .h_auto()
+            .p_1()
+            .tooltip(path.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(rems(THUMBNAIL_REMS.0))
+                    .child(show_box(picture, cx).flex_none().h(rems(THUMBNAIL_REMS.1)))
+                    .child(div().w_full().truncate().child(name)),
+            )
+            .on_click(cx.listener(move |review, _, _, cx| review.show_file_in_group(&path, cx)))
+    }
+
     /// One under the header of every file that is more than text.
     pub(super) fn show_assets_in(
         &self,
@@ -212,24 +251,8 @@ impl LoadedReview {
 
 fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
-    let picture = file.image.clone().map(|image| {
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .rounded(cx.theme().radius)
-            .bg(quiet.opacity(BACKGROUND_STRENGTH))
-            // On its own layer the picture can't make its box larger.
-            .child(
-                div()
-                    .absolute()
-                    .inset_2()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(show_picture(image)),
-            )
-    });
+    let picture = file.image.clone();
+    let picture = picture.map(|image| show_box(Some(image), cx).flex_1().min_h_0());
     let heading = format!("{title} · {}", text_for_size(file.size));
     div()
         .flex()
@@ -239,6 +262,25 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
         .gap_1()
         .child(div().text_color(quiet).child(heading))
         .children(picture)
+}
+
+/// Null while the picture is being read.
+fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
+    let background = cx.theme().muted_foreground.opacity(BACKGROUND_STRENGTH);
+    div()
+        .relative()
+        .rounded(cx.theme().radius)
+        .bg(background)
+        // On its own layer the picture can't make its box larger.
+        .child(
+            div()
+                .absolute()
+                .inset_2()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(image.map(show_picture)),
+        )
 }
 
 /// As large as fits, and never larger than it is.

@@ -1,5 +1,6 @@
 //! Reads everything a review shows, first all of it and then what an edit changed.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -20,6 +21,7 @@ use crate::inbox::{Worktree, find_worktree, read_branch};
 use crate::index::{Index, IndexUpdate};
 use crate::language::Languages;
 use crate::moved::{MovedCode, find_moved_code};
+use crate::outline::{Declaration, outline_changes};
 use crate::renamed::follow_renames;
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{Settings, SettingsError, SettingsFile};
@@ -103,6 +105,8 @@ pub struct GroupedChanges {
     /// Files that usually change along with one that did.
     pub missing: Vec<MissingFile>,
     pub moved: Vec<MovedCode>,
+    /// What changed in each file, by path.
+    pub outline: HashMap<String, Vec<Declaration>>,
 }
 
 /// What there is to show after an edit.
@@ -258,6 +262,7 @@ impl Source {
                 &self.settings.history,
             ),
             moved: find_moved_code(changes, &self.settings.moved_code),
+            outline: outline_changes(index, changes, &self.settings),
         }
     }
 }

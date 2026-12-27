@@ -246,6 +246,12 @@ impl Comments {
         self.history.iter().find(|comment| comment.id == id)
     }
 
+    /// The answers in which an agent asks for a decision. The ones on all changes are on the start page already.
+    pub fn questions(&self) -> impl Iterator<Item = &Comment> {
+        let here = self.history.iter().filter(|one| self.code.has(one));
+        here.filter(|one| one.needs_user && !one.is_closed && one.about.path().is_some())
+    }
+
     /// The code of another branch is not on screen.
     pub fn is_about_shown_code(&self, comment: &Comment) -> bool {
         self.code.has(comment)

@@ -9,6 +9,7 @@ mod loaded;
 mod marks;
 mod moved;
 mod navigation;
+mod outline;
 mod overview;
 mod past;
 mod searching;
