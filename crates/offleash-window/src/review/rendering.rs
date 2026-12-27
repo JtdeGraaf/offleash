@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use offleash_core::previews::Picture;
 use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings, find_renderer};
-use offleash_core::trust::Trust;
+use offleash_core::trust::{Trust, find_repository};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
@@ -185,7 +185,14 @@ impl LoadedReview {
             .small()
             .label(t!("rendering.only_now").to_string())
             .on_click(cx.listener(move |review, _, _, cx| review.allow(trust, cx)));
-        let choices = div().flex().gap_2().child(only_now);
+        let always = (trust == Trust::NotGiven).then(|| {
+            Button::new(SharedString::from(format!("render always {path}")))
+                .outline()
+                .small()
+                .label(t!("rendering.always").to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.trust_repository(cx)))
+        });
+        let choices = div().flex().gap_2().child(only_now).children(always);
         let text = div().whitespace_normal().child(text.to_string());
         div().flex().flex_col().gap_2().child(text).child(choices)
     }
@@ -202,6 +209,31 @@ impl LoadedReview {
         self.rendered.allowed = Some(trust);
         self.rendered.forget_all(cx);
         cx.notify();
+    }
+
+    fn trust_repository(&mut self, cx: &mut Context<Self>) {
+        let root = self.live.source.root.clone();
+        let saving = self.settings.run(move |settings| {
+            let repository = find_repository(&root).map_err(|error| error.text())?;
+            let saved = settings.trust_repository(&repository);
+            let saved = saved.and_then(|()| settings.read());
+            saved.map_err(|error| error.text())
+        });
+        cx.spawn(async move |review, cx| {
+            let saved = saving.await;
+            let _ = review.update(cx, |review, cx| match saved {
+                Ok(settings) => {
+                    review.live.settings.rendering = settings.rendering;
+                    review.rendered.forget_all(cx);
+                    cx.notify();
+                }
+                Err(reason) => {
+                    let text = t!("review.not_remembered", reason = reason).to_string();
+                    review.notify_about(text, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn render_again_after_change(&mut self, path: &str, cx: &mut Context<Self>) {

@@ -327,6 +327,8 @@ rendering:
     en: "Others worked on this code. A bad file can harm your PC when %{program} opens it, so read the code first. This counts for this review only, also in a repository you trust."
   only_now:
     en: Only in this review
+  always:
+    en: Always in this repository
   busy:
     en: "%{program} is making a picture…"
   again:
