@@ -3,6 +3,7 @@
 //! The browser finds both at the address the app normally has, because a sign-in and a backend often only accept that one.
 
 mod browser;
+mod compare;
 mod connection;
 pub mod elements;
 pub mod keys;
@@ -17,7 +18,9 @@ use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::GitError;
+use crate::rendering::running::failed;
 use crate::rendering::web::browser::Browser;
+use crate::rendering::web::compare::find_change;
 use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
@@ -36,7 +39,10 @@ pub enum PagesAnswer {
 pub struct RenderedPage {
     /// As in the settings, such as `/settings`.
     pub page: String,
+    /// The part with the first change, or the top when nothing changed.
     pub rendered: Rendered,
+    /// How far down that part starts, in pixels.
+    pub top: usize,
 }
 
 /// Something for each of the two versions.
@@ -149,13 +155,12 @@ impl WebApps {
         let (mut before, mut now) = (before?, now?);
         let mut pages = Vec::new();
         for page in &app.pages {
-            let rendered = Rendered {
-                before: before.next(),
-                now: now.next(),
-            };
+            let part = find_change(before.next(), now.next(), settings.web.height);
+            let part = part.map_err(|error| failed(page, &error.to_string()))?;
             pages.push(RenderedPage {
                 page: page.clone(),
-                rendered,
+                rendered: part.rendered,
+                top: part.top,
             });
         }
         Ok(PagesAnswer::Rendered(pages))

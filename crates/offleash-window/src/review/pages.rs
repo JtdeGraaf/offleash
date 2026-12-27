@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::web::{PagesAnswer, WebApps, find_web_app};
+use offleash_core::rendering::web::{PagesAnswer, RenderedPage, WebApps, find_web_app};
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
@@ -47,9 +47,26 @@ enum PageWork {
 pub(super) enum Shown {
     Nothing,
     /// With what the changes were when these were made.
-    Pages(Vec<(String, Pictures)>, Vec<String>),
+    Pages(Vec<ShownPage>, Vec<String>),
     Question(Trust),
     Problem(SharedString),
+}
+
+pub(super) struct ShownPage {
+    page: String,
+    pictures: Pictures,
+    /// How far down the pictures start, in pixels.
+    top: usize,
+}
+
+impl From<RenderedPage> for ShownPage {
+    fn from(rendered: RenderedPage) -> Self {
+        Self {
+            page: rendered.page,
+            pictures: rendered.rendered.into(),
+            top: rendered.top,
+        }
+    }
 }
 
 impl ShownPages {
@@ -70,9 +87,7 @@ impl ShownPages {
 
     pub(super) fn forget(&mut self, cx: &mut App) {
         if let Shown::Pages(pages, _) = std::mem::replace(&mut self.shown, Shown::Nothing) {
-            pages
-                .into_iter()
-                .for_each(|(_, pictures)| pictures.forget(cx));
+            pages.into_iter().for_each(|page| page.pictures.forget(cx));
         }
     }
 
@@ -163,7 +178,7 @@ impl LoadedReview {
                 .child(reason.clone()),
             Shown::Pages(pages, _) => {
                 let pages = pages.iter();
-                let pages = pages.map(|(page, pictures)| self.show_pictures_of(page, pictures, cx));
+                let pages = pages.map(|page| self.show_pictures_of(page, cx));
                 div().flex().flex_col().gap_3().children(pages)
             }
         };
@@ -171,7 +186,12 @@ impl LoadedReview {
     }
 
     /// One line when nothing changed. A click on the pictures opens the page too.
-    fn show_pictures_of(&self, page: &str, pictures: &Pictures, cx: &Context<Self>) -> Div {
+    fn show_pictures_of(&self, shown: &ShownPage, cx: &Context<Self>) -> Div {
+        let ShownPage {
+            page,
+            pictures,
+            top,
+        } = shown;
         let use_it = |page: String| {
             cx.listener(move |review, _: &ClickEvent, window, cx| {
                 review.use_page(page.clone(), window, cx);
@@ -182,9 +202,14 @@ impl LoadedReview {
             .xsmall()
             .label(t!("pages.use").to_string())
             .on_click(use_it(page.to_owned()));
-        let same = pictures.looks_the_same.then(|| {
-            let same = div().text_color(cx.theme().muted_foreground);
-            same.child(t!("rendering.same").to_string())
+        let about = if pictures.looks_the_same {
+            Some(t!("rendering.same"))
+        } else {
+            (*top > 0).then(|| t!("pages.further_down", pixels = top))
+        };
+        let about = about.map(|about| {
+            let quiet = div().text_color(cx.theme().muted_foreground);
+            quiet.child(about.to_string())
         });
         let shown = (!pictures.looks_the_same).then(|| {
             let web = &self.live.settings.rendering.web;
@@ -199,7 +224,7 @@ impl LoadedReview {
                 .child(pictures.show(px(height), cx))
         });
         let name = div().flex().items_center().gap_3();
-        let name = name.child(page.to_owned()).children(same).child(open);
+        let name = name.child(page.to_owned()).children(about).child(open);
         let all = div().flex().flex_col().gap_1();
         all.child(name).children(shown)
     }
@@ -236,8 +261,7 @@ impl LoadedReview {
                 review.pages.busy_with = None;
                 review.pages.shown = match answer {
                     Ok(PagesAnswer::Rendered(pages)) => {
-                        let pages = pages.into_iter();
-                        let pages = pages.map(|page| (page.page, page.rendered.into()));
+                        let pages = pages.into_iter().map(ShownPage::from);
                         Shown::Pages(pages.collect(), made_for)
                     }
                     Ok(PagesAnswer::NeedsTrust(trust)) => Shown::Question(trust),

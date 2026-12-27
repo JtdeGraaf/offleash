@@ -5146,6 +5146,7 @@ dependencies = [
  "memory-stats",
  "notify",
  "open",
+ "png",
  "rayon",
  "regex",
  "rmcp",

@@ -161,6 +161,7 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   to start sending pictures again.
 - **Pictures of pages** come from such a browser too, one for each version (`rendering/web/pictures.rs`). The page gets a clock of
   the browser, because two pictures of the same page have to be exactly the same.
+  `compare.rs` finds the first row that differs, and only the part around it goes to the window.
 - A page can also open in a window of the browser. That is another browser with a copy of the profile, for one version, and it
   stops with the server of that version.
 - A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
