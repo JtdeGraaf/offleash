@@ -260,6 +260,12 @@ comment:
     en: Cancel
   not_seen:
     en: Not seen by an agent yet
+  ask_agent:
+    en: "Not seen yet. When your agent doesn't start by itself, ask it."
+  request:
+    en: Handle my Offleash comments.
+  copy_request:
+    en: Copy the question
   seen:
     en: "Seen %{age}, no answer yet"
   handled:
@@ -267,7 +273,7 @@ comment:
   needs_user:
     en: "Needs you, answered %{age}"
   agent_stopped:
-    en: Not seen yet. The agent stopped, so tell it to go on.
+    en: Not seen yet. The agent stopped, so ask it to go on.
   session_closed:
     en: Not seen yet. The session is closed, so open it again.
   close:

@@ -10,7 +10,7 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter,
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
@@ -894,7 +894,32 @@ pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx
     } else {
         cx.theme().muted_foreground
     };
-    div().flex_1().min_w_0().text_color(color).child(text)
+    let copy = waits_for_a_word(comment, session).then(|| {
+        let request = t!("comment.request").to_string();
+        Button::new(("copy-request", comment.id as usize))
+            .link()
+            .xsmall()
+            .label(t!("comment.copy_request").to_string())
+            .tooltip(request.clone())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(request.clone()));
+            })
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_1()
+        .min_w_0()
+        .gap_x_2()
+        .child(div().min_w_0().text_color(color).child(text))
+        .children(copy)
+}
+
+/// No agent will look at it by itself, or Offleash can't know whether one does.
+fn waits_for_a_word(comment: &Comment, session: Option<SessionStatus>) -> bool {
+    comment.can_be_edited()
+        && !comment.is_held
+        && matches!(session, None | Some(SessionStatus::Stopped))
 }
 
 /// Also says whether it needs the user. `session` is what the one that gets the comment does.
@@ -910,6 +935,7 @@ fn text_for_status(comment: &Comment, session: Option<SessionStatus>) -> (String
         (None, Some(sent_at), _) => (t!("comment.seen", age = age(sent_at)), false),
         (None, None, Some(SessionStatus::Stopped)) => (t!("comment.agent_stopped"), true),
         (None, None, Some(SessionStatus::Closed)) => (t!("comment.session_closed"), true),
+        (None, None, None) => (t!("comment.ask_agent"), false),
         (None, None, _) => (t!("comment.not_seen"), false),
     };
     (text.to_string(), needs_user)
@@ -1123,7 +1149,7 @@ mod tests {
         let doubted = comment(now, now, false, true);
 
         for (comment, session, text, needs_user) in [
-            (&new, None, "Not seen by an agent yet", false),
+            (&new, None, &*t!("comment.ask_agent"), false),
             (
                 &new,
                 Some(SessionStatus::Waiting),
@@ -1155,6 +1181,11 @@ mod tests {
             let shown = text_for_status(comment, session);
             assert_eq!(shown, (text.to_owned(), needs_user));
         }
+        assert!(waits_for_a_word(&new, None));
+        assert!(waits_for_a_word(&new, Some(SessionStatus::Stopped)));
+        assert!(!waits_for_a_word(&new, Some(SessionStatus::Waiting)));
+        assert!(!waits_for_a_word(&held, None));
+        assert!(!waits_for_a_word(&seen, None));
     }
 
     #[gpui_kit::test]
