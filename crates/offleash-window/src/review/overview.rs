@@ -181,6 +181,13 @@ impl LoadedReview {
                     cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
         });
+        let next_review = is_finished.then(|| {
+            Button::new("next-review")
+                .outline()
+                .small()
+                .label(t!("overview.next_review").to_string())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(LoadedEvent::NextReviewWanted)))
+        });
         let (mut progress, color) = if is_finished {
             (t!("overview.finished").to_string(), cx.theme().success)
         } else {
@@ -212,6 +219,7 @@ impl LoadedReview {
             .children((reviewed < count).then_some(start))
             .child(div().text_color(color).child(progress))
             .children(next)
+            .children(next_review)
             .children(choice)
             .children(self.show_ways_to_talk(live, cx));
         div()

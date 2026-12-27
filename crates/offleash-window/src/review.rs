@@ -67,6 +67,8 @@ pub struct Review {
     links: Links,
     notice: Option<SharedString>,
     is_on_screen: bool,
+    /// The comment to go to when the changes are read.
+    wants_comment: Option<i64>,
     /// So the keys work in a tab that has nothing to show yet.
     wants_focus: bool,
     focus: FocusHandle,
@@ -82,6 +84,10 @@ enum Content {
 
 impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
+impl EventEmitter<NextReviewWanted> for Review {}
+
+/// The user is done here.
+pub struct NextReviewWanted;
 
 /// Another branch is checked out than the review is about, or its base is gone. This is what the worktree is now.
 pub struct WorktreeMoved(pub Opened);
@@ -225,6 +231,7 @@ impl Review {
             choosing: None,
             notice: None,
             is_on_screen: false,
+            wants_comment: None,
             wants_focus: false,
             focus: cx.focus_handle(),
             _reading: reading,
@@ -236,6 +243,7 @@ impl Review {
     fn start(&mut self, read: Result<Opening, ReviewError>, cx: &mut Context<Self>) {
         cx.notify();
         let place = self.about.place.take();
+        let wanted = self.wants_comment.take();
         let (read, files, events) = match read {
             Ok(Opening::Read(read, files, events)) => (*read, files, events),
             Ok(Opening::Moved(worktree)) => {
@@ -257,6 +265,7 @@ impl Review {
             LoadedEvent::BranchChosen(name, place) => {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
+            LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
         })
         .detach();
         loaded.update(cx, |loaded, cx| {
@@ -265,6 +274,7 @@ impl Review {
             if let Some(place) = place {
                 loaded.show_place(place, cx);
             }
+            loaded.wants_comment = wanted;
         });
         self.content = Content::Changes(loaded);
         self.tell_comments_about_session(cx);
@@ -290,6 +300,17 @@ impl Review {
                 loaded.update(cx, |loaded, cx| loaded.show_place(place, cx));
             }
         }
+    }
+
+    pub fn go_to_comment(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(loaded) = self.loaded() else {
+            self.wants_comment = Some(id);
+            return;
+        };
+        loaded.update(cx, |loaded, cx| {
+            loaded.wants_comment = Some(id);
+            loaded.go_to_wanted_comment(cx);
+        });
     }
 
     #[cfg(test)]

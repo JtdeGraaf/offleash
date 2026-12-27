@@ -390,6 +390,17 @@ impl LoadedReview {
         }
     }
 
+    /// The comments of a review that was just opened are read a moment later than its code.
+    pub(super) fn go_to_wanted_comment(&mut self, cx: &mut Context<Self>) {
+        let comments = self.comments.read(cx);
+        let read = self
+            .wants_comment
+            .take_if(|id| comments.find(*id).is_some());
+        if let Some(id) = read {
+            self.show_comment(id, cx);
+        }
+    }
+
     /// Opens it at its code. One about the whole pull request opens in the list.
     pub(super) fn show_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
         let shown = self.comments.read(cx).discussions().iter();

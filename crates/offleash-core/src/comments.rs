@@ -399,12 +399,9 @@ impl CommentStore {
         Ok(counts)
     }
 
-    /// The review after `current` that waits for the user, and after the last one the first again. Null when there is no
-    /// other one.
-    pub fn next_for_user(
-        &self,
-        current: Option<&WorktreeKey>,
-    ) -> Result<Option<WorktreeKey>, CommentError> {
+    /// The reviews with something for the user: the ones that need a decision first, and then those with an answer to
+    /// read.
+    pub fn list_waiting_for_user(&self) -> Result<Vec<WorktreeKey>, CommentError> {
         let counts = self.count_by_worktree()?.into_iter();
         let mut waiting: Vec<(WaitsForUser, WorktreeKey)> = counts
             .map(|(worktree, counts)| (counts.waits_for_user(), worktree))
@@ -415,12 +412,7 @@ impl CommentStore {
         waiting.sort_by(|(waits, worktree), (others, other)| {
             (waits, worktree.as_str()).cmp(&(others, other.as_str()))
         });
-        let is_current = |(_, worktree): &(WaitsForUser, WorktreeKey)| Some(worktree) == current;
-        if let Some(here) = waiting.iter().position(is_current) {
-            waiting.rotate_left(here + 1);
-            waiting.pop();
-        }
-        Ok(waiting.into_iter().next().map(|(_, worktree)| worktree))
+        Ok(waiting.into_iter().map(|(_, worktree)| worktree).collect())
     }
 
     /// What an agent still has to do.

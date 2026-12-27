@@ -114,7 +114,10 @@ When the agent changed something after your comments, "Since your comments" appe
 doesn't count as a new one.
 It starts again when you send a comment and the agent has none left to do.
 
-Reviews that need you are at the top of the inbox. F8 goes to the next one.
+## What comes next
+
+The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
+F8 follows the same order. It goes to a question first, then to an answer, and then to the next review.
 
 ## Settings
 

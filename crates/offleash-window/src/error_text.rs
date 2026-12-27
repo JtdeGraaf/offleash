@@ -3,6 +3,7 @@ use offleash_core::database::DatabaseError;
 use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::look::LookError;
+use offleash_core::next_review::NextReviewError;
 use offleash_core::pull_requests::PullRequestError;
 use offleash_core::rendering::RenderingError;
 use offleash_core::running::RunningError;
@@ -111,6 +112,16 @@ impl ErrorText for CommentError {
                 t!("error.comment_not_found", id = id).to_string()
             }
             Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
+        }
+    }
+}
+
+impl ErrorText for NextReviewError {
+    fn text(&self) -> String {
+        match self {
+            Self::Settings(error) => error.text(),
+            Self::Comments(error) => error.text(),
+            Self::Git(error) => error.text(),
         }
     }
 }

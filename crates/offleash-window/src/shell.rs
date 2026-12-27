@@ -29,7 +29,9 @@ use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
-use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
+use crate::review::{
+    ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, Step, WorktreeMoved,
+};
 use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
@@ -352,6 +354,10 @@ impl Shell {
             let mut choice = chosen.0.clone();
             choice.place = None;
             shell.last_choices.insert(from, choice);
+        })
+        .detach();
+        cx.subscribe(&review, |shell, _, _: &NextReviewWanted, cx| {
+            shell.show_next_for_user(cx);
         })
         .detach();
         cx.subscribe(&review, |shell, review, moved: &WorktreeMoved, cx| {

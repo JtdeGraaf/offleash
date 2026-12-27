@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · F8 goes to what comes next, also when nobody asks for the user
+
+F8 goes to a question, then to an answer, and then to the next review that is ready. It opens at the comment itself.
+A review that is finished has a button for it.
+**Why:** F8 only knew comments. A tester who had finished one review had to look for the next one in the inbox.
+
 ## 2026-12-27 · The agent groups, names and explains its own changes
 
 When an agent opens a review of five files or more, the answer of `open_review` asks it for groups, names and a summary.

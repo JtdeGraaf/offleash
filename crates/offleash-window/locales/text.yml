@@ -482,6 +482,8 @@ overview:
     en: "%{count} files"
   finished:
     en: Everything is reviewed
+  next_review:
+    en: To the next review (F8)
   answers:
     en: "Answers to read: %{count}"
   held:
@@ -602,7 +604,7 @@ window:
   not_shown:
     en: "The worktree could not be opened: %{reason}"
   nobody_waits:
-    en: No other review waits for you.
+    en: Nothing else is waiting for you.
   asked_to_show:
     en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:

@@ -83,6 +83,8 @@ pub struct LoadedReview {
     pub(super) wants_focus_on_draft: bool,
     /// What a chosen comment is about.
     pub(super) wants_web_page: Option<PagePlace>,
+    /// A comment to go to as soon as it is read.
+    pub(super) wants_comment: Option<i64>,
     had_draft: bool,
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
@@ -102,6 +104,7 @@ pub enum LoadedEvent {
     Moved(Worktree),
     /// Without a name it is the code in the worktree itself.
     BranchChosen(Option<String>, Option<ShownPlace>),
+    NextReviewWanted,
 }
 
 impl EventEmitter<LoadedEvent> for LoadedReview {}
@@ -187,6 +190,7 @@ impl LoadedReview {
             wants_focus_on_code: false,
             wants_focus_on_draft: false,
             wants_web_page: None,
+            wants_comment: None,
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,
@@ -267,6 +271,7 @@ impl LoadedReview {
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;
             review.had_draft = has_draft;
+            review.go_to_wanted_comment(cx);
             if let Some(worktree) = review.moved_to.take() {
                 review.move_along(worktree, cx);
             }
