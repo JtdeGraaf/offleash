@@ -13,7 +13,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, relative, rems,
 };
-use offleash_core::comments::{CommentCounts, CommentStore, WorktreeKey};
+use offleash_core::comments::{CommentCounts, CommentStore, WaitsForUser, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
@@ -123,7 +123,10 @@ impl Found {
     fn group(&mut self) {
         let worktrees = self.read_repositories();
         let worktrees = worktrees.flat_map(|read| read.worktrees.clone()).collect();
-        self.entries = group_by_ticket(without_doubles(worktrees));
+        let mut entries = group_by_ticket(without_doubles(worktrees));
+        // The latest change stays first among those that wait as much.
+        entries.sort_by_key(|entry| self.waits_for_user(entry));
+        self.entries = entries;
     }
 
     fn read_repositories(&self) -> impl Iterator<Item = &ReadRepository> {
@@ -145,6 +148,12 @@ impl Found {
     fn review_of(&self, worktree: &Worktree) -> Option<&ReviewSoFar> {
         self.read_repositories()
             .find_map(|read| read.reviews.get(&worktree.path))
+    }
+
+    fn waits_for_user(&self, entry: &Entry) -> WaitsForUser {
+        let reviews = entry.worktrees.iter().filter_map(|one| self.review_of(one));
+        let waits = reviews.map(|review| review.comments.waits_for_user());
+        waits.min().unwrap_or(WaitsForUser::No)
     }
 
     fn repository_of(&self, worktree: &Worktree) -> Option<&Path> {

@@ -332,6 +332,48 @@ fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
 }
 
 #[test]
+fn the_next_review_for_the_user_starts_with_decisions_and_goes_round() {
+    let data = TempDir::new().unwrap();
+    let store = open(&data);
+    let worktrees: Vec<TempDir> = (0..4).map(|_| worktree_with_one_commit()).collect();
+    let keys: Vec<WorktreeKey> = worktrees
+        .iter()
+        .map(|worktree| WorktreeKey::find(worktree.path()).unwrap())
+        .collect();
+    for (key, needs_user) in keys.iter().zip([Some(false), None, Some(true), Some(true)]) {
+        add(&store, key, "Why?");
+        if let Some(needs_user) = needs_user {
+            let id = store.read(key).unwrap()[0].id;
+            store.resolve(key, id, "Because", needs_user).unwrap();
+        }
+    }
+    let next = |current: Option<&WorktreeKey>| store.next_for_user(current).unwrap();
+
+    let first = next(None).unwrap();
+    let second = next(Some(&first)).unwrap();
+    assert!(first != second && keys[2..].contains(&first) && keys[2..].contains(&second));
+    assert_eq!(next(Some(&second)).as_ref(), Some(&keys[0]));
+    assert_eq!(next(Some(&keys[0])).as_ref(), Some(&first));
+    assert_eq!(next(Some(&keys[1])).as_ref(), Some(&first));
+
+    drop(worktrees);
+    assert_eq!(next(None), None);
+}
+
+#[test]
+fn a_review_is_never_the_next_after_itself() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let store = open(&data);
+    add(&store, &key, "Why?");
+    let id = store.read(&key).unwrap()[0].id;
+    store.resolve(&key, id, "Because", false).unwrap();
+
+    assert_eq!(store.next_for_user(Some(&key)).unwrap(), None);
+    assert_eq!(store.next_for_user(None).unwrap(), Some(key));
+}
+
+#[test]
 fn the_version_changes_when_someone_else_saves() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let key = WorktreeKey::find(worktree.path()).unwrap();

@@ -18,6 +18,7 @@ The basics are in the [README](../README.md). This is the rest.
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select lines to comment on |
 | Escape | Close what is open |
+| F8 | Next review that waits for you |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
