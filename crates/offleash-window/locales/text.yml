@@ -360,6 +360,10 @@ pages:
     en: "Previous page (Alt+Left)"
   reload:
     en: "Load the page again (F5)"
+  address:
+    en: "Page to open in both versions"
+  known:
+    en: "Pages from the settings"
   width:
     en: "Width"
   fit:

@@ -3,9 +3,10 @@
 mod bar;
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div,
+    AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::PageSize;
@@ -14,7 +15,7 @@ use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live_page::{Did, ShownPage, listen};
+use crate::review::live_page::{Did, ShownPage, Used, listen};
 use crate::review::loaded::LoadedReview;
 use crate::review::pages::Shown;
 
@@ -29,6 +30,12 @@ pub(super) struct OpenPages {
     sides: Sides<Option<Entity<ShownPage>>>,
     /// The only one that is shown.
     only: Option<Side>,
+    /// The one that the bar is about: where the user clicked last.
+    marked: Side,
+    /// To type where to go.
+    address: Entity<InputState>,
+    /// What the field above was filled with last. The user can have typed something else since.
+    filled_in: SharedString,
     /// What the user does in one is also done in the other.
     does_same: bool,
     /// Null when a page is as wide as there is room for.
@@ -51,10 +58,30 @@ impl OpenPages {
         let is_shown = |side| self.only.is_none_or(|only| only == side);
         self.all().filter(move |(side, _)| is_shown(*side))
     }
+
+    /// Null when no version has this app.
+    fn marked_page(&self) -> Option<&Entity<ShownPage>> {
+        let mut all = self.all();
+        all.find(|(side, _)| *side == self.marked)
+            .map(|(_, page)| page)
+    }
+
+    fn mark(&mut self, side: Side, cx: &mut Context<LoadedReview>) {
+        self.marked = side;
+        let has_both = self.all().count() > 1;
+        for (one, page) in self.all() {
+            let is_marked = has_both && one == side;
+            page.update(cx, |page, cx| {
+                page.is_marked = is_marked;
+                // The bar shows where this page is.
+                cx.notify();
+            });
+        }
+    }
 }
 
 impl LoadedReview {
-    pub(super) fn use_page(&mut self, page: String, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn use_page(&mut self, page: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(app) = self.pages.app.clone() else {
             return;
         };
@@ -76,9 +103,9 @@ impl LoadedReview {
             let code = source.compared();
             apps.open_live(code, &app, &settings, allowed, &asked, listeners)
         });
-        cx.spawn(async move |review, cx| {
+        cx.spawn_in(window, async move |review, cx| {
             let answer: Result<LiveAnswer, RenderingError> = opening.await;
-            let _ = review.update(cx, |review, cx| {
+            let _ = review.update_in(cx, |review, window, cx| {
                 // The user can have closed it again.
                 if !matches!(review.pages.used, Some(UsedPages::Opening)) {
                     return;
@@ -92,16 +119,7 @@ impl LoadedReview {
                             before: show(sides.before, news_before),
                             now: show(sides.now, news_now),
                         };
-                        for page in sides.before.iter().chain(&sides.now) {
-                            cx.observe(page, |_, _, cx| cx.notify()).detach();
-                            cx.subscribe(page, Self::do_the_same).detach();
-                        }
-                        Some(UsedPages::Open(OpenPages {
-                            sides,
-                            only: None,
-                            does_same: false,
-                            width: None,
-                        }))
+                        Some(UsedPages::Open(Self::connect_pages(sides, window, cx)))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         review.pages.forget(cx);
@@ -115,6 +133,88 @@ impl LoadedReview {
         })
         .detach();
         cx.notify();
+    }
+
+    fn connect_pages(
+        sides: Sides<Option<Entity<ShownPage>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> OpenPages {
+        for page in sides.before.iter().chain(&sides.now) {
+            cx.observe_in(page, window, |review, _, window, cx| {
+                review.fill_in_address(window, cx);
+                cx.notify();
+            })
+            .detach();
+            cx.subscribe(page, Self::do_the_same).detach();
+            cx.subscribe(page, |review, used, _: &Used, cx| {
+                if let Some(UsedPages::Open(open)) = &mut review.pages.used {
+                    let side = open.all().find(|(_, page)| **page == used);
+                    if let Some((side, _)) = side {
+                        open.mark(side, cx);
+                    }
+                }
+            })
+            .detach();
+        }
+        let address =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pages.address").to_string()));
+        cx.subscribe_in(&address, window, |review, address, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let page = address.read(cx).value().to_string();
+                review.go_to_page(&page, window, cx);
+            }
+        })
+        .detach();
+        let marked = if sides.now.is_some() {
+            Side::Now
+        } else {
+            Side::Before
+        };
+        let mut open = OpenPages {
+            sides,
+            only: None,
+            marked,
+            address,
+            filled_in: SharedString::default(),
+            does_same: false,
+            width: None,
+        };
+        open.mark(marked, cx);
+        open
+    }
+
+    /// Shows where the marked version is, after it went somewhere.
+    fn fill_in_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.pages.used, &self.pages.app)
+        else {
+            return;
+        };
+        let Some(page) = open.marked_page() else {
+            return;
+        };
+        let page = SharedString::from(app.page_at(&page.read(cx).address));
+        if page != open.filled_in {
+            open.filled_in = page.clone();
+            let field = open.address.clone();
+            field.update(cx, |field, cx| field.set_value(page, window, cx));
+        }
+    }
+
+    /// In both versions, to compare them.
+    fn go_to_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.pages.used, &self.pages.app)
+        else {
+            return;
+        };
+        // So the field shows where the page is, also when that is where it was.
+        open.filled_in = SharedString::default();
+        for (_, shown) in open.all() {
+            shown.read(cx).go_to(app.address_of(page));
+        }
+        if let Some(shown) = open.marked_page() {
+            shown.focus_handle(cx).focus(window, cx);
+        }
     }
 
     fn do_the_same(&mut self, from: Entity<ShownPage>, did: &Did, cx: &mut Context<Self>) {
@@ -145,7 +245,7 @@ impl LoadedReview {
     fn show_only(&mut self, only: Option<Side>, cx: &mut Context<Self>) {
         if let Some(UsedPages::Open(open)) = &mut self.pages.used {
             open.only = only;
-            cx.notify();
+            open.mark(only.unwrap_or(open.marked), cx);
         }
     }
 
