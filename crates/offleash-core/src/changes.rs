@@ -225,6 +225,8 @@ pub fn read_changes(
         &around,
         "--no-ext-diff",
         "--no-textconv",
+        // Not copies, which the user's settings can ask for.
+        "--find-renames",
         "--src-prefix=a/",
         "--dst-prefix=b/",
         &start,

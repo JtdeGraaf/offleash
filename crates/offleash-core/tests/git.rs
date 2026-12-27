@@ -32,6 +32,7 @@ fn read_git_leaves_the_index_untouched() {
     let index_before = fs::read(&index).unwrap();
 
     read_git(worktree.path(), &["status"]).unwrap();
+    read_git(worktree.path(), &["diff", "HEAD"]).unwrap();
 
     assert_eq!(fs::read(&index).unwrap(), index_before);
 }

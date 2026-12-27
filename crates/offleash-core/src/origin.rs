@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::changes::FileChange;
 use crate::comments::Side;
-use crate::git::{GitError, read_git};
+use crate::git::{GitError, read_git, run_git};
 use crate::version::Version;
 
 /// What git calls code that is not committed yet.
@@ -59,6 +59,8 @@ pub fn find_line_origin(
         "core.quotePath=false",
         "blame",
         "--porcelain",
+        // A converter can start another program, and gives other lines than the file has.
+        "--no-textconv",
         // Not the commit that only moved or indented the line.
         "-w",
         "-C",
@@ -85,7 +87,8 @@ pub fn find_line_origin(
         }
     };
     arguments.extend(["--", &path]);
-    let found = read_git(root, &arguments)?;
+    // The line itself is in the answer, and can be in an old encoding.
+    let found = String::from_utf8_lossy(&run_git(root, &arguments)?).into_owned();
     read_origin(root, &found, &path, most_commits)
 }
 

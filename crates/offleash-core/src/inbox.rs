@@ -68,8 +68,18 @@ struct ListedWorktree {
 }
 
 fn list_worktrees(repository: &Path) -> Result<Vec<ListedWorktree>, GitError> {
-    let listing = read_git(repository, &["worktree", "list", "--porcelain", "-z"])?;
-    let name = value_of(&listing, "worktree ")
+    let list = ["worktree", "list", "--porcelain", "-z"];
+    let listing = match read_git(repository, &list) {
+        // Before git 2.36 there was no `-z`, such as in Ubuntu 22.04.
+        Err(GitError::Failed(_)) => read_git(repository, &list[..3])?.replace('\n', "\0"),
+        listing => listing?,
+    };
+    Ok(read_listing(&listing))
+}
+
+/// Every line ends with a zero, and an empty one comes after each worktree.
+fn read_listing(listing: &str) -> Vec<ListedWorktree> {
+    let name = value_of(listing, "worktree ")
         .and_then(|path| Path::new(path).file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -84,7 +94,7 @@ fn list_worktrees(repository: &Path) -> Result<Vec<ListedWorktree>, GitError> {
             commit,
         })
     });
-    Ok(worktrees.collect())
+    worktrees.collect()
 }
 
 fn read_details(
@@ -262,7 +272,11 @@ fn find_ticket(branch: &str, repository: &str, settings: &Settings) -> Option<Ti
 }
 
 fn read_commit_time(worktree: &Path) -> Option<SystemTime> {
-    let seconds = read_git(worktree, &["log", "-1", "--format=%ct"]).ok()?;
+    let seconds = read_git(
+        worktree,
+        &["log", "-1", "--no-show-signature", "--format=%ct"],
+    )
+    .ok()?;
     let seconds = seconds.trim_end().parse().ok()?;
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
 }
@@ -282,4 +296,28 @@ fn read_last_change(
     Ok(last_edit
         .max(committed_at)
         .unwrap_or(SystemTime::UNIX_EPOCH))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Before git 2.36 the list could not have zeros.
+    #[test]
+    fn the_list_of_an_older_git_is_read_too() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let path = folder.path().display();
+        let lines = format!(
+            "worktree {path}\nHEAD 12ab\nbranch refs/heads/main\n\nworktree {path}\nHEAD 34cd\ndetached\n\n"
+        );
+
+        let listed = read_listing(&lines.replace('\n', "\0"));
+
+        let found: Vec<(Option<&str>, &str)> = listed
+            .iter()
+            .map(|worktree| (worktree.branch.as_deref(), worktree.commit.as_str()))
+            .collect();
+        assert_eq!(found, [(Some("main"), "12ab"), (None, "34cd")]);
+        assert!(listed.iter().all(|worktree| worktree.path == folder.path()));
+    }
 }

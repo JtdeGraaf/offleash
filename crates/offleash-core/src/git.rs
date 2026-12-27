@@ -125,8 +125,14 @@ pub(crate) fn run_git_with_input(
 
 fn git(folder: &Path, arguments: &[&str]) -> Command {
     let mut git = hidden_command("git");
-    // Without this, even `git status` can lock the worktree and break an agent's commit.
+    // Without the first two, even `git status` or `git diff` can lock the worktree and break an agent's commit.
     git.arg("--no-optional-locks")
+        .args(["-c", "diff.autoRefreshIndex=false"])
+        // The settings of a repository can name a program here, or leave one running.
+        .args(["-c", "core.fsmonitor=false"])
+        // Reading can download in a repository without all its history. Nobody is there to type a password.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .arg("-C")
         .arg(folder)
         .args(arguments)

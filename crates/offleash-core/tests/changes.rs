@@ -433,3 +433,36 @@ fn generated_files_come_last() {
         .collect();
     assert_eq!(files, [("page.ts", false), ("web/package-lock.json", true)]);
 }
+
+#[test]
+fn everything_is_new_in_a_repository_without_a_commit() {
+    let worktree = TempDir::new().unwrap();
+    let folder = worktree.path();
+    run_git(folder, &["init", "--quiet", "--initial-branch=main"]);
+    fs::write(folder.join("added.txt"), "one\n").unwrap();
+    run_git(folder, &["add", "added.txt"]);
+    fs::write(folder.join("new.txt"), "two\n").unwrap();
+
+    let mut changes = read(folder, "HEAD").unwrap();
+
+    changes.sort_by(|one, other| one.path.cmp(&other.path));
+    assert_eq!(changed_lines(&changes), ["+one", "+two"]);
+}
+
+#[test]
+fn a_copied_file_is_a_new_one_whatever_the_user_set() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("notes.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    commit(folder);
+    run_git(folder, &["config", "diff.renames", "copies"]);
+    fs::copy(folder.join("notes.txt"), folder.join("a copy.txt")).unwrap();
+    fs::write(folder.join("notes.txt"), "one\ntwo\nthree\n4\n").unwrap();
+    run_git(folder, &["add", "--all"]);
+
+    let changes = read(folder, "HEAD").unwrap();
+
+    let mut paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["a copy.txt", "notes.txt"]);
+}
