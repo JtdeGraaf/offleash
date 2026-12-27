@@ -31,6 +31,18 @@ inbox:
     en: "answers for you: %{count}"
   needs_user:
     en: "needs you: %{count}"
+  step_needs_you:
+    en: Needs you
+  step_ready:
+    en: Ready to review
+  step_with_agent:
+    en: With an agent
+  step_nothing:
+    en: Nothing to do
+  one_file:
+    en: 1 file
+  files:
+    en: "%{count} files"
   held:
     en: "comments to send: %{count}"
   progress:

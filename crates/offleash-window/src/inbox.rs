@@ -15,11 +15,13 @@ use gpui_kit::{
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, rems,
 };
+use offleash_core::change_size::ChangeSizes;
 use offleash_core::comments::{CommentCounts, CommentStore, WaitsForUser, WorktreeKey};
 use offleash_core::git::{GitError, find_worktree_root};
 use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
+use offleash_core::next_step::{NextStep, Standing};
 use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
 use offleash_core::reviewed::{Progress, ProgressByBranch, read_progress};
 use offleash_core::sessions::{LinkedSession, Sessions};
@@ -64,6 +66,7 @@ struct Found {
 struct ReadRepository {
     worktrees: Vec<Worktree>,
     reviews: HashMap<PathBuf, ReviewSoFar>,
+    sizes: ChangeSizes,
 }
 
 /// What GitHub said the last time.
@@ -124,7 +127,7 @@ impl Found {
         let worktrees = worktrees.flat_map(|read| read.worktrees.clone()).collect();
         let mut entries = group_by_ticket(without_doubles(worktrees));
         // The latest change stays first among those that wait as much.
-        entries.sort_by_key(|entry| self.waits_for_user(entry));
+        entries.sort_by_key(|entry| (self.next_step(entry), self.waits_for_user(entry)));
         self.entries = entries;
     }
 
@@ -153,6 +156,33 @@ impl Found {
         let reviews = entry.worktrees.iter().filter_map(|one| self.review_of(one));
         let waits = reviews.map(|review| review.comments.waits_for_user());
         waits.min().unwrap_or(WaitsForUser::No)
+    }
+
+    fn standing_of(&self, worktree: &Worktree) -> Standing {
+        let review = self.review_of(worktree);
+        let session = review.and_then(|review| review.session.as_ref());
+        Standing {
+            comments: review.map(|review| review.comments).unwrap_or_default(),
+            session: session.and_then(|session| session.status),
+            progress: review.and_then(|review| review.progress),
+            size: self
+                .read_repositories()
+                .find_map(|read| read.sizes.of(worktree)),
+        }
+    }
+
+    /// Of the worktree that needs the user most.
+    fn next_step(&self, entry: &Entry) -> NextStep {
+        let worktrees = entry.worktrees.iter();
+        let steps = worktrees.map(|one| self.standing_of(one).next_step(one));
+        steps.min().unwrap_or(NextStep::Nothing)
+    }
+
+    fn sizes_in(&self, folder: &Path) -> ChangeSizes {
+        let mut repositories = self.repositories.iter();
+        let read = repositories.find(|(known, _)| known == folder);
+        let read = read.and_then(|(_, read)| read.as_ref()?.as_ref().ok());
+        read.map(|read| read.sizes.clone()).unwrap_or_default()
     }
 
     fn repository_of(&self, worktree: &Worktree) -> Option<&Path> {
@@ -438,10 +468,10 @@ impl Inbox {
             let text = t!("inbox.reading", path = folder.display()).to_string();
             Label::new(text).text_color(cx.theme().muted_foreground)
         });
-        let entries = active
+        let steps = self.show_steps(&active, found, has_room, cx);
+        let shown_older = shown_older
             .into_iter()
-            .chain(shown_older)
-            .map(|entry| self.show_entry(entry, found, now, has_room, cx));
+            .map(|entry| self.show_entry(entry, found, has_room, cx));
         let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
             let problem = self.pull_requests.get(folder)?.problem.clone()?;
             Some(Label::new(problem).text_color(cx.theme().muted_foreground))
@@ -458,7 +488,7 @@ impl Inbox {
             .children(problems)
             .children(github_problems)
             .children(unread)
-            .children(entries)
+            .children(steps)
             .children(is_nothing_found.then(|| {
                 Label::new(t!("inbox.not_found").to_string())
                     .text_color(cx.theme().muted_foreground)
@@ -481,6 +511,7 @@ impl Inbox {
                 cx.notify();
             }));
         list.child(div().flex().pt_2().child(toggle))
+            .children(shown_older)
             .into_any_element()
     }
 }
@@ -606,13 +637,20 @@ fn read_aside(
 ) -> Task<()> {
     let (folder, settings, reviews) = (folder.to_owned(), settings.clone(), reviews.clone());
     cx.spawn(async move |cx| {
+        let before = inbox.read_with(cx, |inbox, _| match &inbox.found {
+            Some(Ok(found)) => found.sizes_in(&folder),
+            _ => ChangeSizes::default(),
+        });
+        // The inbox is gone when the window closed in the meantime.
+        let Ok(before) = before else {
+            return;
+        };
         let repository = folder.clone();
         let read = run_in_background(cx, move || {
-            read_repository(&repository, &settings, &reviews)
+            read_repository(&repository, &settings, &reviews, &before)
         })
         .await
         .map_err(|error| not_read(&folder, &error));
-        // The inbox is gone when the window closed in the meantime.
         let _ = inbox.update(cx, |inbox, cx| {
             if let Some(Ok(found)) = &mut inbox.found {
                 found.take_over(&folder, read);
@@ -656,13 +694,22 @@ fn read_repository(
     folder: &Path,
     settings: &Settings,
     saved: &SavedReviews,
+    sizes: &ChangeSizes,
 ) -> Result<ReadRepository, GitError> {
     let worktrees = read_worktrees(folder, settings)?;
+    let now = SystemTime::now();
+    let is_active = |worktree: &&Worktree| worktree.is_active(now, settings.active_days);
+    let active: Vec<&Worktree> = worktrees.iter().filter(is_active).collect();
+    let sizes = ChangeSizes::read(&active, sizes, settings);
     let reviews = worktrees
         .iter()
         .filter_map(|worktree| Some((worktree.path.clone(), saved.of(worktree)?)))
         .collect();
-    Ok(ReadRepository { worktrees, reviews })
+    Ok(ReadRepository {
+        worktrees,
+        reviews,
+        sizes,
+    })
 }
 
 fn save_repositories(file: &SettingsFile, folders: &[PathBuf]) -> Result<(), SharedString> {

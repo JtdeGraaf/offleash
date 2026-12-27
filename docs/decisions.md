@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · The inbox is in the order of what comes next
+
+Its sections are "Needs you", "Ready to review", "With an agent" and "Nothing to do". `next_step.rs` in the core decides
+which one, and each row says how big the change is before it is opened.
+**Why:** two reviewers could not tell where to start. A finished review nobody had opened was in fourth place.
+
 ## 2026-12-27 · A review starts with the code, not with the settings
 
 Changed settings come after the code in the order to read, as on the start page. Tests in a `tests.rs` beside Rust code
