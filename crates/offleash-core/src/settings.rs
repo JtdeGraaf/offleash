@@ -204,6 +204,15 @@ impl SettingsFile {
         serde_json::from_value(Value::Object(values)).map_err(|error| self.invalid(error))
     }
 
+    /// The settings of Offleash itself when the user's file has a mistake. For work that must go on; the window tells
+    /// about the mistake.
+    pub fn read_or_defaults(&self) -> Settings {
+        self.read().unwrap_or_else(|_| {
+            serde_json::from_value(Value::Object(read_defaults()))
+                .expect("the default settings are valid")
+        })
+    }
+
     /// Keeps everything else in the file as the user wrote it.
     pub fn add_repository(&self, repository: &Path) -> Result<Settings, SettingsError> {
         let mut repositories = self.read()?.repositories;

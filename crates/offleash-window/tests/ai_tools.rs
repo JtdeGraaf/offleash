@@ -12,13 +12,14 @@ use std::time::Duration;
 
 use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::Discussions;
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use repository::{run_git, worktree_with_one_commit};
+use repository::{commit, run_git, worktree_with_one_commit};
 
 const SESSION: &str = "0d9c";
 
@@ -223,6 +224,47 @@ fn an_ai_tool_arranges_the_groups() {
         "Offleash uses its own groups again."
     );
     assert_eq!(tool.call("get_groups", &place), own);
+}
+
+#[test]
+fn an_ai_tool_groups_what_the_user_sees() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    run_git(folder, &["switch", "--quiet", "--create", "step-1"]);
+    fs::write(folder.join("one.txt"), "1").unwrap();
+    commit(folder);
+    run_git(folder, &["switch", "--quiet", "--create", "step-2"]);
+    fs::write(folder.join("two.txt"), "2").unwrap();
+    commit(folder);
+    let mut tool = AiTool::start(data.path());
+    let mut groups = || tool.call("get_groups", &json!({ "folder": folder }));
+    let has_first_step = groups().contains("one.txt");
+
+    let tab = SavedTab {
+        folder: folder.to_owned(),
+        branch: Some("step-2".to_owned()),
+        is_checked_out: true,
+        base: "main".to_owned(),
+    };
+    let saved = SavedTabs {
+        tabs: vec![tab],
+        shown: Some(0),
+    };
+    OpenTabs::open(data.path()).unwrap().save(&saved).unwrap();
+
+    let shown = groups();
+    assert!(!has_first_step && shown.contains("one.txt") && shown.contains("two.txt"));
+}
+
+#[test]
+fn a_mistake_in_the_settings_does_not_stop_comments() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    add_comment(worktree.path(), data.path(), "Keep this");
+    fs::write(data.path().join("settings.json"), "{ no settings").unwrap();
+
+    let (code, answer) = run_hook(data.path(), &stop(worktree.path()));
+
+    assert!(code == 0 && answer.contains("Keep this"), "{answer}");
 }
 
 #[test]

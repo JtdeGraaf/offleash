@@ -102,7 +102,10 @@ impl ErrorText for CommentError {
     fn text(&self) -> String {
         match self {
             Self::Database(error) => error.text(),
-            Self::NotFound(id) => t!("error.comment_not_found", id = id).to_string(),
+            // Only an agent answers comments, so the last one is never about something the user did.
+            Self::NotFound(id) | Self::UnseenReply(id) => {
+                t!("error.comment_not_found", id = id).to_string()
+            }
             Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
         }
     }

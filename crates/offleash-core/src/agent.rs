@@ -90,14 +90,15 @@ impl ToolCall {
     }
 }
 
-/// The answer to a Claude Code hook: the new comments for this session, if there are any. `process` is the program the
-/// session runs in.
+/// Answers a Claude Code hook with the new comments for this session, if there are any. `process` is the program the
+/// session runs in. Comments only count as seen after `hand_over` worked.
 pub fn answer_hook(
     input: &str,
     data_folder: &Path,
     longest_text: usize,
     process: Option<u32>,
-) -> Result<Option<String>, HookError> {
+    mut hand_over: impl FnMut(&str) -> io::Result<()>,
+) -> Result<(), HookError> {
     let input: HookInput = serde_json::from_str(input)?;
     let mut sessions = Sessions::open(data_folder)?;
     for (worktree, name) in input.tool_calls.iter().filter_map(ToolCall::opened_review) {
@@ -105,35 +106,33 @@ pub fn answer_hook(
     }
     // A subagent knows only its own task, so comments wait for the main conversation.
     if input.agent_id.is_some() {
-        return Ok(None);
+        return Ok(());
     }
     let Some(activity) = input.activity() else {
-        return Ok(None);
+        return Ok(());
     };
     sessions.record(&input.session_id, activity, process)?;
     if !input.can_take_comments() {
-        return Ok(None);
+        return Ok(());
     }
 
     let mut store = CommentStore::open(data_folder)?;
     let worktrees = worktrees_for(&input, &sessions)?;
-    let mut answer = None;
-    hand_over_new(&mut store, &worktrees, longest_text, |text| {
+    let is_answered = hand_over_new(&mut store, &worktrees, longest_text, |text| {
         let output = json!({
             "hookSpecificOutput": {
                 "hookEventName": input.hook_event_name,
                 "additionalContext": text,
             }
         });
-        answer = Some(output.to_string());
-        Ok(())
+        hand_over(&output.to_string())
     })?;
-    if answer.is_some() {
+    if is_answered {
         // Comments keep a session going that was about to stop. They are taken by now, so they go out even when this
         // can't be saved.
         let _ = sessions.record(&input.session_id, Activity::Working, process);
     }
-    Ok(answer)
+    Ok(())
 }
 
 /// Every review this session opened, and the worktree it works in unless another session opened that one.
@@ -204,19 +203,48 @@ pub fn wait_for_comments(
     }
 }
 
-/// Every open comment on a worktree, for an AI tool that asks. When a session opened the review, only that one makes
-/// them count as seen, so it still hears about the others.
+/// Every open comment on a worktree, for an AI tool that asks.
 pub fn read_comments(
     data_folder: &Path,
     worktree: &WorktreeKey,
     session: Option<&str>,
 ) -> Result<Vec<Comment>, CommentError> {
     let mut store = CommentStore::open(data_folder)?;
-    let opener = Sessions::open(data_folder)?.session_of(worktree)?;
-    if opener.is_none_or(|opener| Some(opener.id.as_str()) == session) {
+    if makes_comments_seen(data_folder, worktree, session)? {
         store.take_unsent(worktree, <[_]>::len)?;
     }
     store.read_open(worktree)
+}
+
+/// An agent says what it did about a comment.
+pub fn resolve_comment(
+    data_folder: &Path,
+    worktree: &WorktreeKey,
+    session: Option<&str>,
+    id: i64,
+    answer: &str,
+    needs_user: bool,
+) -> Result<(), CommentError> {
+    let store = CommentStore::open(data_folder)?;
+    let has_unseen_reply = store
+        .read_unsent(worktree)?
+        .iter()
+        .any(|comment| comment.id == id && !comment.earlier.is_empty());
+    // Otherwise the reply would count as handled, and never arrive. Only for the session that gets it.
+    if has_unseen_reply && makes_comments_seen(data_folder, worktree, session)? {
+        return Err(CommentError::UnseenReply(id));
+    }
+    store.resolve(worktree, id, answer, needs_user)
+}
+
+/// When a session opened the review, only that one does, so it still hears about what another one read.
+fn makes_comments_seen(
+    data_folder: &Path,
+    worktree: &WorktreeKey,
+    session: Option<&str>,
+) -> Result<bool, DatabaseError> {
+    let opener = Sessions::open(data_folder)?.session_of(worktree)?;
+    Ok(opener.is_none_or(|opener| Some(opener.id.as_str()) == session))
 }
 
 /// Hands over what the user said about the first of `worktrees` with new comments. The others follow the next time.
@@ -228,7 +256,7 @@ fn hand_over_new(
     mut hand_over: impl FnMut(&str) -> io::Result<()>,
 ) -> Result<bool, HookError> {
     for worktree in worktrees {
-        if !store.has_unsent(worktree)? {
+        if store.read_unsent(worktree)?.is_empty() {
             continue;
         }
         // Before the comments are taken, because nobody else can write until that is done.
@@ -311,8 +339,8 @@ pub fn describe(
             text,
             "Comment {} on {}{removed}{branch}\nCode: {}\n",
             comment.id,
-            place.text_with(&place.path),
-            place.code.trim()
+            place.text_with(&on_one_line(&place.path)),
+            on_one_line(place.code.trim())
         )
         .expect("writing to a string never fails");
         if pull_request.is_some() {
@@ -330,6 +358,21 @@ pub fn describe(
             .expect("writing to a string never fails");
     }
     text
+}
+
+/// Names and code can come from someone else. A new line in them could make their words look like the user's.
+fn on_one_line(text: &str) -> String {
+    let starts_a_line =
+        |character: char| character.is_control() || "\u{2028}\u{2029}".contains(character);
+    let mut line = String::new();
+    for character in text.chars() {
+        match character {
+            '\t' => line.push(character),
+            _ if starts_a_line(character) => line.extend(character.escape_default()),
+            _ => line.push(character),
+        }
+    }
+    line
 }
 
 /// Worktrees as an AI tool reads them, the last changed one first.
@@ -389,12 +432,12 @@ pub fn describe_groups(groups: &[Group]) -> String {
             GroupKind::NoCode => "only comments, imports or layout",
             GroupKind::Generated => "generated",
         };
-        let title = group.names.join(", ");
+        let title = on_one_line(&group.names.join(", "));
         let separator = if title.is_empty() { "" } else { " " };
         writeln!(text, "{}. {title}{separator}({kind})", position + 1)
             .expect("writing to a string never fails");
         for line in group.note.iter().chain(&group.paths) {
-            writeln!(text, "   {line}").expect("writing to a string never fails");
+            writeln!(text, "   {}", on_one_line(line)).expect("writing to a string never fails");
         }
     }
     text

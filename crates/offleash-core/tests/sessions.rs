@@ -4,8 +4,12 @@ use std::io;
 use std::path::Path;
 use std::process::{self, Command};
 
-use offleash_core::agent::{HookError, Waited, answer_hook, read_comments, wait_for_comments};
-use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::agent::{
+    self, HookError, Waited, read_comments, resolve_comment, wait_for_comments,
+};
+use offleash_core::comments::{
+    CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
+};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use rusqlite::Connection;
@@ -431,6 +435,69 @@ fn only_the_session_that_opened_the_review_makes_a_comment_seen_by_reading_it() 
     assert!(is_new(&data, worktree.path()));
     assert_eq!(count_read_by(Some("opener")), 1);
     assert!(!is_new(&data, worktree.path()));
+}
+
+#[test]
+fn a_comment_stays_new_when_nobody_reads_the_answer_of_the_hook() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    comment(&data, worktree.path(), "Use the clock");
+    let stop = stop("a", worktree.path());
+
+    let answer = agent::answer_hook(&stop, data.path(), LONG_ENOUGH, None, |_| {
+        Err(io::ErrorKind::BrokenPipe.into())
+    });
+
+    assert!(matches!(answer, Err(HookError::SessionGone(_))));
+    assert!(is_new(&data, worktree.path()));
+}
+
+#[test]
+fn a_reply_has_to_be_read_before_it_is_answered() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    open_review(&data, "opener", worktree.path(), worktree.path());
+    comment(&data, worktree.path(), "Why?");
+    let resolve =
+        |session, answer| resolve_comment(data.path(), &key, Some(session), 1, answer, false);
+    resolve("opener", "Because").unwrap();
+    let mut store = CommentStore::open(data.path()).unwrap();
+    store.reply(1, "Do it anyway", false).unwrap();
+
+    let too_early = resolve("opener", "Because, as I said");
+
+    assert!(matches!(too_early, Err(CommentError::UnseenReply(1))));
+    read_comments(data.path(), &key, Some("opener")).unwrap();
+    resolve("opener", "Done").unwrap();
+    // Another session can read the reply too, without making it seen.
+    store.reply(1, "Thanks", false).unwrap();
+    resolve("other", "Nothing to do").unwrap();
+}
+
+#[test]
+fn a_review_that_an_unknown_session_opened_is_no_longer_for_the_earlier_one() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    open_review(&data, "a", worktree.path(), worktree.path());
+    let sessions = Sessions::open(data.path()).unwrap();
+
+    sessions.unlink(&key).unwrap();
+
+    assert_eq!(sessions.session_of(&key).unwrap(), None);
+}
+
+/// What the hook prints. Null when it has nothing to say.
+fn answer_hook(
+    input: &str,
+    data: &Path,
+    longest_text: usize,
+    process: Option<u32>,
+) -> Result<Option<String>, HookError> {
+    let mut answer = None;
+    agent::answer_hook(input, data, longest_text, process, |text| {
+        answer = Some(text.to_owned());
+        Ok(())
+    })?;
+    Ok(answer)
 }
 
 fn database(data: &TempDir) -> Connection {
