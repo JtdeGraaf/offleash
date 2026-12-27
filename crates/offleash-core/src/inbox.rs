@@ -286,7 +286,17 @@ fn read_last_change(
     worktree: &Path,
     committed_at: Option<SystemTime>,
 ) -> Result<SystemTime, GitError> {
-    let status = read_git_names(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
+    let status = read_git_names(
+        worktree,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            // Otherwise a new folder is one line, and an edit in it changes nothing about the folder itself.
+            "--untracked-files=all",
+        ],
+    )?;
     let last_edit = status
         .iter()
         // Two letters and a space come before the path.

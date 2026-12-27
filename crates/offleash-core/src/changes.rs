@@ -6,12 +6,15 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use globset::GlobSet;
+use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::{GitError, read_git_names, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
 use crate::version::Version;
+
+const WRITING: &str = "writing to a string never fails";
 
 /// One changed file, with its change as a git patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,10 +135,7 @@ impl FileChange {
             hash.update(line.text.trim_end_matches(['\r', '\n']));
             hash.update("\n");
         }
-        hash.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        as_hex(&hash.finalize())
     }
 }
 
@@ -211,6 +211,13 @@ pub fn read_changes(
         // Everything in it is new, as if it started from nothing.
         None => find_empty_tree(root)?,
     };
+    let is_on_disk = *version == Version::Worktree;
+    // Before the diff: a file that an agent adds to git in between is in both lists then, and not in neither.
+    let new_files = if is_on_disk {
+        read_git_names(root, &["ls-files", "--others", "--exclude-standard", "-z"])?
+    } else {
+        Vec::new()
+    };
     let around = format!("--unified={lines_around_change}");
     let mut arguments = vec![
         // Paths are written as they are, also with accents in them.
@@ -221,6 +228,8 @@ pub fn read_changes(
         "diff.suppressBlankEmpty=false",
         "diff",
         "--submodule=short",
+        // The ids of the content are all there is to tell one binary file from another.
+        "--full-index",
         "--no-color",
         &around,
         "--no-ext-diff",
@@ -236,7 +245,6 @@ pub fn read_changes(
     }
     arguments.push("--");
     let patch = run_git(root, &arguments)?;
-    let is_on_disk = *version == Version::Worktree;
     // One file in an old encoding should not hide all other changes.
     let patch = String::from_utf8_lossy(&patch);
     let mut files: Vec<FileChange> = split_by_file(&patch)
@@ -253,11 +261,8 @@ pub fn read_changes(
             })
         })
         .collect::<Result<_, GitError>>()?;
-    if !is_on_disk {
-        return Ok(files);
-    }
+    join_replaced_files(&mut files);
 
-    let new_files = read_git_names(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     let mut listed: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
     let new_files = new_files
         .into_iter()
@@ -282,6 +287,40 @@ pub fn read_changes(
         })
     }));
     Ok(files)
+}
+
+/// Git writes a file that became a link, or the other way around, as one that is deleted and a new one after it.
+fn join_replaced_files(files: &mut Vec<FileChange>) {
+    files.dedup_by(|added, deleted| {
+        let is_same = added.path == deleted.path;
+        if is_same {
+            deleted.patch = join_replaced(&added.path, &deleted.patch, &added.patch);
+        }
+        is_same
+    });
+}
+
+fn join_replaced(path: &str, deleted: &str, added: &str) -> String {
+    // Both have one hunk with the whole file. A binary file has none.
+    let lines_in = |patch: &'_ str| -> String {
+        let after_header = patch.lines().skip_while(|line| !line.starts_with("@@"));
+        let lines = after_header.skip(1).map(|line| format!("{line}\n"));
+        lines.collect()
+    };
+    let (deleted_lines, added_lines) = (lines_in(deleted), lines_in(added));
+    let count = |lines: &str, sign| lines.lines().filter(|line| line.starts_with(sign)).count();
+    let mode = |patch: &str, start| {
+        let line = patch.lines().find_map(|line| line.strip_prefix(start));
+        line.unwrap_or_default().to_owned()
+    };
+    format!(
+        "diff --git a/{path} b/{path}\nold mode {}\nnew mode {}\n--- a/{path}\n+++ b/{path}\n\
+         @@ -1,{} +1,{} @@\n{deleted_lines}{added_lines}",
+        mode(deleted, "deleted file mode "),
+        mode(added, "new file mode "),
+        count(&deleted_lines, '-'),
+        count(&added_lines, '+'),
+    )
 }
 
 fn find_empty_tree(root: &Path) -> Result<String, GitError> {
@@ -348,6 +387,11 @@ fn path_in(patch: &str) -> Option<String> {
 /// Without `content` it is a file that can't be read.
 fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
     let mut patch = format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
+    if let Some(content) = content {
+        // As git writes it. Without text it is the only sign that the content changed.
+        let nothing = "0".repeat(40);
+        writeln!(patch, "index {nothing}..{}", git_id(content)).expect(WRITING);
+    }
     let content = match content {
         Some([]) => return patch,
         Some(content) if !content.contains(&0) => content,
@@ -363,7 +407,7 @@ fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
         patch,
         "--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{count} @@\n"
     )
-    .expect("writing to a string never fails");
+    .expect(WRITING);
     for line in source.split_inclusive('\n') {
         patch.push('+');
         patch.push_str(line);
@@ -372,6 +416,18 @@ fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
         patch.push_str("\n\\ No newline at end of file\n");
     }
     patch
+}
+
+/// The id git gives a file with this content.
+fn git_id(content: &[u8]) -> String {
+    let mut hash = Sha1::new();
+    hash.update(format!("blob {}\0", content.len()));
+    hash.update(content);
+    as_hex(&hash.finalize())
+}
+
+fn as_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The first added or removed line, in the new code, from where two patches of one file differ.

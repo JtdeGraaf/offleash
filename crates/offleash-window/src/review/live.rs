@@ -494,13 +494,20 @@ mod tests {
             ),
             (
                 "logo.png",
-                "diff --git a/logo.png b/logo.png\nnew file mode 100644\n\
+                "diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 000..1ab\n\
                  Binary files /dev/null and b/logo.png differ\n",
             ),
             (
                 "a new file.txt",
                 "diff --git a/a new file.txt b/a new file.txt\nnew file mode 100644\n\
                  --- /dev/null\n+++ b/a new file.txt\n@@ -0,0 +1,1 @@\n+one\n",
+            ),
+            // It became a link, which Offleash writes itself.
+            (
+                "CLAUDE.md",
+                "diff --git a/CLAUDE.md b/CLAUDE.md\nold mode 100644\nnew mode 120000\n\
+                 --- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -1,1 +1,1 @@\n-text\n+AGENTS.md\n\
+                 \\ No newline at end of file\n",
             ),
             // Only what is new since a review, which Offleash writes itself.
             (
