@@ -301,7 +301,9 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
 mod tests {
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::net::TcpListener;
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use tempfile::TempDir;
 
@@ -323,10 +325,33 @@ mod tests {
         page: LivePage,
         events: Receiver<LiveEvent>,
         _profile: TempDir,
+        /// The last to go, so the next test starts its browser when this one is gone.
+        _turn: Turn,
+    }
+
+    /// A small PC is too busy to answer in time when every test has a browser at once.
+    static ONE_TEST: Mutex<()> = Mutex::new(());
+
+    /// A test can have more than one browser.
+    type Turn = Rc<MutexGuard<'static, ()>>;
+
+    fn wait_for_turn() -> Turn {
+        let turn = ONE_TEST.lock();
+        // Another test can have failed.
+        Rc::new(turn.unwrap_or_else(PoisonError::into_inner))
     }
 
     impl Opened {
         fn new() -> Self {
+            Self::open(wait_for_turn())
+        }
+
+        fn two() -> (Self, Self) {
+            let turn = wait_for_turn();
+            (Self::open(turn.clone()), Self::open(turn))
+        }
+
+        fn open(turn: Turn) -> Self {
             let server = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = format!("http://{}/", server.local_addr().unwrap());
             thread::spawn(move || {
@@ -367,6 +392,7 @@ mod tests {
                 page,
                 events,
                 _profile: profile,
+                _turn: turn,
             };
             opened.wait_for("document.readyState", "complete");
             opened
@@ -481,7 +507,7 @@ mod tests {
 
     #[test]
     fn the_same_thing_is_found_in_another_version() {
-        let (old, new) = (Opened::new(), Opened::new());
+        let (old, new) = Opened::two();
         // As if a new version has more above it, and another text.
         new.find("ask = document.querySelector('[name=ask]'); ask.style.top = '900px'; ask.innerText = 'Really?'; ask.onclick = null; onclick = (event) => document.title = event.target.name");
         let ask = old.page.press(Spot { x: 20., y: 520. }, 1).unwrap().target;
