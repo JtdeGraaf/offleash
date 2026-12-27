@@ -133,11 +133,18 @@ impl LoadedReview {
         let shown = match &self.pages.shown {
             Shown::Nothing => div(),
             Shown::Question(trust) => {
+                let commands = [&app.install, &app.start].map(|command| command.join(" "));
+                let commands = commands.into_iter().filter(|command| !command.is_empty());
+                let commands = commands.collect::<Vec<_>>().join(" · ");
                 let text = match trust {
-                    Trust::WorkOfOthers => t!("pages.work_of_others"),
-                    Trust::NotGiven | Trust::Given => t!("pages.not_trusted"),
+                    Trust::WorkOfOthers => t!("pages.work_of_others", commands = commands),
+                    Trust::NotGiven | Trust::Given => t!("pages.not_trusted", commands = commands),
                 };
-                self.show_choices("pages", text.to_string(), *trust, cx)
+                let no = cx.listener(|review, _, _, cx| {
+                    review.pages.shown = Shown::Nothing;
+                    cx.notify();
+                });
+                self.show_choices("pages", text.to_string(), *trust, no, cx)
             }
             Shown::Problem(reason) => div()
                 .text_color(cx.theme().danger)
