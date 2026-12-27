@@ -154,6 +154,11 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 - **A web app runs in two versions at once.** `rendering/web.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
   the same backend.
+- **A page the user can use** runs in a browser without a window. `rendering/web/live.rs` gets its pictures and passes on what
+  the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
+  version each have a browser with a copy of the profile, because one profile can't be open twice.
+- `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
+  in the other version.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
 - One picture is made at a time, only for what is on screen. What came from git is made once.
