@@ -13,6 +13,7 @@ use gpui_kit::{
     Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext, init, point,
     px, size,
 };
+use offleash_core::answers::find_place;
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{
     About, CommentPlace, CommentStore, NewAnswer, NewComment, Side, WorktreeKey,
@@ -1151,6 +1152,41 @@ fn nothing_is_told_by_the_system_after_the_user_turned_it_off(cx: &mut TestAppCo
     program.cx.executor().advance_clock(Duration::from_secs(1));
     program.cx.run_until_parked();
     assert!(program.cx.shown_system_notifications().is_empty());
+}
+
+#[gpui_kit::test]
+fn an_answer_leads_to_the_line_the_agent_changed(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let folder = worktree.path().to_owned();
+    fs::write(folder.join("other.txt"), "one\ntwo\n").unwrap();
+    commit(&folder);
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("Add two", cx));
+    program.press("enter");
+    let is_saved = |program: &mut Program| {
+        let store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
+        run_slow_work(|| store.read(&key_of(&worktree)).unwrap().len() == 1)
+    };
+    program.wait_until("the comment", is_saved);
+    run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        let places = [find_place(&folder, "other.txt", 2).unwrap()];
+        let answer = NewAnswer {
+            places: &places,
+            ..NewAnswer::new("Added", false)
+        };
+        store.resolve(&key_of(&worktree), 1, &answer).unwrap();
+    });
+    program.wait_for("the link", |window, _| {
+        window.try_find("place 1 0").is_some()
+    });
+
+    program.click("place 1 0");
+
+    let paths = program.shown_paths();
+    assert!(paths.contains(&"other.txt".to_owned()), "{paths:?}");
 }
 
 #[gpui_kit::test]
