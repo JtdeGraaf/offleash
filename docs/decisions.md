@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Other programs can make pictures, after the user trusts the code
+
+Blender, Godot and a browser on the PC can show how a file looks. It is off until the user says yes for a repository, and
+work of others needs a yes in each review. Programs are described in the settings, and only get a copy of the files.
+**Why:** A change you see is quicker to review than one you read. But a file from a stranger can attack the program that
+opens it, so opening a pull request must never start one by itself.
+
 ## 2026-12-27 · A type of file is one function, and there are few ways to show one
 
 A type of file has a function that reads one version of it, and gives a picture or a tree of parts. Comparing, drawing,

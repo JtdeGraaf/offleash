@@ -44,7 +44,7 @@ pub struct LoadedReview {
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
     pub(super) commented: BackgroundStore<CommentedStore>,
-    settings: BackgroundStore<SettingsFile>,
+    pub(super) settings: BackgroundStore<SettingsFile>,
     /// The branch that is built right on top of this one.
     pub(super) next_in_stack: Option<String>,
     pub(super) peek: Option<Peek>,

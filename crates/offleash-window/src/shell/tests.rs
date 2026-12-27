@@ -1225,6 +1225,29 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_is_only_rendered_after_the_user_says_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut program = Program::start_rendering(cx);
+    program.open(&worktree);
+    program.press("alt-down");
+    program.press("alt-down");
+    program.wait_for("the link", |window, _| {
+        window.try_find("render car.glb").is_some()
+    });
+    assert!(!program.shows("render once car.glb"));
+
+    program.click("render car.glb");
+    program.click("render always car.glb");
+
+    program.wait_until("the picture", |program| {
+        !program.shows("render once car.glb") && program.shows("render car.glb")
+    });
+    let settings = SettingsFile::in_folder(program.data.path());
+    let trusted = run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
+    assert_eq!(trusted.len(), 1);
+}
+
+#[gpui_kit::test]
 fn work_of_others_is_only_rendered_in_that_review(cx: &mut TestAppContext) {
     let worktree = worktree_with_a_model();
     let mut program = Program::start_rendering(cx);

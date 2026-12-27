@@ -94,7 +94,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page with `summary.rs` and `outline.rs`, `previews.rs` and `parts.rs` what a file shows besides its lines, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `previews.rs`, `parts.rs` and `rendering.rs` what a file shows besides its lines, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
@@ -131,6 +131,24 @@ The function gives one of two things, or null when it can't read the file:
 `previews/content.rs` reads the files from git and from disk, only when they come on screen. The function gets the content,
 so it needs no git, no files and no window. Another way to show something is a new kind of `Reader` and `Preview`, and then
 the compiler tells where the window has to draw it.
+
+## Pictures made by other programs
+
+Blender, Godot and a browser can show how a file looks, before and now. `rendering.rs` in the core runs them, and
+`review/rendering.rs` shows the pictures.
+
+- **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
+  ask. The user can add one without code. A program that needs to be told how to make a picture gets a script from
+  `renderers/`.
+- **A program only gets a copy.** `rendering/copies.rs` makes one of the old version from git and one of the files on disk,
+  outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
+  left out. The copies go away when the review closes.
+- **Nothing is opened without a yes of the user.** `trust.rs` is asked before every picture, in the core, so the window can't
+  forget it. Trust is for a repository, and is saved in the settings of the user, never in the repository. Work of others, so
+  someone else's pull request or a commit with another email, needs a yes in each review.
+- Trust is what protects the user. Scripts are left out and turned off where a program can do that, and the browser gets no
+  network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
+- One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Comments and AI tools
 
