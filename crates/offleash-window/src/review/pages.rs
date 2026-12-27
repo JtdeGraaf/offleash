@@ -10,7 +10,9 @@ use gpui_kit::{
 };
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::web::{PagesAnswer, RenderedPage, WebApps, find_web_app};
+use offleash_core::rendering::web::{
+    AppInReview, PagesAnswer, RenderedPage, UsedBy, WebApps, find_web_app,
+};
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
@@ -32,6 +34,8 @@ pub(super) struct ShownPages {
     /// Null when the user set up no app for this repository, or until that is known.
     pub(super) app: Option<WebApp>,
     pub(super) running: Rc<BackgroundStore<WebApps>>,
+    /// How the apps know this review.
+    pub(super) used_by: UsedBy,
     busy_with: Option<PageWork>,
     pub(super) shown: Shown,
     /// Null while the user only looks.
@@ -70,7 +74,7 @@ impl From<RenderedPage> for ShownPage {
 }
 
 impl ShownPages {
-    pub(super) fn new(source: &Source, cx: &mut App) -> Self {
+    pub(super) fn new(source: &Source, cx: &mut Context<LoadedReview>) -> Self {
         if !cx.has_global::<SharedWebApps>() {
             let apps = WebApps::new(source.data_folder.to_path_buf());
             let shared = Rc::new(BackgroundStore::new(apps, cx));
@@ -79,6 +83,7 @@ impl ShownPages {
         Self {
             app: None,
             running: cx.global::<SharedWebApps>().0.clone(),
+            used_by: UsedBy(cx.entity_id().as_u64()),
             busy_with: None,
             shown: Shown::Nothing,
             used: None,
@@ -93,7 +98,8 @@ impl ShownPages {
 
     /// The servers would go on after the review.
     pub(super) fn stop(&self) -> impl Future<Output = ()> + use<> {
-        self.running.run(WebApps::stop)
+        let used_by = self.used_by;
+        self.running.run(move |apps| apps.stop(used_by))
     }
 }
 
@@ -245,14 +251,21 @@ impl LoadedReview {
         let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
         let settings = self.live.settings.rendering.clone();
         let made_for = self.patches().cloned().collect();
+        let used_by = self.pages.used_by;
         let working = self.pages.running.run(move |apps| {
-            let code = source.compared();
+            let review = AppInReview {
+                code: source.compared(),
+                app: &app,
+                used_by,
+                settings: &settings,
+                allowed,
+            };
             if work == PageWork::SignIn
-                && let Some(trust) = apps.sign_in(code, &app, &settings, allowed)?
+                && let Some(trust) = apps.sign_in(review)?
             {
                 return Ok(PagesAnswer::NeedsTrust(trust));
             }
-            apps.render(code, &app, &settings, allowed)
+            apps.render(review)
         });
         cx.spawn(async move |review, cx| {
             let answer: Result<PagesAnswer, RenderingError> = working.await;

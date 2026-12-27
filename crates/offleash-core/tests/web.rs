@@ -5,12 +5,15 @@ mod repository;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::web::{PagesAnswer, WebApps, find_web_app};
+use offleash_core::rendering::web::live::{Listener, LiveEvent};
+use offleash_core::rendering::web::{
+    AppInReview, AskedPage, LiveAnswer, PagesAnswer, Sides, UsedBy, WebApps, find_web_app,
+};
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
@@ -88,9 +91,59 @@ fn both_versions_run_at_the_same_address() {
     );
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
 
-    apps.stop();
+    apps.stop(UsedBy(1));
     let is_stopped = |server: &String| TcpStream::connect(server).is_err();
     wait_until(|| servers.iter().all(is_stopped));
+}
+
+#[test]
+fn an_app_runs_for_one_review_at_a_time() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let beside = data.path().join("beside");
+    let add = ["worktree", "add", "--quiet", "-b", "more", "--"];
+    run_git(root, &[&add[..], &[beside.to_str().unwrap()]].concat());
+    fs::write(beside.join("web/page.txt"), "other").unwrap();
+    let settings = settings_with(&app_in(root));
+    let (first, second) = (UsedBy(1), UsedBy(2));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    let page = AskedPage {
+        page: "/".to_owned(),
+        sharpness: 1.,
+    };
+    let (before, _) = mpsc::channel();
+    let (now, events) = mpsc::channel();
+    // The test can be over.
+    let listeners: Sides<Listener> = Sides {
+        before: Box::new(move |event| before.send(event).unwrap_or_default()),
+        now: Box::new(move |event| now.send(event).unwrap_or_default()),
+    };
+    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let opened = apps.open_live(
+        app_in_review(first, root, &settings, allowed),
+        &page,
+        listeners,
+    );
+    drop(turn);
+    assert!(matches!(opened, Ok(LiveAnswer::Opened(_))));
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
+    let lost = servers_in(data.path());
+
+    render_for(second, &mut apps, &beside, &settings, allowed).unwrap();
+
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["old", "other"]);
+    let mut events = events.iter();
+    assert!(events.any(|event| matches!(event, LiveEvent::Ended)));
+    let servers = servers_in(data.path());
+
+    wait_until(|| {
+        lost.iter()
+            .all(|server| TcpStream::connect(server).is_err())
+    });
+    apps.stop(first);
+    let is_running = |server: &String| TcpStream::connect(server).is_ok();
+    assert!(servers.iter().all(is_running));
 }
 
 #[test]
@@ -276,16 +329,38 @@ fn render(
     settings: &Settings,
     allowed: Option<Trust>,
 ) -> Result<PagesAnswer, RenderingError> {
+    render_for(UsedBy(1), apps, root, settings, allowed)
+}
+
+fn render_for(
+    used_by: UsedBy,
+    apps: &mut WebApps,
+    root: &Path,
+    settings: &Settings,
+    allowed: Option<Trust>,
+) -> Result<PagesAnswer, RenderingError> {
     // Another test can have failed.
     let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
-    let version = Version::Worktree;
-    let code = Compared {
-        root,
-        version: &version,
-        base: "main",
-    };
-    let app = &settings.rendering.web.apps[0];
-    apps.render(code, app, &settings.rendering, allowed)
+    apps.render(app_in_review(used_by, root, settings, allowed))
+}
+
+fn app_in_review<'a>(
+    used_by: UsedBy,
+    root: &'a Path,
+    settings: &'a Settings,
+    allowed: Option<Trust>,
+) -> AppInReview<'a> {
+    AppInReview {
+        code: Compared {
+            root,
+            version: &Version::Worktree,
+            base: "main",
+        },
+        app: &settings.rendering.web.apps[0],
+        used_by,
+        settings: &settings.rendering,
+        allowed,
+    }
 }
 
 /// Of the version before and the one now, in the order of the alphabet.

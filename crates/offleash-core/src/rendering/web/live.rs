@@ -73,7 +73,7 @@ pub struct LivePage {
     browser: Connection,
     /// How the browser calls the page.
     session: String,
-    _running: Running,
+    running: Running,
 }
 
 /// Answers the questions of a page. It stands apart, because until then the page does nothing else that it is asked.
@@ -105,7 +105,7 @@ impl LivePage {
         let page = Self {
             browser,
             session,
-            _running: running,
+            running,
         };
         page.show(address, size)
             .map_err(|reason| failed(name, &reason))?;
@@ -134,6 +134,11 @@ impl LivePage {
         let pictures = json!({ "format": "jpeg", "quality": PICTURE_QUALITY });
         self.ask("Page.startScreencast", pictures)?;
         Ok(())
+    }
+
+    /// Stops the page when this is gone.
+    pub(super) fn running(&self) -> Running {
+        self.running.clone()
     }
 
     pub fn go_to(&self, address: &str) -> Result<(), String> {

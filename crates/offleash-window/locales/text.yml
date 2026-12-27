@@ -391,7 +391,7 @@ pages:
   cancel:
     en: "Cancel"
   stopped:
-    en: "The browser stopped. Go back to the review, and open the page again."
+    en: "This page stopped, such as because another review of this repository opened its pages. Go back to the review, and open the page again."
   sign_in:
     en: "Sign in to the app…"
   signing_in:

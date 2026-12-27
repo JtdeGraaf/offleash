@@ -3,11 +3,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
 use crate::platform::Family;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::rendering::RenderingError;
+
+const LONGEST_STOP: Duration = Duration::from_secs(10);
+const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 
 /// What is filled in for a program, such as `{picture}`.
 pub type Values = Vec<(&'static str, String)>;
@@ -47,6 +51,17 @@ pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String
         }
         Err(ProgramError::NotStarted(error)) => Err(failed(name, &error.to_string())),
         Err(ProgramError::Failed(reason)) => Err(failed(name, &reason)),
+    }
+}
+
+/// For deleting what a program used. After it was stopped, it can hold on to its files for a moment.
+pub fn delete_after_stop(mut delete: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match delete() {
+            Err(_) if started.elapsed() < LONGEST_STOP => thread::sleep(TIME_BETWEEN_TRIES),
+            deleted => return deleted,
+        }
     }
 }
 

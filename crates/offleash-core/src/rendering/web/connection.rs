@@ -45,9 +45,16 @@ struct Waiting {
     answers: HashMap<u64, Sender<Answer>>,
 }
 
-/// The browser stops when this is gone.
+/// The browser stops when one of these is gone, so both the page and the app it shows can stop it.
+#[derive(Clone)]
 pub struct Running {
-    _family: Family,
+    family: Arc<Mutex<Option<Family>>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        lock(&self.family).take();
+    }
 }
 
 impl Connection {
@@ -58,7 +65,9 @@ impl Connection {
         listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
     ) -> io::Result<(Self, Running)> {
         let (family, reader, writer) = start_with_pipes(command)?;
-        let running = Running { _family: family };
+        let running = Running {
+            family: Arc::new(Mutex::new(Some(family))),
+        };
         Ok((Self::new(reader, writer, longest_answer, listen), running))
     }
 
