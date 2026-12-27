@@ -81,7 +81,51 @@
     "height": 600,
     "longestSeconds": 60,
     "largestCopy": 500000000,
-    "renderers": {}
+    "renderers": {
+      "Blender": {
+        "isOn": true,
+        "programs": ["blender", "${ProgramFiles}/Blender Foundation/*/blender.exe"],
+        "files": ["*.glb", "*.gltf", "*.obj", "*.stl", "*.fbx", "*.ply", "*.blend"],
+        "copies": "folder",
+        "leaveOut": [],
+        "prepare": [],
+        "arguments": [
+          "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
+          "--python-exit-code", "1", "--python", "{work}/blender.py",
+          "--", "{file}", "{picture}", "{width}", "{height}"
+        ]
+      },
+      "Godot": {
+        "isOn": true,
+        "programs": ["godot", "godot4", "godot-mono"],
+        "files": ["*.tscn"],
+        "copies": { "projectWith": "project.godot" },
+        "leaveOut": ["*.gd", "*.cs", "*.csproj", "*.sln", "*.gdextension", "*.dll", "*.so", "*.dylib"],
+        "prepare": ["--headless", "--path", ".", "--import"],
+        "arguments": [
+          "--path", ".", "--position", "-4000,-4000", "--resolution", "64x64", "--script", "{work}/godot.gd",
+          "--", "res://{fileInProject}", "{picture}", "{width}", "{height}"
+        ]
+      },
+      "Browser": {
+        "isOn": true,
+        "programs": [
+          "${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",
+          "${ProgramFiles}/Google/Chrome/Application/chrome.exe",
+          "google-chrome", "chromium", "chromium-browser", "microsoft-edge"
+        ],
+        "files": ["*.html", "*.htm"],
+        "copies": "repository",
+        "leaveOut": [],
+        "prepare": [],
+        "arguments": [
+          "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--user-data-dir={work}/browser",
+          "--disable-background-networking", "--disable-component-update",
+          "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+          "--virtual-time-budget=3000", "--window-size={width},{height}", "--screenshot={picture}", "{address}"
+        ]
+      }
+    }
   },
   "fileKinds": {
     "translations": [

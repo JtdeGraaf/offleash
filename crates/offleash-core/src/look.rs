@@ -26,7 +26,7 @@ use crate::renamed::follow_renames;
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::summary::{Summaries, Summary};
-use crate::version::Version;
+use crate::version::{Compared, Version};
 use crate::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 
 #[derive(Debug, Error)]
@@ -211,6 +211,14 @@ pub fn look_first(
 }
 
 impl Source {
+    pub fn compared(&self) -> Compared<'_> {
+        Compared {
+            root: &self.root,
+            version: &self.version,
+            base: &self.base,
+        }
+    }
+
     /// Files outside the changes count too: a merge brings in code that links lead to.
     pub fn look_again(&self, edited: &EditedPaths) -> Result<Latest, LookError> {
         if read_branch(&self.root) != self.branch {
