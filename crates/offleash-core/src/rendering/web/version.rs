@@ -40,8 +40,16 @@ impl RunningVersion {
         }
     }
 
-    /// Runs the app as it is in this version. False when this version has no such app.
-    pub fn follow(&mut self, version: &Version, asked: Asked) -> Result<bool, RenderingError> {
+    /// Runs the app as it is in this version. There is no server when this version has no such app, or is null.
+    pub fn follow(
+        &mut self,
+        version: Option<&Version>,
+        asked: Asked,
+    ) -> Result<(), RenderingError> {
+        let Some(version) = version else {
+            self.server = None;
+            return Ok(());
+        };
         let web = &asked.all.web;
         let copy = match self.copy.take() {
             Some(copy) => copy,
@@ -60,7 +68,7 @@ impl RunningVersion {
         let app_folder = self.folder.join(&asked.app.folder);
         if !app_folder.is_dir() {
             self.server = None;
-            return Ok(false);
+            return Ok(());
         }
 
         let is_installed = self.is_installed(&app_folder, asked.app);
@@ -72,7 +80,7 @@ impl RunningVersion {
         if !self.server.as_mut().is_some_and(Server::is_running) {
             self.server = Some(self.start(&app_folder, asked)?);
         }
-        Ok(true)
+        Ok(())
     }
 
     fn is_installed(&self, app_folder: &Path, app: &WebApp) -> bool {

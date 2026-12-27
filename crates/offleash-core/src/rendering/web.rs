@@ -2,20 +2,16 @@
 //!
 //! The browser finds both at the address the app normally has, because a sign-in and a backend often only accept that one.
 
+mod browser;
 mod version;
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 
 use crate::git::GitError;
-use crate::previews::Picture;
-use crate::rendering::programs::find_first;
-use crate::rendering::running::{failed, make_command, run};
-use crate::rendering::server::Server;
+use crate::rendering::web::browser::Browser;
 use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
 use crate::settings::{RenderingSettings, WebApp};
@@ -36,6 +32,12 @@ pub struct RenderedPage {
     pub rendered: Rendered,
 }
 
+/// Something for each of the two versions.
+struct Sides<T> {
+    before: T,
+    now: T,
+}
+
 /// The app of this repository, when the user set one up.
 pub fn find_web_app(root: &Path, settings: &RenderingSettings) -> Result<Option<WebApp>, GitError> {
     let repository = find_repository(root)?;
@@ -51,9 +53,18 @@ pub struct WebApps {
     running: HashMap<PathBuf, BothVersions>,
 }
 
-struct BothVersions {
-    before: RunningVersion,
-    now: RunningVersion,
+type BothVersions = Sides<RunningVersion>;
+
+impl BothVersions {
+    /// Runs the app in both, except in one that has no such app.
+    fn follow(&mut self, asked: Asked, code: Compared) -> Result<(), RenderingError> {
+        let start = find_before(code)?;
+        let (before, now) = rayon::join(
+            || self.before.follow(start.as_ref(), asked),
+            || self.now.follow(Some(code.version), asked),
+        );
+        before.and(now)
+    }
 }
 
 impl WebApps {
@@ -80,28 +91,22 @@ impl WebApps {
             app,
             all: settings,
         };
-        let start = find_before(code)?;
         let folder = self.folder_of(app);
         let running = self.find_running(app);
-        let (before, now) = rayon::join(
-            || match &start {
-                Some(version) => running.before.follow(version, asked),
-                None => Ok(false),
-            },
-            || running.now.follow(code.version, asked),
-        );
-        let (has_before, has_now) = (before?, now?);
+        running.follow(asked, code)?;
 
         let browser = Browser { folder, asked };
         let mut pages = Vec::new();
         for page in &app.pages {
-            let picture_of = |has_app: bool, version: &RunningVersion| match &version.server {
-                Some(server) if has_app => browser.make_picture(server, page).map(Some),
-                _ => Ok(None),
+            let picture_of = |version: &RunningVersion| {
+                let server = version.server.as_ref();
+                server
+                    .map(|server| browser.make_picture(server, page))
+                    .transpose()
             };
             let rendered = Rendered {
-                before: picture_of(has_before, &running.before)?,
-                now: picture_of(has_now, &running.now)?,
+                before: picture_of(&running.before)?,
+                now: picture_of(&running.now)?,
             };
             pages.push(RenderedPage {
                 page: page.clone(),
@@ -131,7 +136,7 @@ impl WebApps {
         };
         let folder = self.folder_of(app);
         let running = self.find_running(app);
-        running.now.follow(code.version, asked)?;
+        running.now.follow(Some(code.version), asked)?;
         if let Some(server) = &running.now.server {
             Browser { folder, asked }.sign_in(server)?;
         }
@@ -161,91 +166,5 @@ impl WebApps {
         let hash = hash.finalize();
         let name = hash[..6].iter().map(|byte| format!("{byte:02x}"));
         self.data_folder.join(FOLDER).join(name.collect::<String>())
-    }
-}
-
-/// The one of the user, with a memory of its own for each app.
-struct Browser<'a> {
-    folder: PathBuf,
-    asked: Asked<'a>,
-}
-
-impl Browser<'_> {
-    fn make_picture(&self, server: &Server, page: &str) -> Result<Picture, RenderingError> {
-        let picture = self.folder.join("picture.png");
-        // The one before it.
-        let _ = fs::remove_file(&picture);
-        let web = &self.asked.all.web;
-        let longest = Duration::from_secs(self.asked.all.longest_seconds);
-        let (name, said) = self.open(server, page, &web.picture_arguments, longest)?;
-        let content = fs::read(&picture).map_err(|_| failed(&name, &said))?;
-        Ok(Picture {
-            format: "png".to_owned(),
-            content,
-        })
-    }
-
-    fn sign_in(&self, server: &Server) -> Result<(), RenderingError> {
-        let web = &self.asked.all.web;
-        let longest = Duration::from_secs(web.longest_sign_in_seconds);
-        let page = self.asked.app.pages.first().map_or("/", String::as_str);
-        self.open(server, page, &web.sign_in_arguments, longest)?;
-        Ok(())
-    }
-
-    /// The name of the browser, and what it says.
-    fn open(
-        &self,
-        server: &Server,
-        page: &str,
-        arguments: &[String],
-        longest: Duration,
-    ) -> Result<(String, String), RenderingError> {
-        let web = &self.asked.all.web;
-        let program = find_first(&web.browsers);
-        let program =
-            program.ok_or_else(|| RenderingError::NotInstalled(web.browsers.join(", ")))?;
-        let name = program.file_stem().unwrap_or_default().to_string_lossy();
-        let text = |name: &str| {
-            let path = self.folder.join(name);
-            path.to_string_lossy().replace('\\', "/")
-        };
-        let address = self.asked.app.address.trim_end_matches('/');
-        let values = vec![
-            ("{picture}", text("picture.png")),
-            ("{profile}", text("browser")),
-            ("{address}", format!("{address}{page}")),
-            ("{site}", site_of(address)),
-            ("{server}", server.address.to_string()),
-            ("{width}", web.width.to_string()),
-            ("{height}", web.height.to_string()),
-        ];
-        let environment = Default::default();
-        let mut command = make_command(&program, arguments, &environment, &values);
-        command.current_dir(&self.folder);
-        let said = run(&name, command, longest)?;
-        Ok((name.into_owned(), said))
-    }
-}
-
-/// The name and port of an address.
-fn site_of(address: &str) -> String {
-    let site = address.split_once("://").map_or(address, |(_, site)| site);
-    let site = site.split('/').next().unwrap_or(site);
-    if site.contains(':') {
-        site.to_owned()
-    } else {
-        format!("{site}:80")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_site_has_a_name_and_a_port() {
-        assert_eq!(site_of("http://localhost:5173"), "localhost:5173");
-        assert_eq!(site_of("http://shop.local/app"), "shop.local:80");
     }
 }
