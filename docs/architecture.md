@@ -102,7 +102,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
 - "Since your comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
   was when the user sent a comment. Another comment replaces that only when the agent has none left to do, or the first
-  fix would disappear from the page.
+  fix would disappear from the page. A reply never replaces it, and neither does asking for a summary.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
 - A picture, or what changed in a scene, is shown under the header of its file. See [File types](#file-types).

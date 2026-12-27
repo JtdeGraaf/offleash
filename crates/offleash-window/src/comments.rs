@@ -599,12 +599,11 @@ impl Comments {
         );
     }
 
-    /// Sends a comment on all changes for the user, without the text field.
+    /// Asks an agent for something that changes no code, for the user and without the text field.
     pub fn send(&self, text: String, cx: &mut Context<Self>) {
-        let starts_work = !self.has_agent_work();
         self.change_saved(
             move |saved_in| saved_in.add(&About::Everything, &text, false),
-            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
+            |_, _, _| {},
             cx,
         );
     }
@@ -616,7 +615,9 @@ impl Comments {
     }
 
     pub fn send_held(&self, cx: &mut Context<Self>) {
-        let starts_work = !self.has_agent_work();
+        let mut held = self.history.iter().filter(|comment| comment.is_held);
+        let has_new = held.any(|comment| comment.earlier.is_empty());
+        let starts_work = has_new && !self.has_agent_work();
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
             move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
@@ -670,8 +671,9 @@ impl Comments {
 
         draft.is_saving = true;
         let (purpose, about) = (draft.purpose.clone(), draft.about.to_save());
-        let is_sent =
-            !is_held && self.pull_request.is_none() && !matches!(purpose, Purpose::Edit { .. });
+        // A reply goes on with what the agent did, which the user may not have read yet.
+        let is_new = matches!(purpose, Purpose::New);
+        let is_sent = !is_held && self.pull_request.is_none() && is_new;
         let starts_work = is_sent && !self.has_agent_work();
         self.change_saved(
             move |saved_in| match purpose {

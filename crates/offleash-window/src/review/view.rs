@@ -657,7 +657,7 @@ impl LoadedReview {
                     .label(t!("review.reviewed").to_string())
                     .checked(reviewed.contains(path.as_str()))
                     .on_change(move |_, _, cx| {
-                        review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
+                        review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });
                 div()
                     .flex()
