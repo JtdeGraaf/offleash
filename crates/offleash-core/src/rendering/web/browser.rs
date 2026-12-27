@@ -3,8 +3,8 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
-use std::{fs, io};
+use std::time::{Duration, Instant};
+use std::{fs, io, thread};
 
 use crate::platform::Family;
 use crate::rendering::RenderingError;
@@ -12,7 +12,7 @@ use crate::rendering::programs::find_first;
 use crate::rendering::running::{failed, make_command, run};
 use crate::rendering::server::Server;
 use crate::rendering::web::AskedPage;
-use crate::rendering::web::live::{Listener, LivePage, PageSize};
+use crate::rendering::web::live::{Listener, LivePage, PageSize, TIME_BETWEEN_TRIES};
 use crate::rendering::web::pictures::PictureMaker;
 use crate::rendering::web::version::Asked;
 
@@ -20,6 +20,8 @@ use crate::rendering::web::version::Asked;
 const PROFILE: &str = "browser";
 /// The browser makes them again. The last one belongs to a browser that runs.
 const NOT_COPIED: [&str; 4] = ["Cache", "Code Cache", "GPUCache", "lockfile"];
+
+const LONGEST_STOP: Duration = Duration::from_secs(10);
 
 /// The one of the user, with a memory of its own for each app.
 pub struct Browser<'a> {
@@ -36,7 +38,7 @@ impl Browser<'_> {
     ) -> Result<Vec<Vec<u8>>, RenderingError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-picture-{version}");
-        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+        replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RenderingError::Folder)?;
         let asked = AskedPage {
             page: String::new(),
@@ -76,7 +78,7 @@ impl Browser<'_> {
     ) -> Result<LivePage, RenderingError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-{version}");
-        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+        replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RenderingError::Folder)?;
         let (name, command) = self.command(server, asked, &web.live_arguments, &profile)?;
         // Until it is on screen.
@@ -89,6 +91,7 @@ impl Browser<'_> {
             command,
             &self.asked.app.address_of(&asked.page),
             size,
+            Duration::from_secs(self.asked.all.longest_seconds),
             listen,
         )
     }
@@ -116,7 +119,7 @@ impl Browser<'_> {
             return Ok(());
         }
         *last = None;
-        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+        replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RenderingError::Folder)?;
         let started = Family::start(command.stdout(Stdio::null()).stderr(Stdio::null()));
         let (first, family) = started.map_err(|error| failed(&name, &error.to_string()))?;
@@ -173,14 +176,23 @@ impl BrowserWindow {
     }
 }
 
-/// Replaces the last copy. Without a first one, the browser starts with an empty memory.
+/// Without a first one, the browser starts with an empty memory.
+fn replace_profile(from: &Path, to: &Path) -> io::Result<()> {
+    let started = Instant::now();
+    while to.exists() {
+        match fs::remove_dir_all(to) {
+            // The last browser that used it can still be stopping.
+            Err(_) if started.elapsed() < LONGEST_STOP => thread::sleep(TIME_BETWEEN_TRIES),
+            deleted => deleted?,
+        }
+    }
+    if from.exists() {
+        copy_profile(from, to)?;
+    }
+    Ok(())
+}
+
 fn copy_profile(from: &Path, to: &Path) -> io::Result<()> {
-    if to.exists() {
-        fs::remove_dir_all(to)?;
-    }
-    if !from.exists() {
-        return Ok(());
-    }
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -220,10 +232,10 @@ mod tests {
         fs::create_dir_all(from.join("Default/Cache")).unwrap();
         fs::write(from.join("Default/Cache/big"), "").unwrap();
         fs::write(from.join("Default/Cookies"), "signed in").unwrap();
-        copy_profile(&from, &to).unwrap();
+        replace_profile(&from, &to).unwrap();
         fs::write(to.join("Default/Other"), "").unwrap();
 
-        copy_profile(&from, &to).unwrap();
+        replace_profile(&from, &to).unwrap();
 
         let names = fs::read_dir(to.join("Default")).unwrap();
         let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();

@@ -14,9 +14,6 @@ use serde_json::{Value, json};
 
 use crate::platform::{Family, start_with_pipes};
 
-/// A page can be busy for a while.
-const LONGEST_ANSWER: Duration = Duration::from_secs(15);
-
 pub type Answer = Result<Value, String>;
 
 /// Something that happened in the browser.
@@ -34,6 +31,8 @@ pub struct Connection {
 }
 
 struct Shared {
+    /// A server can take a while to make a page, and the browser only answers after that.
+    longest_answer: Duration,
     writer: Mutex<Box<dyn Write + Send>>,
     waiting: Mutex<Waiting>,
 }
@@ -55,21 +54,24 @@ impl Connection {
     /// Starts a browser without a window. `listen` is as in `new`.
     pub fn start(
         command: Command,
+        longest_answer: Duration,
         listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
     ) -> io::Result<(Self, Running)> {
         let (family, reader, writer) = start_with_pipes(command)?;
         let running = Running { _family: family };
-        Ok((Self::new(reader, writer, listen), running))
+        Ok((Self::new(reader, writer, longest_answer, listen), running))
     }
 
     /// `listen` is called on a thread of its own, one event at a time. It gets null after the last one.
     fn new(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
+        longest_answer: Duration,
         mut listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
     ) -> Self {
         let connection = Self {
             shared: Arc::new(Shared {
+                longest_answer,
                 writer: Mutex::new(Box::new(writer)),
                 waiting: Mutex::default(),
             }),
@@ -95,7 +97,7 @@ impl Connection {
     pub fn ask(&self, session: Option<&str>, method: &str, params: Value) -> Answer {
         let answer = self.ask_ahead(session, method, params)?;
         answer
-            .recv_timeout(LONGEST_ANSWER)
+            .recv_timeout(self.shared.longest_answer)
             .unwrap_or_else(|_| Err(format!("no answer to {method}")))
     }
 
@@ -183,6 +185,8 @@ fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
+    const LONGEST_ANSWER: Duration = Duration::from_secs(15);
+
     /// Answers every question with its method, after an event that tells for which page it was.
     fn start_browser(listen: impl FnMut(Option<Event>) + Send + 'static) -> Connection {
         let (questions, writer) = io::pipe().unwrap();
@@ -202,7 +206,9 @@ mod tests {
             }
         });
         let mut listen = listen;
-        Connection::new(reader, writer, move |_, event| listen(event))
+        Connection::new(reader, writer, LONGEST_ANSWER, move |_, event| {
+            listen(event);
+        })
     }
 
     #[test]

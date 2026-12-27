@@ -44,7 +44,7 @@ impl PictureMaker {
         longest: Duration,
     ) -> Result<Self, RenderingError> {
         let (sender, time_is_up) = mpsc::channel();
-        let started = Connection::start(command, follow(sender));
+        let started = Connection::start(command, longest, follow(sender));
         let (browser, running) = started.map_err(|error| failed(&name, &error.to_string()))?;
         let session = find_page(&browser).map_err(|reason| failed(&name, &reason))?;
         let maker = Self {
