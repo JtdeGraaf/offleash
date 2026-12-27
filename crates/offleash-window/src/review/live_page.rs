@@ -15,13 +15,14 @@ use gpui_kit::{
     Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _,
     SvgRenderer, Window, canvas, div, img, px, rems,
 };
-use offleash_core::rendering::web::elements::{Choices, Pointed, Target};
+use offleash_core::rendering::web::elements::{Pointed, Target};
 use offleash_core::rendering::web::live::{
     Answerer, Input, Listener, LiveEvent, LivePage, Question, Spot,
 };
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
+use crate::review::live_page::asking::OpenList;
 
 const KEY_CONTEXT: &str = "LivePage";
 /// For the bars above the page and the space below it.
@@ -55,6 +56,8 @@ pub(super) enum Did {
     Choose(Target, String),
     /// Anything but a click, because that depends on where things are.
     Send(Input),
+    /// Whether it was a yes.
+    Answer(bool),
 }
 
 impl EventEmitter<Did> for ShownPage {}
@@ -64,12 +67,11 @@ pub(super) struct ShownPage {
     answerer: BackgroundStore<Answerer>,
     /// For what happens on the thread of the page.
     news: Sender<News>,
-    /// The list that is open, and how to find it again.
-    choosing: Option<(Target, Choices)>,
+    choosing: Option<OpenList>,
     question: Option<Question>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
-    /// The user clicked on something in the other version that is not here. What they type is not for this one then.
+    /// The last click in the other version was not done here. What the user types is not for this one then.
     pub(super) is_lost: bool,
     focus: FocusHandle,
     /// Null until the first one.
@@ -165,7 +167,7 @@ impl ShownPage {
             News::Ended => self.has_ended = true,
             News::Did(did) => cx.emit(did),
             News::Pointed(pointed) => match pointed.choices {
-                Some(choices) => self.choosing = Some((pointed.target, choices)),
+                Some(choices) => self.choosing = Some(OpenList::new(pointed.target, choices)),
                 None => cx.emit(Did::Click(pointed.target)),
             },
             News::Copied(text) if text.is_empty() => {}
@@ -188,6 +190,9 @@ impl ShownPage {
     }
 
     fn send(&self, input: Input) {
+        if self.question.is_some() {
+            return;
+        }
         self.do_next(move |page| {
             page.send(&input);
             // Moving would send the other pointer to places that are something else there.
@@ -212,8 +217,14 @@ impl ShownPage {
     }
 
     /// Does what the user did in the other version.
-    pub(super) fn follow(&self, did: Did) {
+    pub(super) fn follow(&mut self, did: Did, cx: &mut Context<Self>) {
         match did {
+            Did::Answer(is_yes) => self.answer(is_yes, cx),
+            // The page would do it later, after the answer.
+            did if self.question.is_some() => {
+                self.is_lost |= !matches!(did, Did::Send(_));
+                cx.notify();
+            }
             Did::Click(target) => {
                 self.do_next(move |page| Some(News::Followed(page.click_on(&target))));
             }

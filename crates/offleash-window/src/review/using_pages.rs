@@ -106,7 +106,10 @@ impl LoadedReview {
         };
         if open.does_same {
             let others = open.all().filter(|(_, page)| **page != from);
-            others.for_each(|(_, page)| page.read(cx).follow(did.clone()));
+            let others: Vec<_> = others.map(|(_, page)| page.clone()).collect();
+            for page in others {
+                page.update(cx, |page, cx| page.follow(did.clone(), cx));
+            }
         }
     }
 

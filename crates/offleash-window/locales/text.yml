@@ -363,7 +363,7 @@ pages:
   same:
     en: "Do the same in both"
   not_here:
-    en: "What you clicked is not in this version"
+    en: "Your last click was not done here"
   ok:
     en: "OK"
   cancel:
