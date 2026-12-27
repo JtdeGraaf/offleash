@@ -94,7 +94,12 @@ fn a_group_with_one_own_setting_keeps_its_other_defaults() {
 
 #[test]
 fn a_mistake_in_the_file_is_an_error_and_never_overwritten() {
-    for mistake in [r#"{ "activeDay": 30 }"#, r#"{ "ticketPattern": "(" }"#, "{"] {
+    for mistake in [
+        r#"{ "activeDay": 30 }"#,
+        r#"{ "ticketPattern": "(" }"#,
+        r#"{ "updates": 5 }"#,
+        "{",
+    ] {
         let folder = TempDir::new().unwrap();
         let file = folder.path().join("settings.json");
         fs::write(&file, mistake).unwrap();
@@ -105,6 +110,7 @@ fn a_mistake_in_the_file_is_an_error_and_never_overwritten() {
             Err(SettingsError::Invalid(..))
         ));
         assert!(settings_file.add_repository(Path::new("C:/shop")).is_err());
+        assert!(settings_file.set_check_for_updates(false).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), mistake);
     }
 }
@@ -141,4 +147,31 @@ fn changes_at_the_same_moment_are_all_kept() {
     let mut expected = repositories.clone();
     expected.sort();
     assert_eq!(saved, expected);
+}
+
+#[test]
+fn a_choice_in_a_group_keeps_the_rest_of_the_group() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "updates": { "everyHours": 5 } }"#;
+    fs::write(folder.path().join("settings.json"), own).unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+
+    file.set_check_for_updates(false).unwrap();
+
+    let updates = file.read().unwrap().updates;
+    assert!(!updates.check);
+    assert_eq!(updates.every_hours, 5);
+}
+
+#[test]
+fn a_file_is_made_once_and_never_emptied() {
+    let folder = TempDir::new().unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+    let path = file.make_file().unwrap().to_owned();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
+
+    file.set_hide_spaces(true).unwrap();
+    file.make_file().unwrap();
+
+    assert!(file.read().unwrap().hide_spaces);
 }

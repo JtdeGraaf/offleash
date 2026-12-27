@@ -66,7 +66,8 @@ impl Shell {
             tabs.suffix(
                 about_offleash
                     .children(setup.read(cx).show_outdated(setup))
-                    .child(Setup::show_bell(setup)),
+                    .child(Setup::show_bell(setup))
+                    .child(Setup::show_settings(setup)),
             )
         });
         match self.tabs.shown() {

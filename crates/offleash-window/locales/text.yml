@@ -120,6 +120,17 @@ setup:
     en: "Your choice could not be saved: %{reason}"
   close:
     en: Close
+settings:
+  title:
+    en: Settings
+  check_for_updates:
+    en: Look for new versions
+  check_for_updates_hint:
+    en: At the start and once a day. Nothing is installed until you click Update.
+  open_file:
+    en: All settings
+  open_file_hint:
+    en: Opens settings.json. Most changes count after a restart.
 pull_request:
   merged:
     en: merged

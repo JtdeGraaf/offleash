@@ -220,6 +220,31 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
     program.wait_for("the offer again", |window, _| is_offered(window));
 }
 
+#[gpui_kit::test]
+fn looking_for_updates_can_be_turned_off_in_the_menu(cx: &mut TestAppContext) {
+    let folder = TempDir::new().unwrap();
+    let mut program = Program::start_installed_with(folder.path(), &serve_newer_version(), cx);
+    let is_told = |window: &mut Window| {
+        window.try_find("outdated").is_some() || window.try_find("install-update").is_some()
+    };
+    program.wait_for("the offer", |window, _| is_told(window));
+
+    program.click("settings");
+    program.wait_for("the menu", |window, _| {
+        window.try_find("check-for-updates").is_some()
+    });
+    program.click("check-for-updates");
+
+    program.wait_for("the end of the offer", |window, _| !is_told(window));
+    let file = SettingsFile::in_folder(program.data.path());
+    let updates = || run_slow_work(|| file.read().unwrap().updates);
+    assert!(!updates().check);
+
+    program.click("check-for-updates");
+    program.wait_for("the offer again", |window, _| is_told(window));
+    assert!(updates().check);
+}
+
 /// Gives back settings that look for updates there.
 fn serve_newer_version() -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
