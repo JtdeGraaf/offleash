@@ -4,6 +4,7 @@ pub mod agent;
 pub mod arrangement;
 pub mod branches;
 pub mod changes;
+pub mod commented;
 pub mod comments;
 pub mod companions;
 pub mod crashes;

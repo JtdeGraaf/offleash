@@ -3,6 +3,7 @@ mod repository;
 use std::path::Path;
 
 use offleash_core::changes::FileChange;
+use offleash_core::commented::{CommentedChanges, CommentedStore};
 use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::renamed::follow_renames;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedStore, read_progress, save_progress};
@@ -32,6 +33,11 @@ fn everything_moves_along_with_a_branch_that_gets_another_name() {
     assert_eq!(progress[&(key.clone(), "third".to_owned())].0, REVIEWED);
     let comments = CommentStore::open(data.path()).unwrap().read(&key).unwrap();
     assert_eq!(comments[0].branch.as_deref(), Some("third"));
+    let commented = CommentedStore::open(data.path(), key, Some("third"), "main").unwrap();
+    assert_eq!(
+        commented.read().unwrap(),
+        Some(CommentedChanges::new(&[change()]))
+    );
 }
 
 #[test]
@@ -53,6 +59,8 @@ fn a_new_branch_with_the_earlier_name_keeps_what_is_its_own() {
 fn save_review_of(branch: &str, data: &Path, key: &WorktreeKey) {
     let mut reviewed = ReviewedStore::open(data, key.clone(), Some(branch), "main").unwrap();
     reviewed.mark(&[change()]).unwrap();
+    let mut commented = CommentedStore::open(data, key.clone(), Some(branch), "main").unwrap();
+    commented.save(&CommentedChanges::new(&[change()])).unwrap();
     save_progress(data, key, Some(branch), REVIEWED).unwrap();
     let about = About::Lines(CommentPlace {
         path: "a.txt".to_owned(),
