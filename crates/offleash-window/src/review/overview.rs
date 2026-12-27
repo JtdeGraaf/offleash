@@ -299,7 +299,7 @@ fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
             0 => t!("overview.generated_files", count = group.files.len()).to_string(),
             count => t!("overview.files", reviewed = group.reviewed(), count = count).to_string(),
         }))
-        .child(show_counts(group.added(), group.removed(), cx.theme()))
+        .children(show_counts(group.added(), group.removed(), cx.theme()))
 }
 
 fn show_easy_to_miss(change: &EasyToMiss, cx: &Context<LoadedReview>) -> impl IntoElement {

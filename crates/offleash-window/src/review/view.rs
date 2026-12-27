@@ -4,8 +4,8 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffSide,
-    DiffSpanHighlight, DiffState,
+    Diff, DiffAnnotation, DiffDecoration, DiffHunkSeparator, DiffLinePosition, DiffLineRange,
+    DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -21,7 +21,7 @@ use gpui_kit::{
 use offleash_core::index::Place;
 use rust_i18n::t;
 
-use crate::comments::{Comments, OpenedUnder};
+use crate::comments::{BetweenCode, Comments};
 use crate::jump::jump_to_line;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
@@ -125,6 +125,8 @@ impl Render for LoadedReview {
             .child(div().flex_1().min_h_0().child(self.show_panels(window, cx)))
     }
 }
+
+const OPENED_CODE: &str = "opened code";
 
 impl LoadedReview {
     /// Keys go nowhere while the focus is on a text field that scrolled out of sight.
@@ -582,6 +584,21 @@ impl LoadedReview {
             .collect()
     }
 
+    /// The code that was opened in place.
+    fn show_between(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<BetweenCode> {
+        let review = cx.entity();
+        let opened = self
+            .peek
+            .as_ref()
+            .filter(|peek| live.has_room_under(peek, cx))
+            .and_then(|peek| peek.under.clone())
+            .map(|line| BetweenCode {
+                place: DiffAnnotation::line(OPENED_CODE, line),
+                show: Box::new(move |cx| review.update(cx, |review, cx| review.show_opened(cx))),
+            });
+        opened.into_iter().collect()
+    }
+
     fn show_changed_code(
         &self,
         live: &LiveChanges,
@@ -599,16 +616,6 @@ impl LoadedReview {
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();
         let commented = review.clone();
-        let shown = review.clone();
-        let opened = self
-            .peek
-            .as_ref()
-            .filter(|peek| live.has_room_under(peek, cx))
-            .and_then(|peek| peek.under.clone())
-            .map(|line| OpenedUnder {
-                line,
-                show: Box::new(move |cx| shown.update(cx, |review, cx| review.show_opened(cx))),
-            });
         let is_live = self.is_live();
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
@@ -664,7 +671,7 @@ impl LoadedReview {
                 diff,
                 state,
                 move |position, cx| commented.read(cx).as_new_line(position),
-                opened,
+                self.show_between(live, cx),
                 |line| live.place_on_page(line),
                 cx,
             ))

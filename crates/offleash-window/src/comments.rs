@@ -94,11 +94,9 @@ pub enum CommentChange {
     UndoClose,
 }
 
-const OPENED_CODE: &str = "opened code";
-
-/// Something else to show between the lines, above the comments of the same line.
-pub struct OpenedUnder {
-    pub line: DiffLinePosition,
+/// Something else to show between the code, above the comments in the same place.
+pub struct BetweenCode {
+    pub place: DiffAnnotation,
     pub show: Box<dyn Fn(&mut App) -> AnyElement>,
 }
 
@@ -327,17 +325,15 @@ impl Comments {
         diff: Diff,
         state: &Entity<DiffState>,
         as_new_line: impl Fn(DiffLinePosition, &App) -> DiffLinePosition + 'static,
-        opened: Option<OpenedUnder>,
+        others: Vec<BetweenCode>,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
         cx: &App,
     ) -> Diff {
         let state = state.clone();
         let started = comments.clone();
         let shown = comments.clone();
-        let place = opened
-            .iter()
-            .map(|opened| DiffAnnotation::line(OPENED_CODE, opened.line.clone()));
-        let places = place.chain(comments.read(cx).places(place_on_page));
+        let places = others.iter().map(|other| other.place.clone());
+        let places = places.chain(comments.read(cx).places(place_on_page));
         diff.annotations(places)
             .on_add_annotation(move |range, window, cx| {
                 let position = |side, line| {
@@ -350,11 +346,14 @@ impl Comments {
                     comments.start(ShownAbout::Line(line), Purpose::New, window, cx)
                 });
             })
-            .render_annotation(move |annotation, _, cx| match &opened {
-                Some(opened) if *annotation.id() == OPENED_CODE.into() => (opened.show)(cx),
-                _ => shown.update(cx, |comments, cx| {
-                    comments.show(annotation.id(), cx).into_any_element()
-                }),
+            .render_annotation(move |annotation, _, cx| {
+                let id = annotation.id();
+                match others.iter().find(|other| other.place.id() == id) {
+                    Some(other) => (other.show)(cx),
+                    None => {
+                        shown.update(cx, |comments, cx| comments.show(id, cx).into_any_element())
+                    }
+                }
             })
     }
 
