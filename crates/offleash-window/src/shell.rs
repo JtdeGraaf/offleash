@@ -27,6 +27,7 @@ use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::notice::show_closable_notice;
+use crate::notifying::keep_notifying;
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
 use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
@@ -62,6 +63,7 @@ pub struct Shell {
     focus: FocusHandle,
     notice: Option<SharedString>,
     _listening: Task<()>,
+    _notifying: Task<()>,
     /// Null while a new version takes over.
     lock: Option<WindowLock>,
 }
@@ -93,6 +95,7 @@ impl Shell {
             installation.map(|installation| Self::set_up(installation, data_folder.clone(), cx));
         let mut shell = Self {
             _listening: Self::listen(data_folder.clone(), window, cx),
+            _notifying: keep_notifying(data_folder.clone(), window, cx),
             data_folder,
             inbox,
             setup,

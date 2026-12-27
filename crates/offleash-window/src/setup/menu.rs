@@ -28,38 +28,44 @@ pub(super) struct Menu {
 #[derive(Clone, Copy)]
 enum Choice {
     CheckForUpdates,
+    ShowNotifications,
 }
 
 impl Choice {
-    const ALL: [Self; 1] = [Self::CheckForUpdates];
+    const ALL: [Self; 2] = [Self::CheckForUpdates, Self::ShowNotifications];
 
     fn id(self) -> &'static str {
         match self {
             Self::CheckForUpdates => "check-for-updates",
+            Self::ShowNotifications => "show-notifications",
         }
     }
 
     fn text(self) -> String {
         match self {
             Self::CheckForUpdates => t!("settings.check_for_updates").to_string(),
+            Self::ShowNotifications => t!("settings.show_notifications").to_string(),
         }
     }
 
     fn hint(self) -> String {
         match self {
             Self::CheckForUpdates => t!("settings.check_for_updates_hint").to_string(),
+            Self::ShowNotifications => t!("settings.show_notifications_hint").to_string(),
         }
     }
 
     fn is_on(self, settings: &Settings) -> bool {
         match self {
             Self::CheckForUpdates => settings.updates.check,
+            Self::ShowNotifications => settings.notifications.show,
         }
     }
 
     fn save(self, file: &SettingsFile, is_on: bool) -> Result<(), SettingsError> {
         match self {
             Self::CheckForUpdates => file.set_check_for_updates(is_on),
+            Self::ShowNotifications => file.set_show_notifications(is_on),
         }
     }
 }
@@ -122,6 +128,8 @@ impl Setup {
             }
             let _ = setup.update(cx, |setup, cx| match choice {
                 Choice::CheckForUpdates => setup.look_for_updates_again(is_on, cx),
+                // The next one looks at the settings itself.
+                Choice::ShowNotifications => {}
             });
         })
         .detach();

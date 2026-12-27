@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, TestAppContext, Tiling, VisualTestContext, init, point, px, size};
+use gpui_kit::{
+    Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext, init, point,
+    px, size,
+};
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::comments::{CommentPlace, CommentStore, Side, WorktreeKey};
 use offleash_core::discussions::{About, Discussion, Discussions, Message};
@@ -944,6 +947,61 @@ fn an_ai_tool_does_not_move_the_page_while_the_user_writes(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn an_answer_is_told_by_the_system_and_a_click_opens_its_review(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    cx.update(|cx| cx.set_app_identity("offleash", "Offleash"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the comment", |program| program.comments(&first).len() == 1);
+    program.open(&second);
+
+    program.cx.deactivate_window();
+    program.answer_comment(&first);
+
+    let notifications = |program: &Program| program.cx.shown_system_notifications();
+    program.wait_until("the notification", |program| {
+        notifications(program).len() == 1
+    });
+    let shown = notifications(&program).remove(0);
+    assert_eq!(shown.body, "Answers for you: 1");
+    assert_eq!(program.shown_tab(), Some(1));
+    let clicked = SystemNotificationResponse {
+        tag: shown.tag,
+        action_id: None,
+    };
+    program.cx.simulate_system_notification_response(clicked);
+    program.wait_until("the review", |program| program.shown_tab() == Some(0));
+    assert_eq!(program.tabs(), ["first", "second"]);
+}
+
+#[gpui_kit::test]
+fn nothing_is_told_by_the_system_after_the_user_turned_it_off(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    cx.update(|cx| cx.set_app_identity("offleash", "Offleash"));
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the comment", |program| {
+        program.comments(&worktree).len() == 1
+    });
+    let settings = SettingsFile::in_folder(program.data.path());
+    run_slow_work(|| settings.set_show_notifications(false)).unwrap();
+
+    program.cx.deactivate_window();
+    program.answer_comment(&worktree);
+
+    // The tab gets the answer as often as the system would.
+    let review = |program: &mut Program| program.on_screen(|review, cx| review.count_comments(cx));
+    program.wait_until("the answer", |program| review(program).answered == 1);
+    program.cx.executor().advance_clock(Duration::from_secs(1));
+    program.cx.run_until_parked();
+    assert!(program.cx.shown_system_notifications().is_empty());
+}
+
+#[gpui_kit::test]
 fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
     let folder = TempDir::new().unwrap();
     let mut program = Program::start(cx);
@@ -1214,6 +1272,16 @@ impl<'a> Program<'a> {
             .into_iter()
             .map(|comment| (comment.place.path, comment.place.line, comment.text))
             .collect()
+    }
+
+    /// As an AI tool does.
+    fn answer_comment(&self, worktree: &TempDir) {
+        run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            let key = key_of(worktree);
+            let id = store.read(&key).unwrap()[0].id;
+            store.resolve(&key, id, "Done", false).unwrap();
+        });
     }
 
     /// The branches, and which one was on screen.

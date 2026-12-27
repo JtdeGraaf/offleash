@@ -29,6 +29,10 @@
     "everyHours": 24,
     "source": "https://api.github.com/repos/JtdeGraaf/offleash/releases/latest"
   },
+  "notifications": {
+    "show": true,
+    "shortestWorkSeconds": 60
+  },
   "editor": {
     "program": "code",
     "arguments": ["--goto", "{path}:{line}"]

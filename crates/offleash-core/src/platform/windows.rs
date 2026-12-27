@@ -72,6 +72,12 @@ pub fn check_screen() -> io::Result<()> {
     Ok(())
 }
 
+/// What Windows calls a program that has no name for itself. With another one, a pinned Offleash would get a second
+/// place in the taskbar.
+pub fn app_id(program: &Path) -> String {
+    program.to_string_lossy().into_owned()
+}
+
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
 pub fn start_alone(program: &Path) -> io::Result<()> {
     open::that_detached(program)

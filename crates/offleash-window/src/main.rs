@@ -10,6 +10,7 @@ mod icons;
 mod inbox;
 mod jump;
 mod notice;
+mod notifying;
 mod peek;
 mod pull_request;
 mod review;
@@ -27,7 +28,7 @@ use std::process::exit;
 use gpui_kit::{AppContext as _, TitlebarOptions, WindowOptions, application, init, open_window};
 use offleash_core::crashes::{keep_crashes, keep_failure};
 use offleash_core::installation::Installation;
-use offleash_core::platform::check_screen;
+use offleash_core::platform::{app_id, check_screen};
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -37,9 +38,6 @@ use crate::icons::Icons;
 use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
-
-/// Linux finds the icon with it, in `offleash.desktop`.
-const APP_ID: &str = "offleash";
 
 const USAGE: &str = "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait | version]";
 
@@ -80,13 +78,16 @@ fn show_window() -> Result<(), Box<dyn Error>> {
     // Without one the window library starts all the same, and nobody could open Offleash any more.
     check_screen()?;
 
-    application().with_assets(Icons).run(|cx| {
+    let app_id = app_id(&env::current_exe()?);
+    application().with_assets(Icons).run(move |cx| {
         let screen = ScreenThread::begin();
         cx.on_app_quit(move |_| {
             let _ = &screen;
             async {}
         })
         .detach();
+        // Before the first window, or the system doesn't know whose notifications they are.
+        cx.set_app_identity(&app_id, &t!("app.name"));
         init(cx);
         theme::apply(cx);
         review::bind_keys(cx);
@@ -97,7 +98,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
                 title: Some(t!("app.name").to_string().into()),
                 ..Default::default()
             }),
-            app_id: Some(APP_ID.to_owned()),
+            app_id: Some(app_id),
             ..Default::default()
         };
         let failures = data_folder.clone();
