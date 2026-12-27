@@ -1271,7 +1271,6 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
     program.open(&worktree);
     program.press("alt-down");
-    program.press("alt-down");
     let node = "part shop.tscn Shop:3";
     program.wait_for(node, |window, _| window.try_find(node).is_some());
 

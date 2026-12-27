@@ -37,11 +37,11 @@ pub struct Group {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GroupKind {
-    /// Small, and easy to miss between the code.
-    Settings,
     /// Put together by an AI tool.
     Arranged,
     Code,
+    /// Small, and easy to miss. After the code, because it says little without it.
+    Settings,
     OtherTests,
     /// Such as pictures.
     Assets,
@@ -89,11 +89,9 @@ pub fn group_changes(
         .iter()
         .filter(|change| !taken.contains(&change.path))
         .collect();
-    let (easy, others): (Vec<Group>, Vec<Group>) = group_by_code(index, rest, settings)
-        .into_iter()
-        .partition(|group| group.kind == GroupKind::Settings);
+    let others = group_by_code(index, rest, settings);
     Grouping {
-        groups: easy.into_iter().chain(arranged).chain(others).collect(),
+        groups: arranged.into_iter().chain(others).collect(),
         easy_to_miss,
     }
 }
@@ -154,8 +152,6 @@ fn group_by_code(index: &Index, mut changes: Vec<&FileChange>, settings: &Settin
 
     let grouped: HashSet<usize> = code_groups.into_iter().flatten().collect();
     groups.extend(group_the_rest(&files, &quiet, &grouped));
-    // Settings first.
-    groups.sort_by_key(|group| group.kind != GroupKind::Settings);
     groups
 }
 

@@ -510,11 +510,11 @@ summary:
   outdated:
     en: "Files changed after it: %{count}"
   ask:
-    en: Ask for a summary
+    en: Let the agent explain it
   ask_again:
-    en: Ask for a new summary
+    en: Let the agent explain it again
   request:
-    en: Write a short summary of these changes with set_summary.
+    en: Write a short summary of these changes with set_summary. When their groups are hard to follow, give them clear names and a better order with set_groups.
 outline:
   new:
     en: New

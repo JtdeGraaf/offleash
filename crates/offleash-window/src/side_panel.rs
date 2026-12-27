@@ -12,8 +12,9 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme}
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative, rems, transparent_black, uniform_list,
+    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div, relative,
+    rems, transparent_black, uniform_list,
 };
 use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::{TreeRow, search_files, show_tree};
@@ -47,6 +48,7 @@ pub struct SidePanel {
     /// In the order to review them.
     groups: Rc<[ListedGroup]>,
     page: ListedPage,
+    group_scroll: UniformListScrollHandle,
     changes: Vec<ListedChange>,
     comments: Vec<Comment>,
     /// What others said on the pull request before.
@@ -182,6 +184,7 @@ impl SidePanel {
             view: View::Review,
             groups: Rc::new([]),
             page: ListedPage::Overview,
+            group_scroll: UniformListScrollHandle::new(),
             changes: Vec::new(),
             comments: Vec::new(),
             discussions: Vec::new(),
@@ -207,8 +210,26 @@ impl SidePanel {
         cx: &mut Context<Self>,
     ) {
         self.groups = groups;
+        let is_other_page = self.page != page;
         self.page = page;
+        if is_other_page {
+            self.scroll_to_shown_group(cx);
+        }
         cx.notify();
+    }
+
+    fn scroll_to_shown_group(&self, cx: &Context<Self>) {
+        let ListedPage::Group(shown) = self.page else {
+            return;
+        };
+        let search = self.search.as_ref();
+        let search = search.map_or(String::new(), |search| search.read(cx).value().to_string());
+        let rows = group_rows(&self.groups, self.page, search.trim());
+        let row = rows.iter().position(|row| *row == GroupRow::Group(shown));
+        if let Some(row) = row {
+            self.group_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        }
     }
 
     pub fn show_comments(
@@ -306,6 +327,7 @@ impl SidePanel {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.group_scroll)
         .size_full()
         .into_any_element()
     }
@@ -585,11 +607,19 @@ fn show_group(
         .children(group.number.map(|number| small(number.to_string())))
         .child(
             div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_color(title_color)
                 .child(group.title.clone()),
+        )
+        // Names such as `bar` or `loaded` say little without it.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(quiet)
+                .child(last_folder_of(&group.folder)),
         )
         .children(changed_again)
         .child(small(match group.count() {
@@ -619,6 +649,10 @@ fn show_group(
         .child(checkbox)
         .child(row)
         .into_any_element()
+}
+
+fn last_folder_of(path: &str) -> SharedString {
+    path.rsplit('/').next().unwrap_or(path).to_owned().into()
 }
 
 fn show_changed_again(cx: &Context<SidePanel>) -> impl IntoElement {

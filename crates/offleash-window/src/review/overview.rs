@@ -168,7 +168,7 @@ impl LoadedReview {
             } else {
                 t!("overview.continue").to_string()
             })
-            .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
+            .on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
         let is_finished = count > 0 && reviewed == count;
         let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
         let next = next.map(|name| {

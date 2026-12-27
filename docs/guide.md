@@ -26,8 +26,8 @@ The basics are in the [README](../README.md). This is the rest.
 
 A review opens with what to read first:
 
-- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Ask for a
-  summary" to get one. It says so when files changed after it.
+- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Let the
+  agent explain it" to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
 - **Needs your answer:** questions from your agent. Click one to go to its line.
 - **The code:** each group, with the types and methods that are new, changed or gone. Click one to go there.
 - **Easy to miss:** settings and database changes, with the changed lines.

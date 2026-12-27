@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · A review starts with the code, not with the settings
+
+Changed settings come after the code in the order to read, as on the start page. Tests in a `tests.rs` beside Rust code
+count as tests. The button that asked an agent for a summary now asks for clear groups too.
+**Why:** reviewers of 190 files clicked "Start reviewing" and got an issue template, and then 860 lines of tests. Naming
+groups after their methods instead of their files was tried on two real changes, and gave names such as `render`, `text`
+and `new`.
+
 ## 2026-12-27 · Pictures and web pages are parts of their own
 
 Pictures by other programs, such as Godot and Blender, and the pages of web apps each have their own module in the core and

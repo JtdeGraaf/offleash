@@ -377,7 +377,14 @@ impl LoadedReview {
         self.show_next_to_review(number, cx);
     }
 
-    pub(super) fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
+    /// Goes on after the last group that is reviewed, so not back to one that was left for later.
+    pub(super) fn continue_reviewing(&mut self, cx: &mut Context<Self>) {
+        let groups = &self.live.listed_groups;
+        let last = groups.iter().rposition(ListedGroup::is_reviewed);
+        self.show_next_to_review(last.map_or(0, |last| last + 1), cx);
+    }
+
+    fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
         let live = &self.live;
         let is_reviewed = |number: usize| live.listed_groups[number].is_reviewed();
         match find_next_to_review(&live.groups, start, is_reviewed) {

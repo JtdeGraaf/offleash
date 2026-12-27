@@ -129,8 +129,8 @@ fn every_file_is_in_exactly_one_group_and_small_settings_come_first() {
     assert_eq!(
         outline(&groups),
         [
-            "Settings: pom.xml",
             "Code Page: Page.java",
+            "Settings: pom.xml",
             "OtherTests: LonelyTest.java",
             "Assets: logo.svg",
             "Docs: PageHelp.md",
@@ -406,18 +406,31 @@ fn arranged_groups_keep_their_order_and_no_file_gets_lost() {
     assert_eq!(
         outline(&grouping.groups),
         [
-            "Settings: app.properties",
             "Arranged Second page: TwoPage.java pom.xml",
             "Arranged First page: OnePage.java",
             "Code Late: Late.java",
+            "Settings: app.properties",
         ]
     );
     assert_eq!(
-        grouping.groups[1].note.as_deref(),
+        grouping.groups[0].note.as_deref(),
         Some("About Second page")
     );
     assert_eq!(grouping.easy_to_miss, ["app.properties", "pom.xml"]);
     assert_eq!(own.easy_to_miss, grouping.easy_to_miss);
+}
+
+#[test]
+fn rust_tests_in_a_file_beside_the_code_are_tests() {
+    let changes = [
+        new_file("shell/tests.rs", "fn opens() { open_door(); }\n"),
+        new_file("shell/door.rs", "pub fn open_door() {}\n"),
+    ];
+
+    assert_eq!(
+        outline(&groups_of(&changes)),
+        ["Code door: door.rs tests.rs"]
+    );
 }
 
 #[test]
