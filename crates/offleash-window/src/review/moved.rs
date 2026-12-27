@@ -81,7 +81,7 @@ impl LiveChanges {
             .flat_map(|code| {
                 [DiffSide::Original, DiffSide::Modified].map(|side| MovedSide { code, side })
             })
-            .filter(|moved| self.since_review_on_page(moved.path()).is_none())
+            .filter(|moved| self.only_new_on_page(moved.path()).is_none())
     }
 
     pub(super) fn mark_moved(&self, cx: &App) -> Vec<DiffDecoration> {

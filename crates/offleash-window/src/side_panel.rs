@@ -98,6 +98,7 @@ pub enum ListedPage {
     Overview,
     Group(usize),
     AllChanges,
+    SinceComments,
 }
 
 impl ListedChange {

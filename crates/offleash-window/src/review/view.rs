@@ -530,6 +530,9 @@ impl LoadedReview {
                     .into(),
             ),
             None => self.show_start(live, cx),
+            Some(state) if state.read(cx).files().is_empty() => {
+                show_message(t!("review.nothing_since_comments").to_string().into())
+            }
             Some(state) => self.show_changed_code(live, state, cx),
         };
         let page = div()
@@ -591,7 +594,7 @@ impl LoadedReview {
         let since_review = live.files_since_review();
         let shown_whole = match live.page {
             Page::Group(_) => live.shown_whole.clone(),
-            Page::Overview | Page::AllChanges => HashSet::new(),
+            Page::Overview | Page::AllChanges | Page::SinceComments(_) => HashSet::new(),
         };
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();

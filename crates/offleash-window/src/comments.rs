@@ -9,9 +9,9 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter,
+    Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use offleash_core::comments::{About, Comment, CommentCounts, CommentError, Side};
 use offleash_core::sessions::SessionStatus;
@@ -98,6 +98,11 @@ pub struct OpenedUnder {
     pub line: DiffLinePosition,
     pub show: Box<dyn Fn(&mut App) -> AnyElement>,
 }
+
+/// An agent starts with them from here on. Not for the next ones while it still has some to do.
+pub struct CommentsSent;
+
+impl EventEmitter<CommentsSent> for Comments {}
 
 impl Comments {
     /// Reads the comments, and again whenever an agent changed something.
@@ -568,24 +573,32 @@ impl Comments {
         }
         self.change_saved(
             |saved_in| saved_in.store.end_pull_request_review(&saved_in.worktree),
-            |_, _| {},
+            |_, _, _| {},
             cx,
         );
     }
 
     pub fn send_held(&self, cx: &mut Context<Self>) {
+        let starts_work = !self.has_agent_work();
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
-            |_, _| {},
+            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
             cx,
         );
+    }
+
+    /// Whether an agent still has a comment on this code to handle.
+    fn has_agent_work(&self) -> bool {
+        let here = self.history.iter();
+        let here = here.filter(|comment| self.code.has(comment));
+        CommentCounts::of(here).waiting > 0
     }
 
     /// Shows what was saved, or why it wasn't. `finish` hears first whether it was.
     fn change_saved(
         &self,
         change: impl FnOnce(&mut SavedIn) -> Result<(), CommentError> + Send + 'static,
-        finish: impl FnOnce(&mut Self, bool) + 'static,
+        finish: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let changing = self
@@ -594,7 +607,7 @@ impl Comments {
         cx.spawn(async move |comments, cx| {
             let changed = changing.await;
             let _ = comments.update(cx, |comments, cx| {
-                finish(comments, changed.is_ok());
+                finish(comments, changed.is_ok(), cx);
                 match changed {
                     Ok(history) => comments.show_history(history, cx),
                     Err(error) => {
@@ -620,6 +633,9 @@ impl Comments {
 
         draft.is_saving = true;
         let (purpose, about) = (draft.purpose.clone(), draft.about.to_save());
+        let is_sent =
+            !is_held && self.pull_request.is_none() && !matches!(purpose, Purpose::Edit { .. });
+        let starts_work = is_sent && !self.has_agent_work();
         self.change_saved(
             move |saved_in| match purpose {
                 Purpose::New => saved_in.add(&about, &text, is_held),
@@ -627,9 +643,12 @@ impl Comments {
                 // It stays held or sent, as it was.
                 Purpose::Edit { id, .. } => saved_in.store.edit(id, &text),
             },
-            |comments, is_saved| match &mut comments.draft {
-                Some(draft) if !is_saved => draft.is_saving = false,
-                _ => comments.draft = None,
+            move |comments, is_saved, cx| {
+                match &mut comments.draft {
+                    Some(draft) if !is_saved => draft.is_saving = false,
+                    _ => comments.draft = None,
+                }
+                tell_sent(is_saved && starts_work, cx);
             },
             cx,
         );
@@ -642,7 +661,7 @@ impl Comments {
                 CommentChange::Close => saved_in.store.close(id),
                 CommentChange::UndoClose => saved_in.store.undo_close(id),
             },
-            move |comments, is_saved| match change {
+            move |comments, is_saved, _| match change {
                 _ if !is_saved => {}
                 CommentChange::Close => comments.closed.push(id),
                 CommentChange::UndoClose => comments.closed.retain(|closed| *closed != id),
@@ -789,6 +808,12 @@ impl Comments {
             .tooltip(t!("comment.hold_reason").to_string())
             .on_click(cx.listener(|comments, _, _, cx| comments.save(true, cx)));
         vec![send, hold]
+    }
+}
+
+fn tell_sent(starts_work: bool, cx: &mut Context<Comments>) {
+    if starts_work {
+        cx.emit(CommentsSent);
     }
 }
 

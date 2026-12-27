@@ -159,10 +159,13 @@ impl LoadedReview {
             .child(hide_spaces)
             .child(side_by_side);
         let send = self.show_send(cx).map(IntoElement::into_any_element);
+        let since_comments = self.show_since_comments_choice(cx);
+        let since_comments = since_comments.map(IntoElement::into_any_element);
         let follow = self.is_live().then(|| self.show_follow(has_room, cx));
         self.show_whose_work(cx)
             .into_iter()
             .chain(send)
+            .chain(since_comments)
             .chain([how_to_look.into_any_element()])
             .chain(follow.map(IntoElement::into_any_element))
             .collect()

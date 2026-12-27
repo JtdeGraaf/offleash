@@ -459,6 +459,12 @@ window:
   close_tab:
     en: "Close %{title}"
 review:
+  since_comments:
+    en: "Since your comments: %{count}"
+  since_comments_hint:
+    en: Shows only what changed after you sent them
+  nothing_since_comments:
+    en: Nothing changed since your comments.
   comment:
     en: Comment
   comment_reason:

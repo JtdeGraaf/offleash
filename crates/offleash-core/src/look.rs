@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::arrangement::{ArrangedGroup, Arrangements};
 use crate::changes::{Changes, FileChange, read_changes};
+use crate::commented::{CommentedChanges, CommentedStore};
 use crate::comments::{CommentStore, WorktreeKey};
 use crate::companions::{MissingFile, PastChanges};
 use crate::database::DatabaseError;
@@ -58,6 +59,7 @@ pub struct ReadReview {
     pub discussions: Discussions,
     pub arrangements: Arrangements,
     pub reviewed: ReviewedStore,
+    pub commented: CommentedStore,
     /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
     pub watch: Option<Result<WorktreeWatch, String>>,
 }
@@ -72,6 +74,8 @@ pub struct ReadChanges {
     pub arranged: Vec<ArrangedGroup>,
     pub worktree: WorktreeKey,
     pub reviewed: ReviewedFiles,
+    /// Null when no comment was sent yet.
+    pub commented: Option<CommentedChanges>,
 }
 
 /// Where the changes come from.
@@ -166,6 +170,7 @@ pub fn look_first(
     };
     let grouped = source.group(&index, changes.files(), &arranged);
     let reviewed = ReviewedStore::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
+    let commented = CommentedStore::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
     let changes = ReadChanges {
         source,
         index,
@@ -175,6 +180,7 @@ pub fn look_first(
         arranged,
         worktree,
         reviewed: reviewed.read()?,
+        commented: commented.read()?,
     };
     Ok(FirstLook::Read(Box::new(ReadReview {
         changes,
@@ -182,6 +188,7 @@ pub fn look_first(
         discussions: Discussions::open(&data_folder)?,
         arrangements,
         reviewed,
+        commented,
         watch,
     })))
 }

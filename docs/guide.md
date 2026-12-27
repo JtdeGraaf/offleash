@@ -22,6 +22,27 @@ The basics are in the [README](../README.md). This is the rest.
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
+## Comments
+
+- **On a line:** click the plus next to it.
+- **On a whole file:** click "Comment" above the file.
+- **On all changes:** click "Comment on all changes" on the start page.
+
+When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
+It starts again when you send a comment and the agent has none left to do.
+
+Reviews that need you are at the top of the inbox. F8 goes to the next one.
+
+## Settings
+
+Click the gear at the top right to turn these on or off:
+
+- **Look for new versions.** Off means Offleash never asks GitHub for one.
+- **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
+  agent stopped is only told after a minute of work or more.
+
+"All settings" opens `settings.json`, for everything else.
+
 ## MCP and hooks
 
 Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then has these tools:

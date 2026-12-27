@@ -83,7 +83,7 @@ starts again. Your comments stay, and so does the old version when something goe
 - The skill is updated too, unless you changed it.
 - Offleash never changes the settings of your AI tool. It tells you when there are new hooks. Then let the tool do step 4
   of "For the AI tool" in `~/.offleash/INSTALL.md` again.
-- To never look for a new version, put `"updates": { "check": false }` in `settings.json`.
+- To never look for a new version, click the gear at the top right and turn off "Look for new versions".
 
 Version 0.1.0 can't do this yet. Close Offleash and all sessions, and install the new version as above.
 

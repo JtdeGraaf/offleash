@@ -9,7 +9,7 @@ use offleash_core::look::GroupedChanges;
 use rust_i18n::t;
 
 use crate::peek::Peek;
-use crate::review::live::{LiveChanges, SinceReview, new_diff, scroll_to_top};
+use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 
@@ -19,6 +19,8 @@ pub(super) enum Page {
     Overview,
     Group(ShownGroup),
     AllChanges,
+    /// Only what is new since the user sent comments.
+    SinceComments(Entity<DiffState>),
 }
 
 /// The whole files of one group.
@@ -42,6 +44,7 @@ impl Page {
             Self::Overview => ListedPage::Overview,
             Self::Group(shown) => ListedPage::Group(shown.number),
             Self::AllChanges => ListedPage::AllChanges,
+            Self::SinceComments(_) => ListedPage::SinceComments,
         }
     }
 }
@@ -53,15 +56,17 @@ impl LiveChanges {
             Page::Overview => None,
             Page::Group(shown) => Some(&shown.diff),
             Page::AllChanges => Some(&self.diff),
+            Page::SinceComments(diff) => Some(diff),
         }
     }
 
     pub(super) fn diffs(&self) -> impl Iterator<Item = &Entity<DiffState>> {
-        let group = match &self.page {
+        let own = match &self.page {
             Page::Group(shown) => Some(&shown.diff),
+            Page::SinceComments(diff) => Some(diff),
             Page::Overview | Page::AllChanges => None,
         };
-        [&self.diff].into_iter().chain(group)
+        [&self.diff].into_iter().chain(own)
     }
 
     /// Whether the peek opens under its line, or below the changes because the line is not on this page.
@@ -157,16 +162,19 @@ impl LiveChanges {
                 None => self.page = Page::Overview,
             }
         }
-        self.refresh_group(&HashSet::new(), cx);
+        self.refresh_own_page(&HashSet::new(), cx);
         self.list_changes(cx);
     }
 
-    /// Shows the files of the open group as they are now. A mark is about the latest code, so older code must not stay
-    /// on screen.
-    pub(super) fn refresh_group(&self, edited: &HashSet<String>, cx: &mut App) {
+    /// Shows the files of a page of its own as they are now. A mark is about the latest code, so older code must not
+    /// stay on screen.
+    pub(super) fn refresh_own_page(&self, edited: &HashSet<String>, cx: &mut App) {
         if let Page::Group(shown) = &self.page {
             let files = self.files_of(&self.groups[shown.number]);
             self.replace_files(&shown.diff, files, edited, cx);
+        }
+        if let Page::SinceComments(diff) = &self.page {
+            self.replace_files(diff, self.files_since_comments(), edited, cx);
         }
     }
 
@@ -181,17 +189,18 @@ impl LiveChanges {
     }
 
     /// Null when a group shows the whole change of the file.
-    fn shown_since_review(&self, path: &str) -> Option<&SinceReview> {
+    fn shown_since_review(&self, path: &str) -> Option<&OnlyNew> {
         let since = self.since_review.get(path);
         since.filter(|_| !self.shown_whole.contains(path))
     }
 
-    /// What is new since the review of a file, when the page shows only that.
-    pub(super) fn since_review_on_page(&self, path: &str) -> Option<&FileChange> {
-        if !matches!(self.page, Page::Group(_)) {
-            return None;
+    /// What is new in a file since its review or since the comments, when the page shows only that.
+    pub(super) fn only_new_on_page(&self, path: &str) -> Option<&FileChange> {
+        match self.page {
+            Page::Overview | Page::AllChanges => None,
+            Page::Group(_) => self.shown_since_review(path).map(|since| &since.change),
+            Page::SinceComments(_) => self.change_since_comments(path),
         }
-        self.shown_since_review(path).map(|since| &since.change)
     }
 
     /// The files on this page that show only what is new since their review.
@@ -210,15 +219,15 @@ impl LiveChanges {
     /// base.
     pub(super) fn place_on_page(&self, line: &DiffLinePosition) -> Option<DiffLinePosition> {
         let is_old = line.side() == DiffSide::Original;
-        if is_old && self.since_review_on_page(line.path()).is_some() {
+        if is_old && self.only_new_on_page(line.path()).is_some() {
             return None;
         }
         Some(self.as_shown_line(line))
     }
 
-    /// The new line for an old one of a file that shows only what is new since its review.
-    pub(super) fn new_line_since_review(&self, line: &DiffLinePosition) -> Option<usize> {
-        self.since_review_on_page(line.path())?
+    /// The new line for an old one of a file that shows only what is new.
+    pub(super) fn new_line_of_only_new(&self, line: &DiffLinePosition) -> Option<usize> {
+        self.only_new_on_page(line.path())?
             .closest_new_line_of(line.line())
     }
 
@@ -237,7 +246,7 @@ impl LoadedReview {
             live.shown_whole.remove(path);
         }
         live.count_change();
-        live.refresh_group(&HashSet::from([path.to_owned()]), cx);
+        live.refresh_own_page(&HashSet::from([path.to_owned()]), cx);
         cx.notify();
     }
 
@@ -286,6 +295,7 @@ impl LoadedReview {
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.leave_since_comments();
         let live = &mut self.live;
         live.page = page;
         live.list_changes(cx);
@@ -316,7 +326,7 @@ impl LoadedReview {
         let live = &self.live;
         let next = match &live.page {
             Page::Group(shown) => shown.number + 1,
-            Page::Overview | Page::AllChanges => 0,
+            Page::Overview | Page::AllChanges | Page::SinceComments(_) => 0,
         };
         if next < live.groups.len() {
             self.show_group(next, cx);
@@ -329,7 +339,7 @@ impl LoadedReview {
         match &live.page {
             Page::Overview => {}
             Page::Group(shown) if shown.number > 0 => self.show_group(shown.number - 1, cx),
-            Page::Group(_) | Page::AllChanges => self.show_overview(cx),
+            Page::Group(_) | Page::AllChanges | Page::SinceComments(_) => self.show_overview(cx),
         }
     }
 

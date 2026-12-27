@@ -31,6 +31,7 @@ use thiserror::Error;
 use crate::comments::follow_line;
 use crate::error_text::ErrorText;
 use crate::review::groups::{EasyToMiss, Page};
+use crate::review::since_comments::SinceComments;
 use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
 
 /// The changes on screen, and everything known about them.
@@ -61,7 +62,8 @@ pub(super) struct LiveChanges {
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
     /// Files that changed again after their review, with only what is new.
-    pub(super) since_review: HashMap<String, SinceReview>,
+    pub(super) since_review: HashMap<String, OnlyNew>,
+    pub(super) since_comments: SinceComments,
     /// Files with lines that changed only in spaces, without those. Empty while the reader wants to see them.
     pub(super) without_spaces: HashMap<String, WithoutSpaces>,
     /// The files since their review that the reader wants to see whole.
@@ -72,10 +74,20 @@ pub(super) struct LiveChanges {
     pub(super) settings: Settings,
 }
 
-/// A file with only what is new since its review. Its old lines are from the review, not from the base.
-pub(super) struct SinceReview {
+/// A file with only what is new since a certain moment. Its old lines are from then, not from the base.
+pub(super) struct OnlyNew {
     pub(super) change: FileChange,
     pub(super) file: DiffFile,
+}
+
+impl OnlyNew {
+    /// Null when it can't be shown.
+    pub(super) fn read(change: FileChange, hides_spaces: bool) -> Option<Self> {
+        let without = hides_spaces.then(|| change.without_spaces()).flatten();
+        let change = without.map_or(change, |without| without.change);
+        let file = read_diff_file(&change).ok()?;
+        Some(Self { change, file })
+    }
 }
 
 /// A file in which lines with only other spaces are shown as unchanged.
@@ -146,6 +158,7 @@ impl LiveChanges {
             reviewed: read.reviewed,
             reviewed_paths: Rc::default(),
             since_review: HashMap::new(),
+            since_comments: SinceComments::new(read.commented),
             without_spaces: HashMap::new(),
             shown_whole: HashSet::new(),
             latest_edit: None,
@@ -157,6 +170,7 @@ impl LiveChanges {
     pub(super) fn show_first(&mut self, cx: &mut App) {
         self.find_without_spaces();
         self.find_since_review();
+        self.find_since_comments();
         if self.settings.hide_spaces {
             self.refresh_diffs(cx);
         }
@@ -213,6 +227,9 @@ impl LiveChanges {
         if let Page::Group(shown) = &self.page {
             let files = self.files_of(&self.groups[shown.number]);
             self.show_files(&shown.diff, files, |_| false, cx);
+        }
+        if let Page::SinceComments(diff) = &self.page {
+            self.show_files(diff, self.files_since_comments(), |_| false, cx);
         }
     }
 
@@ -352,11 +369,9 @@ impl LiveChanges {
             .iter()
             .filter_map(|change| {
                 let change = self.reviewed.since_review(change, lines_around)?;
-                let without = hides_spaces.then(|| change.without_spaces()).flatten();
-                let change = without.map_or(change, |without| without.change);
                 // If it can't be shown, the whole change is.
-                let file = read_diff_file(&change).ok()?;
-                Some((change.path.clone(), SinceReview { change, file }))
+                let new = OnlyNew::read(change, hides_spaces)?;
+                Some((new.change.path.clone(), new))
             })
             .collect();
     }
@@ -424,6 +439,7 @@ impl LiveChanges {
         let edits = self.changes.update(latest.changes, SystemTime::now());
         self.find_without_spaces();
         self.find_since_review();
+        self.find_since_comments();
         Ok(edits)
     }
 }
