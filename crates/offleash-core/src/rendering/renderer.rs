@@ -1,15 +1,14 @@
 //! Runs a program that makes a picture of a file.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 use std::{fs, io};
 
 use crate::previews::Picture;
-use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
 use crate::rendering::programs::find_first;
+use crate::rendering::running::{failed, make_command, run};
 use crate::settings::{CopiedPart, RendererSettings, RenderingSettings};
 use crate::version::Version;
 
@@ -77,7 +76,7 @@ impl<'a> Renderer<'a> {
         let _ = fs::remove_file(&job.picture);
         let said = self.run(&self.settings.arguments, job)?;
         let content = fs::read(&job.picture);
-        let content = content.map_err(|_| self.failed(&said))?;
+        let content = content.map_err(|_| failed(self.name, &said))?;
         Ok(Picture {
             format: "png".to_owned(),
             content,
@@ -96,34 +95,14 @@ impl<'a> Renderer<'a> {
     fn run(&self, arguments: &[String], job: &Job) -> Result<String, RenderingError> {
         // What an earlier version saved would show up in the picture of the next.
         make_empty(&job.empty_folder).map_err(RenderingError::Folder)?;
-        let environment = self.settings.environment.iter();
-        let running = hidden_command(&self.program)
-            .args(arguments.iter().map(|argument| job.fill_in(argument)))
-            .envs(environment.map(|(name, value)| (name, job.fill_in(value))))
-            .current_dir(&job.project)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| self.failed(&error.to_string()))?;
-        let longest = Duration::from_secs(self.all.longest_seconds);
-        match take_answer_within(running, longest) {
-            Ok(said) => Ok(String::from_utf8_lossy(&said).into_owned()),
-            Err(ProgramError::NoAnswer(seconds)) => {
-                Err(RenderingError::TooSlow(self.name.to_owned(), seconds))
-            }
-            Err(ProgramError::NotStarted(error)) => Err(self.failed(&error.to_string())),
-            Err(ProgramError::Failed(reason)) => Err(self.failed(&reason)),
-        }
-    }
-
-    /// Programs say a lot. The last error tells why they stopped, and otherwise the last line.
-    fn failed(&self, said: &str) -> RenderingError {
-        let mut lines = said.lines().rev().filter(|line| !line.trim().is_empty());
-        let last = lines.clone().next();
-        let error = lines.find(|line| line.to_lowercase().contains("error"));
-        let reason = error.or(last).unwrap_or_default().trim().to_owned();
-        RenderingError::Failed(self.name.to_owned(), reason)
+        let environment = &self.settings.environment;
+        let mut command = make_command(&self.program, arguments, environment, &job.values);
+        command.current_dir(&job.project);
+        run(
+            self.name,
+            command,
+            Duration::from_secs(self.all.longest_seconds),
+        )
     }
 }
 

@@ -43,11 +43,13 @@ pub struct Copy {
 }
 
 /// Is another one when the file changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
     size: u64,
-    /// Null for a file in git, which never changes.
+    /// Null for a file in git.
     written_at: Option<SystemTime>,
+    /// What git calls this content. Null for a file on disk.
+    id: Option<String>,
 }
 
 impl Copy {
@@ -56,6 +58,14 @@ impl Copy {
             folder,
             files: HashMap::new(),
         }
+    }
+
+    /// In the folder of an earlier copy. Only folders with a name from `kept` stay, such as installed packages.
+    pub fn in_used_folder(folder: PathBuf, kept: &[String]) -> io::Result<Self> {
+        if folder.exists() {
+            empty_except(&folder, kept)?;
+        }
+        Ok(Self::new(folder))
     }
 
     pub fn folder(&self) -> &Path {
@@ -115,6 +125,20 @@ impl Copy {
     }
 }
 
+/// A link is deleted itself, and not what it leads to.
+fn empty_except(folder: &Path, kept: &[String]) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            // Windows deletes a link to a folder like a folder.
+            fs::remove_file(entry.path()).or_else(|_| fs::remove_dir(entry.path()))?;
+        } else if !kept.iter().any(|name| entry.file_name() == name.as_str()) {
+            empty_except(&entry.path(), kept)?;
+        }
+    }
+    Ok(())
+}
+
 fn list_files(
     root: &Path,
     version: &Version,
@@ -132,6 +156,7 @@ fn list_files(
             let mark = Mark {
                 size: about.len(),
                 written_at: about.modified().ok(),
+                id: None,
             };
             about.is_file().then_some((path, mark))
         });
@@ -143,10 +168,12 @@ fn list_files(
         // `<mode> blob <id> <size>`, a tab and the path.
         let (about, path) = file.split_once('\t')?;
         let mode = about.split(' ').next()?;
+        let id = about.split(' ').nth(2)?.to_owned();
         let size = about.rsplit(' ').next()?.parse().ok()?;
         let mark = Mark {
             size,
             written_at: None,
+            id: Some(id),
         };
         let is_wanted = FILE_MODES.contains(&mode) && is_wanted(path);
         is_wanted.then(|| (path.to_owned(), mark))

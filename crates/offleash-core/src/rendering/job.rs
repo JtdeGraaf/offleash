@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::rendering::running::Values;
 use crate::settings::RenderingSettings;
 
 /// What is filled in for a program.
@@ -10,7 +11,7 @@ pub struct Job {
     pub picture: PathBuf,
     /// Made empty each time a program starts.
     pub empty_folder: PathBuf,
-    values: Vec<(&'static str, String)>,
+    pub values: Values,
 }
 
 impl Job {
@@ -35,14 +36,6 @@ impl Job {
             empty_folder,
             values,
         }
-    }
-
-    pub fn fill_in(&self, argument: &str) -> String {
-        let mut filled = argument.to_owned();
-        for (name, value) in &self.values {
-            filled = filled.replace(name, value);
-        }
-        filled
     }
 }
 
