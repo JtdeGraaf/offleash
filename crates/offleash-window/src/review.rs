@@ -16,7 +16,6 @@ mod pages;
 mod parts;
 mod past;
 mod previews;
-mod rendering;
 mod searching;
 mod since_comments;
 mod stepping;

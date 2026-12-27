@@ -3,8 +3,8 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    div,
 };
 use rust_i18n::t;
 
@@ -29,22 +29,9 @@ impl LargePicture {
 }
 
 impl LoadedReview {
-    /// Makes a small picture one to click on.
-    pub(super) fn show_clickable(
-        &self,
-        small: Div,
-        large: LargePicture,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        div()
-            .id(SharedString::from(format!("enlarge {large:?}")))
-            .w_full()
-            .cursor_pointer()
-            .on_click(cx.listener(move |review, _, _, cx| {
-                review.large = Some(large.clone());
-                cx.notify();
-            }))
-            .child(small)
+    pub(super) fn enlarge(&mut self, picture: LargePicture, cx: &mut Context<Self>) {
+        self.large = Some(picture);
+        cx.notify();
     }
 
     /// False when there was none.
@@ -58,7 +45,7 @@ impl LoadedReview {
         let large = self.large.as_ref()?;
         let sides = match large {
             LargePicture::File(path) => self.previews.sides_of(path),
-            LargePicture::Rendering(path) => self.rendered.sides_of(path),
+            LargePicture::Rendering(path) => self.rendered.read(cx).sides_of(path),
         };
         if sides.is_empty() {
             return None;
