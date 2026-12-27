@@ -7,6 +7,7 @@ mod job;
 mod programs;
 mod renderer;
 mod running;
+pub mod server;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
