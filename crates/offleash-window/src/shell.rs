@@ -12,9 +12,9 @@ use std::time::Duration;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::{
-    App, AppContext as _, AsyncWindowContext, Context, Decorations, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, ScrollHandle,
-    SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
+    App, AppContext as _, AsyncWindowContext, ClickEvent, Context, Decorations, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
 };
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::installation::Installation;
@@ -24,7 +24,7 @@ use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::window::{WindowLock, WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
-use crate::background::{BackgroundStore, run_in_background};
+use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
@@ -164,17 +164,22 @@ impl Shell {
     /// Does what other programs ask for, starting with what this window was opened for.
     fn listen(data_folder: Arc<Path>, window: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |shell, cx| {
-            let folder = data_folder.clone();
-            let opened = run_in_background(cx, move || open_requests(&folder)).await;
-            let (settings, requests) = match opened {
-                Ok(opened) => opened,
-                Err(reason) => {
-                    let _ = shell.update(cx, |shell, cx| {
-                        let text = t!("window.not_reachable", reason = reason).to_string();
-                        shell.notice = Some(text.into());
-                        cx.notify();
-                    });
-                    return;
+            let (settings, requests) = loop {
+                let folder = data_folder.clone();
+                let opened = run_in_background(cx, move || open_requests(&folder)).await;
+                let problem = opened.as_ref().err().map(|reason| {
+                    let text = t!("window.not_reachable", reason = reason).to_string();
+                    SharedString::from(text)
+                });
+                let told = shell.update(cx, |shell, cx| {
+                    shell.notice = problem;
+                    cx.notify();
+                });
+                match (told, opened) {
+                    (Err(_), _) => return,
+                    (Ok(()), Ok(opened)) => break opened,
+                    // The user can take the mistake out of the settings in the meantime.
+                    (Ok(()), Err(_)) => cx.background_executor().timer(TIME_UNTIL_RETRY).await,
                 }
             };
             let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
@@ -457,7 +462,17 @@ impl Render for Shell {
         let shown = shown.map(|open| open.review.clone());
         // Some Linux desktops, such as GNOME, leave the title bar to the program.
         let has_no_title_bar = matches!(window.window_decorations(), Decorations::Client { .. });
-        let title_bar = has_no_title_bar.then(|| TitleBar::new().child(t!("app.name").to_string()));
+        let title_bar = has_no_title_bar.then(|| {
+            // Its own button would close the window without asking.
+            let close = cx.listener(|shell, _: &ClickEvent, window, cx| {
+                if shell.can_close(cx) {
+                    window.remove_window();
+                }
+            });
+            TitleBar::new()
+                .on_close_window(close)
+                .child(t!("app.name").to_string())
+        });
         let page = div()
             .flex()
             .flex_col()

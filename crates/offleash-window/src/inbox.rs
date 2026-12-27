@@ -25,7 +25,7 @@ use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use offleash_core::updates::{current_version, fill_in_problem_link};
 use rust_i18n::t;
 
-use crate::background::run_in_background;
+use crate::background::{TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::session::{show_status, status_hint};
@@ -228,13 +228,17 @@ impl Inbox {
                 let read = run_in_background(cx, move || read_settings_and_reviews(&data_folder));
                 let (settings, reviews) = match read.await {
                     Ok(read) => read,
-                    // There is nothing to repeat until the mistake is out of the settings.
+                    // Until the mistake is out of the settings.
                     Err(error) => {
-                        let _ = inbox.update(cx, |inbox, cx| {
+                        let shown = inbox.update(cx, |inbox, cx| {
                             inbox.found = Some(Err(error.text().into()));
                             cx.notify();
                         });
-                        return;
+                        if shown.is_err() {
+                            return;
+                        }
+                        cx.background_executor().timer(TIME_UNTIL_RETRY).await;
+                        continue;
                     }
                 };
                 let wait = Duration::from_secs(settings.inbox_refresh_seconds);
@@ -289,10 +293,17 @@ impl Inbox {
         });
         let file = SettingsFile::in_folder(&self.data_folder);
         cx.spawn(async move |inbox, cx| {
-            let Ok(Ok(Some(folders))) = chosen.await else {
-                return;
+            let added = match chosen.await {
+                Ok(Ok(Some(folders))) => {
+                    run_in_background(cx, move || save_repositories(&file, &folders)).await
+                }
+                // Such as a Linux desktop without a window to choose files.
+                Ok(Err(reason)) => {
+                    let text = t!("inbox.no_folder_window", reason = reason).to_string();
+                    Err(text.into())
+                }
+                Ok(Ok(None)) | Err(_) => return,
             };
-            let added = run_in_background(cx, move || save_repositories(&file, &folders)).await;
             // The inbox is gone when the window closed in the meantime.
             let _ = inbox.update(cx, |inbox, cx| {
                 inbox.notice = added.err();

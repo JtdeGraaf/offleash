@@ -1,10 +1,14 @@
 //! Keeps slow work away from the thread that draws the window.
 
 use std::future::{Future, pending};
+use std::time::Duration;
 
 use async_channel::{Sender, bounded, unbounded};
 use gpui_kit::{App, AppContext, Subscription, Task};
 use offleash_core::screen_thread::run_slow_work;
+
+/// How long to wait before something that failed is tried again.
+pub const TIME_UNTIL_RETRY: Duration = Duration::from_secs(2);
 
 /// For work that stands on its own, such as reading a file.
 pub fn run_in_background<T: Send + 'static>(

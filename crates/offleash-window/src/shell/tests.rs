@@ -66,6 +66,26 @@ fn a_desktop_without_title_bars_gets_one_from_offleash(cx: &mut TestAppContext) 
     assert!(has_title_bar(&mut program));
 }
 
+/// Only Linux has desktops without title bars, so only there the button does something.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn the_close_button_of_offleash_keeps_text_that_is_not_saved(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    let window = program.cx.update(|window, _| window.window_handle());
+    let tiling = Tiling::default();
+    let decorations = Decorations::Client { tiling };
+    program
+        .cx
+        .simulate_window_decorations_change(window, decorations);
+
+    program.click("close");
+
+    assert!(program.is_writing());
+}
+
 #[gpui_kit::test]
 fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
     let home = TempDir::new().unwrap();
@@ -811,6 +831,24 @@ fn a_folder_without_git_is_told_about(cx: &mut TestAppContext) {
             .update(|_, cx| program.shell.read(cx).notice.is_some())
     });
     assert_eq!(program.tabs(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn a_worktree_opens_after_the_mistake_is_out_of_the_settings(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, "{ no settings", cx);
+    let has_notice = |program: &mut Program| {
+        let shell = program.shell.clone();
+        program.cx.update(|_, cx| shell.read(cx).notice.is_some())
+    };
+    program.wait_until("the mistake", has_notice);
+
+    fs::write(program.data.path().join("settings.json"), SETTINGS).unwrap();
+    program.ask_for(&worktree);
+
+    program.wait_until("the tab", |program| program.tabs() == ["first"]);
+    assert!(!has_notice(&mut program));
 }
 
 impl<'a> Program<'a> {
