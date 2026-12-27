@@ -174,6 +174,15 @@ impl LoadedReview {
         (!has_moved).then_some(&current.line)
     }
 
+    /// The change the reader stepped to, or else the first line on screen.
+    pub(super) fn shown_line(&self, diff: &DiffState) -> Option<DiffLinePosition> {
+        let top = || {
+            let new = diff.top_visible_line(DiffSide::Modified);
+            new.or_else(|| diff.top_visible_line(DiffSide::Original))
+        };
+        self.shown_change(diff).cloned().or_else(top)
+    }
+
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_following(cx);
         let live = &self.live;
@@ -235,11 +244,7 @@ impl LoadedReview {
             }
             return;
         };
-        let top = || {
-            let new = diff.top_visible_line(DiffSide::Modified);
-            new.or_else(|| diff.top_visible_line(DiffSide::Original))
-        };
-        let Some(line) = self.shown_change(diff).cloned().or_else(top) else {
+        let Some(line) = self.shown_line(diff) else {
             return;
         };
         let line = self.as_new_line(line);

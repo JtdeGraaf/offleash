@@ -83,6 +83,8 @@ pub struct LoadedReview {
     pub(super) wants_focus_on_draft: bool,
     /// What a chosen comment is about.
     pub(super) wants_web_page: Option<PagePlace>,
+    /// The files the reader marked as reviewed last, to undo it.
+    pub(super) finished: Vec<String>,
     /// A comment to go to as soon as it is read.
     pub(super) wants_comment: Option<i64>,
     had_draft: bool,
@@ -151,8 +153,7 @@ impl LoadedReview {
             match watch {
                 Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
                 Err(reason) => {
-                    let text = t!("review.not_watched", reason = reason).to_string();
-                    notice = Some(text.into());
+                    notice = Some(t!("review.not_watched", reason = reason).to_string().into());
                 }
             }
         }
@@ -190,6 +191,7 @@ impl LoadedReview {
             wants_focus_on_code: false,
             wants_focus_on_draft: false,
             wants_web_page: None,
+            finished: Vec::new(),
             wants_comment: None,
             had_draft: false,
             regrouping: None,
@@ -560,11 +562,15 @@ impl LoadedReview {
     /// For the mark above the code. A mark is for the whole file, so the reader first gets to see all of it.
     pub(super) fn toggle_seen(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.live.hides_unseen_code(path) {
-            self.show_file_in_group(path, cx);
-            self.notify_about(t!("review.not_seen_yet", path = path).to_string(), cx);
+            self.show_unseen_code(path, cx);
         } else {
             self.toggle_reviewed(path, cx);
         }
+    }
+
+    pub(super) fn show_unseen_code(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.show_file_in_group(path, cx);
+        self.notify_about(t!("review.not_seen_yet", path = path).to_string(), cx);
     }
 
     pub(super) fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -573,6 +579,7 @@ impl LoadedReview {
             return;
         };
         let is_reviewed = live.reviewed.state_of(change) == ReviewState::Reviewed;
+        self.finished.clear();
         self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
     }
 

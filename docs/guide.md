@@ -8,6 +8,8 @@ The basics are in the [README](../README.md). This is the rest.
 | --- | --- |
 | F7, Shift+F7 | Next and previous change. In long new code also the next method or type |
 | Alt+Enter | Mark the group as reviewed, go to the next |
+| Shift+Alt+Enter | Mark only this file as reviewed, go to the next change |
+| Ctrl+Z | Take back the last mark |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |

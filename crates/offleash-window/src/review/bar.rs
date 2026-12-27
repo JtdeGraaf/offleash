@@ -166,9 +166,23 @@ impl LoadedReview {
             .into_iter()
             .chain(send)
             .chain(since_comments)
+            .chain(self.show_undo(cx).map(IntoElement::into_any_element))
             .chain([how_to_look.into_any_element()])
             .chain(follow.map(IntoElement::into_any_element))
             .collect()
+    }
+
+    /// Null when nothing was marked as reviewed.
+    fn show_undo(&self, cx: &Context<Self>) -> Option<Button> {
+        let count = self.finished.len();
+        (count > 0).then(|| {
+            Button::new("undo-reviewed")
+                .ghost()
+                .small()
+                .label(t!("review.undo_reviewed", count = count).to_string())
+                .tooltip(t!("review.undo_reviewed_hint").to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.undo_finish(cx)))
+        })
     }
 
     /// Null for the user's own work.

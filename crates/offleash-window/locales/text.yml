@@ -686,6 +686,10 @@ review:
     en: Forward (Alt+Right)
   previous_change:
     en: Previous change (Shift+F7)
+  undo_reviewed:
+    en: "Reviewed: %{count}. Undo"
+  undo_reviewed_hint:
+    en: Takes back the last files you marked as reviewed, and goes back to them (Ctrl+Z)
   next_change:
     en: Next change (F7)
   no_text:

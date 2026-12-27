@@ -402,6 +402,31 @@ fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn one_file_is_reviewed_by_key_and_taken_back(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("other.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("f7");
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+
+    program.press("shift-alt-enter");
+    program.wait_until("one file", |program| {
+        program.progress(&worktree, "first") == Some((1, 2))
+    });
+    program.press("ctrl-z");
+    program.wait_until("no file", |program| {
+        program.progress(&worktree, "first") == Some((0, 2))
+    });
+    program.press("alt-enter");
+    program.wait_until("both files", |program| {
+        program.progress(&worktree, "first") == Some((2, 2))
+    });
+}
+
+#[gpui_kit::test]
 fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let edit = |file: &str, text: &str| fs::write(worktree.path().join(file), text).unwrap();

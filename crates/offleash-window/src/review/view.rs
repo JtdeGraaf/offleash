@@ -48,6 +48,8 @@ actions!(
         PreviousHit,
         CloseOpened,
         FinishGroup,
+        FinishFile,
+        UndoFinish,
         CommentOnChange,
         OpenInEditor
     ]
@@ -78,6 +80,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-enter", FinishGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-alt-enter", FinishFile, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-z", UndoFinish, Some(KEY_CONTEXT)),
         KeyBinding::new("f4", OpenInEditor, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
     ]);
@@ -176,6 +180,10 @@ impl LoadedReview {
         .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
         .on_action(cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)))
         .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
+        .on_action(cx.listener(|review, _: &FinishFile, window, cx| {
+            review.finish_file(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &UndoFinish, _, cx| review.undo_finish(cx)))
         .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
             review.comment_on_change(window, cx);
         }))

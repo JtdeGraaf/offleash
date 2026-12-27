@@ -3,6 +3,11 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Marking as reviewed can be undone
+
+Shift+Alt+Enter marks one file, and Ctrl+Z takes back the last mark. The bar above the code shows how many files it was.
+**Why:** a tester pressed Alt+Enter after a search and marked five files they had never read, without a word about it.
+
 ## 2026-12-27 · New code is read with the keys too
 
 F7 also stops at each new method and type when it is at least `linesBetweenStops` lines further. Alt+C always has a line to

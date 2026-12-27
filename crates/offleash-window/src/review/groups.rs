@@ -2,15 +2,17 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use offleash_core::changes::FileChange;
 use offleash_core::groups::{Group, GroupKind, find_next_to_review, number_groups};
 use offleash_core::look::GroupedChanges;
+use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
+use crate::review::stepping::Step;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
 use crate::web_pages::WebPages;
 
@@ -373,8 +375,62 @@ impl LoadedReview {
         };
         let number = shown.number;
         let paths = live.groups[number].paths.clone();
-        self.set_reviewed(&paths, true, cx);
+        self.finish(&paths, cx);
         self.show_next_to_review(number, cx);
+    }
+
+    /// Goes on with the next change, and after the last file of a group with the next group.
+    pub(super) fn finish_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live = &self.live;
+        let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
+            return;
+        };
+        let Some(line) = self.shown_line(diff) else {
+            return;
+        };
+        let path = line.path().to_string();
+        if live.find_change(&path).is_none() {
+            return;
+        }
+        if live.hides_unseen_code(&path) {
+            self.show_unseen_code(&path, cx);
+            return;
+        }
+        self.finish(&[path], cx);
+        let live = &self.live;
+        let finished = match &live.page {
+            Page::Group(shown) if live.listed_groups[shown.number].is_reviewed() => {
+                Some(shown.number)
+            }
+            _ => None,
+        };
+        match finished {
+            Some(number) => self.show_next_to_review(number, cx),
+            None => self.step(Step::Next, window, cx),
+        }
+    }
+
+    fn finish(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let live = &self.live;
+        let is_new = |path: &&String| {
+            let change = live.find_change(path);
+            change.is_some_and(|change| live.reviewed.state_of(change) != ReviewState::Reviewed)
+        };
+        let new: Vec<String> = paths.iter().filter(is_new).cloned().collect();
+        self.set_reviewed(&new, true, cx);
+        if !new.is_empty() {
+            self.finished = new;
+        }
+    }
+
+    /// Goes back to the files that were marked last, without their marks.
+    pub(super) fn undo_finish(&mut self, cx: &mut Context<Self>) {
+        let paths = std::mem::take(&mut self.finished);
+        let Some(first) = paths.first() else {
+            return;
+        };
+        self.set_reviewed(&paths, false, cx);
+        self.show_file_in_group(first, cx);
     }
 
     /// Goes on after the last group that is reviewed, so not back to one that was left for later.
