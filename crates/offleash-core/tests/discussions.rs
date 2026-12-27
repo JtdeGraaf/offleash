@@ -3,8 +3,8 @@ mod repository;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-use offleash_core::comments::{CommentPlace, Side, WorktreeKey};
-use offleash_core::discussions::{About, Discussion, Discussions, Message, read_discussions};
+use offleash_core::comments::{About, CommentPlace, Side, WorktreeKey};
+use offleash_core::discussions::{Discussion, Discussions, Message, read_discussions};
 use tempfile::TempDir;
 
 use repository::worktree_with_one_commit;
@@ -117,7 +117,7 @@ fn read(written: &str) -> Result<Vec<Discussion>, String> {
 
 fn about_all(text: &str, link: &str) -> Discussion {
     Discussion {
-        about: About::PullRequest,
+        about: About::Everything,
         is_resolved: false,
         messages: vec![message("kim", text, link, 60)],
     }

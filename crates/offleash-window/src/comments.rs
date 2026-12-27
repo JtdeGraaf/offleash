@@ -23,7 +23,7 @@ pub use crate::comments::discussions::{
 };
 use crate::comments::discussions::{find_marks, show_discussion};
 use crate::comments::line::CommentedLine;
-pub use crate::comments::line::follow_line;
+pub use crate::comments::line::{ShownAbout, follow_line};
 use crate::comments::saved_in::ReadComments;
 pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
@@ -65,7 +65,7 @@ struct SavedComment {
 }
 
 struct Draft {
-    line: CommentedLine,
+    about: ShownAbout,
     purpose: Purpose,
     input: Entity<InputState>,
     is_saving: bool,
@@ -166,15 +166,20 @@ impl Comments {
         }
     }
 
-    /// The line that is being commented on.
-    pub fn draft_line(&self) -> Option<&DiffLinePosition> {
-        self.draft.as_ref().map(|draft| &draft.line.position)
+    /// What is being commented on.
+    pub fn draft_about(&self) -> Option<&ShownAbout> {
+        self.draft.as_ref().map(|draft| &draft.about)
     }
 
-    /// The text that is being written, for when its line is not on screen.
+    /// The text that is being written, for when what it is about is not on screen.
     pub fn show_loose_draft(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let line = self.draft_line()?;
-        let place = format!("{}:{}", line.path(), line.line());
+        let place = match self.draft_about()? {
+            ShownAbout::Everything => t!("comment.on_everything").to_string(),
+            ShownAbout::File(path) => path.to_string(),
+            ShownAbout::Line(line) => {
+                format!("{}:{}", line.position.path(), line.position.line())
+            }
+        };
         let quiet = cx.theme().muted_foreground;
         Some(
             div()
@@ -327,7 +332,7 @@ impl Comments {
                 let last = position(range.end_side(), range.end());
                 let line = CommentedLine::at(last, state.read(cx).files()).starting_at(&first);
                 started.update(cx, |comments, cx| {
-                    comments.start(line, Purpose::New, window, cx)
+                    comments.start(ShownAbout::Line(line), Purpose::New, window, cx)
                 });
             })
             .render_annotation(move |annotation, _, cx| match &opened {
@@ -357,7 +362,7 @@ impl Comments {
         let draft = self
             .draft
             .iter()
-            .map(|draft| draft.line.annotation(DRAFT_ID.into(), &place_on_page));
+            .filter_map(|draft| draft.about.annotation(DRAFT_ID.into(), &place_on_page));
         let discussions = self.discussions.iter().enumerate();
         let discussions = discussions
             .filter(|(_, one)| one.is_open)
@@ -371,7 +376,7 @@ impl Comments {
     pub fn follow_code(&mut self, files: Vec<DiffFile>, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.files, files);
         if let Some(draft) = &mut self.draft {
-            draft.line.follow_code(&before, &self.files);
+            draft.about.follow_code(&before, &self.files);
         }
         for saved in &mut self.saved {
             saved.line.follow_code(&before, &self.files);
@@ -432,13 +437,14 @@ impl Comments {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start(CommentedLine::at(line, files), Purpose::New, window, cx);
+        let line = CommentedLine::at(line, files);
+        self.start(ShownAbout::Line(line), Purpose::New, window, cx);
     }
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let answered = self.saved.iter().find(|saved| saved.comment.id == id);
         if let Some(line) = answered.map(|saved| saved.line.clone()) {
-            self.start(line, Purpose::ReplyTo(id), window, cx);
+            self.start(ShownAbout::Line(line), Purpose::ReplyTo(id), window, cx);
         }
     }
 
@@ -449,12 +455,17 @@ impl Comments {
             return;
         };
         let text_before = text.clone();
-        self.start(line, Purpose::Edit { id, text_before }, window, cx);
+        self.start(
+            ShownAbout::Line(line),
+            Purpose::Edit { id, text_before },
+            window,
+            cx,
+        );
     }
 
     fn start(
         &mut self,
-        line: CommentedLine,
+        about: ShownAbout,
         purpose: Purpose,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -472,8 +483,8 @@ impl Comments {
                     self.ask_to_save(cx);
                     return;
                 }
-                // Text that was already typed moves along to the new line.
-                draft.line = line;
+                // Text that was already typed moves along to the new place.
+                draft.about = about;
                 draft.purpose = purpose;
                 cx.notify();
                 return;
@@ -496,7 +507,7 @@ impl Comments {
             InputEvent::Focus | InputEvent::Blur => {}
         });
         self.draft = Some(Draft {
-            line,
+            about,
             purpose,
             input,
             is_saving: false,
@@ -578,8 +589,12 @@ impl Comments {
             return;
         }
 
+        // Only a comment on lines can be saved.
+        let Some(line) = draft.about.line() else {
+            return;
+        };
+        let (purpose, place) = (draft.purpose.clone(), line.place());
         draft.is_saving = true;
-        let (purpose, place) = (draft.purpose.clone(), draft.line.place());
         self.change_saved(
             move |saved_in| match purpose {
                 Purpose::New => saved_in.add(&place, &text, is_held),
@@ -1080,7 +1095,7 @@ mod tests {
 
         comments.update(cx, |comments, cx| {
             comments.cancel(cx);
-            assert_eq!(comments.draft_line(), None);
+            assert!(comments.draft_about().is_none());
         });
     }
 

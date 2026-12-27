@@ -14,8 +14,8 @@ use gpui_kit::{
     px, size,
 };
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
-use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
-use offleash_core::discussions::{About, Discussion, Discussions, Message};
+use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
@@ -1227,7 +1227,7 @@ impl<'a> Program<'a> {
             let mut discussions = Discussions::open(self.data.path()).unwrap();
             let saved = [
                 discussion(line, "https://a/1"),
-                discussion(About::PullRequest, "https://a/2"),
+                discussion(About::Everything, "https://a/2"),
             ];
             discussions
                 .save(&key_of(worktree), Some("first"), &saved)

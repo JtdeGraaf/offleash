@@ -39,6 +39,26 @@ pub enum Side {
     New,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum About {
+    /// All changes, or the whole pull request.
+    Everything,
+    /// The path.
+    File(String),
+    Lines(CommentPlace),
+}
+
+impl About {
+    /// Null when it is about everything.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Everything => None,
+            Self::File(path) => Some(path),
+            Self::Lines(place) => Some(&place.path),
+        }
+    }
+}
+
 /// Exactly which line a comment is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentPlace {

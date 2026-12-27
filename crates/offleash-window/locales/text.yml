@@ -210,6 +210,8 @@ time:
   days:
     en: "%{count} d ago"
 comment:
+  on_everything:
+    en: All changes
   placeholder:
     en: Write a comment
   send:
