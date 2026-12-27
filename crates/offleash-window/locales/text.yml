@@ -348,6 +348,10 @@ pages:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
     en: "The code changed. Make them again"
+  sign_in:
+    en: "Sign in to the app…"
+  signing_in:
+    en: "Sign in in the window that opened, and close it. Then the pictures are made again."
 discussion:
   on_pull_request:
     en: On the pull request

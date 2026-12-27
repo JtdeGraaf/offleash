@@ -3,6 +3,15 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Pages of a web app are shown before and now, with one backend
+
+Offleash runs the old and the new version of an app next to each other. How to start it is in the settings of the user, never
+in the repository. Both use the backend that the settings name, such as a shared one for development. The user signs in once in
+a browser window, and Offleash never sees the password.
+**Why:** Only the difference tells what a change did. Most frontend work uses a backend that already runs, and starting two of
+them would also need two databases. When the API changes in a way the old version can't handle, its picture can be wrong. If
+that happens often, the old version can get an environment of its own.
+
 ## 2026-12-27 · Godot runs the scripts of a scene
 
 A scene is shown with its scripts and autoloads, and C# is built first. The user agreed to run code from the repository, and

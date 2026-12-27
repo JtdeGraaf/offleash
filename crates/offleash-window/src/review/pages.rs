@@ -28,8 +28,14 @@ pub(super) struct ShownPages {
     /// Null when the user set up no app for this repository, or until that is known.
     app: Option<WebApp>,
     running: Rc<BackgroundStore<WebApps>>,
-    is_busy: bool,
+    busy_with: Option<PageWork>,
     shown: Shown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageWork {
+    Pictures,
+    SignIn,
 }
 
 enum Shown {
@@ -50,7 +56,7 @@ impl ShownPages {
         Self {
             app: None,
             running: cx.global::<SharedWebApps>().0.clone(),
-            is_busy: false,
+            busy_with: None,
             shown: Shown::Nothing,
         }
     }
@@ -91,27 +97,34 @@ impl LoadedReview {
         let app = self.pages.app.as_ref()?;
         let section = show_section(t!("pages.title").to_string(), cx);
         let quiet = cx.theme().muted_foreground;
-        let make = |text: String| {
-            Button::new("make pages")
+        let work = |id: &'static str, text: String, work: PageWork| {
+            Button::new(id)
                 .link()
                 .xsmall()
                 .label(text)
-                .on_click(cx.listener(|review, _, _, cx| review.make_pages(cx)))
+                .on_click(cx.listener(move |review, _, _, cx| review.work_on_pages(work, cx)))
         };
-        let links = div().flex();
-        let links = match &self.pages.shown {
-            _ if self.pages.is_busy => links.text_color(quiet).child(t!("pages.busy").to_string()),
-            Shown::Nothing => {
-                let text = t!("pages.show", pages = app.pages.join(", "));
-                links.child(make(text.to_string()))
-            }
-            Shown::Question(_) => links,
-            Shown::Pages(_, made_for) if made_for.iter().ne(self.patches()) => {
-                links.child(make(t!("pages.changed").to_string()))
-            }
-            Shown::Pages(..) | Shown::Problem(_) => {
-                links.child(make(t!("rendering.again").to_string()))
-            }
+        let make = |text: String| work("make pages", text, PageWork::Pictures);
+        let sign_in = work("sign in", t!("pages.sign_in").to_string(), PageWork::SignIn);
+        let links = div().flex().gap_4();
+        let links = match self.pages.busy_with {
+            Some(PageWork::Pictures) => links.text_color(quiet).child(t!("pages.busy").to_string()),
+            Some(PageWork::SignIn) => links
+                .text_color(quiet)
+                .child(t!("pages.signing_in").to_string()),
+            None => match &self.pages.shown {
+                Shown::Nothing => {
+                    let text = t!("pages.show", pages = app.pages.join(", "));
+                    links.child(make(text.to_string()))
+                }
+                Shown::Question(_) => links,
+                Shown::Pages(_, made_for) if made_for.iter().ne(self.patches()) => links
+                    .child(make(t!("pages.changed").to_string()))
+                    .child(sign_in),
+                Shown::Pages(..) | Shown::Problem(_) => links
+                    .child(make(t!("rendering.again").to_string()))
+                    .child(sign_in),
+            },
         };
         let shown = match &self.pages.shown {
             Shown::Nothing => div(),
@@ -147,27 +160,32 @@ impl LoadedReview {
     pub(super) fn render_pages_after_yes(&mut self, cx: &mut Context<Self>) {
         if matches!(self.pages.shown, Shown::Question(_)) {
             self.pages.shown = Shown::Nothing;
-            self.make_pages(cx);
+            self.work_on_pages(PageWork::Pictures, cx);
         }
     }
 
-    fn make_pages(&mut self, cx: &mut Context<Self>) {
+    fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
         let Some(app) = self.pages.app.clone() else {
             return;
         };
-        self.pages.is_busy = true;
+        self.pages.busy_with = Some(work);
         let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
         let settings = self.live.settings.rendering.clone();
         let made_for = self.patches().cloned().collect();
         let working = self.pages.running.run(move |apps| {
             let code = source.compared();
+            if work == PageWork::SignIn
+                && let Some(trust) = apps.sign_in(code, &app, &settings, allowed)?
+            {
+                return Ok(PagesAnswer::NeedsTrust(trust));
+            }
             apps.render(code, &app, &settings, allowed)
         });
         cx.spawn(async move |review, cx| {
             let answer: Result<PagesAnswer, RenderingError> = working.await;
             let _ = review.update(cx, |review, cx| {
                 review.pages.forget(cx);
-                review.pages.is_busy = false;
+                review.pages.busy_with = None;
                 review.pages.shown = match answer {
                     Ok(PagesAnswer::Rendered(pages)) => {
                         let pages = pages.into_iter();

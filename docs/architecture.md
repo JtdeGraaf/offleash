@@ -151,6 +151,11 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
   version don't see each other's saves, and those of the user stay as they are.
+- **A web app runs in two versions at once.** `rendering/web.rs` starts both from a copy, each on its own port. The browser is
+  told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
+  the same backend.
+- The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
+  stop with the review. `Family` in `platform/` stops a program with everything it started.
 - One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Comments and AI tools
