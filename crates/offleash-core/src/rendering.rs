@@ -7,7 +7,8 @@ mod job;
 mod programs;
 mod renderer;
 mod running;
-pub mod server;
+mod server;
+pub mod web;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -92,6 +93,26 @@ pub fn find_renderer<'a>(
     Some((found.0, found.1))
 }
 
+/// What the user has to say yes to first. Asked each time, because others can add work to a review while it is open.
+fn find_missing_trust(
+    code: Compared,
+    data_folder: &Path,
+    settings: &RenderingSettings,
+    allowed: Option<Trust>,
+) -> Result<Option<Trust>, TrustError> {
+    let trust = find_trust(code, data_folder, &settings.trusted_repositories)?;
+    Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
+}
+
+/// The version that `code` is compared with. Null when there is none.
+fn find_before(code: Compared) -> Result<Option<Version>, GitError> {
+    let start = code.find_start()?;
+    Ok(start.map(|commit| Version::Branch {
+        name: code.base.to_owned(),
+        commit,
+    }))
+}
+
 /// Copies and pictures of one review. They are deleted together with this.
 #[derive(Default)]
 pub struct Renderings {
@@ -131,17 +152,11 @@ impl Renderings {
         let Some((name, own_settings)) = find_renderer(&change.path, settings) else {
             return Ok(Answer::NoRenderer);
         };
-        // Each time, because others can add work to it while it is open.
-        let trust = find_trust(code, data_folder, &settings.trusted_repositories)?;
-        if trust != Trust::Given && allowed != Some(trust) {
+        if let Some(trust) = find_missing_trust(code, data_folder, settings, allowed)? {
             return Ok(Answer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
-        let start = code.find_start()?.map(|commit| Version::Branch {
-            name: code.base.to_owned(),
-            commit,
-        });
-        let before = match start {
+        let before = match find_before(code)? {
             Some(start) => self.render_one(code.root, &start, &change.old_path(), &renderer)?,
             None => None,
         };

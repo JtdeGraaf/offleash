@@ -137,6 +137,11 @@
         ],
         "environment": {}
       }
+    },
+    "web": {
+      "longestInstallSeconds": 600,
+      "keptFolders": ["node_modules"],
+      "apps": []
     }
   },
   "fileKinds": {

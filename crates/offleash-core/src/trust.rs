@@ -38,14 +38,17 @@ pub fn find_trust(
         return Ok(Trust::WorkOfOthers);
     }
     let repository = find_repository(code.root)?;
-    let mut trusted = trusted.iter();
-    let is_trusted =
-        trusted.any(|folder| fs::canonicalize(folder).is_ok_and(|folder| folder == repository));
+    let is_trusted = trusted.iter().any(|folder| is_at(folder, &repository));
     Ok(if is_trusted {
         Trust::Given
     } else {
         Trust::NotGiven
     })
+}
+
+/// Whether the user means this repository, which comes from `find_repository`.
+pub(crate) fn is_at(folder: &Path, repository: &Path) -> bool {
+    fs::canonicalize(folder).is_ok_and(|folder| folder == repository)
 }
 
 /// The same folder for all worktrees of a repository, so trust counts for each of them.

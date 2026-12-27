@@ -208,6 +208,38 @@ pub struct RenderingSettings {
     pub largest_copy: u64,
     /// By name. The user can add others.
     pub renderers: BTreeMap<String, RendererSettings>,
+    pub web: WebSettings,
+}
+
+/// Web apps, of which the user looks at the pages.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WebSettings {
+    pub longest_install_seconds: u64,
+    /// They stay when a copy is used again.
+    pub kept_folders: Vec<String>,
+    pub apps: Vec<WebApp>,
+}
+
+/// How to start the web app of a repository.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WebApp {
+    pub repository: PathBuf,
+    /// Of the app, from the top of the repository.
+    pub folder: String,
+    /// Empty when there is nothing to install.
+    pub install: Vec<String>,
+    /// Files in the folder of the app. Without a change in them, nothing is installed again.
+    pub install_when_changed: Vec<String>,
+    /// `{port}` is filled in.
+    pub start: Vec<String>,
+    /// Filled in like `start`. Files that git ignores are not copied, so what is in `.env` goes here.
+    pub environment: BTreeMap<String, String>,
+    /// How the app is normally opened, such as `http://localhost:5173`. Both versions have this address in the browser.
+    pub address: String,
+    /// Such as `/settings`.
+    pub pages: Vec<String>,
 }
 
 /// A program that can make a picture of a file.
