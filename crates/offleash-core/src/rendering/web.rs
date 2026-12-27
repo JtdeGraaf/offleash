@@ -4,6 +4,7 @@
 
 mod browser;
 mod connection;
+pub mod elements;
 pub mod keys;
 pub mod live;
 mod version;

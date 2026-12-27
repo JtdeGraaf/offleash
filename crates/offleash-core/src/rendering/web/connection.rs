@@ -102,9 +102,11 @@ impl Connection {
     }
 
     /// Doesn't wait, so nobody hears when it went wrong.
+    /// `session` is empty for the browser itself.
     pub fn tell(&self, session: &str, method: &str, params: Value) {
         // Someone who listens hears that the browser stopped.
-        let _ = self.send(Some(session), method, params, None);
+        let session = Some(session).filter(|session| !session.is_empty());
+        let _ = self.send(session, method, params, None);
     }
 
     fn send(

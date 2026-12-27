@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::rendering::RenderingError;
@@ -18,7 +19,7 @@ const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
 
 /// In pixels of the page, from its top left.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Spot {
     pub x: f32,
     pub y: f32,
@@ -43,8 +44,19 @@ pub enum LiveEvent {
     Picture(Vec<u8>),
     /// Where the page is now, such as `http://localhost:5173/cart`.
     Address(String),
+    /// The page waits for an answer.
+    Question(Question),
+    Answered,
     /// The browser stopped.
     Ended,
+}
+
+/// Such as "Are you sure?". The browser shows it outside of the page, so nobody sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub text: String,
+    /// Otherwise it only tells something.
+    pub can_say_no: bool,
 }
 
 pub type Listener = Box<dyn FnMut(LiveEvent) + Send>;
@@ -54,6 +66,12 @@ pub struct LivePage {
     /// How the browser calls the page.
     session: String,
     _running: Running,
+}
+
+/// Answers the questions of a page. It stands apart, because until then the page does nothing else that it is asked.
+pub struct Answerer {
+    browser: Connection,
+    session: String,
 }
 
 impl LivePage {
@@ -67,6 +85,13 @@ impl LivePage {
     ) -> Result<Self, RenderingError> {
         let started = Connection::start(command, follow(listen));
         let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
+        // The first one is the page itself, see `follow`.
+        let pages = browser.ask(
+            None,
+            "Target.setDiscoverTargets",
+            json!({ "discover": true }),
+        );
+        pages.map_err(|reason| failed(name, &reason))?;
         let session = find_page(&browser).map_err(|reason| failed(name, &reason))?;
         let page = Self {
             browser,
@@ -170,12 +195,28 @@ impl LivePage {
         self.tell("Input.dispatchKeyEvent", event);
     }
 
-    fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub fn answerer(&self) -> Answerer {
+        Answerer {
+            browser: self.browser.clone(),
+            session: self.session.clone(),
+        }
+    }
+
+    pub(super) fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
         self.browser.ask(Some(&self.session), method, params)
     }
 
     fn tell(&self, method: &str, params: Value) {
         self.browser.tell(&self.session, method, params);
+    }
+}
+
+impl Answerer {
+    /// Something to fill in keeps the text that the page suggests.
+    pub fn answer(&self, is_yes: bool) {
+        let answer = json!({ "accept": is_yes });
+        self.browser
+            .tell(&self.session, "Page.handleJavaScriptDialog", answer);
     }
 }
 
@@ -201,6 +242,7 @@ fn find_page(browser: &Connection) -> Result<String, String> {
 }
 
 fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
+    let mut own_page = None;
     move |browser, event| {
         let Some(Event {
             session,
@@ -230,6 +272,25 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
                     listen(LiveEvent::Address(address.to_owned()));
                 }
             }
+            "Page.javascriptDialogOpening" if params["type"] == "beforeunload" => {
+                let leave = json!({ "accept": true });
+                browser.tell(&session, "Page.handleJavaScriptDialog", leave);
+            }
+            "Page.javascriptDialogOpening" => listen(LiveEvent::Question(Question {
+                text: params["message"].as_str().unwrap_or_default().to_owned(),
+                can_say_no: params["type"] != "alert",
+            })),
+            "Page.javascriptDialogClosed" => listen(LiveEvent::Answered),
+            // There is only one page to see, so a new tab opens in the same place.
+            "Page.windowOpen" => {
+                browser.tell(&session, "Page.navigate", json!({ "url": params["url"] }));
+            }
+            "Target.targetCreated" if params["targetInfo"]["type"] == "page" => {
+                let page = &params["targetInfo"]["targetId"];
+                if own_page.get_or_insert_with(|| page.clone()) != page {
+                    browser.tell("", "Target.closeTarget", json!({ "targetId": page }));
+                }
+            }
             _ => {}
         }
     }
@@ -253,6 +314,9 @@ mod tests {
         <button onclick='document.title += \" clicked\"'>Click</button>\
         <input style='top: 100px' oninput='document.title = value' onkeydown='if (key(event)) document.title += \" \" + key(event)'>\
         <a style='position: absolute; top: 200px' href='/second'>Second page</a><p style='height: 5000px'>\
+        <a style='position: absolute; top: 300px' href='/tab' target='_blank'>New tab</a>\
+        <select style='position: absolute; top: 400px' onchange='document.title = value'><option>Small<option disabled>Large<option>Huge</select>\
+        <button style='top: 500px' name='ask' onclick='document.title = confirm(\"Sure?\")'>Ask</button>\
         <script>const key = (event) => event.key.length > 1 || event.ctrlKey ? event.key : ''</script>";
 
     struct Opened {
@@ -363,6 +427,81 @@ mod tests {
             .page
             .send(&Input::Scroll(Spot { x: 400., y: 400. }, 0., 300.));
         opened.wait_for("scrollY", 300);
+    }
+
+    #[test]
+    fn what_a_browser_shows_outside_of_the_page_is_told() {
+        let opened = Opened::new();
+
+        let spot = Spot { x: 20., y: 410. };
+        let pointed = opened.page.press(spot, 1).unwrap();
+        let choices = pointed.choices.unwrap();
+        let options = choices.options.iter();
+        let options: Vec<_> = options
+            .map(|one| (one.text.as_str(), one.can_be_chosen))
+            .collect();
+        assert_eq!(options, [("Small", true), ("Large", false), ("Huge", true)]);
+        assert_eq!(choices.chosen, 0);
+        assert!(opened.page.choose(&pointed.target, "Huge"));
+        assert!(!opened.page.choose(&pointed.target, "Large"));
+        opened.wait_for("document.title", "Huge");
+
+        opened.click(520.);
+        let mut events = opened.events.iter();
+        let question = events.find_map(|event| match event {
+            LiveEvent::Question(question) => Some((question.text, question.can_say_no)),
+            _ => None,
+        });
+        assert_eq!(question, Some(("Sure?".to_owned(), true)));
+        opened.page.answerer().answer(true);
+        opened.wait_for("document.title", "true");
+
+        opened.click(305.);
+        opened.wait_for("location.pathname", "/tab");
+        let targets = || {
+            opened
+                .page
+                .browser
+                .ask(None, "Target.getTargets", json!({}))
+                .unwrap()
+        };
+        let count = || {
+            targets()["targetInfos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|one| one["type"] == "page")
+                .count()
+        };
+        let started = Instant::now();
+        while count() > 1 {
+            assert!(started.elapsed() < LONGEST_START, "the tab stays open");
+        }
+    }
+
+    #[test]
+    fn the_same_thing_is_found_in_another_version() {
+        let (old, new) = (Opened::new(), Opened::new());
+        // As if a new version has more above it, and another text.
+        new.find("ask = document.querySelector('[name=ask]'); ask.style.top = '900px'; ask.innerText = 'Really?'; ask.onclick = null; onclick = (event) => document.title = event.target.name");
+        let ask = old.page.press(Spot { x: 20., y: 520. }, 1).unwrap().target;
+        let link = old.page.press(Spot { x: 20., y: 205. }, 1).unwrap().target;
+
+        new.page.click_on(&ask);
+        new.wait_for("document.title", "ask");
+        new.find("document.querySelectorAll('a').forEach((link) => link.remove())");
+        assert!(!new.page.click_on(&link));
+    }
+
+    #[test]
+    fn selected_text_can_be_copied_but_no_password() {
+        let opened = Opened::new();
+        opened.find("field = document.querySelector('input'); field.value = 'some text'; field.focus(); field.setSelectionRange(5, 9)");
+        assert_eq!(opened.page.selected_text(), "text");
+        opened.find("field.type = 'password'; field.select()");
+        assert_eq!(opened.page.selected_text(), "");
+        opened.find("field.blur(); getSelection().selectAllChildren(document.querySelector('a'))");
+        assert_eq!(opened.page.selected_text(), "Second page");
     }
 
     #[test]
