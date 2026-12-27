@@ -78,7 +78,8 @@
   "rendering": {
     "trustedRepositories": [],
     "width": 960,
-    "height": 600
+    "height": 600,
+    "longestSeconds": 60
   },
   "fileKinds": {
     "translations": [
