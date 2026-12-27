@@ -16,6 +16,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::git::GitError;
 use crate::rendering::web::browser::Browser;
+use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
 use crate::settings::{RenderingSettings, WebApp};
@@ -37,9 +38,16 @@ pub struct RenderedPage {
 }
 
 /// Something for each of the two versions.
-struct Sides<T> {
-    before: T,
-    now: T,
+pub struct Sides<T> {
+    pub before: T,
+    pub now: T,
+}
+
+pub enum LiveAnswer {
+    /// Null for a version that has no such app.
+    Opened(Sides<Option<LivePage>>),
+    /// Nothing was started, because the user has to decide first.
+    NeedsTrust(Trust),
 }
 
 /// The app of this repository, when the user set one up.
@@ -118,6 +126,44 @@ impl WebApps {
             });
         }
         Ok(PagesAnswer::Rendered(pages))
+    }
+
+    /// Opens a page of both versions for the user to use.
+    pub fn open_live(
+        &mut self,
+        code: Compared,
+        app: &WebApp,
+        settings: &RenderingSettings,
+        allowed: Option<Trust>,
+        page: &str,
+        listeners: Sides<Listener>,
+    ) -> Result<LiveAnswer, RenderingError> {
+        if let Some(trust) = find_missing_trust(code, &self.data_folder, settings, allowed)? {
+            return Ok(LiveAnswer::NeedsTrust(trust));
+        }
+        let asked = Asked {
+            root: code.root,
+            app,
+            all: settings,
+        };
+        let folder = self.folder_of(app);
+        let running = self.find_running(app);
+        running.follow(asked, code)?;
+        let browser = Browser { folder, asked };
+        let open = |version: &RunningVersion, name, listen| {
+            let server = version.server.as_ref();
+            server
+                .map(|server| browser.open_live(server, page, name, listen))
+                .transpose()
+        };
+        let (before, now) = rayon::join(
+            || open(&running.before, "before", listeners.before),
+            || open(&running.now, "now", listeners.now),
+        );
+        Ok(LiveAnswer::Opened(Sides {
+            before: before?,
+            now: now?,
+        }))
     }
 
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
