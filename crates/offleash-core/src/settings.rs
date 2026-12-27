@@ -220,6 +220,8 @@ pub struct WebSettings {
     /// Of a page, in pixels.
     pub width: usize,
     pub height: usize,
+    /// How far down the old and the new page are compared.
+    pub compared_height: usize,
     /// Of a picture on the start page of a review.
     pub shown_height: usize,
     /// Files that change how a page looks. Above them is a link to the pages.

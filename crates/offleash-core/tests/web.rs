@@ -27,7 +27,7 @@ static ONE_TEST: Mutex<()> = Mutex::new(());
 
 const PORT: &str = "TEST_PORT";
 
-/// Not a test, but the web app of the tests. It shows `page.txt`, and `/stop` stops it.
+/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`, and `/stop` stops it.
 #[test]
 #[ignore = "the tests start it themselves"]
 fn serve() {
@@ -52,7 +52,9 @@ fn answer(mut visitor: TcpStream) {
         process::exit(0);
     }
     let is_right = asked.contains("host: localhost:5173");
-    let page = fs::read_to_string("page.txt").unwrap();
+    let name = asked.split([' ', '/']).nth(2).unwrap_or_default();
+    let page = fs::read_to_string(format!("{name}.txt"));
+    let page = page.unwrap_or_else(|_| fs::read_to_string("page.txt").unwrap());
     let page = if is_right { &page } else { "another address" };
     // The browser can be gone already.
     let _ = write!(
@@ -89,6 +91,56 @@ fn both_versions_run_at_the_same_address() {
     apps.stop();
     let is_stopped = |server: &String| TcpStream::connect(server).is_err();
     wait_until(|| servers.iter().all(is_stopped));
+}
+
+#[test]
+fn a_whole_page_is_compared() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let write = |end: &str| {
+        let write = |name: &str, page: &str| {
+            fs::write(root.join("web").join(name), page.replace("{end}", end)).unwrap();
+        };
+        write("tall.txt", "<body><p style='height: 3000px'>Top</p>{end}");
+        write(
+            "inside.txt",
+            "<div style='height: 100vh; overflow: auto'><p style='height: 3000px'>Top</p>{end}</div>",
+        );
+        // The end only appears after scrolling to it, and the line at the top never stops moving.
+        write(
+            "later.txt",
+            "<style>@keyframes turn { to { rotate: 360deg } }</style>
+             <hr style='width: 90px; animation: turn 1s infinite'><p style='height: 3000px'>Top</p>
+             <b id=mark>End</b><i id=late hidden>{end}</i>
+             <script>
+               new IntersectionObserver(([seen]) => { if (seen.isIntersecting) late.hidden = false }).observe(mark)
+             </script>",
+        );
+    };
+    write("old");
+    commit(root);
+    run_git(root, &["branch", "--force", "main"]);
+    let mut app = app_in(root);
+    app["pages"] = json!(["/tall", "/inside", "/later"]);
+    let settings = settings_with(&app);
+    let mut apps = WebApps::new(data.path().to_owned());
+    let mut look = || {
+        let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+        let PagesAnswer::Rendered(pages) = pages else {
+            panic!("it needs no more trust");
+        };
+        let pages = pages.into_iter();
+        let tops = pages.map(|page| (!page.rendered.looks_the_same()).then_some(page.top));
+        tops.collect::<Vec<_>>()
+    };
+
+    write("new");
+    let tops = look();
+    let is_low = |top: &Option<usize>| top.is_some_and(|top| (2500..3000).contains(&top));
+    assert!(tops.iter().all(is_low), "{tops:?}");
+
+    write("old<!-- nobody sees this -->");
+    assert_eq!(look(), [None; 3]);
 }
 
 #[test]

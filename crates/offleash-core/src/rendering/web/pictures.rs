@@ -1,7 +1,7 @@
-//! Makes pictures of the pages of an app.
+//! Makes pictures of whole pages, also of what is further down than a screen.
 //!
 //! Two pictures of the same page have to be exactly the same. So the page gets a clock that runs ahead while nothing
-//! happens, and waits for the network.
+//! happens and waits for the network, and its animations are stopped.
 
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -15,12 +15,14 @@ use serde_json::{Value, json};
 use crate::rendering::RenderingError;
 use crate::rendering::running::failed;
 use crate::rendering::web::connection::{Answer, Connection, Event, Running};
+use crate::rendering::web::elements::script_for;
 use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
 use crate::settings::WebSettings;
 
 /// In milliseconds on the clock of the page.
 const TIME_TO_LOAD: u32 = 15_000;
 const TIME_TO_ACT: u32 = 200;
+const TIME_TO_APPEAR: u32 = 3_000;
 /// Before the clock gets started again.
 const LONGEST_DRAWING: Duration = Duration::from_millis(500);
 
@@ -69,7 +71,28 @@ impl PictureMaker {
             return Err(failed(&self.name, reason));
         }
         self.run_clock(TIME_TO_LOAD)?;
+        self.show_everything(web)?;
+        self.call("stopMoving", &[])?;
         self.take_picture(web)
+    }
+
+    /// Some parts only appear after scrolling to them, and some pages scroll inside of a part.
+    fn show_everything(&self, web: &WebSettings) -> Result<(), RenderingError> {
+        let mut top = 0;
+        while top < web.compared_height {
+            let height = self.call("showFrom", &[json!(top)])?;
+            top += web.height.max(1);
+            if top as u64 >= height.as_u64().unwrap_or_default() {
+                break;
+            }
+        }
+        self.call("showFrom", &[json!(0)])?;
+        let hidden = self.call("hiddenHeight", &[])?;
+        let hidden = hidden.as_u64().unwrap_or_default() as usize;
+        if hidden > 0 {
+            self.resize(web.width, web.compared_height.min(web.height + hidden))?;
+        }
+        self.run_clock(TIME_TO_APPEAR)
     }
 
     fn resize(&self, width: usize, height: usize) -> Result<(), RenderingError> {
@@ -98,7 +121,14 @@ impl PictureMaker {
     }
 
     fn take_picture(&self, web: &WebSettings) -> Result<Vec<u8>, RenderingError> {
-        let part = json!({ "x": 0, "y": 0, "width": web.width, "height": web.height, "scale": 1 });
+        let page = self.told(self.ask("Page.getLayoutMetrics", json!({})))?;
+        let height = page["cssContentSize"]["height"]
+            .as_f64()
+            .unwrap_or_default();
+        let height = height
+            .min(web.compared_height as f64)
+            .max(web.height as f64);
+        let part = json!({ "x": 0, "y": 0, "width": web.width, "height": height, "scale": 1 });
         let whole = json!({ "format": "png", "captureBeyondViewport": true, "clip": part });
         let picture = self.capture(whole)?;
         let picture = STANDARD.decode(picture["data"].as_str().unwrap_or_default());
@@ -118,6 +148,21 @@ impl PictureMaker {
                 return Err(self.too_slow());
             }
         }
+    }
+
+    /// The page can wait until it is drawn, and it is only drawn for a picture.
+    fn call(&self, function: &str, arguments: &[Value]) -> Result<Value, RenderingError> {
+        let started = Instant::now();
+        let script = script_for(function, arguments);
+        let asked = json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
+        let answer = self.ask_ahead("Runtime.evaluate", asked)?;
+        while started.elapsed() < self.longest {
+            self.capture(json!({ "format": "jpeg", "quality": 1 }))?;
+            if let Ok(answer) = answer.try_recv() {
+                return Ok(self.told(answer)?["result"]["value"].take());
+            }
+        }
+        Err(self.too_slow())
     }
 
     fn ask_ahead(&self, method: &str, params: Value) -> Result<Receiver<Answer>, RenderingError> {

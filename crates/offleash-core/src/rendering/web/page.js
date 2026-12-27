@@ -49,6 +49,15 @@
     return null
   }
 
+  // Waits until the page was drawn, and its own observers know what is on screen. They are told at the same moment.
+  const drawn = () => new Promise((done) => {
+    const observer = new IntersectionObserver(() => {
+      observer.disconnect()
+      done()
+    })
+    observer.observe(document.documentElement)
+  })
+
   const choicesOf = (element) => {
     const isList = element?.localName === 'select' && !element.disabled && !element.multiple && element.size < 2
     if (!isList) return null
@@ -88,6 +97,31 @@
       list.dispatchEvent(new Event('input', { bubbles: true }))
       list.dispatchEvent(new Event('change', { bubbles: true }))
       return true
+    },
+    // Tells how high the page is.
+    async showFrom(top) {
+      scrollTo({ top, behavior: 'instant' })
+      await drawn()
+      return document.documentElement.scrollHeight
+    },
+    // How much stays out of sight in a large part that scrolls by itself.
+    hiddenHeight() {
+      const scrolls = (element) => element !== document.documentElement && element.clientHeight >= innerHeight / 2 &&
+        /auto|scroll/.test(getComputedStyle(element).overflowY)
+      const parts = [...document.querySelectorAll('*')].filter(scrolls)
+      return Math.max(0, ...parts.map((part) => part.scrollHeight - part.clientHeight))
+    },
+    // Animations go to their end. Those without an end go to their start.
+    async stopMoving() {
+      for (const animation of document.getAnimations()) {
+        try {
+          animation.finish()
+        } catch {
+          animation.currentTime = 0
+          animation.pause()
+        }
+      }
+      await drawn()
     },
     selectedText() {
       const field = document.activeElement
