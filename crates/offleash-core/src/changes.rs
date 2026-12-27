@@ -77,6 +77,13 @@ impl FileChange {
         stops
     }
 
+    /// Null when nothing of the new code is in the patch.
+    pub fn last_new_line(&self) -> Option<usize> {
+        let patch = Patch::read(&self.patch);
+        let new = patch.lines().filter(|line| line.kind != LineKind::Removed);
+        new.map(|line| line.new).max()
+    }
+
     /// The path before the change.
     pub fn old_path(&self) -> String {
         Patch::read(&self.patch)

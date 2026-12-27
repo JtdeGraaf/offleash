@@ -14,10 +14,11 @@ use gpui_kit::{
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
 use offleash_core::comments::{CommentStore, PagePlace};
+use offleash_core::database::DatabaseError;
 use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
-use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
+use offleash_core::reviewed::{EarlierMarks, ReviewState, ReviewedStore, save_progress};
 use offleash_core::settings::{SettingsError, SettingsFile};
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
@@ -83,8 +84,8 @@ pub struct LoadedReview {
     pub(super) wants_focus_on_draft: bool,
     /// What a chosen comment is about.
     pub(super) wants_web_page: Option<PagePlace>,
-    /// The files the reader marked as reviewed last, to undo it.
-    pub(super) finished: Vec<String>,
+    /// What was known about the files the reader marked as reviewed last, to undo it.
+    pub(super) finished: Option<EarlierMarks>,
     /// A comment to go to as soon as it is read.
     pub(super) wants_comment: Option<i64>,
     had_draft: bool,
@@ -191,7 +192,7 @@ impl LoadedReview {
             wants_focus_on_code: false,
             wants_focus_on_draft: false,
             wants_web_page: None,
-            finished: Vec::new(),
+            finished: None,
             wants_comment: None,
             had_draft: false,
             regrouping: None,
@@ -579,11 +580,9 @@ impl LoadedReview {
             return;
         };
         let is_reviewed = live.reviewed.state_of(change) == ReviewState::Reviewed;
-        self.finished.clear();
         self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
     }
 
-    /// Shows at once, and takes it back when it can't be saved.
     pub(super) fn set_reviewed(
         &mut self,
         paths: &[String],
@@ -598,13 +597,26 @@ impl LoadedReview {
         } else {
             live.reviewed.unmark(&changes)
         };
-        let saving = self.reviewed.run(move |reviewed| {
+        self.finished = (is_reviewed && !changes.is_empty()).then(|| earlier.clone());
+        let save = move |reviewed: &mut ReviewedStore| {
             if is_reviewed {
                 reviewed.mark(&changes)
             } else {
                 reviewed.unmark(&changes)
             }
-        });
+        };
+        self.save_marks(paths, earlier, save, cx);
+    }
+
+    /// What is known now shows at once. When it can't be saved, `earlier` comes back.
+    pub(super) fn save_marks(
+        &mut self,
+        paths: &[String],
+        earlier: EarlierMarks,
+        save: impl FnOnce(&mut ReviewedStore) -> Result<(), DatabaseError> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let saving = self.reviewed.run(save);
         self.show_marks(paths, cx);
         self.pause_following(cx);
 
@@ -615,6 +627,7 @@ impl LoadedReview {
             };
             let _ = review.update(cx, |review, cx| {
                 review.live.reviewed.put_back(earlier);
+                review.finished = None;
                 review.show_marks(&paths, cx);
                 let text = t!("review.not_marked", reason = error.text());
                 review.notify_about(text.to_string(), cx);

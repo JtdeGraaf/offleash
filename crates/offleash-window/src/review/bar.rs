@@ -174,15 +174,14 @@ impl LoadedReview {
 
     /// Null when nothing was marked as reviewed.
     fn show_undo(&self, cx: &Context<Self>) -> Option<Button> {
-        let count = self.finished.len();
-        (count > 0).then(|| {
-            Button::new("undo-reviewed")
-                .ghost()
-                .small()
-                .label(t!("review.undo_reviewed", count = count).to_string())
-                .tooltip(t!("review.undo_reviewed_hint").to_string())
-                .on_click(cx.listener(|review, _, _, cx| review.undo_finish(cx)))
-        })
+        let count = self.finished.as_ref()?.paths().count();
+        let undo = Button::new("undo-reviewed")
+            .ghost()
+            .small()
+            .label(t!("review.undo_reviewed", count = count).to_string())
+            .tooltip(t!("review.undo_reviewed_hint").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.undo_finish(cx)));
+        Some(undo)
     }
 
     /// Null for the user's own work.

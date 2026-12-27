@@ -417,20 +417,27 @@ impl LoadedReview {
             change.is_some_and(|change| live.reviewed.state_of(change) != ReviewState::Reviewed)
         };
         let new: Vec<String> = paths.iter().filter(is_new).cloned().collect();
-        self.set_reviewed(&new, true, cx);
         if !new.is_empty() {
-            self.finished = new;
+            self.set_reviewed(&new, true, cx);
         }
     }
 
     /// Goes back to the files that were marked last, without their marks.
     pub(super) fn undo_finish(&mut self, cx: &mut Context<Self>) {
-        let paths = std::mem::take(&mut self.finished);
-        let Some(first) = paths.first() else {
+        let Some(earlier) = self.finished.take() else {
             return;
         };
-        self.set_reviewed(&paths, false, cx);
-        self.show_file_in_group(first, cx);
+        let paths: Vec<String> = earlier.paths().map(str::to_owned).collect();
+        let before_undo = self.live.reviewed.put_back(earlier.clone());
+        self.save_marks(
+            &paths,
+            before_undo,
+            move |store| store.put_back(&earlier),
+            cx,
+        );
+        if let Some(first) = paths.first() {
+            self.show_file_in_group(first, cx);
+        }
     }
 
     /// Goes on after the last group that is reviewed, so not back to one that was left for later.

@@ -427,6 +427,50 @@ fn one_file_is_reviewed_by_key_and_taken_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn undo_in_a_text_field_never_takes_back_a_mark(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("other.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("f7");
+    program.press("shift-alt-enter");
+    program.wait_until("one file", |program| {
+        program.progress(&worktree, "first") == Some((1, 2))
+    });
+
+    // Once for the text, and once when the field is empty again.
+    program.write_comment("Why?");
+    program.press("ctrl-z");
+    program.press("ctrl-z");
+    program.press("ctrl-z");
+    program.cx.run_until_parked();
+
+    assert_eq!(program.progress(&worktree, "first"), Some((1, 2)));
+    program.cx.update(|window, cx| window.input("Because", cx));
+    assert!(program.is_writing());
+}
+
+#[gpui_kit::test]
+fn a_deleted_file_is_the_one_that_is_reviewed_while_it_fills_the_screen(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("gone.txt"), "gone\n".repeat(400)).unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    fs::remove_file(worktree.path().join("gone.txt")).unwrap();
+    fs::write(worktree.path().join("another.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.press("pagedown");
+    program.press("pagedown");
+    program.press("shift-alt-enter");
+
+    program.wait_until("the deleted file", |program| {
+        program.reviewed_paths() == ["gone.txt"]
+    });
+}
+
+#[gpui_kit::test]
 fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let edit = |file: &str, text: &str| fs::write(worktree.path().join(file), text).unwrap();
@@ -1709,6 +1753,15 @@ impl<'a> Program<'a> {
         let progress = run_slow_work(|| read_progress(self.data.path()).unwrap());
         let (progress, _) = progress.get(&key)?;
         Some((progress.reviewed, progress.files))
+    }
+
+    fn reviewed_paths(&self) -> Vec<String> {
+        run_slow_work(|| {
+            let database = Connection::open(self.data.path().join("offleash.db")).unwrap();
+            let mut paths = database.prepare("SELECT path FROM reviewed_files").unwrap();
+            let paths = paths.query_map([], |row| row.get(0)).unwrap();
+            paths.collect::<rusqlite::Result<_>>().unwrap()
+        })
     }
 
     fn wait_for_progress(&mut self, worktree: &TempDir, branch: &str) -> (usize, usize) {

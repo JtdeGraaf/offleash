@@ -13,7 +13,7 @@ use crate::review::loaded::LoadedReview;
 pub(super) struct CurrentChange {
     pub(super) line: DiffLinePosition,
     /// What was at the top of the screen then, to notice that the reader moved on. Null until it is drawn.
-    top: Option<DiffLinePosition>,
+    top: Option<TopOfScreen>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ enum Start {
 
 /// The file and the line of the first new and the first old code on screen. Inside a long piece of removed code, only
 /// the old line tells how far the reader is.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct TopOfScreen {
     pub(super) new: (usize, usize),
     pub(super) old: (usize, usize),
@@ -169,18 +169,29 @@ impl LoadedReview {
     /// The change the reader stepped to. Null after moving on from it.
     pub(super) fn shown_change(&self, diff: &DiffState) -> Option<&DiffLinePosition> {
         let current = self.current_change.as_ref()?;
-        let has_moved =
-            current.top.is_some() && current.top != diff.top_visible_line(DiffSide::Modified);
+        let has_moved = current
+            .top
+            .is_some_and(|top| top != TopOfScreen::find(diff));
         (!has_moved).then_some(&current.line)
     }
 
     /// The change the reader stepped to, or else the first line on screen.
     pub(super) fn shown_line(&self, diff: &DiffState) -> Option<DiffLinePosition> {
-        let top = || {
-            let new = diff.top_visible_line(DiffSide::Modified);
-            new.or_else(|| diff.top_visible_line(DiffSide::Original))
+        let change = self.shown_change(diff).cloned();
+        change.or_else(|| self.find_first_line_on_screen(diff))
+    }
+
+    fn find_first_line_on_screen(&self, diff: &DiffState) -> Option<DiffLinePosition> {
+        let old = diff.top_visible_line(DiffSide::Original);
+        let Some(new) = diff.top_visible_line(DiffSide::Modified) else {
+            return old;
         };
-        self.shown_change(diff).cloned().or_else(top)
+        let top = TopOfScreen::find(diff);
+        let change = self.live.change_on_page(new.path());
+        let last = change.and_then(FileChange::last_new_line);
+        // Without new code on screen, such as in a deleted file, it is the last new line above it.
+        let is_above = top.old.0 > top.new.0 && last.is_some_and(|last| new.line() >= last);
+        if is_above { old } else { Some(new) }
     }
 
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,7 +269,7 @@ impl LoadedReview {
         let live = &self.live;
         let top = live
             .shown_diff()
-            .and_then(|diff| diff.read(cx).top_visible_line(DiffSide::Modified));
+            .map(|diff| TopOfScreen::find(diff.read(cx)));
         if let Some(current) = &mut self.current_change {
             current.top = top;
         }

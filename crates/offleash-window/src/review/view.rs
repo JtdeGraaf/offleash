@@ -9,7 +9,9 @@ use gpui_kit::component::diff::{
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
@@ -183,7 +185,12 @@ impl LoadedReview {
         .on_action(cx.listener(|review, _: &FinishFile, window, cx| {
             review.finish_file(window, cx);
         }))
-        .on_action(cx.listener(|review, _: &UndoFinish, _, cx| review.undo_finish(cx)))
+        .on_action(cx.listener(|review, _: &UndoFinish, window, cx| {
+            // A text field without anything left to undo passes the key on.
+            if !window.has_focused_input(cx) {
+                review.undo_finish(cx);
+            }
+        }))
         .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
             review.comment_on_change(window, cx);
         }))
