@@ -322,9 +322,9 @@ rendering:
   ask:
     en: Show how it looks
   not_trusted:
-    en: "%{program} on this PC can make a picture of this file. A bad file can harm your PC, so only do this with code you trust."
+    en: "%{program} on this PC can make a picture of this file. This can run code from the repository, and bad code can harm your PC. So only do this with code you trust."
   work_of_others:
-    en: "Others worked on this code. A bad file can harm your PC when %{program} opens it, so read the code first. This counts for this review only, also in a repository you trust."
+    en: "Others worked on this code. %{program} can run it to make a picture, and bad code can harm your PC. So read the code first. This counts for this review only, also in a repository you trust."
   only_now:
     en: Only in this review
   always:

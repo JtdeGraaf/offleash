@@ -106,7 +106,8 @@ struct Place {
     renderer: String,
     /// Null for the files on disk.
     commit: Option<String>,
-    folder: String,
+    /// Each project has to be prepared.
+    project: String,
 }
 
 struct MadeCopy {
@@ -157,10 +158,11 @@ impl Renderings {
         if !version.has_file(root, path) {
             return Ok(None);
         }
+        let folders = renderer.find_folders(root, version, path)?;
         let place = Place {
             renderer: renderer.name.to_owned(),
             commit: version.branch().map(|_| version.tip().to_owned()),
-            folder: renderer.find_folder(root, version, path)?,
+            project: folders.project,
         };
         let key = (place.clone(), path.to_owned());
         if let Some(known) = self.pictures.get(&key) {
@@ -175,12 +177,12 @@ impl Renderings {
             needs_preparing: false,
         });
         let part = Part {
-            folder: &place.folder,
+            folder: &folders.copied,
             leave_out: &renderer.settings.leave_out,
             largest: renderer.all.largest_copy,
         };
         made.needs_preparing |= made.copy.update(root, version, part)?;
-        let project = made.copy.folder().join(&place.folder);
+        let project = made.copy.folder().join(&place.project);
         let file = made.copy.folder().join(path);
         let job = Job::new(&work, &project, &file, renderer.all);
         if made.needs_preparing {

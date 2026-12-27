@@ -39,11 +39,13 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 
 - They have to be on your PC. Offleash looks in the usual places. For another place, such as a Godot you unpacked, set
   `rendering.renderers.Godot.programs` in the settings file.
-- Offleash asks first, because a bad file can harm your PC. You can say yes for one review, or for the whole repository.
+- Offleash asks first, because this can run code from the repository. You can say yes for one review, or for the whole repository.
   Work of others is asked for in every review.
 - To take it back, remove the repository from `rendering.trustedRepositories` in the settings file.
-- A Godot scene is shown without its scripts, so what they fill in is empty. Code inside
-  the scene file itself can still run. An HTML page gets no network.
+- A Godot scene is shown with its scripts and autoloads, after a few frames. C# is built first, so the first picture takes
+  longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
+  scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.
+- An HTML page gets no network.
 - With `isOn` you turn one off. You can also add your own program there.
 
 A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
