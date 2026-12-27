@@ -25,6 +25,10 @@ const TIME_TO_ACT: u32 = 200;
 const TIME_TO_APPEAR: u32 = 3_000;
 /// Before the clock gets started again.
 const LONGEST_DRAWING: Duration = Duration::from_millis(500);
+/// Without both of these, a busy PC can give a picture with parts that are not drawn yet. Two of the same in a row are
+/// finished, but some pages never stop changing.
+const MOST_TRIES: usize = 5;
+const DRAW_EVERYTHING_FIRST: &str = "--run-all-compositor-stages-before-draw";
 
 /// One browser, for all pages of a version.
 pub struct PictureMaker {
@@ -40,9 +44,10 @@ pub struct PictureMaker {
 impl PictureMaker {
     pub fn start(
         name: String,
-        command: Command,
+        mut command: Command,
         longest: Duration,
     ) -> Result<Self, RenderingError> {
+        command.arg(DRAW_EVERYTHING_FIRST);
         let (sender, time_is_up) = mpsc::channel();
         let started = Connection::start(command, longest, follow(sender));
         let (browser, running) = started.map_err(|error| failed(&name, &error.to_string()))?;
@@ -130,7 +135,15 @@ impl PictureMaker {
             .max(web.height as f64);
         let part = json!({ "x": 0, "y": 0, "width": web.width, "height": height, "scale": 1 });
         let whole = json!({ "format": "png", "captureBeyondViewport": true, "clip": part });
-        let picture = self.capture(whole)?;
+        let mut picture = self.capture(whole.clone())?;
+        for _ in 0..MOST_TRIES {
+            let next = self.capture(whole.clone())?;
+            let is_finished = next == picture;
+            picture = next;
+            if is_finished {
+                break;
+            }
+        }
         let picture = STANDARD.decode(picture["data"].as_str().unwrap_or_default());
         picture.map_err(|error| failed(&self.name, &error.to_string()))
     }
