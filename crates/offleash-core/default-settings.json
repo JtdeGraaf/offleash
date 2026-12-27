@@ -94,19 +94,29 @@
           "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
           "--python-exit-code", "1", "--python", "{work}/blender.py",
           "--", "{file}", "{picture}", "{width}", "{height}"
-        ]
+        ],
+        "environment": {}
       },
       "Godot": {
         "isOn": true,
         "programs": ["godot", "godot4", "godot-mono"],
         "files": ["*.tscn"],
-        "copies": { "projectWith": "project.godot" },
-        "leaveOut": ["*.gd", "*.cs", "*.csproj", "*.sln", "*.gdextension", "*.dll", "*.so", "*.dylib"],
-        "prepare": ["--headless", "--path", ".", "--import"],
+        "copies": { "repositoryWithProject": "project.godot" },
+        "leaveOut": [],
+        "prepare": ["--headless", "--path", ".", "--build-solutions", "--import"],
         "arguments": [
-          "--path", ".", "--position", "-4000,-4000", "--resolution", "64x64", "--script", "{work}/godot.gd",
-          "--", "res://{fileInProject}", "{picture}", "{width}", "{height}"
-        ]
+          "--path", ".", "--position", "-4000,-4000", "--resolution", "64x64", "--audio-driver", "Dummy",
+          "--fixed-fps", "60", "--script", "{work}/godot.gd", "--", "res://{fileInProject}", "{picture}"
+        ],
+        "environment": {
+          "APPDATA": "{emptyFolder}",
+          "LOCALAPPDATA": "{emptyFolder}",
+          "XDG_DATA_HOME": "{emptyFolder}",
+          "XDG_CONFIG_HOME": "{emptyFolder}",
+          "XDG_CACHE_HOME": "{emptyFolder}",
+          "MSBUILDDISABLENODEREUSE": "1",
+          "UseSharedCompilation": "false"
+        }
       },
       "Browser": {
         "isOn": true,
@@ -124,7 +134,8 @@
           "--disable-background-networking", "--disable-component-update",
           "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
           "--virtual-time-budget=3000", "--window-size={width},{height}", "--screenshot={picture}", "{address}"
-        ]
+        ],
+        "environment": {}
       }
     }
   },

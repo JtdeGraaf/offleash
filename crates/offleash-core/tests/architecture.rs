@@ -174,7 +174,7 @@ fn every_setting_is_used() {
         .collect();
 
     let is_used = |name: &String| {
-        // `projectWith` is a choice in the settings, so `ProjectWith` in code.
+        // `repository` is a choice in the settings, so `Repository` in code.
         let choice = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
         let use_of = format!(r"\.\s*{}\b|::{choice}\b", as_field(name));
         Regex::new(&use_of).unwrap().is_match(&code)
@@ -267,6 +267,10 @@ fn find_all_used(module: &str, uses: &BTreeMap<String, BTreeSet<String>>) -> BTr
 fn collect_names(settings: &Value, names: &mut BTreeSet<String>) {
     for (name, value) in settings.as_object().into_iter().flatten() {
         names.insert(name.clone());
+        // These names are for other programs.
+        if name == "environment" {
+            continue;
+        }
         // In here are names of file types, which `previews.rs` checks, and of programs.
         let is_by_name = name == "types" || name == "renderers";
         let types = value.as_object().filter(|_| is_by_name);

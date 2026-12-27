@@ -22,7 +22,7 @@ fn a_file_is_rendered_as_it_was_and_as_it_is_now() {
     fs::write(root.join("game/shop.thing"), "new shop").unwrap();
     fs::write(root.join("game/new.thing"), "brand new").unwrap();
     fs::remove_file(root.join("game/old.thing")).unwrap();
-    let settings = settings_with(renderer(&json!({ "projectWith": "game.txt" })));
+    let settings = settings_with(renderer(&json!({ "repositoryWithProject": "game.txt" })));
     let mut renderings = Renderings::default();
 
     let mut render = |path| {
@@ -65,7 +65,10 @@ fn the_reader_is_told_why_there_is_no_picture() {
 
     let missing = render(with("programs", json!(["not-on-this-pc"])));
     assert!(matches!(missing, RenderingError::NotInstalled(name) if name == "test"));
-    let homeless = render(with("copies", json!({ "projectWith": "none.txt" })));
+    let homeless = render(with(
+        "copies",
+        json!({ "repositoryWithProject": "none.txt" }),
+    ));
     assert!(matches!(homeless, RenderingError::NoProject(name) if name == "none.txt"));
     // Also the second time, because it was never prepared.
     for _ in 0..2 {
@@ -76,6 +79,26 @@ fn the_reader_is_told_why_there_is_no_picture() {
     assert!(matches!(failed, RenderingError::Failed(..)));
     let empty = render(with("arguments", json!(["--version"])));
     assert!(matches!(empty, RenderingError::Failed(_, said) if said.starts_with("git version")));
+}
+
+#[test]
+fn a_program_gets_the_code_beside_the_project_and_an_empty_place_to_save() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/shop.thing"), "new").unwrap();
+    let mut renderer = renderer(&json!({ "repositoryWithProject": "game.txt" }));
+    // Tells what is there, and then saves something.
+    let look = "alias.look=!f() { echo $(cat ../beside.txt; ls \"$SAVED\") > \"$1\"; touch \"$SAVED/save\"; }; f";
+    renderer["arguments"] = json!(["-c", look, "look", "{picture}"]);
+    renderer["environment"] = json!({ "SAVED": "{emptyFolder}" });
+    let settings = settings_with(renderer);
+    let mut renderings = Renderings::default();
+
+    let rendered = render(&mut renderings, root, "game/shop.thing", &settings).unwrap();
+
+    let text = |picture: Option<Picture>| String::from_utf8(picture.unwrap().content).unwrap();
+    assert_eq!(text(rendered.before).trim(), "");
+    assert_eq!(text(rendered.now).trim(), "beside");
 }
 
 #[test]
@@ -126,6 +149,7 @@ fn renderer(copies: &Value) -> Value {
         "leaveOut": [],
         "prepare": ["--version"],
         "arguments": ["-c", compare, "render", "{picture}", "{file}"],
+        "environment": {},
     })
 }
 

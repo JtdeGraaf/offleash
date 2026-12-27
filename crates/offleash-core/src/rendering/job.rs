@@ -8,12 +8,15 @@ use crate::settings::RenderingSettings;
 pub struct Job {
     pub project: PathBuf,
     pub picture: PathBuf,
+    /// Made empty each time a program starts.
+    pub empty_folder: PathBuf,
     values: Vec<(&'static str, String)>,
 }
 
 impl Job {
     pub fn new(work: &Path, project: &Path, file: &Path, settings: &RenderingSettings) -> Self {
         let picture = work.join("picture.png");
+        let empty_folder = work.join("empty");
         let text = |path: &Path| path.to_string_lossy().replace('\\', "/");
         let in_project = file.strip_prefix(project).unwrap_or(file);
         let values = vec![
@@ -22,12 +25,14 @@ impl Job {
             ("{address}", as_address(&text(file))),
             ("{picture}", text(&picture)),
             ("{work}", text(work)),
+            ("{emptyFolder}", text(&empty_folder)),
             ("{width}", settings.width.to_string()),
             ("{height}", settings.height.to_string()),
         ];
         Self {
             project: project.to_owned(),
             picture,
+            empty_folder,
             values,
         }
     }

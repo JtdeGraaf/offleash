@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Godot runs the scripts of a scene
+
+A scene is shown with its scripts and autoloads, and C# is built first. The user agreed to run code from the repository, and
+the question says so.
+**Why:** Many scenes are filled by their scripts, and are almost empty without them.
+
 ## 2026-12-27 · Other programs can make pictures, after the user trusts the code
 
 Blender, Godot and a browser on the PC can show how a file looks. It is off until the user says yes for a repository, and

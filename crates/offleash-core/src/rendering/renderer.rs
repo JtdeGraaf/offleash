@@ -1,9 +1,9 @@
 //! Runs a program that makes a picture of a file.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use std::{fs, io};
 
 use crate::previews::Picture;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
@@ -19,6 +19,13 @@ pub struct Renderer<'a> {
     program: PathBuf,
     pub settings: &'a RendererSettings,
     pub all: &'a RenderingSettings,
+}
+
+/// From the top of the repository.
+pub struct Folders {
+    pub copied: String,
+    /// Where the program starts. It is in the copied one.
+    pub project: String,
 }
 
 impl<'a> Renderer<'a> {
@@ -37,28 +44,32 @@ impl<'a> Renderer<'a> {
         })
     }
 
-    /// What to copy, from the top of the repository. Files often need others, such as a texture.
-    pub fn find_folder(
+    /// Files often need others, such as a texture.
+    pub fn find_folders(
         &self,
         root: &Path,
         version: &Version,
         path: &str,
-    ) -> Result<String, RenderingError> {
+    ) -> Result<Folders, RenderingError> {
+        let as_text = |folder: &Path| folder.to_string_lossy().replace('\\', "/");
         let mut folders = Path::new(path).ancestors().skip(1);
-        let found = match &self.settings.copies {
-            CopiedPart::Repository => Some(Path::new("")),
-            CopiedPart::Folder => folders.next(),
-            CopiedPart::ProjectWith(name) => {
+        let (copied, project) = match &self.settings.copies {
+            CopiedPart::Repository => (String::new(), String::new()),
+            CopiedPart::Folder => {
+                let folder = folders.next().map(as_text).unwrap_or_default();
+                (folder.clone(), folder)
+            }
+            CopiedPart::RepositoryWithProject(name) => {
                 let is_project = |folder: &&Path| {
                     let file = folder.join(name);
-                    version.has_file(root, &file.to_string_lossy().replace('\\', "/"))
+                    version.has_file(root, &as_text(&file))
                 };
-                let found = folders.find(is_project);
-                Some(found.ok_or_else(|| RenderingError::NoProject(name.clone()))?)
+                let found = folders.find(is_project).map(as_text);
+                let project = found.ok_or_else(|| RenderingError::NoProject(name.clone()))?;
+                (String::new(), project)
             }
         };
-        let folder = found.unwrap_or(Path::new("")).to_string_lossy();
-        Ok(folder.replace('\\', "/"))
+        Ok(Folders { copied, project })
     }
 
     pub fn make_picture(&self, job: &Job) -> Result<Picture, RenderingError> {
@@ -83,8 +94,12 @@ impl<'a> Renderer<'a> {
 
     /// What the program says.
     fn run(&self, arguments: &[String], job: &Job) -> Result<String, RenderingError> {
+        // What an earlier version saved would show up in the picture of the next.
+        make_empty(&job.empty_folder).map_err(RenderingError::Folder)?;
+        let environment = self.settings.environment.iter();
         let running = hidden_command(&self.program)
             .args(arguments.iter().map(|argument| job.fill_in(argument)))
+            .envs(environment.map(|(name, value)| (name, job.fill_in(value))))
             .current_dir(&job.project)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -102,11 +117,19 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Programs say a lot, and why they stopped comes last.
+    /// Programs say a lot. The last error tells why they stopped, and otherwise the last line.
     fn failed(&self, said: &str) -> RenderingError {
-        let mut lines = said.lines().rev();
-        let reason = lines.find(|line| !line.trim().is_empty());
-        let reason = reason.unwrap_or_default().trim().to_owned();
+        let mut lines = said.lines().rev().filter(|line| !line.trim().is_empty());
+        let last = lines.clone().next();
+        let error = lines.find(|line| line.to_lowercase().contains("error"));
+        let reason = error.or(last).unwrap_or_default().trim().to_owned();
         RenderingError::Failed(self.name.to_owned(), reason)
+    }
+}
+
+fn make_empty(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => fs::create_dir(folder),
     }
 }

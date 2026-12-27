@@ -226,8 +226,11 @@ pub struct RendererSettings {
     pub leave_out: GlobSet,
     /// What to ask first after a file changed. Empty when there is nothing to prepare.
     pub prepare: Vec<String>,
-    /// `{file}`, `{fileInProject}`, `{address}`, `{picture}`, `{work}`, `{width}` and `{height}` are filled in.
+    /// `{file}`, `{fileInProject}`, `{address}`, `{picture}`, `{work}`, `{emptyFolder}`, `{width}` and `{height}` are
+    /// filled in.
     pub arguments: Vec<String>,
+    /// Environment variables, filled in like the arguments. Such as another place for what the program saves.
+    pub environment: BTreeMap<String, String>,
 }
 
 /// What a program needs besides the file.
@@ -237,8 +240,9 @@ pub enum CopiedPart {
     /// The folder of the file.
     Folder,
     Repository,
-    /// The closest folder above the file that has a file with this name.
-    ProjectWith(String),
+    /// The whole repository, because a project can use code beside it. The program starts in the closest folder above the
+    /// file that has a file with this name.
+    RepositoryWithProject(String),
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.

@@ -147,8 +147,10 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 - **Nothing is opened without a yes of the user.** `trust.rs` is asked before every picture, in the core, so the window can't
   forget it. Trust is for a repository, and is saved in the settings of the user, never in the repository. Work of others, so
   someone else's pull request or a commit with another email, needs a yes in each review.
-- Trust is what protects the user. Scripts are left out and turned off where a program can do that, and the browser gets no
-  network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
+- Trust is what protects the user. Godot runs the scripts of a scene, because without them many scenes are empty. Blender
+  runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
+- **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
+  version don't see each other's saves, and those of the user stay as they are.
 - One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Comments and AI tools
