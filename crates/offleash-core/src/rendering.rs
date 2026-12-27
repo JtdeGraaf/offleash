@@ -21,12 +21,12 @@ use thiserror::Error;
 
 use crate::changes::FileChange;
 use crate::git::GitError;
-use crate::previews::Picture;
+use crate::previews::{Picture, Rendered};
 use crate::rendering::copies::{Copy, CopyError, Part};
 use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
 use crate::settings::{RendererSettings, RenderingSettings};
-use crate::trust::{Trust, TrustError, find_trust};
+use crate::trust::{Trust, TrustError, find_missing_trust};
 use crate::version::{Compared, Version};
 
 /// What some programs need to know how to make a picture.
@@ -60,21 +60,6 @@ impl From<GitError> for RenderingError {
     }
 }
 
-/// What a changed file looks like.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rendered {
-    /// Null for a new file.
-    pub before: Option<Picture>,
-    /// Null for a deleted file.
-    pub now: Option<Picture>,
-}
-
-impl Rendered {
-    pub fn looks_the_same(&self) -> bool {
-        self.before == self.now
-    }
-}
-
 pub enum Answer {
     Rendered(Rendered),
     /// Nothing was opened, because the user has to decide first.
@@ -91,25 +76,6 @@ pub fn find_renderer<'a>(
     let mut renderers = settings.renderers.iter();
     let found = renderers.find(|(_, one)| one.is_on && one.files.is_match(path))?;
     Some((found.0, found.1))
-}
-
-/// What the user has to say yes to first. Asked each time, because others can add work to a review while it is open.
-fn find_missing_trust(
-    code: Compared,
-    data_folder: &Path,
-    allowed: Option<Trust>,
-) -> Result<Option<Trust>, TrustError> {
-    let trust = find_trust(code, data_folder)?;
-    Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
-}
-
-/// The version that `code` is compared with. Null when there is none.
-fn find_before(code: Compared) -> Result<Option<Version>, GitError> {
-    let start = code.find_start()?;
-    Ok(start.map(|commit| Version::Branch {
-        name: code.base.to_owned(),
-        commit,
-    }))
 }
 
 /// Copies and pictures of one review. They are deleted together with this.
@@ -155,7 +121,7 @@ impl Renderings {
             return Ok(Answer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
-        let before = match find_before(code)? {
+        let before = match code.find_before()? {
             Some(start) => self.render_one(code.root, &start, &change.old_path(), &renderer)?,
             None => None,
         };

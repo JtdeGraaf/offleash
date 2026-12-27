@@ -47,6 +47,16 @@ pub fn find_trust(code: Compared, data_folder: &Path) -> Result<Trust, TrustErro
     })
 }
 
+/// What the user has to say yes to first. Asked each time, because others can add work to a review while it is open.
+pub(crate) fn find_missing_trust(
+    code: Compared,
+    data_folder: &Path,
+    allowed: Option<Trust>,
+) -> Result<Option<Trust>, TrustError> {
+    let trust = find_trust(code, data_folder)?;
+    Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
+}
+
 /// Whether the user means this repository, which comes from `find_repository`.
 pub(crate) fn is_at(folder: &Path, repository: &Path) -> bool {
     fs::canonicalize(folder).is_ok_and(|folder| folder == repository)

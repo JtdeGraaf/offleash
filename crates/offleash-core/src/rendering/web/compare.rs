@@ -5,8 +5,7 @@ use std::io::Cursor;
 use png::{BitDepth, ColorType, Decoder, DecodingError, Encoder, EncodingError, Transformations};
 use thiserror::Error;
 
-use crate::previews::Picture;
-use crate::rendering::Rendered;
+use crate::previews::{Picture, Rendered};
 
 /// Each pixel is red, green, blue and how solid it is.
 const BYTES_PER_PIXEL: usize = 4;
