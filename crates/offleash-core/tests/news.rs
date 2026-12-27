@@ -3,7 +3,9 @@ mod repository;
 use std::time::Duration;
 
 use offleash_core::agent;
-use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::comments::{
+    About, CommentPlace, CommentStore, NewAnswer, NewComment, Side, WorktreeKey,
+};
 use offleash_core::news::NewsKind::{self, Answered, NeedsUser, Stopped};
 use offleash_core::news::NewsReader;
 use serde_json::json;
@@ -165,7 +167,9 @@ impl Desk {
     }
 
     fn answer(&self, id: i64, needs_user: bool) {
-        let store = self.comments();
-        store.resolve(&self.key(), id, "Done", needs_user).unwrap();
+        let mut store = self.comments();
+        store
+            .resolve(&self.key(), id, &NewAnswer::new("Done", needs_user))
+            .unwrap();
     }
 }

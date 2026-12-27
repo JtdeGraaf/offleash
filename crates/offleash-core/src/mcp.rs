@@ -12,9 +12,10 @@ use rmcp::{ServerHandler, ServiceExt as _, schemars, tool, tool_handler, tool_ro
 use serde::Deserialize;
 
 use crate::agent::{self, describe, describe_groups, describe_worktrees, read_comments};
+use crate::answers::find_place;
 use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
 use crate::changes::{FileChange, read_changes};
-use crate::comments::{CommentStore, WorktreeKey};
+use crate::comments::{CommentPlace, CommentStore, NewAnswer, WorktreeKey};
 use crate::discussions::{Discussions, read_discussions};
 use crate::git::find_commit;
 use crate::groups::group_changes;
@@ -73,6 +74,18 @@ struct ResolveComment {
     /// True when you did not do what it asks, when you doubt it, or when the user has to decide something. The answer
     /// then stands out.
     needs_user: bool,
+    /// The lines you changed for it, the most important one first and at most five. The user goes there with one click.
+    /// Leave out when you changed no code.
+    places: Option<Vec<ChangedPlace>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ChangedPlace {
+    /// The path relative to the worktree, such as src/Page.java.
+    file: String,
+    /// The line as it is in the file now, counted from 1.
+    line: usize,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -200,19 +213,23 @@ impl OffleashTools {
             id,
             answer,
             needs_user,
+            places,
         } = asked;
         let worktree = find_key(&folder)?;
+        let places = places.unwrap_or_default().into_iter();
+        let places: Vec<CommentPlace> = places
+            .map(|place| find_place(worktree.folder(), &place.file, place.line))
+            .collect::<Result<_, _>>()
+            .map_err(as_text)?;
+        let answer = NewAnswer {
+            text: answer.trim(),
+            needs_user,
+            places: &places,
+        };
         let session = current_session();
         let session = session.as_deref();
-        agent::resolve_comment(
-            &self.data_folder,
-            &worktree,
-            session,
-            id,
-            answer.trim(),
-            needs_user,
-        )
-        .map_err(as_text)?;
+        agent::resolve_comment(&self.data_folder, &worktree, session, id, &answer)
+            .map_err(as_text)?;
         Ok(format!("Comment {id} is marked as handled."))
     }
 

@@ -10,7 +10,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::comments::{About, Comment, CommentError, CommentStore, Exchange, Side, WorktreeKey};
+use crate::comments::{
+    About, Comment, CommentError, CommentStore, Exchange, NewAnswer, Side, WorktreeKey,
+};
 use crate::database::DatabaseError;
 use crate::git::GitError;
 use crate::groups::{Group, GroupKind};
@@ -222,10 +224,9 @@ pub fn resolve_comment(
     worktree: &WorktreeKey,
     session: Option<&str>,
     id: i64,
-    answer: &str,
-    needs_user: bool,
+    answer: &NewAnswer,
 ) -> Result<(), CommentError> {
-    let store = CommentStore::open(data_folder)?;
+    let mut store = CommentStore::open(data_folder)?;
     let has_unseen_reply = store
         .read_unsent(worktree)?
         .iter()
@@ -234,7 +235,7 @@ pub fn resolve_comment(
     if has_unseen_reply && makes_comments_seen(data_folder, worktree, session)? {
         return Err(CommentError::UnseenReply(id));
     }
-    store.resolve(worktree, id, answer, needs_user)
+    store.resolve(worktree, id, answer)
 }
 
 /// When a session opened the review, only that one does, so it still hears about what another one read.
@@ -345,7 +346,9 @@ pub fn describe(
             writeln!(text, "Commit: {}", comment.commit).expect("writing to a string never fails");
         }
         for exchange in &comment.earlier {
-            let Exchange { text: said, answer } = exchange;
+            let Exchange {
+                text: said, answer, ..
+            } = exchange;
             writeln!(
                 text,
                 "The user said earlier: {said}\nThe answer was: {answer}"

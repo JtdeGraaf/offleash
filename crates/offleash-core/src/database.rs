@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 18] = [
+const STEPS: [&str; 19] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -30,6 +30,7 @@ const STEPS: [&str; 18] = [
     include_str!("../database/16-messages.sql"),
     include_str!("../database/17-about.sql"),
     include_str!("../database/18-commented-changes.sql"),
+    include_str!("../database/19-answer-places.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -163,6 +164,7 @@ mod tests {
         "bfd0d38ad76d1c83",
         "e75224fb8f2360df",
         "b26c5d24b16ae35c",
+        "a97a0b791efb0604",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -173,7 +175,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 11] = [
+    const SAVED: [Saved; 12] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -248,6 +250,13 @@ mod tests {
                      VALUES ('shop', 'login since main', 'a.rs', '+1')",
             read: "SELECT path || patch FROM commented_changes",
             expected: "a.rs+1",
+        },
+        Saved {
+            version: 19,
+            insert: "INSERT INTO answer_places (comment, answer, position, path, line, code)
+                     VALUES (1, 0, 0, 'a.rs', 3, 'code')",
+            read: "SELECT path || line || code FROM answer_places",
+            expected: "a.rs3code",
         },
     ];
 

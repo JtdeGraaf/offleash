@@ -111,6 +111,27 @@ pub struct NewComment<'a> {
 pub struct Exchange {
     pub text: String,
     pub answer: String,
+    /// The lines the agent changed for it.
+    pub places: Vec<CommentPlace>,
+}
+
+/// What an agent says about a comment.
+pub struct NewAnswer<'a> {
+    pub text: &'a str,
+    /// The agent did not do it or doubts it, so the user has to decide.
+    pub needs_user: bool,
+    /// The lines it changed for it.
+    pub places: &'a [CommentPlace],
+}
+
+impl<'a> NewAnswer<'a> {
+    pub fn new(text: &'a str, needs_user: bool) -> Self {
+        Self {
+            text,
+            needs_user,
+            places: &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +154,8 @@ pub struct Comment {
     pub handled_at: Option<SystemTime>,
     /// What an agent says it did about it. Null while the comment is open.
     pub answer: Option<String>,
+    /// The lines the agent changed for that answer.
+    pub places: Vec<CommentPlace>,
     /// The agent did not do it or doubts it, so the user has to decide.
     pub needs_user: bool,
     /// The user is finished with it.
@@ -419,22 +442,45 @@ impl CommentStore {
 
     /// An agent says it is done and what it did, or that the user has to decide.
     pub fn resolve(
-        &self,
+        &mut self,
         worktree: &WorktreeKey,
         id: i64,
-        answer: &str,
-        needs_user: bool,
+        answer: &NewAnswer,
     ) -> Result<(), CommentError> {
-        let count = self.to_change()?.execute(
+        check_version(&self.0)?;
+        let transaction = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let count = transaction.execute(
             "UPDATE comments SET handled_at = ?3, sent_at = coalesce(sent_at, ?3), answer = ?4,
                                  needs_user = ?5
              WHERE id = ?1 AND worktree = ?2 AND closed_at IS NULL AND handled_at IS NULL
                    AND NOT is_held",
-            params![id, worktree.0, seconds_now(), answer, needs_user],
+            params![
+                id,
+                worktree.0,
+                seconds_now(),
+                answer.text,
+                answer.needs_user
+            ],
         )?;
         if count == 0 {
             return Err(CommentError::NotFound(id));
         }
+        for (position, place) in answer.places.iter().enumerate() {
+            transaction.execute(
+                "INSERT INTO answer_places (comment, answer, position, path, line, code)
+                 SELECT ?1, count(*), ?2, ?3, ?4, ?5 FROM exchanges WHERE comment = ?1",
+                params![
+                    id,
+                    position as i64,
+                    place.path,
+                    place.line as i64,
+                    place.code
+                ],
+            )?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -543,16 +589,40 @@ fn select(
         .collect::<rusqlite::Result<_>>()?;
     let mut read_earlier =
         connection.prepare("SELECT text, answer FROM exchanges WHERE comment = ?1 ORDER BY id")?;
+    let mut read_places = connection.prepare(
+        "SELECT answer, path, line, code FROM answer_places WHERE comment = ?1 ORDER BY position",
+    )?;
     for comment in &mut comments {
         let earlier = read_earlier.query_map([comment.id], |row| {
             Ok(Exchange {
                 text: row.get(0)?,
                 answer: row.get(1)?,
+                places: Vec::new(),
             })
         })?;
         comment.earlier = earlier.collect::<rusqlite::Result<_>>()?;
+        let mut places = read_places.query([comment.id])?;
+        while let Some(row) = places.next()? {
+            let answer: i64 = row.get(0)?;
+            let place = read_answer_place(row)?;
+            match comment.earlier.get_mut(answer as usize) {
+                Some(exchange) => exchange.places.push(place),
+                None => comment.places.push(place),
+            }
+        }
     }
     Ok(comments)
+}
+
+fn read_answer_place(row: &Row) -> rusqlite::Result<CommentPlace> {
+    let line: i64 = row.get(2)?;
+    Ok(CommentPlace {
+        path: row.get(1)?,
+        side: Side::New,
+        line: line as usize,
+        lines_above: 0,
+        code: row.get(3)?,
+    })
 }
 
 fn about_name(about: &About) -> &'static str {
@@ -588,6 +658,7 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
         about: read_about(row)?,
         // Read after the comments themselves.
         earlier: Vec::new(),
+        places: Vec::new(),
         text: row.get(5)?,
         is_held: row.get(13)?,
         written_at: as_time(row.get(6)?),

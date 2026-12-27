@@ -14,7 +14,9 @@ use gpui_kit::{
     px, size,
 };
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
-use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::comments::{
+    About, CommentPlace, CommentStore, NewAnswer, NewComment, Side, WorktreeKey,
+};
 use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::reviewed::read_progress;
@@ -1066,7 +1068,7 @@ fn a_review_with_an_answer_is_above_newer_work_in_the_inbox(cx: &mut TestAppCont
     let (older, newer) = (worktree_on_branch("older"), worktree_on_branch("newer"));
     let data = TempDir::new().unwrap();
     run_slow_work(|| {
-        let store = CommentStore::open(data.path()).unwrap();
+        let mut store = CommentStore::open(data.path()).unwrap();
         let comment = NewComment {
             commit: "abc123",
             branch: Some("older"),
@@ -1075,7 +1077,9 @@ fn a_review_with_an_answer_is_above_newer_work_in_the_inbox(cx: &mut TestAppCont
             is_held: false,
         };
         store.add(&key_of(&older), &comment).unwrap();
-        store.resolve(&key_of(&older), 1, "Because", false).unwrap();
+        store
+            .resolve(&key_of(&older), 1, &NewAnswer::new("Because", false))
+            .unwrap();
     });
     let repositories = json!([newer.path(), older.path()]);
     let settings = SETTINGS.replacen('{', &format!(r#"{{ "repositories": {repositories},"#), 1);
@@ -1428,10 +1432,12 @@ impl<'a> Program<'a> {
     /// As an AI tool does.
     fn answer_comment(&self, worktree: &TempDir) {
         run_slow_work(|| {
-            let store = CommentStore::open(self.data.path()).unwrap();
+            let mut store = CommentStore::open(self.data.path()).unwrap();
             let key = key_of(worktree);
             let id = store.read(&key).unwrap()[0].id;
-            store.resolve(&key, id, "Done", false).unwrap();
+            store
+                .resolve(&key, id, &NewAnswer::new("Done", false))
+                .unwrap();
         });
     }
 

@@ -1041,6 +1041,7 @@ mod tests {
             sent_at,
             handled_at,
             answer: None,
+            places: Vec::new(),
             needs_user,
             is_closed: false,
         };

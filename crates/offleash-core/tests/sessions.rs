@@ -8,7 +8,7 @@ use offleash_core::agent::{
     self, HookError, Waited, read_comments, resolve_comment, wait_for_comments,
 };
 use offleash_core::comments::{
-    About, CommentError, CommentPlace, CommentStore, NewComment, Side, WorktreeKey,
+    About, CommentError, CommentPlace, CommentStore, NewAnswer, NewComment, Side, WorktreeKey,
 };
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
@@ -457,8 +457,10 @@ fn a_reply_has_to_be_read_before_it_is_answered() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     open_review(&data, "opener", worktree.path(), worktree.path());
     comment(&data, worktree.path(), "Why?");
-    let resolve =
-        |session, answer| resolve_comment(data.path(), &key, Some(session), 1, answer, false);
+    let resolve = |session, answer| {
+        let answer = NewAnswer::new(answer, false);
+        resolve_comment(data.path(), &key, Some(session), 1, &answer)
+    };
     resolve("opener", "Because").unwrap();
     let mut store = CommentStore::open(data.path()).unwrap();
     store.reply(1, "Do it anyway", false).unwrap();
