@@ -44,6 +44,7 @@ mod stacks;
 mod standing;
 pub mod summary;
 pub mod symbols;
+pub mod trust;
 pub mod updates;
 pub mod version;
 pub mod watch;
