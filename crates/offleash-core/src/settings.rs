@@ -94,6 +94,7 @@ pub struct Settings {
     /// Files nobody writes by hand. They come last and folded.
     #[serde(deserialize_with = "read_file_patterns")]
     pub generated_files: GlobSet,
+    pub assets: AssetSettings,
     pub file_kinds: FileKinds,
     pub grouping: GroupingSettings,
     pub history: HistorySettings,
@@ -157,6 +158,16 @@ pub struct MovedCodeSettings {
     pub lines_between: usize,
     /// A line that was added in more places than this doesn't tell where code went.
     pub most_places: usize,
+}
+
+/// Files that are looked at instead of read. Every file that git calls binary is one as well.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AssetSettings {
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub pictures: GlobSet,
+    /// In bytes. Of a larger one only the size is shown.
+    pub largest_picture: u64,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.

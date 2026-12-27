@@ -43,6 +43,8 @@ pub enum GroupKind {
     Arranged,
     Code,
     OtherTests,
+    /// Such as pictures.
+    Assets,
     Docs,
     Translations,
     /// The same small edit in many files.
@@ -355,6 +357,7 @@ fn group_the_rest(
             (Some(QuietReason::NoCode), _) => GroupKind::NoCode,
             (None, FileKind::Generated) => GroupKind::Generated,
             (None, FileKind::Translations) => GroupKind::Translations,
+            (None, FileKind::Asset) => GroupKind::Assets,
             (None, FileKind::Docs) => GroupKind::Docs,
             (None, FileKind::Settings) => GroupKind::Settings,
             // Only tests without code can be left.

@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod answers;
 pub mod arrangement;
+pub mod assets;
 pub mod branches;
 pub mod changes;
 pub mod commented;
