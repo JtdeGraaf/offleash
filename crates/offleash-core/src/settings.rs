@@ -230,8 +230,8 @@ pub struct WebSettings {
     /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to
     /// open `{server}` when it is asked for `{site}`.
     pub picture_arguments: Vec<String>,
-    /// For a window in which the user signs in.
-    pub sign_in_arguments: Vec<String>,
+    /// For a window, to sign in or to look at a page.
+    pub window_arguments: Vec<String>,
     /// For pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
