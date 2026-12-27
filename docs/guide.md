@@ -86,7 +86,7 @@ next to each other. Tell it once how your app starts, in the settings file:
 - The last button opens the page in a window of your browser, such as for its developer tools. It is about the same version as
   the bar. Close the review, and the window closes too.
 - With "Same in both", what you do in one version also happens in the other. Offleash looks for the same button or
-  field there, and tells when it is not there. Both use the same backend, so something you save is saved twice.
+  field there by its name or text, and tells when it is not sure which one it is. Both use the same backend, so something you save is saved twice.
 - File uploads, date and colour pickers, and the right mouse button don't work in these pages.
 - For pages behind a sign-in, click "Sign in to the app" beside the title "Pages". A browser window opens. Sign in, and close it. The browser remembers
   you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through

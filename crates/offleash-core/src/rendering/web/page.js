@@ -17,13 +17,20 @@
   const isShown = (element) => element.checkVisibility({ visibilityProperty: true }) && element.getClientRects().length > 0
   const textOf = (element) => (element.innerText ?? '').trim().slice(0, 200)
 
+  // The wrong field only gets some text. The wrong button can delete something.
+  const isField = (element) => {
+    const isPressed = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(element.type)
+    return ['input', 'select', 'textarea'].includes(element.localName) && !isPressed
+  }
+
   // How an element can be found again, the surest way first.
   const ways = (element) => {
     const attribute = (name) => [name, element.getAttribute(name)]
     const id = madeUpId.test(element.id) ? null : element.id
     return [
       ['id', id], attribute('data-testid'), attribute('name'), attribute('aria-label'), attribute('href'),
-      ['text', textOf(element)], attribute('placeholder'), ['type', element.type ?? ''],
+      ['text', textOf(element)], attribute('placeholder'),
+      ['type', isField(element) ? element.type : null],
     ].filter(([, value]) => value)
   }
   const findAll = (tag, way, value) => [...document.querySelectorAll(tag)].filter((element) => {
@@ -32,19 +39,30 @@
     return (way === 'type' ? element.type : element.getAttribute(way)) === value
   })
 
+  // The text of the largest part with only this one of `all` in it, such as its row in a list.
+  const textAround = (element, all) => {
+    const hasOther = (part) => all.some((other) => other !== element && part.contains(other))
+    let part = element
+    while (part.parentElement && !hasOther(part.parentElement)) part = part.parentElement
+    return textOf(part)
+  }
+
   const describe = (element) => ({
     tag: element.localName,
     ways: ways(element).map(([way, value]) => {
       const all = findAll(element.localName, way, value)
-      return { way, value, place: all.indexOf(element), count: all.length }
+      const around = all.length > 1 ? textAround(element, all) : null
+      return { way, value, around, place: all.indexOf(element), count: all.length }
     }),
   })
 
   const find = (target) => {
-    for (const { way, value, place, count } of target.ways) {
+    for (const { way, value, around, place, count } of target.ways) {
       const all = findAll(target.tag, way, value)
-      if (all.length === count && place >= 0) return all[place]
-      if (all.length === 1) return all[0]
+      if (all.length === 1 && count === 1) return all[0]
+      const same = all.filter((element) => textAround(element, all) === around)
+      if (same.length === 1) return same[0]
+      if (all.length === count && place >= 0 && isField(all[place])) return all[place]
     }
     return null
   }
