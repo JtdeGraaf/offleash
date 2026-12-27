@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use rayon::prelude::*;
 use thiserror::Error;
 
-use crate::git::{GitError, find_worktree_root, read_git};
+use crate::git::{GitError, find_worktree_root, read_git, read_git_names};
 use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::stacks::Stacks;
 
@@ -272,9 +272,9 @@ fn read_last_change(
     worktree: &Path,
     committed_at: Option<SystemTime>,
 ) -> Result<SystemTime, GitError> {
-    let status = read_git(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
+    let status = read_git_names(worktree, &["status", "--porcelain", "-z", "--no-renames"])?;
     let last_edit = status
-        .split_terminator('\0')
+        .iter()
         // Two letters and a space come before the path.
         .filter_map(|line| line.get(3..))
         .filter_map(|path| fs::metadata(worktree.join(path)).ok()?.modified().ok())

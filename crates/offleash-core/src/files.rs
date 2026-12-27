@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use crate::git::{GitError, read_git};
+use crate::git::{GitError, read_git_names};
 
 /// One visible line of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub struct TreeRow {
 
 /// Every file git knows or would add, so ignored folders stay out.
 pub fn list_files(root: &Path) -> Result<Vec<String>, GitError> {
-    let listing = read_git(
+    let listing = read_git_names(
         root,
         &[
             "ls-files",
@@ -29,12 +29,12 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, GitError> {
             "--exclude-standard",
         ],
     )?;
-    let files: BTreeSet<&str> = listing
-        .split_terminator('\0')
+    let files: BTreeSet<String> = listing
+        .into_iter()
         // Another repository inside this one is no file.
         .filter(|path| !path.ends_with('/'))
         .collect();
-    Ok(files.into_iter().map(str::to_owned).collect())
+    Ok(files.into_iter().collect())
 }
 
 /// The rows to show with these folders open. Folders come before files, as in an IDE.

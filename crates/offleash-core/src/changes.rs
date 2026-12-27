@@ -9,7 +9,7 @@ use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
-use crate::git::{GitError, read_git, run_git, run_git_with_input};
+use crate::git::{GitError, read_git_names, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
 use crate::version::Version;
 
@@ -255,27 +255,28 @@ pub fn read_changes(
         return Ok(files);
     }
 
-    let new_files = read_git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    let tracked: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
-    // After `git rm --cached` a file is in both lists.
+    let new_files = read_git_names(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let mut listed: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
     let new_files = new_files
-        .split_terminator('\0')
-        .filter(|path| !tracked.contains(*path))
+        .into_iter()
         // Another repository inside this one, which is no file.
-        .filter(|path| !path.ends_with('/'));
+        .filter(|path| !path.ends_with('/'))
+        // After `git rm --cached` a file is in both lists.
+        .filter(|path| listed.insert(path.clone()));
     files.extend(new_files.filter_map(|path| {
-        let content = match fs::read(root.join(path)) {
+        let has_odd_name = path.contains(char::REPLACEMENT_CHARACTER);
+        let content = match fs::read(root.join(&path)) {
             Ok(content) => Some(content),
             // It is gone again by now.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !has_odd_name => return None,
             // Such as a file that another program keeps to itself. It still has to be in the list.
             Err(_) => None,
         };
         Some(FileChange {
-            path: path.to_owned(),
-            patch: as_new_file_patch(path, content.as_deref()),
-            changed_at: read_edit_time(root, path),
-            is_generated: generated_files.is_match(path),
+            patch: as_new_file_patch(&path, content.as_deref()),
+            changed_at: read_edit_time(root, &path),
+            is_generated: generated_files.is_match(&path),
+            path,
         })
     }));
     Ok(files)

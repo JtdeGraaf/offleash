@@ -7,7 +7,7 @@ use std::{fs, io};
 use rayon::prelude::*;
 
 use crate::files::list_files;
-use crate::git::{GitError, find_commit, read_git, run_git, run_git_with_input};
+use crate::git::{GitError, find_commit, read_git, read_git_names, run_git, run_git_with_input};
 use crate::screen_thread::expect_slow_work_allowed;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,12 +58,12 @@ impl Version {
         let Self::Branch { commit, .. } = self else {
             return list_files(root);
         };
-        let listing = read_git(
+        let listing = read_git_names(
             root,
             &["ls-tree", "-r", "-z", "--name-only", "--full-tree", commit],
         )?;
-        let files: BTreeSet<&str> = listing.split_terminator('\0').collect();
-        Ok(files.into_iter().map(str::to_owned).collect())
+        let files: BTreeSet<String> = listing.into_iter().collect();
+        Ok(files.into_iter().collect())
     }
 
     pub fn has_file(&self, root: &Path, path: &str) -> bool {
