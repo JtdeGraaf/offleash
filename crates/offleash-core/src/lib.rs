@@ -4,6 +4,7 @@ pub mod agent;
 pub mod answers;
 pub mod arrangement;
 pub mod branches;
+pub mod change_size;
 pub mod changes;
 pub mod commented;
 pub mod comments;
