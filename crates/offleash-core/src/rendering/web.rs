@@ -3,8 +3,9 @@
 //! The browser finds both at the address the app normally has, because a sign-in and a backend often only accept that one.
 
 mod browser;
-pub mod connection;
+mod connection;
 pub mod keys;
+pub mod live;
 mod version;
 
 use std::collections::HashMap;
