@@ -356,6 +356,10 @@ pages:
     en: "Back to the review"
   back:
     en: "Previous page"
+  only_this:
+    en: "Only this one"
+  both:
+    en: "Show both"
   stopped:
     en: "The browser stopped. Go back to the review, and open the page again."
   sign_in:
