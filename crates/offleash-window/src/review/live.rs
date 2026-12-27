@@ -26,6 +26,7 @@ use offleash_core::look::{
 use offleash_core::moved::MovedCode;
 use offleash_core::outline::Declaration;
 use offleash_core::previews::{has_picture, has_preview};
+use offleash_core::rendering::find_renderer;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
 use offleash_core::summary::Summary;
@@ -418,7 +419,10 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         let changes = self.changes.files().iter();
-        let previewed = changes.filter(|change| has_preview(change, &self.settings.previews));
+        let previewed = changes.filter(|change| {
+            has_preview(change, &self.settings.previews)
+                || find_renderer(&change.path, &self.settings.rendering).is_some()
+        });
         self.previewed_paths = previewed.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();

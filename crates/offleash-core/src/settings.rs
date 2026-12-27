@@ -200,6 +200,8 @@ pub struct RenderingSettings {
     /// Of a picture, in pixels.
     pub width: usize,
     pub height: usize,
+    /// In the window. A picture keeps its shape.
+    pub shown_height: usize,
     /// A program that takes longer is stopped.
     pub longest_seconds: u64,
     /// In bytes, of all files that are copied for one picture.

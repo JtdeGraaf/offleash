@@ -1225,6 +1225,33 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn work_of_others_is_only_rendered_in_that_review(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut program = Program::start_rendering(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.press("alt-down");
+    program.press("alt-down");
+    program.wait_for("the link", |window, _| {
+        window.try_find("render car.glb").is_some()
+    });
+
+    program.click("render car.glb");
+
+    assert!(program.shows("render once car.glb"));
+    assert!(!program.shows("render always car.glb"));
+}
+
+fn worktree_with_a_model() -> TempDir {
+    let worktree = worktree_on_branch("first");
+    // As if the user made the commits.
+    let email = ["config", "user.email", "test@example.com"];
+    run_git(worktree.path(), &email);
+    fs::write(worktree.path().join("car.glb"), "\0car").unwrap();
+    worktree
+}
+
+#[gpui_kit::test]
 fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -1309,6 +1336,21 @@ impl<'a> Program<'a> {
     fn start_installed_with(home: &Path, settings: &str, cx: &'a mut TestAppContext) -> Self {
         let installation = installation_in(home);
         Self::open_window(TempDir::new().unwrap(), Some(installation), settings, cx)
+    }
+
+    /// With a program that is not on this PC, so every test ends the same way.
+    fn start_rendering(cx: &'a mut TestAppContext) -> Self {
+        let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+        let programs = json!(["not-on-this-pc"]);
+        settings["rendering"]["renderers"]["Blender"]["programs"] = programs;
+        Self::open_window(TempDir::new().unwrap(), None, &settings.to_string(), cx)
+    }
+
+    fn shows(&mut self, id: &'static str) -> bool {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
     }
 
     /// With what was saved in this data folder before.

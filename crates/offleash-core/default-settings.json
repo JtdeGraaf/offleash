@@ -79,6 +79,7 @@
     "trustedRepositories": [],
     "width": 960,
     "height": 600,
+    "shownHeight": 300,
     "longestSeconds": 60,
     "largestCopy": 500000000,
     "renderers": {
