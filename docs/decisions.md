@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Pages are used inside Offleash, with the browser of the user
+
+The browser of the user runs without a window. Offleash shows its pictures and passes on clicks and keys. "Do the same in both"
+finds the same button in the other version by its name or text, not by its place.
+**Why:** Chrome and Edge are there already, so the app stays small, and one way works for Windows and Linux. An embedded engine
+such as WebView2 would be Edge only, and Linux needs another one. The layouts of two versions differ, so the same place can be
+another button. Windows needs one unsafe call for a pipe that only the browser gets, because no library offers it.
+
 ## 2026-12-27 · Pages of a web app are shown before and now, with one backend
 
 Offleash runs the old and the new version of an app next to each other. How to start it is in the settings of the user, never

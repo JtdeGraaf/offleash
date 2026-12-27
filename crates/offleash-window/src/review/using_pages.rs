@@ -1,6 +1,7 @@
 //! Lets the user use a page of a web app, before and now, instead of looking at its picture.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
@@ -11,7 +12,7 @@ use offleash_core::rendering::web::{LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live_page::{ShownPage, listen};
+use crate::review::live_page::{Did, ShownPage, listen};
 use crate::review::loaded::LoadedReview;
 use crate::review::pages::Shown;
 
@@ -26,6 +27,8 @@ pub(super) struct OpenPages {
     sides: Sides<Option<Entity<ShownPage>>>,
     /// The only one that is shown, so it is larger.
     only: Option<Side>,
+    /// What the user does in one is also done in the other.
+    does_same: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,8 +78,13 @@ impl LoadedReview {
                         };
                         for page in sides.before.iter().chain(&sides.now) {
                             cx.observe(page, |_, _, cx| cx.notify()).detach();
+                            cx.subscribe(page, Self::do_the_same).detach();
                         }
-                        Some(UsedPages::Open(OpenPages { sides, only: None }))
+                        Some(UsedPages::Open(OpenPages {
+                            sides,
+                            only: None,
+                            does_same: false,
+                        }))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         review.pages.forget(cx);
@@ -90,6 +98,16 @@ impl LoadedReview {
         })
         .detach();
         cx.notify();
+    }
+
+    fn do_the_same(&mut self, from: Entity<ShownPage>, did: &Did, cx: &mut Context<Self>) {
+        let Some(UsedPages::Open(open)) = &self.pages.used else {
+            return;
+        };
+        if open.does_same {
+            let others = open.all().filter(|(_, page)| **page != from);
+            others.for_each(|(_, page)| page.read(cx).follow(did.clone()));
+        }
     }
 
     fn stop_using_pages(&mut self, cx: &mut Context<Self>) {
@@ -118,6 +136,18 @@ impl LoadedReview {
                         open.all().for_each(|(_, page)| page.read(cx).go_back());
                     }
                 }));
+                let has_both = open.all().count() > 1;
+                let same = has_both.then(|| {
+                    Checkbox::new("do the same")
+                        .label(t!("pages.same").to_string())
+                        .checked(open.does_same)
+                        .on_click(cx.listener(|review, is_on: &bool, _, cx| {
+                            if let Some(UsedPages::Open(open)) = &mut review.pages.used {
+                                open.does_same = *is_on;
+                                cx.notify();
+                            }
+                        }))
+                });
                 let shown = open.all();
                 let shown = shown.filter(|(side, _)| open.only.is_none_or(|only| only == *side));
                 let sides = shown.map(|(side, page)| show_used_side(side, page, open, cx));
@@ -126,7 +156,7 @@ impl LoadedReview {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(bar.child(back))
+                    .child(bar.child(back).children(same))
                     .child(sides)
             }
         };
@@ -159,6 +189,10 @@ fn show_used_side(
     let quiet = cx.theme().muted_foreground;
     let title = div().flex_none().text_color(quiet).child(title.to_string());
     let shown = page.read(cx);
+    let lost = shown.is_lost.then(|| {
+        let text = t!("pages.not_here").to_string();
+        div().flex_none().text_color(cx.theme().warning).child(text)
+    });
     let address = shown.address.clone();
     let address = div().flex_1().min_w_0().truncate().child(address);
     let heading = div().flex().items_center().gap_2();
@@ -168,7 +202,13 @@ fn show_used_side(
         .flex_1()
         .min_w_0()
         .gap_1()
-        .child(heading.child(title).child(address).child(choose))
+        .child(
+            heading
+                .child(title)
+                .child(address)
+                .children(lost)
+                .child(choose),
+        )
         .child(page.clone())
 }
 

@@ -71,8 +71,14 @@ next to each other. Tell it once how your app starts, in the settings file:
 - `address` is where you normally open the app. Both versions have that address in the browser, so a sign-in and a backend for
   development keep working. Your own app can run at the same time.
 - The start page of a review then has "Pages". Click the link, and say yes to running the code.
+- Click "Use this page" to click, type and scroll in the old and the new version, next to each other. Copy, paste and
+  dropdowns work too. "Only this one" makes one of them larger.
+- With "Do the same in both", what you do in one version also happens in the other. Offleash looks for the same button or
+  field there, and tells when it is not there. Both use the same backend, so something you save is saved twice.
+- File uploads, date and colour pickers, and the right mouse button don't work in these pages.
 - For pages behind a sign-in, click "Sign in to the app". A browser window opens. Sign in, and close it. The browser remembers
-  you, and Offleash never sees your password. An app that forgets you when the browser closes can't be shown signed in.
+  you, and Offleash never sees your password. Don't sign in on a page under "Use this page": what you type there goes through
+  Offleash, and the browser forgets it afterwards. An app that forgets you when the browser closes can't be shown signed in.
 - Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
 - Both versions use the same backend. When the API changed, the old page can show an error.
 - The first time takes longer, because packages are installed for both versions. They stay in the folder `web` beside the

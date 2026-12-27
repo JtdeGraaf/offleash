@@ -9,11 +9,11 @@ use std::sync::Arc;
 use async_channel::{Receiver, Sender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, FocusHandle, Focusable, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels, Point, Render,
-    RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _, SvgRenderer, Window,
-    canvas, div, img, px, rems,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EventEmitter, FocusHandle, Focusable,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels,
+    Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _,
+    SvgRenderer, Window, canvas, div, img, px, rems,
 };
 use offleash_core::rendering::web::elements::{Choices, Pointed, Target};
 use offleash_core::rendering::web::live::{
@@ -40,9 +40,24 @@ pub(super) enum News {
     Question(Question),
     Answered,
     Ended,
+    /// What the page did with what the user did, in the same order.
+    Did(Did),
     Pointed(Pointed),
     Copied(String),
+    /// Whether what the user clicked in the other version is here too.
+    Followed(bool),
 }
+
+/// What the user did here, so the other version can do the same.
+#[derive(Clone)]
+pub(super) enum Did {
+    Click(Target),
+    Choose(Target, String),
+    /// Anything but a click, because that depends on where things are.
+    Send(Input),
+}
+
+impl EventEmitter<Did> for ShownPage {}
 
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
@@ -54,6 +69,8 @@ pub(super) struct ShownPage {
     question: Option<Question>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
+    /// The user clicked on something in the other version that is not here. What they type is not for this one then.
+    pub(super) is_lost: bool,
     focus: FocusHandle,
     /// Null until the first one.
     picture: Option<Arc<RenderImage>>,
@@ -126,6 +143,7 @@ impl ShownPage {
             choosing: None,
             question: None,
             is_pressed: false,
+            is_lost: false,
             focus: cx.focus_handle(),
             picture: None,
             address: SharedString::default(),
@@ -145,12 +163,14 @@ impl ShownPage {
             News::Question(question) => self.question = Some(question),
             News::Answered => self.question = None,
             News::Ended => self.has_ended = true,
-            News::Pointed(pointed) => {
-                let choices = pointed.choices;
-                self.choosing = choices.map(|choices| (pointed.target, choices));
-            }
+            News::Did(did) => cx.emit(did),
+            News::Pointed(pointed) => match pointed.choices {
+                Some(choices) => self.choosing = Some((pointed.target, choices)),
+                None => cx.emit(Did::Click(pointed.target)),
+            },
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            News::Followed(is_here) => self.is_lost = !is_here,
         }
         cx.notify();
     }
@@ -168,10 +188,18 @@ impl ShownPage {
     }
 
     fn send(&self, input: Input) {
-        drop(self.page.run(move |page| page.send(&input)));
+        self.do_next(move |page| {
+            page.send(&input);
+            // Moving would send the other pointer to places that are something else there.
+            let is_place = matches!(
+                input,
+                Input::Press(..) | Input::Release(..) | Input::Move(..)
+            );
+            (!is_place).then_some(News::Did(Did::Send(input)))
+        });
     }
 
-    /// What comes out of it is told later.
+    /// Tells in the same order as it was asked.
     fn do_next(&self, work: impl FnOnce(&LivePage) -> Option<News> + Send + 'static) {
         let news = self.news.clone();
         let doing = self.page.run(move |page| {
@@ -181,6 +209,24 @@ impl ShownPage {
             }
         });
         drop(doing);
+    }
+
+    /// Does what the user did in the other version.
+    pub(super) fn follow(&self, did: Did) {
+        match did {
+            Did::Click(target) => {
+                self.do_next(move |page| Some(News::Followed(page.click_on(&target))));
+            }
+            Did::Choose(target, text) => {
+                self.do_next(move |page| Some(News::Followed(page.choose(&target, &text))));
+            }
+            Did::Send(input) => {
+                let is_typing = matches!(input, Input::Text(_) | Input::Key(_));
+                if !(self.is_lost && is_typing) {
+                    drop(self.page.run(move |page| page.send(&input)));
+                }
+            }
+        }
     }
 
     /// The page is drawn smaller or larger than it is.
@@ -205,6 +251,7 @@ impl ShownPage {
             return;
         }
         self.choosing = None;
+        self.is_lost = false;
         self.is_pressed = true;
         let (spot, clicks) = (self.spot(event.position), event.click_count);
         self.do_next(move |page| page.press(spot, clicks).map(News::Pointed));

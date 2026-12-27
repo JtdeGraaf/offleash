@@ -8,14 +8,17 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use crate::review::live_page::ShownPage;
+use crate::review::live_page::{Did, News, ShownPage};
 
 const HIGHEST_LIST_REMS: f32 = 20.;
 
 impl ShownPage {
     fn choose(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some((target, _)) = self.choosing.take() {
-            drop(self.page.run(move |page| page.choose(&target, &text)));
+            self.do_next(move |page| {
+                let is_chosen = page.choose(&target, &text);
+                is_chosen.then_some(News::Did(Did::Choose(target, text)))
+            });
             cx.notify();
         }
     }
