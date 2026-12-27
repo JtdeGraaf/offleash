@@ -142,7 +142,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   `renderers/`.
 - **A program only gets a copy.** `rendering/copies.rs` makes one of the old version from git and one of the files on disk,
   outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
-  left out. The copies go away when the review closes.
+  left out. The copies go away when the review closes. After a crash, they go away with the first
+  picture after a week.
 - **Nothing is opened without a yes of the user.** `trust.rs` is asked before every picture, in the core, so the window can't
   forget it. Trust is for a repository, and is saved in the settings of the user, never in the repository. Work of others, so
   someone else's pull request or a commit with another email, needs a yes in each review.

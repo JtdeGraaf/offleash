@@ -152,6 +152,7 @@ impl LoadedReview {
             review.rendered.forget_all(cx);
         })
         .detach();
+        Self::delete_copies_before_quitting(cx);
         Self {
             live,
             comments,

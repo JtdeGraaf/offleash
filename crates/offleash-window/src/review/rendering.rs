@@ -65,6 +65,14 @@ impl RenderedFiles {
             file.shown.into_iter().for_each(|shown| shown.forget(cx));
         }
     }
+
+    /// Copies of the files don't stay behind on the PC.
+    fn delete_copies(&mut self) -> impl Future<Output = ()> + use<> {
+        // What is still waiting is not made any more.
+        self.is_open = Arc::new(());
+        self.renderings
+            .run(|renderings| *renderings = Renderings::default())
+    }
 }
 
 impl Shown {
@@ -93,6 +101,11 @@ impl From<Rendered> for Shown {
 }
 
 impl LoadedReview {
+    pub(super) fn delete_copies_before_quitting(cx: &mut Context<Self>) {
+        cx.on_app_quit(|review, _| review.rendered.delete_copies())
+            .detach();
+    }
+
     /// Null for a file that no program can make a picture of.
     pub(super) fn show_rendering(
         &mut self,

@@ -8,8 +8,9 @@ mod programs;
 mod renderer;
 
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+use std::{env, fs, io};
 
 use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
@@ -27,6 +28,10 @@ use crate::version::{Compared, Version};
 
 /// What some programs need to know how to make a picture.
 static SCRIPTS: Dir = include_dir!("$CARGO_MANIFEST_DIR/renderers");
+
+const FOLDER_START: &str = "offleash-pictures-";
+/// A review that is open for longer without a new picture is no longer in use.
+const LONGEST_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Debug, Error)]
 pub enum RenderingError {
@@ -193,12 +198,52 @@ impl Renderings {
         if let Some(folder) = &self.folder {
             return Ok(folder.path().to_owned());
         }
+        delete_left_behind(&env::temp_dir(), SystemTime::now());
         let make = || -> io::Result<TempDir> {
-            let folder = TempDir::with_prefix("offleash-")?;
+            let folder = TempDir::with_prefix(FOLDER_START)?;
             SCRIPTS.extract(folder.path())?;
             Ok(folder)
         };
         let folder = self.folder.insert(make().map_err(RenderingError::Folder)?);
         Ok(folder.path().to_owned())
+    }
+}
+
+/// Copies stay behind when Offleash was stopped by force.
+fn delete_left_behind(folder: &Path, now: SystemTime) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let is_ours = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(FOLDER_START);
+        let written_at = entry.metadata().and_then(|about| about.modified());
+        let age = written_at.map(|at| now.duration_since(at).unwrap_or_default());
+        if is_ours && age.is_ok_and(|age| age > LONGEST_KEPT) {
+            // The next time is early enough when something still uses it.
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_old_copies_are_deleted() {
+        let folder = TempDir::new().unwrap();
+        let (ours, other) = (
+            folder.path().join("offleash-pictures-1"),
+            folder.path().join("other"),
+        );
+        fs::create_dir_all(ours.join("0")).unwrap();
+        fs::create_dir(&other).unwrap();
+
+        delete_left_behind(folder.path(), SystemTime::now());
+        assert!(ours.exists());
+
+        delete_left_behind(folder.path(), SystemTime::now() + 2 * LONGEST_KEPT);
+        assert!(!ours.exists());
+        assert!(other.exists());
     }
 }
