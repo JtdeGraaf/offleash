@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
-use offleash_core::comments::Side;
+use offleash_core::comments::{PagePlace, Side};
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::PageSize;
 use offleash_core::rendering::web::{AskedPage, LiveAnswer, Sides};
@@ -16,7 +16,7 @@ use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live_page::{Did, ShownPage, Used, listen};
+use crate::review::live_page::{Did, Picked, ShownPage, Used, listen};
 use crate::review::loaded::LoadedReview;
 use crate::review::pages::Shown;
 
@@ -142,6 +142,8 @@ impl LoadedReview {
             })
             .detach();
             cx.subscribe(page, Self::do_the_same).detach();
+            cx.subscribe_in(page, window, Self::comment_on_page)
+                .detach();
             cx.subscribe(page, |review, used, _: &Used, cx| {
                 if let Some(UsedPages::Open(open)) = &mut review.pages.used {
                     let side = open.all().find(|(_, page)| **page == used);
@@ -224,6 +226,49 @@ impl LoadedReview {
                 page.update(cx, |page, cx| page.follow(did.clone(), cx));
             }
         }
+    }
+
+    /// The next click on a page is to write about something in it.
+    fn pick(&mut self, picks: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(UsedPages::Open(open)) = &self.pages.used else {
+            return;
+        };
+        for (_, page) in open.all() {
+            page.update(cx, |page, cx| {
+                page.picks = picks;
+                cx.notify();
+            });
+        }
+        // So Escape stops it.
+        if let Some(page) = open.marked_page() {
+            page.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    fn comment_on_page(
+        &mut self,
+        page: &Entity<ShownPage>,
+        picked: &Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pick(false, window, cx);
+        let (Some(UsedPages::Open(open)), Some(app)) = (&self.pages.used, &self.pages.app) else {
+            return;
+        };
+        let side = open.all().find(|(_, one)| *one == page);
+        let (Some((side, _)), Some(element)) = (side, &picked.0) else {
+            return;
+        };
+        let shown = page.read(cx);
+        let place = PagePlace {
+            page: app.page_at(&shown.address).to_owned(),
+            side,
+            width: shown.page_width(),
+            element: element.clone(),
+        };
+        self.comments
+            .update(cx, |comments, cx| comments.start_on_page(place, window, cx));
     }
 
     fn choose_width(&mut self, width: Option<PageWidth>, cx: &mut Context<Self>) {

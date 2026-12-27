@@ -79,6 +79,8 @@ next to each other. Tell it once how your app starts, in the settings file:
   load the page again (F5), and type which page to open in both.
 - "Before", "Both" and "Now" choose what you see. "Width" makes the page as wide as on a phone, a tablet or a desktop. You can
   add your own in `rendering.web.liveWidths`.
+- To comment on a page, click "Comment", and then on what it is about. The agent gets the page, which version it was, how
+  wide it was, and what you clicked on. What was typed in a field is left out. Escape stops it.
 - The last button opens the page in a window of your browser, such as for its developer tools. It is about the same version as
   the bar. Close the review, and the window closes too.
 - With "Same in both", what you do in one version also happens in the other. Offleash looks for the same button or
@@ -100,6 +102,7 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 
 - **On a line:** click the plus next to it.
 - **On a whole file:** click "Comment" above the file.
+- **On a page of a web app:** open the page, and click "Comment" above it.
 - **On all changes:** click "Comment on all changes" on the start page.
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.

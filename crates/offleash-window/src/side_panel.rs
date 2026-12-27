@@ -26,7 +26,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::comments::{
     CommentChange, ShownDiscussion, show_author, show_comment_status, show_conversation,
-    show_messages,
+    show_messages, text_for_page,
 };
 
 const INDENT_REMS: f32 = 0.75;
@@ -651,7 +651,10 @@ fn show_comment(
     let path = comment.about.path();
     let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
     let label = match (file, comment.about.lines()) {
-        (None, _) => t!("comment.on_everything").to_string(),
+        (None, _) => {
+            let page = comment.about.page().map(text_for_page);
+            page.unwrap_or_else(|| t!("comment.on_everything").to_string())
+        }
         (Some(file), None) => file.to_owned(),
         (Some(file), Some(place)) => place.text_with(file),
     };

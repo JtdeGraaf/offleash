@@ -342,6 +342,12 @@ pub fn describe(
             writeln!(text, "Code: {}", on_one_line(place.code.trim()))
                 .expect("writing to a string never fails");
         }
+        if let Some(place) = comment.about.page()
+            && !place.element.is_empty()
+        {
+            writeln!(text, "Element: {}", on_one_line(&place.element))
+                .expect("writing to a string never fails");
+        }
         if pull_request.is_some() {
             writeln!(text, "Commit: {}", comment.commit).expect("writing to a string never fails");
         }
@@ -365,6 +371,14 @@ fn describe_place(about: &About) -> String {
     match about {
         About::Everything => "all changes".to_owned(),
         About::File(path) => format!("the whole file {}", on_one_line(path)),
+        About::Page(place) => {
+            let version = match place.side {
+                Side::Old => "as it was before the changes",
+                Side::New => "as it is now",
+            };
+            let (page, width) = (on_one_line(&place.page), place.width);
+            format!("the page {page} of the web app, {version}, {width} pixels wide")
+        }
         About::Lines(place) => {
             let removed = match place.side {
                 Side::Old => " (a removed line)",

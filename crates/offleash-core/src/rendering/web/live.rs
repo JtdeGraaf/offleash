@@ -529,6 +529,18 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_clicks_on_can_be_read_without_what_was_typed() {
+        let opened = Opened::new();
+        opened.find("document.querySelector('input').value = 'secret'");
+
+        let at = |y| opened.page.describe(Spot { x: 20., y });
+
+        assert_eq!(at(20.), "<button>Click");
+        assert_eq!(at(120.), "<input>");
+        assert_eq!(at(210.), "<a href=\"/second\">Second page");
+    }
+
+    #[test]
     fn a_page_can_go_back_right_after_it_went_somewhere() {
         let opened = Opened::new();
         let first = opened.find("location.href");

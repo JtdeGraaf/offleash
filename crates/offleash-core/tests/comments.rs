@@ -5,7 +5,7 @@ use std::fs;
 use offleash_core::agent::describe;
 use offleash_core::comments::{
     About, Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewAnswer,
-    NewComment, Side, WorktreeKey,
+    NewComment, PagePlace, Side, WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
@@ -305,6 +305,39 @@ fn a_comment_can_be_about_a_whole_file_or_everything() {
         describe(&comments[..2], None, None),
         "Comment 1 on the whole file a\\nb.txt\nThe user says: Split it\n\n\
          Comment 2 on all changes\nThe user says: Split it\n\n"
+    );
+}
+
+#[test]
+fn a_comment_can_be_about_a_page_of_the_web_app() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let button = PagePlace {
+        page: "/cart".to_owned(),
+        side: Side::New,
+        width: 390,
+        element: "<button id=\"buy\">Buy\nnow".to_owned(),
+    };
+    let whole_page = PagePlace {
+        side: Side::Old,
+        element: String::new(),
+        ..button.clone()
+    };
+    let about = [button, whole_page].map(About::Page);
+    for about in &about {
+        store.add(&key, &comment("Too small", about)).unwrap();
+    }
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!([0, 1].map(|index| comments[index].about.clone()), about);
+    assert_eq!(
+        describe(&comments, None, None),
+        "Comment 1 on the page /cart of the web app, as it is now, 390 pixels wide\n\
+         Element: <button id=\"buy\">Buy\\nnow\nThe user says: Too small\n\n\
+         Comment 2 on the page /cart of the web app, as it was before the changes, 390 pixels wide\n\
+         The user says: Too small\n\n"
     );
 }
 

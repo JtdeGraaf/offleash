@@ -14,7 +14,7 @@ use gpui_kit::{
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
-use offleash_core::comments::{About, Comment, CommentCounts, CommentError, Side};
+use offleash_core::comments::{About, Comment, CommentCounts, CommentError, PagePlace, Side};
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
@@ -187,6 +187,7 @@ impl Comments {
         let place = match self.draft_about()? {
             ShownAbout::Everything => t!("comment.on_everything").to_string(),
             ShownAbout::File(path) => path.to_string(),
+            ShownAbout::Page(place) => format!("{} {}", text_for_page(place), place.element),
             ShownAbout::Line(line) => {
                 format!("{}:{}", line.position.path(), line.position.line())
             }
@@ -402,7 +403,7 @@ impl Comments {
         let draft = self.draft_about().map(|about| (DRAFT_ID.into(), about));
         saved
             .chain(draft)
-            .filter(|(_, about)| matches!(about, ShownAbout::Everything))
+            .filter(|(_, about)| matches!(about, ShownAbout::Everything | ShownAbout::Page(_)))
             .map(|(id, _)| self.show(&id, cx))
             .collect()
     }
@@ -494,6 +495,10 @@ impl Comments {
 
     pub fn start_on_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start(ShownAbout::Everything, Purpose::New, window, cx);
+    }
+
+    pub fn start_on_page(&mut self, place: PagePlace, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(ShownAbout::Page(place), Purpose::New, window, cx);
     }
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -863,6 +868,15 @@ impl RenderOnce for CommentsOnEverything {
     }
 }
 
+/// The page and which version of it.
+pub fn text_for_page(place: &PagePlace) -> String {
+    let version = match place.side {
+        Side::Old => t!("preview.before"),
+        Side::New => t!("preview.now"),
+    };
+    format!("{} · {version}", place.page)
+}
+
 /// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.
 pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx: &App) -> Div {
     let (text, needs_user) = text_for_status(comment, session);
@@ -995,16 +1009,19 @@ fn show_saved(
     let place = place.filter(|place| place.lines_above > 0);
     let lines = place.map(|place| {
         let first = place.line.saturating_sub(place.lines_above).max(1);
-        let text = t!("comment.lines", first = first, last = place.line);
-        div()
-            .text_color(cx.theme().muted_foreground)
-            .child(text.to_string())
+        t!("comment.lines", first = first, last = place.line).to_string()
+    });
+    let page = comment.about.page();
+    let page = page.map(|place| format!("{} {}", text_for_page(place), place.element));
+    let place = lines.or(page).map(|text| {
+        let quiet = cx.theme().muted_foreground;
+        div().truncate().text_color(quiet).child(text)
     });
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .children(lines)
+        .children(place)
         .children(show_conversation(
             comment,
             |answer| show_places(id, &saved.places, answer, cx),

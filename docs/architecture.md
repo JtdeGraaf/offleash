@@ -159,6 +159,10 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   version each have a browser with a copy of the profile, because one profile can't be open twice.
 - The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
   to start sending pictures again.
+- A page can also open in a window of the browser. That is another browser with a copy of the profile, for one version, and it
+  stops with the server of that version.
+- A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
+  in one line, and never tells what was typed in a field.
 - `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
