@@ -200,6 +200,39 @@ pub struct RenderingSettings {
     /// Of a picture, in pixels.
     pub width: usize,
     pub height: usize,
+    /// A program that takes longer is stopped.
+    pub longest_seconds: u64,
+}
+
+/// A program that can make a picture of a file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RendererSettings {
+    pub is_on: bool,
+    /// The first one that is on this PC is used. A name to find on `PATH`, or a path. `*` stands for any name in it,
+    /// and `${ProgramFiles}` for that folder.
+    pub programs: Vec<String>,
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub files: GlobSet,
+    pub copies: CopiedPart,
+    /// Files the program doesn't get, such as scripts.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub leave_out: GlobSet,
+    /// What to ask first after a file changed. Empty when there is nothing to prepare.
+    pub prepare: Vec<String>,
+    /// `{file}`, `{fileInProject}`, `{address}`, `{picture}`, `{work}`, `{width}` and `{height}` are filled in.
+    pub arguments: Vec<String>,
+}
+
+/// What a program needs besides the file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CopiedPart {
+    /// The folder of the file.
+    Folder,
+    Repository,
+    /// The closest folder above the file that has a file with this name.
+    ProjectWith(String),
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.
