@@ -1,173 +1,23 @@
-//! The pages of a web app, before and now. The user looks at pictures of them, or uses the pages themselves.
+//! Pictures of the pages, before and now, and the way to use a page.
 
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::mem::replace;
-use std::path::Path;
-use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    App, ClickEvent, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use offleash_core::changes::Changes;
-use offleash_core::comments::PagePlace;
-use offleash_core::look::Source;
 use offleash_core::running::RunningError;
-use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{
-    AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides, UsedBy, WebApps, find_web_app,
-};
+use offleash_core::web_apps::{AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides};
 use rust_i18n::t;
 
-use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
-use crate::review::using_pages::UsedPages;
+use crate::other_programs::show_choices;
 use crate::sections::show_section_with;
 use crate::side_by_side::Pictures;
-
-/// All reviews share them, because two of them can't use the same copy at the same time.
-struct SharedWebApps(Rc<BackgroundStore<WebApps>>);
-
-impl Global for SharedWebApps {}
-
-impl SharedWebApps {
-    fn find(data_folder: &Path, cx: &mut App) -> Rc<BackgroundStore<WebApps>> {
-        if !cx.has_global::<Self>() {
-            let apps = WebApps::new(data_folder.to_path_buf());
-            let shared = Rc::new(BackgroundStore::new(apps, cx));
-            cx.set_global(Self(shared));
-        }
-        cx.global::<Self>().0.clone()
-    }
-}
-
-pub struct WebPages {
-    pub(super) source: Source,
-    pub(super) programs: Entity<OtherPrograms>,
-    /// Null when the user set up no app for this repository, or until that is known.
-    pub(super) app: Option<WebApp>,
-    pub(super) running: Rc<BackgroundStore<WebApps>>,
-    /// How the apps know these pages.
-    pub(super) used_by: UsedBy,
-    /// Is another one when the code is.
-    code: u64,
-    busy_with: Option<PageWork>,
-    pub(super) shown: Shown,
-    /// Null while the user only looks.
-    pub(super) used: Option<UsedPages>,
-    pub(super) on_comment: Box<OnComment>,
-}
-
-/// The user wants to write about this place.
-type OnComment = dyn Fn(PagePlace, &mut Window, &mut App);
-
-/// The browser of the user did not open, and why.
-pub struct NotOpened(pub String);
-
-impl EventEmitter<NotOpened> for WebPages {}
-
-impl WebPages {
-    pub fn new(
-        source: Source,
-        changes: &Changes,
-        programs: Entity<OtherPrograms>,
-        on_comment: impl Fn(PagePlace, &mut Window, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        cx.subscribe(&programs, |pages, _, event, cx| {
-            if matches!(event, OtherProgramsEvent::Allowed) {
-                pages.go_on_after_yes(cx);
-            }
-        })
-        .detach();
-        // The servers would go on after the review.
-        cx.on_release(|pages, cx| {
-            pages.forget_pictures(cx);
-            drop(pages.stop());
-        })
-        .detach();
-        cx.on_app_quit(|pages, _| pages.stop()).detach();
-        let running = SharedWebApps::find(&source.data_folder, cx);
-        let pages = Self {
-            source,
-            programs,
-            app: None,
-            running,
-            used_by: UsedBy(cx.entity_id().as_u64()),
-            code: mark_of(changes),
-            busy_with: None,
-            shown: Shown::Nothing,
-            used: None,
-            on_comment: Box::new(on_comment),
-        };
-        pages.find_app(cx);
-        pages
-    }
-
-    fn find_app(&self, cx: &mut Context<Self>) {
-        let root = self.source.root.clone();
-        let settings = self.programs.read(cx).settings.web.clone();
-        let finding = run_in_background(cx, move || find_web_app(&root, &settings));
-        cx.spawn(async move |pages, cx| {
-            // Git tells about its problems elsewhere in the review.
-            let Ok(Some(app)) = finding.await else {
-                return;
-            };
-            let _ = pages.update(cx, |pages, cx| {
-                pages.app = Some(app);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn stop(&self) -> impl Future<Output = ()> + use<> {
-        let used_by = self.used_by;
-        self.running.run(move |apps| apps.stop(used_by))
-    }
-
-    /// Without one there is nothing to show.
-    pub fn has_app(&self) -> bool {
-        self.app.is_some()
-    }
-
-    /// They need all the room then.
-    pub fn is_used(&self) -> bool {
-        self.used.is_some()
-    }
-
-    /// Whether the file changes how a page looks.
-    pub fn has_code(&self, path: &str, cx: &App) -> bool {
-        let settings = &self.programs.read(cx).settings.web;
-        let app = self.app.as_ref();
-        app.is_some_and(|app| app.has_page_code(path, settings))
-    }
-
-    /// Pictures of earlier code are then marked as old.
-    pub fn follow_code(&mut self, changes: &Changes, cx: &mut Context<Self>) {
-        self.code = mark_of(changes);
-        cx.notify();
-    }
-
-    /// Back to the pictures.
-    pub fn stop_using(&mut self, cx: &mut Context<Self>) {
-        self.used = None;
-        cx.notify();
-    }
-}
-
-fn mark_of(changes: &Changes) -> u64 {
-    let mut mark = DefaultHasher::new();
-    for change in changes.files() {
-        change.patch.hash(&mut mark);
-    }
-    mark.finish()
-}
+use crate::web_pages::WebPages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PageWork {
@@ -396,14 +246,5 @@ impl WebPages {
         })
         .detach();
         cx.notify();
-    }
-}
-
-impl Render for WebPages {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.used {
-            Some(used) => self.show_used(used, cx).into_any_element(),
-            None => self.show_pictures(cx).into_any_element(),
-        }
     }
 }

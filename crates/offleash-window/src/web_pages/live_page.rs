@@ -24,7 +24,7 @@ use offleash_core::web_apps::live::{
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
-use crate::review::live_page::asking::OpenList;
+use crate::web_pages::live_page::asking::OpenList;
 
 const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.

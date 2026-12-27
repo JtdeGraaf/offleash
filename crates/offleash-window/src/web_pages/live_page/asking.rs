@@ -9,7 +9,7 @@ use gpui_kit::{
 use offleash_core::web_apps::elements::{Choice, Choices, Target};
 use rust_i18n::t;
 
-use crate::review::live_page::{Did, News, ShownPage};
+use crate::web_pages::live_page::{Did, News, ShownPage};
 
 const HIGHEST_LIST_REMS: f32 = 20.;
 

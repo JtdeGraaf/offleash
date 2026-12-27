@@ -16,8 +16,9 @@ use offleash_core::web_apps::{AppInReview, AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::review::live_page::{Did, Picked, ShownPage, Used, listen};
-use crate::review::pages::{NotOpened, Shown, WebPages};
+use crate::web_pages::live_page::{Did, Picked, ShownPage, Used, listen};
+use crate::web_pages::pictures::Shown;
+use crate::web_pages::{NotOpened, WebPages};
 
 pub(super) enum UsedPages {
     Opening,
