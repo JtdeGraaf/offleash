@@ -36,9 +36,8 @@ impl Stacks {
     pub fn read(root: &Path, tips: &[&str], settings: &Settings) -> Result<Self, GitError> {
         let main = find_main_branch(root, &settings.base_branches);
         let branches = list_branches(root)?;
-        // Without a main branch, or without any commit yet, nothing is stacked.
-        let main_commit = find_commit(root, &main).ok().filter(|_| main != "HEAD");
-        let commits = match main_commit {
+        // Without a main branch nothing is stacked.
+        let commits = match find_main_commit(root, settings) {
             Some(main_commit) => read_unmerged(root, tips, &main_commit)?,
             None => HashMap::new(),
         };
@@ -239,6 +238,12 @@ fn list_branches(root: &Path) -> Result<Vec<Branch>, GitError> {
 }
 
 /// What work starts from and ends in.
+/// Null without a main branch, or without any commit yet.
+pub(crate) fn find_main_commit(root: &Path, settings: &Settings) -> Option<String> {
+    let main = find_main_branch(root, &settings.base_branches);
+    find_commit(root, &main).ok().filter(|_| main != "HEAD")
+}
+
 fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
     let remote_head = [
         "symbolic-ref",
