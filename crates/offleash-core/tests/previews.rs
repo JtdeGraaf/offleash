@@ -95,6 +95,8 @@ lines"
 
 [node name="Buy" type="Button" parent="Rows/Bar" groups=["sale"]]
 theme/normal = SubResource("Box_1")
+
+[connection signal="pressed" from="Rows/Bar/Buy" to="." method="OnBuy"]
 "#;
     let now = before
         .replace("2_shop", "7_shop")
@@ -102,7 +104,8 @@ theme/normal = SubResource("Box_1")
         .replace("Color(1", "Color(0")
         .replace("lines", "[node] = lines")
         .replace('\n', "\r\n")
-        .replace("[\"sale\"]", "[\"sale\", \"big ones\"]");
+        .replace("[\"sale\"]", "[\"sale\", \"big ones\"]")
+        .replace("to=\".\"", "to=\"Rows/Bar\"");
 
     let changes = compare_scenes(before, &now).unwrap();
 
@@ -114,7 +117,8 @@ theme/normal = SubResource("Box_1")
             "Rows/Bar () Same 12",
             "Title (Label) Changed 12 | text: \"Two\nlines\" > \"Two\n[node] = lines\"",
             "Buy (Button) Changed 16 | groups: [\"sale\"] > [\"sale\", \"big ones\"] \
-             | theme/normal.bg_color: Color(1, 0, 0, 1) > Color(0, 0, 0, 1)",
+             | theme/normal.bg_color: Color(1, 0, 0, 1) > Color(0, 0, 0, 1) \
+             | signal pressed: OnBuy() > Rows/Bar.OnBuy()",
         ]
     );
 }
@@ -125,6 +129,10 @@ fn a_file_that_is_no_scene_has_no_nodes() {
 
     assert_eq!(compare_scenes(scene, "nothing\n"), None);
     assert_eq!(compare_scenes(scene, "[node name=\"Shop\"\n"), None);
+    assert_eq!(
+        compare_scenes(scene, &format!("{scene}\n<<<<<<< ours\n")),
+        Some(vec![])
+    );
 }
 
 fn compare_scenes(before: &str, now: &str) -> Option<Vec<PartChange>> {
