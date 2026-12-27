@@ -27,6 +27,8 @@ impl ShownPage {
         };
         let is_shortcut = key.ctrl && !key.alt && !key.shift;
         match key.name.as_str() {
+            _ if self.question.is_some() => return,
+            "escape" if self.choosing.take().is_some() => cx.notify(),
             "c" if is_shortcut => self.copy(),
             "x" if is_shortcut => {
                 self.copy();
