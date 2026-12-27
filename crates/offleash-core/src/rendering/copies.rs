@@ -1,0 +1,183 @@
+//! Copies of a part of a repository, as it was and as it is now.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
+use std::{fs, io};
+
+use globset::GlobSet;
+use thiserror::Error;
+
+use crate::git::{GitError, read_git_with_names};
+use crate::version::Version;
+
+/// How git calls a normal file. Links could lead out of the copy.
+const FILE_MODES: [&str; 2] = ["100644", "100755"];
+
+#[derive(Debug, Error)]
+pub enum CopyError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error("the files could not be copied: {0}")]
+    File(#[from] io::Error),
+    #[error("the files are {0} bytes together, which is more than the limit")]
+    TooLarge(u64),
+}
+
+/// Which files to copy.
+#[derive(Debug, Clone, Copy)]
+pub struct Part<'a> {
+    /// From the top of the repository. Empty for everything.
+    pub folder: &'a str,
+    pub leave_out: &'a GlobSet,
+    /// In bytes, of all files together.
+    pub largest: u64,
+}
+
+/// One version in a folder of its own.
+#[derive(Debug)]
+pub struct Copy {
+    folder: PathBuf,
+    /// What each file was when it was copied.
+    files: HashMap<String, Mark>,
+}
+
+/// Is another one when the file changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark {
+    size: u64,
+    /// Null for a file in git, which never changes.
+    written_at: Option<SystemTime>,
+}
+
+impl Copy {
+    pub fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            files: HashMap::new(),
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Only touches what changed since the last time. True when something did.
+    pub fn update(
+        &mut self,
+        root: &Path,
+        version: &Version,
+        part: Part,
+    ) -> Result<bool, CopyError> {
+        let files = list_files(root, version, part)?;
+        let size = files.values().map(|mark| mark.size).sum();
+        if size > part.largest {
+            return Err(CopyError::TooLarge(size));
+        }
+        let is_same = |path: &String| files.get(path) == self.files.get(path);
+        let gone = self.files.keys().filter(|path| !files.contains_key(*path));
+        let gone: Vec<String> = gone.cloned().collect();
+        let changed: Vec<String> = files
+            .keys()
+            .filter(|path| !is_same(path))
+            .cloned()
+            .collect();
+        if gone.is_empty() && changed.is_empty() {
+            return Ok(false);
+        }
+
+        // Everything is copied again when this stops halfway.
+        self.files.clear();
+        for path in gone {
+            fs::remove_file(self.folder.join(path))?;
+        }
+        self.copy(root, version, changed)?;
+        self.files = files;
+        Ok(true)
+    }
+
+    fn copy(&self, root: &Path, version: &Version, paths: Vec<String>) -> Result<(), CopyError> {
+        let make_place = |path: &str| -> io::Result<PathBuf> {
+            let file = self.folder.join(path);
+            file.parent().map_or(Ok(()), fs::create_dir_all)?;
+            Ok(file)
+        };
+        if *version == Version::Worktree {
+            for path in paths {
+                fs::copy(root.join(&path), make_place(&path)?)?;
+            }
+            return Ok(());
+        }
+        for (path, content) in version.read_files(root, paths)? {
+            fs::write(make_place(&path)?, content)?;
+        }
+        Ok(())
+    }
+}
+
+fn list_files(
+    root: &Path,
+    version: &Version,
+    part: Part,
+) -> Result<HashMap<String, Mark>, CopyError> {
+    let is_wanted = |path: &str| {
+        let is_inside = part.folder.is_empty() || Path::new(path).starts_with(part.folder);
+        is_inside && stays_inside(path) && !part.leave_out.is_match(path)
+    };
+    let Version::Branch { commit, .. } = version else {
+        let paths = version.list_files(root)?.into_iter();
+        let files = paths.filter(|path| is_wanted(path)).filter_map(|path| {
+            // It can be deleted and not committed yet.
+            let about = fs::symlink_metadata(root.join(&path)).ok()?;
+            let mark = Mark {
+                size: about.len(),
+                written_at: about.modified().ok(),
+            };
+            about.is_file().then_some((path, mark))
+        });
+        return Ok(files.collect());
+    };
+    let command = ["ls-tree", "-r", "-l", "-z", "--full-tree", commit];
+    let listing = read_git_with_names(root, &command)?;
+    let files = listing.split_terminator('\0').filter_map(|file| {
+        // `<mode> blob <id> <size>`, a tab and the path.
+        let (about, path) = file.split_once('\t')?;
+        let mode = about.split(' ').next()?;
+        let size = about.rsplit(' ').next()?.parse().ok()?;
+        let mark = Mark {
+            size,
+            written_at: None,
+        };
+        let is_wanted = FILE_MODES.contains(&mode) && is_wanted(path);
+        is_wanted.then(|| (path.to_owned(), mark))
+    });
+    Ok(files.collect())
+}
+
+/// A commit made by hand can have names that lead to another folder, such as `..\..\file` on Windows.
+fn stays_inside(path: &str) -> bool {
+    let mut parts = Path::new(path).components();
+    parts.all(|part| matches!(part, Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_that_stay_in_the_folder_are_used() {
+        assert!(stays_inside("models/car..old.glb"));
+        assert!(!stays_inside("../car.glb"));
+        assert!(!stays_inside("models/../../car.glb"));
+        assert!(!stays_inside("/car.glb"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_has_more_ways_out() {
+        assert!(!stays_inside(r"..\car.glb"));
+        assert!(!stays_inside("C:car.glb"));
+        assert!(!stays_inside(r"C:\car.glb"));
+        assert!(!stays_inside(r"\\server\share\car.glb"));
+    }
+}
