@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use offleash_core::settings::{SettingsError, SettingsFile};
 use tempfile::TempDir;
@@ -106,4 +107,38 @@ fn a_mistake_in_the_file_is_an_error_and_never_overwritten() {
         assert!(settings_file.add_repository(Path::new("C:/shop")).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), mistake);
     }
+}
+
+#[test]
+fn a_file_with_the_mark_of_a_windows_editor_can_be_read_and_changed() {
+    let folder = TempDir::new().unwrap();
+    let text = "\u{feff}{ \"sideBySide\": true }";
+    fs::write(folder.path().join("settings.json"), text).unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+
+    file.set_hide_spaces(true).unwrap();
+
+    let settings = file.read().unwrap();
+    assert!(settings.side_by_side && settings.hide_spaces);
+}
+
+#[test]
+fn changes_at_the_same_moment_are_all_kept() {
+    let folder = TempDir::new().unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+    let repositories: Vec<PathBuf> = (0..12)
+        .map(|number| format!("repo{number}").into())
+        .collect();
+
+    thread::scope(|scope| {
+        for repository in &repositories {
+            scope.spawn(|| file.add_repository(repository).unwrap());
+        }
+    });
+
+    let mut saved = file.read().unwrap().repositories;
+    saved.sort();
+    let mut expected = repositories.clone();
+    expected.sort();
+    assert_eq!(saved, expected);
 }

@@ -1,5 +1,6 @@
 mod grouping;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -220,6 +221,7 @@ impl SettingsFile {
 
     /// Keeps everything else in the file as the user wrote it.
     pub fn add_repository(&self, repository: &Path) -> Result<Settings, SettingsError> {
+        let _lock = self.lock()?;
         let mut repositories = self.read()?.repositories;
         if !repositories.iter().any(|known| known == repository) {
             repositories.push(repository.to_owned());
@@ -230,6 +232,7 @@ impl SettingsFile {
 
     /// Only takes it out of the list. The repository itself stays as it is.
     pub fn remove_repository(&self, repository: &Path) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
         let mut repositories = self.read()?.repositories;
         repositories.retain(|known| known != repository);
         self.save_repositories(&repositories)
@@ -237,7 +240,7 @@ impl SettingsFile {
 
     fn save_repositories(&self, repositories: &[PathBuf]) -> Result<(), SettingsError> {
         let listed = serde_json::to_value(repositories).map_err(|error| self.invalid(error))?;
-        self.save("repositories", listed)
+        self.write_one("repositories", listed)
     }
 
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
@@ -253,6 +256,24 @@ impl SettingsFile {
     }
 
     fn save(&self, name: &str, value: Value) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_one(name, value)
+    }
+
+    /// The window and an AI tool can both change a setting. Without this, one of the two could be lost.
+    fn lock(&self) -> Result<File, SettingsError> {
+        expect_slow_work_allowed();
+        let open = || {
+            self.0.parent().map_or(Ok(()), fs::create_dir_all)?;
+            let lock = File::create(self.0.with_extension("lock"))?;
+            lock.lock()?;
+            Ok(lock)
+        };
+        open().map_err(|error| self.not_usable(error))
+    }
+
+    /// Only while it is locked.
+    fn write_one(&self, name: &str, value: Value) -> Result<(), SettingsError> {
         let mut own_values = self.read_own_values()?;
         own_values.insert(name.to_owned(), value);
         self.write(&own_values)
@@ -261,7 +282,9 @@ impl SettingsFile {
     fn read_own_values(&self) -> Result<Map<String, Value>, SettingsError> {
         expect_slow_work_allowed();
         match fs::read_to_string(&self.0) {
-            Ok(text) => serde_json::from_str(&text).map_err(|error| self.invalid(error)),
+            // Some editors on Windows put an invisible mark in front.
+            Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
+                .map_err(|error| self.invalid(error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
             Err(error) => Err(self.not_usable(error)),
         }
@@ -271,10 +294,7 @@ impl SettingsFile {
         let text = serde_json::to_string_pretty(values).map_err(|error| self.invalid(error))?;
         // Written beside it first, so a crash never leaves half a file.
         let unfinished = self.0.with_extension("json.new");
-        self.0
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&unfinished, text + "\n"))
+        fs::write(&unfinished, text + "\n")
             .and_then(|()| fs::rename(&unfinished, &self.0))
             .map_err(|error| self.not_usable(error))
     }
