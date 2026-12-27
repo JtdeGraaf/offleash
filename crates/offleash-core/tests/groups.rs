@@ -153,15 +153,57 @@ fn a_folder_with_capitals_and_a_language_without_an_index_are_still_known() {
         new_file("game/Locales/ui.csv", "ok,OK\n"),
         new_file("tools/report.py", "print(1)\n"),
         new_file("app/Latest.java", &java("Latest", "")),
+        new_file("lib/room.dart", "class Room {}\n"),
     ]);
 
     assert_eq!(
         outline(&groups),
         [
             "Code Latest: Latest.java",
+            "Code room: room.dart",
             "Code report: report.py",
             "Translations: ui.csv",
         ]
+    );
+}
+
+#[test]
+fn a_test_goes_with_the_file_it_is_named_after() {
+    let body = |name: &str| format!("export class {name} {{}}\n");
+    let groups = groups_of(&[
+        new_file("a/one/orders.controller.ts", &body("OrdersController")),
+        new_file("b/two/orders.service.ts", &body("OrdersService")),
+        new_file("b/two/orders.service.spec.ts", "test();\n"),
+        new_file("c/three/index.ts", &body("Three")),
+        new_file("d/four/index.ts", &body("Four")),
+        new_file("d/four/index.test.ts", "test();\n"),
+    ]);
+
+    let groups = outline(&groups);
+    for together in [
+        "orders.service.ts orders.service.spec.ts",
+        "index.ts index.test.ts",
+    ] {
+        assert!(
+            groups.iter().any(|group| group.contains(together)),
+            "{groups:?}"
+        );
+    }
+}
+
+#[test]
+fn work_across_projects_in_the_top_folder_is_one_group() {
+    let groups = groups_of(&[
+        new_file(
+            "Shop.Api/OrderController.java",
+            &java("OrderController", "OrderService service;"),
+        ),
+        new_file("Shop.Core/OrderService.java", &java("OrderService", "")),
+    ]);
+
+    assert_eq!(
+        outline(&groups),
+        ["Code OrderController, OrderService: OrderController.java OrderService.java"]
     );
 }
 
