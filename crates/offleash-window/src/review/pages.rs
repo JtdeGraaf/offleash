@@ -9,12 +9,12 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use offleash_core::look::Source;
-use offleash_core::rendering::web::{
-    AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides, UsedBy, WebApps, find_web_app,
-};
 use offleash_core::running::RunningError;
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
+use offleash_core::web_apps::{
+    AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides, UsedBy, WebApps, find_web_app,
+};
 use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
@@ -124,7 +124,10 @@ fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
 
 impl LoadedReview {
     pub(super) fn find_pages(live: &LiveChanges, cx: &mut Context<Self>) {
-        let (root, settings) = (live.source.root.clone(), live.settings.rendering.clone());
+        let (root, settings) = (
+            live.source.root.clone(),
+            live.settings.rendering.web.clone(),
+        );
         let finding = run_in_background(cx, move || find_web_app(&root, &settings));
         cx.spawn(async move |review, cx| {
             // Git tells about its problems elsewhere in the review.
@@ -274,7 +277,8 @@ impl LoadedReview {
         };
         self.pages.busy_with = Some(work);
         let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
-        let settings = self.live.settings.rendering.clone();
+        let settings = self.live.settings.rendering.web.clone();
+        let limits = self.live.settings.rendering.limits();
         let made_for = self.patches().cloned().collect();
         let used_by = self.pages.used_by;
         let working = self.pages.running.run(move |apps| {
@@ -283,6 +287,7 @@ impl LoadedReview {
                 app: &app,
                 used_by,
                 settings: &settings,
+                limits,
                 allowed,
             };
             if work == PageWork::SignIn

@@ -9,15 +9,15 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
-use offleash_core::rendering::web::live::{Listener, LiveEvent};
-use offleash_core::rendering::web::{
-    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
-    find_web_app,
-};
 use offleash_core::running::RunningError;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
+use offleash_core::web_apps::live::{Listener, LiveEvent};
+use offleash_core::web_apps::{
+    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
+    find_web_app,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -318,7 +318,7 @@ fn an_app_starts_only_after_a_yes_and_tells_why_it_stopped() {
 fn an_app_belongs_to_its_repository() {
     let (worktree, other) = (worktree_with_an_app(), worktree_with_one_commit());
     let settings = settings_with(&app_in(worktree.path()));
-    let find = |root| find_web_app(root, &settings.rendering).unwrap();
+    let find = |root| find_web_app(root, &settings.rendering.web).unwrap();
 
     assert_eq!(find(worktree.path()).unwrap().pages, ["/", "/settings"]);
     assert!(find(other.path()).is_none());
@@ -406,7 +406,8 @@ fn app_in_review<'a>(
         },
         app: &settings.rendering.web.apps[0],
         used_by,
-        settings: &settings.rendering,
+        settings: &settings.rendering.web,
+        limits: settings.rendering.limits(),
         allowed,
     }
 }

@@ -7,22 +7,23 @@ use std::time::Duration;
 
 use globset::GlobSet;
 
-use crate::rendering::web::browser::BrowserWindow;
-use crate::rendering::web::connection::Running;
 use crate::running::RunningError;
 use crate::running::copies::{Copy, CopyError, Part};
 use crate::running::programs::find_first;
 use crate::running::server::{Server, find_free_port};
 use crate::running::{Values, make_command, run};
-use crate::settings::{RenderingSettings, WebApp};
+use crate::settings::{Limits, WebApp, WebSettings};
 use crate::version::Version;
+use crate::web_apps::browser::BrowserWindow;
+use crate::web_apps::connection::Running;
 
 /// What stays the same while an app is looked at.
 #[derive(Clone, Copy)]
 pub struct Asked<'a> {
     pub root: &'a Path,
     pub app: &'a WebApp,
-    pub all: &'a RenderingSettings,
+    pub web: &'a WebSettings,
+    pub limits: Limits,
 }
 
 /// Its copy stays in the folder, because installing everything again takes long.
@@ -54,7 +55,7 @@ impl RunningVersion {
             self.server = None;
             return Ok(());
         };
-        let web = &asked.all.web;
+        let web = asked.web;
         let copy = match self.copy.take() {
             Some(copy) => copy,
             None => {
@@ -66,7 +67,7 @@ impl RunningVersion {
         let everything = Part {
             folder: "",
             leave_out: &GlobSet::empty(),
-            largest: asked.all.largest_copy,
+            largest: asked.limits.largest_copy,
         };
         copy.update(asked.root, version, everything)?;
         let app_folder = self.folder.join(&asked.app.folder);
@@ -95,7 +96,7 @@ impl RunningVersion {
 
     fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RunningError> {
         let app = asked.app;
-        let longest = Duration::from_secs(asked.all.web.longest_install_seconds);
+        let longest = Duration::from_secs(asked.web.longest_install_seconds);
         run_step(
             &app.install,
             app,
@@ -110,7 +111,7 @@ impl RunningVersion {
     fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RunningError> {
         let app = asked.app;
         let port = find_free_port().map_err(RunningError::Folder)?;
-        let longest = Duration::from_secs(asked.all.longest_seconds);
+        let longest = Duration::from_secs(asked.limits.longest_seconds);
         let log = self.folder.with_extension("log");
         let values = vec![("{port}", port.to_string())];
         run_step(&app.start, app, app_folder, &values, |name, command| {

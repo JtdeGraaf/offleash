@@ -211,6 +211,22 @@ pub struct RenderingSettings {
     pub web: WebSettings,
 }
 
+/// For every program that runs on the code of the user.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub longest_seconds: u64,
+    pub largest_copy: u64,
+}
+
+impl RenderingSettings {
+    pub fn limits(&self) -> Limits {
+        Limits {
+            longest_seconds: self.longest_seconds,
+            largest_copy: self.largest_copy,
+        }
+    }
+}
+
 /// Pages of web apps, before and now. Both versions run at the same time.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

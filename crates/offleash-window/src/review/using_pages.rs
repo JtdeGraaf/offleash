@@ -9,10 +9,10 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 use offleash_core::comments::{PagePlace, Side};
-use offleash_core::rendering::web::live::PageSize;
-use offleash_core::rendering::web::{AppInReview, AskedPage, LiveAnswer, Sides};
 use offleash_core::running::RunningError;
 use offleash_core::settings::PageWidth;
+use offleash_core::web_apps::live::PageSize;
+use offleash_core::web_apps::{AppInReview, AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -82,10 +82,11 @@ impl LoadedReview {
         };
         self.pages.used = Some(UsedPages::Opening);
         let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
-        let settings = self.live.settings.rendering.clone();
+        let settings = self.live.settings.rendering.web.clone();
+        let limits = self.live.settings.rendering.limits();
         let size = PageSize {
-            width: settings.web.width as f32,
-            height: settings.web.height as f32,
+            width: settings.width as f32,
+            height: settings.height as f32,
         };
         let asked = AskedPage {
             page,
@@ -101,6 +102,7 @@ impl LoadedReview {
                 app: &app,
                 used_by,
                 settings: &settings,
+                limits,
                 allowed,
             };
             apps.open_live(review, &asked, listeners)
@@ -306,10 +308,11 @@ impl LoadedReview {
         };
         let page = app.page_at(&page.read(cx).address).to_owned();
         let (app, side) = (app.clone(), open.marked);
-        let settings = self.live.settings.rendering.clone();
+        let settings = self.live.settings.rendering.web.clone();
+        let limits = self.live.settings.rendering.limits();
         let (running, used_by) = (&self.pages.running, self.pages.used_by);
-        let opening =
-            running.run(move |apps| apps.open_window(&app, used_by, &settings, side, &page));
+        let opening = running
+            .run(move |apps| apps.open_window(&app, used_by, &settings, limits, side, &page));
         cx.spawn(async move |review, cx| {
             if let Err(error) = opening.await {
                 let _ = review.update(cx, |review, cx| {

@@ -17,8 +17,8 @@ use gpui_kit::{
     Styled as _, StyledImage as _, SvgRenderer, Task, Window, canvas, div, img,
     prelude::FluentBuilder as _, px,
 };
-use offleash_core::rendering::web::elements::{Pointed, Target};
-use offleash_core::rendering::web::live::{
+use offleash_core::web_apps::elements::{Pointed, Target};
+use offleash_core::web_apps::live::{
     Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
 };
 use rust_i18n::t;

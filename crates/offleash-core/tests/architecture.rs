@@ -115,6 +115,20 @@ fn only_the_list_of_parsers_names_a_language() {
     assert_only_in(CORE, pattern, &["language.rs"]);
 }
 
+/// Both open the code of the user in other programs, but a change to one never has to think of the other.
+#[test]
+fn pictures_and_web_apps_do_not_know_each_other() {
+    let pictures = ["rendering.rs", "rendering/job.rs", "rendering/renderer.rs"];
+    assert_only_in(CORE, r"\brendering::", &pictures);
+    let names_web = |source: &Source| {
+        let is_own = source.path.starts_with("web_apps");
+        !is_own && source.code.contains("web_apps::")
+    };
+    let others = read_sources(CORE).into_iter().filter(names_web);
+    let others: Vec<String> = others.map(|source| source.path).collect();
+    assert_eq!(others, [""; 0]);
+}
+
 /// A type of file only gets the content. Reading, comparing and showing is the same for all of them.
 #[test]
 fn file_types_stay_apart_from_the_rest() {

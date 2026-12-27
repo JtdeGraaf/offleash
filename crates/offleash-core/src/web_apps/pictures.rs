@@ -14,12 +14,12 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rendering::web::connection::{Answer, Connection, Event, Running, lock};
-use crate::rendering::web::elements::script_for;
-use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
 use crate::running::RunningError;
 use crate::running::failed;
 use crate::settings::WebSettings;
+use crate::web_apps::connection::{Answer, Connection, Event, Running, lock};
+use crate::web_apps::elements::script_for;
+use crate::web_apps::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
 
 /// In milliseconds on the clock of the page.
 const TIME_TO_LOAD: u32 = 15_000;
