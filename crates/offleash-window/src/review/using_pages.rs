@@ -1,0 +1,151 @@
+//! Lets the user use a page of a web app, before and now, instead of looking at its picture.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+};
+use offleash_core::rendering::RenderingError;
+use offleash_core::rendering::web::{LiveAnswer, Sides};
+use rust_i18n::t;
+
+use crate::error_text::ErrorText as _;
+use crate::review::live_page::{ShownPage, listen};
+use crate::review::loaded::LoadedReview;
+use crate::review::pages::Shown;
+
+pub(super) enum UsedPages {
+    Opening,
+    Open(OpenPages),
+    Problem(SharedString),
+}
+
+pub(super) struct OpenPages {
+    /// Null for a version that has no such app.
+    sides: Sides<Option<Entity<ShownPage>>>,
+}
+
+impl OpenPages {
+    fn all(&self) -> impl Iterator<Item = &Entity<ShownPage>> {
+        self.sides.before.iter().chain(&self.sides.now)
+    }
+}
+
+impl LoadedReview {
+    pub(super) fn use_page(&mut self, page: String, cx: &mut Context<Self>) {
+        let Some(app) = self.pages.app.clone() else {
+            return;
+        };
+        self.pages.used = Some(UsedPages::Opening);
+        let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
+        let settings = self.live.settings.rendering.clone();
+        let size = (settings.web.width, settings.web.height);
+        let (before, news_before) = listen(cx.svg_renderer());
+        let (now, news_now) = listen(cx.svg_renderer());
+        let opening = self.pages.running.run(move |apps| {
+            let listeners = Sides { before, now };
+            let code = source.compared();
+            apps.open_live(code, &app, &settings, allowed, &page, listeners)
+        });
+        cx.spawn(async move |review, cx| {
+            let answer: Result<LiveAnswer, RenderingError> = opening.await;
+            let _ = review.update(cx, |review, cx| {
+                // The user can have closed it again.
+                if !matches!(review.pages.used, Some(UsedPages::Opening)) {
+                    return;
+                }
+                review.pages.used = match answer {
+                    Ok(LiveAnswer::Opened(sides)) => {
+                        let mut show = |page: Option<_>, news| {
+                            page.map(|page| cx.new(|cx| ShownPage::new(page, news, size, cx)))
+                        };
+                        let sides = Sides {
+                            before: show(sides.before, news_before),
+                            now: show(sides.now, news_now),
+                        };
+                        for page in sides.before.iter().chain(&sides.now) {
+                            cx.observe(page, |_, _, cx| cx.notify()).detach();
+                        }
+                        Some(UsedPages::Open(OpenPages { sides }))
+                    }
+                    Ok(LiveAnswer::NeedsTrust(trust)) => {
+                        review.pages.forget(cx);
+                        review.pages.shown = Shown::Question(trust);
+                        None
+                    }
+                    Err(error) => Some(UsedPages::Problem(error.text().into())),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn stop_using_pages(&mut self, cx: &mut Context<Self>) {
+        self.pages.used = None;
+        cx.notify();
+    }
+
+    /// Takes the whole place of the start page. Null while the user uses no page.
+    pub(super) fn show_used_pages(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let used = self.pages.used.as_ref()?;
+        let close = show_action("close pages", t!("pages.close").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.stop_using_pages(cx)));
+        let bar = div().flex().items_center().gap_4().child(close);
+        let shown = match used {
+            UsedPages::Opening => bar.child(t!("pages.opening").to_string()),
+            UsedPages::Problem(reason) => bar.child(
+                div()
+                    .text_color(cx.theme().danger)
+                    .whitespace_normal()
+                    .child(reason.clone()),
+            ),
+            UsedPages::Open(open) => {
+                let back = show_action("page back", t!("pages.back").to_string());
+                let back = back.on_click(cx.listener(|review, _, _, cx| {
+                    if let Some(UsedPages::Open(open)) = &review.pages.used {
+                        open.all().for_each(|page| page.read(cx).go_back());
+                    }
+                }));
+                let OpenPages { sides } = open;
+                let before = sides.before.iter();
+                let before = before.map(|page| show_used_side(&t!("preview.before"), page, cx));
+                let now = sides.now.iter();
+                let now = now.map(|page| show_used_side(&t!("preview.now"), page, cx));
+                let sides = div().flex().items_start().gap_4().w_full();
+                let sides = sides.children(before).children(now);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(bar.child(back))
+                    .child(sides)
+            }
+        };
+        let around = div().id("used pages").size_full().overflow_y_scroll();
+        Some(around.text_sm().p_4().child(shown).into_any_element())
+    }
+}
+
+fn show_used_side(title: &str, page: &Entity<ShownPage>, cx: &Context<LoadedReview>) -> Div {
+    let quiet = cx.theme().muted_foreground;
+    let title = div().flex_none().text_color(quiet).child(title.to_owned());
+    let shown = page.read(cx);
+    let address = shown.address.clone();
+    let address = div().flex_1().min_w_0().truncate().child(address);
+    let heading = div().flex().items_center().gap_2();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(heading.child(title).child(address))
+        .child(page.clone())
+}
+
+fn show_action(id: &'static str, text: String) -> Button {
+    Button::new(id).link().xsmall().label(text)
+}

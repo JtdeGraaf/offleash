@@ -4,6 +4,7 @@ mod comparing;
 mod groups;
 mod links;
 mod live;
+mod live_page;
 mod loaded;
 mod marks;
 mod moved;
@@ -19,6 +20,7 @@ mod searching;
 mod since_comments;
 mod stepping;
 mod summary;
+mod using_pages;
 mod view;
 
 use std::path::{Path, PathBuf};

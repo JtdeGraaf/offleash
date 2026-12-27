@@ -348,6 +348,16 @@ pages:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
     en: "The code changed. Make them again"
+  use:
+    en: "Use this page"
+  opening:
+    en: "Opening the page before and now…"
+  close:
+    en: "Back to the review"
+  back:
+    en: "Previous page"
+  stopped:
+    en: "The browser stopped. Go back to the review, and open the page again."
   sign_in:
     en: "Sign in to the app…"
   signing_in:

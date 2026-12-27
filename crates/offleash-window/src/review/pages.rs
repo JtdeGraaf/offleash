@@ -18,6 +18,7 @@ use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::overview::show_section;
 use crate::review::rendering::Pictures;
+use crate::review::using_pages::UsedPages;
 
 /// All reviews share them, because two of them can't use the same copy at the same time.
 struct SharedWebApps(Rc<BackgroundStore<WebApps>>);
@@ -26,10 +27,12 @@ impl Global for SharedWebApps {}
 
 pub(super) struct ShownPages {
     /// Null when the user set up no app for this repository, or until that is known.
-    app: Option<WebApp>,
-    running: Rc<BackgroundStore<WebApps>>,
+    pub(super) app: Option<WebApp>,
+    pub(super) running: Rc<BackgroundStore<WebApps>>,
     busy_with: Option<PageWork>,
-    shown: Shown,
+    pub(super) shown: Shown,
+    /// Null while the user only looks.
+    pub(super) used: Option<UsedPages>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +41,7 @@ enum PageWork {
     SignIn,
 }
 
-enum Shown {
+pub(super) enum Shown {
     Nothing,
     /// With what the changes were when these were made.
     Pages(Vec<(String, Pictures)>, Vec<String>),
@@ -58,6 +61,7 @@ impl ShownPages {
             running: cx.global::<SharedWebApps>().0.clone(),
             busy_with: None,
             shown: Shown::Nothing,
+            used: None,
         }
     }
 
@@ -142,7 +146,16 @@ impl LoadedReview {
             Shown::Pages(pages, _) => {
                 let height = px(self.live.settings.rendering.shown_height as f32);
                 let pages = pages.iter().map(|(page, pictures)| {
-                    let name = div().child(page.clone());
+                    let used_page = page.clone();
+                    let use_it = Button::new(SharedString::from(format!("use page {page}")))
+                        .link()
+                        .xsmall()
+                        .label(t!("pages.use").to_string())
+                        .on_click(cx.listener(move |review, _, _, cx| {
+                            review.use_page(used_page.clone(), cx);
+                        }));
+                    let name = div().flex().items_center().gap_2();
+                    let name = name.child(page.clone()).child(use_it);
                     div()
                         .flex()
                         .flex_col()
