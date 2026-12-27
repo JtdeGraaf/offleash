@@ -1,0 +1,182 @@
+mod repository;
+
+use std::fs;
+use std::path::Path;
+
+use offleash_core::changes::read_changes;
+use offleash_core::previews::Picture;
+use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings};
+use offleash_core::settings::{Settings, SettingsFile};
+use offleash_core::trust::Trust;
+use offleash_core::version::{Compared, Version};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use repository::{commit, run_git, worktree_with_one_commit};
+
+/// Git is on every PC that runs the tests. It writes the difference between two files as if it was a picture.
+#[test]
+fn a_file_is_rendered_as_it_was_and_as_it_is_now() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/shop.thing"), "new shop").unwrap();
+    fs::write(root.join("game/new.thing"), "brand new").unwrap();
+    fs::remove_file(root.join("game/old.thing")).unwrap();
+    let settings = settings_with(renderer(&json!({ "projectWith": "game.txt" })));
+    let mut renderings = Renderings::default();
+
+    let mut render = |path| {
+        let rendered = render(&mut renderings, root, path, &settings);
+        let Rendered { before, now } = rendered.unwrap();
+        [before, now].map(|picture| picture.map(added_line))
+    };
+
+    assert_eq!(
+        render("game/shop.thing"),
+        [Some("+shop"), Some("+new shop")].map(own)
+    );
+    assert_eq!(
+        render("game/new.thing"),
+        [None, Some("+brand new")].map(own)
+    );
+    assert_eq!(render("game/old.thing"), [Some("+old"), None].map(own));
+    fs::write(root.join("game/shop.thing"), "newest shop").unwrap();
+    assert_eq!(
+        render("game/shop.thing"),
+        [Some("+shop"), Some("+newest shop")].map(own)
+    );
+}
+
+#[test]
+fn the_reader_is_told_why_there_is_no_picture() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/shop.thing"), "new").unwrap();
+    let mut renderings = Renderings::default();
+    let mut render = |renderer: Value| {
+        let settings = settings_with(renderer);
+        render(&mut renderings, root, "game/shop.thing", &settings).unwrap_err()
+    };
+    let with = |name: &str, value: Value| {
+        let mut changed = renderer(&json!("folder"));
+        changed[name] = value;
+        changed
+    };
+
+    let missing = render(with("programs", json!(["not-on-this-pc"])));
+    assert!(matches!(missing, RenderingError::NotInstalled(name) if name == "test"));
+    let homeless = render(with("copies", json!({ "projectWith": "none.txt" })));
+    assert!(matches!(homeless, RenderingError::NoProject(name) if name == "none.txt"));
+    // Also the second time, because it was never prepared.
+    for _ in 0..2 {
+        let not_prepared = render(with("prepare", json!(["not-a-command"])));
+        assert!(matches!(not_prepared, RenderingError::Failed(..)));
+    }
+    let failed = render(with("arguments", json!(["not-a-command"])));
+    assert!(matches!(failed, RenderingError::Failed(..)));
+    let empty = render(with("arguments", json!(["--version"])));
+    assert!(matches!(empty, RenderingError::Failed(_, said) if said.starts_with("git version")));
+}
+
+#[test]
+fn nothing_is_opened_before_the_user_says_yes() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/shop.thing"), "new").unwrap();
+    // It would fail when it was asked.
+    let mut never = renderer(&json!("folder"));
+    never["arguments"] = json!(["not-a-command"]);
+    let settings = settings_with(never);
+    let mut renderings = Renderings::default();
+
+    for allowed in [None, Some(Trust::WorkOfOthers)] {
+        let answer = ask(&mut renderings, root, "game/shop.thing", &settings, allowed);
+        assert!(matches!(answer, Ok(Answer::NeedsTrust(Trust::NotGiven))));
+    }
+    let answer = ask(&mut renderings, root, "beside.txt", &settings, None);
+    assert!(matches!(answer, Ok(Answer::NoRenderer)));
+}
+
+fn worktree_with_a_shop() -> TempDir {
+    let worktree = worktree_with_one_commit();
+    let root = worktree.path();
+    fs::create_dir(root.join("game")).unwrap();
+    for (name, text) in [
+        ("game.txt", "game"),
+        ("shop.thing", "shop"),
+        ("old.thing", "old"),
+    ] {
+        fs::write(root.join("game").join(name), text).unwrap();
+    }
+    commit(root);
+    run_git(root, &["switch", "--quiet", "--create", "work"]);
+    fs::write(root.join("beside.txt"), "beside").unwrap();
+    worktree
+}
+
+fn renderer(copies: &Value) -> Value {
+    // An alias, because git itself stops with 1 when files differ.
+    let compare =
+        "alias.render=!f() { git diff --no-index --output=\"$1\" /dev/null \"$2\" || true; }; f";
+    json!({
+        "isOn": true,
+        "programs": ["git"],
+        "files": ["*.thing"],
+        "copies": copies,
+        "leaveOut": [],
+        "prepare": ["--version"],
+        "arguments": ["-c", compare, "render", "{picture}", "{file}"],
+    })
+}
+
+fn settings_with(renderer: Value) -> Settings {
+    let data = TempDir::new().unwrap();
+    let own = json!({ "rendering": { "renderers": { "test": renderer } } });
+    fs::write(data.path().join("settings.json"), own.to_string()).unwrap();
+    SettingsFile::in_folder(data.path()).read().unwrap()
+}
+
+/// With a yes from the user.
+fn render(
+    renderings: &mut Renderings,
+    root: &Path,
+    path: &str,
+    settings: &Settings,
+) -> Result<Rendered, RenderingError> {
+    match ask(renderings, root, path, settings, Some(Trust::NotGiven))? {
+        Answer::Rendered(rendered) => Ok(rendered),
+        _ => panic!("{path} was not rendered"),
+    }
+}
+
+fn ask(
+    renderings: &mut Renderings,
+    root: &Path,
+    path: &str,
+    settings: &Settings,
+    allowed: Option<Trust>,
+) -> Result<Answer, RenderingError> {
+    let data = TempDir::new().unwrap();
+    let version = Version::Worktree;
+    let code = Compared {
+        root,
+        version: &version,
+        base: "main",
+    };
+    let changes = read_changes(root, &version, "main", settings).unwrap();
+    let change = changes.iter().find(|change| change.path == path).unwrap();
+    renderings.render(code, data.path(), change, &settings.rendering, allowed)
+}
+
+fn added_line(picture: Picture) -> String {
+    let text = String::from_utf8(picture.content).unwrap();
+    let mut lines = text.lines().filter(|line| line.starts_with('+'));
+    lines
+        .find(|line| !line.starts_with("+++"))
+        .unwrap()
+        .to_owned()
+}
+
+fn own(text: Option<&str>) -> Option<String> {
+    text.map(str::to_owned)
+}
