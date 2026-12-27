@@ -155,6 +155,10 @@
         "--no-first-run", "--disable-background-mode", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--new-window", "{address}"
       ],
+      "liveArguments": [
+        "--headless=new", "--disable-gpu", "--no-first-run", "--user-data-dir={profile}",
+        "--host-resolver-rules=MAP {site} {server}", "--window-size={width},{height}", "about:blank"
+      ],
       "longestSignInSeconds": 900,
       "longestInstallSeconds": 600,
       "keptFolders": ["node_modules"],

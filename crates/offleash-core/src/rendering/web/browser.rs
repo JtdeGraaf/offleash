@@ -1,19 +1,23 @@
 //! Opens the browser of the user, for pictures, to sign in, or for pages to use.
 
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use std::{fs, io};
 
 use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::programs::find_first;
 use crate::rendering::running::{failed, make_command, run};
 use crate::rendering::server::Server;
+use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::version::Asked;
 
 /// The folder in which the browser remembers the user.
 const PROFILE: &str = "browser";
+/// The browser makes them again. The last one belongs to a browser that runs.
+const NOT_COPIED: [&str; 4] = ["Cache", "Code Cache", "GPUCache", "lockfile"];
+
 /// The one of the user, with a memory of its own for each app.
 pub struct Browser<'a> {
     pub folder: PathBuf,
@@ -41,6 +45,24 @@ impl Browser<'_> {
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
         self.open(server, page, &web.sign_in_arguments, longest)?;
         Ok(())
+    }
+
+    /// A page that the user can use. `version` keeps the memories of both versions apart, because they run at the same time.
+    /// Each starts with a copy of the one in which the user signed in.
+    pub fn open_live(
+        &self,
+        server: &Server,
+        page: &str,
+        version: &str,
+        listen: Listener,
+    ) -> Result<LivePage, RenderingError> {
+        let web = &self.asked.all.web;
+        let profile = format!("{PROFILE}-{version}");
+        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+            .map_err(RenderingError::Folder)?;
+        let (name, command) = self.command(server, page, &web.live_arguments, &profile)?;
+        let size = (web.width, web.height);
+        LivePage::open(&name, command, &self.address_of(page), size, listen)
     }
 
     /// The name of the browser, and what it says.
@@ -93,6 +115,31 @@ impl Browser<'_> {
     }
 }
 
+/// Replaces the last copy. Without a first one, the browser starts with an empty memory.
+fn copy_profile(from: &Path, to: &Path) -> io::Result<()> {
+    if to.exists() {
+        fs::remove_dir_all(to)?;
+    }
+    if !from.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, name) = (entry.file_type()?, entry.file_name());
+        if NOT_COPIED.iter().any(|left_out| name == *left_out) {
+            continue;
+        }
+        // A link only tells which browser uses it.
+        if kind.is_dir() {
+            copy_profile(&entry.path(), &to.join(name))?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), to.join(name))?;
+        }
+    }
+    Ok(())
+}
+
 /// The name and port of an address.
 fn site_of(address: &str) -> String {
     let site = address.split_once("://").map_or(address, |(_, site)| site);
@@ -107,6 +154,27 @@ fn site_of(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_copy_of_a_profile_has_nothing_of_the_last_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+        fs::create_dir_all(from.join("Default/Cache")).unwrap();
+        fs::write(from.join("Default/Cache/big"), "").unwrap();
+        fs::write(from.join("Default/Cookies"), "signed in").unwrap();
+        copy_profile(&from, &to).unwrap();
+        fs::write(to.join("Default/Other"), "").unwrap();
+
+        copy_profile(&from, &to).unwrap();
+
+        let names = fs::read_dir(to.join("Default")).unwrap();
+        let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, ["Cookies"]);
+        assert_eq!(
+            fs::read_to_string(to.join("Default/Cookies")).unwrap(),
+            "signed in"
+        );
+    }
 
     #[test]
     fn a_site_has_a_name_and_a_port() {
