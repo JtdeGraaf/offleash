@@ -21,9 +21,9 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::overview::show_section_with;
-use crate::review::rendering::Pictures;
 use crate::review::using_pages::UsedPages;
+use crate::sections::show_section_with;
+use crate::side_by_side::Pictures;
 
 /// All reviews share them, because two of them can't use the same copy at the same time.
 struct SharedWebApps(Rc<BackgroundStore<WebApps>>);

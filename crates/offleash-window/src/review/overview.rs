@@ -17,6 +17,7 @@ use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
+use crate::sections::show_section;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
 /// Longer lines are hard to follow from the name to the counts.
@@ -285,30 +286,6 @@ impl LoadedReview {
             .update(cx, |panel, cx| panel.choose_comments(window, cx));
         cx.notify();
     }
-}
-
-pub(super) fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
-    show_section_with(title, None, cx)
-}
-
-/// With something to do beside the title.
-pub(super) fn show_section_with(
-    title: String,
-    work: Option<Button>,
-    cx: &Context<LoadedReview>,
-) -> Div {
-    div().flex().flex_col().w_full().child(
-        div()
-            .flex()
-            .gap_4()
-            .pb_1()
-            .mb_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .text_color(cx.theme().muted_foreground)
-            .child(title)
-            .children(work),
-    )
 }
 
 fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {

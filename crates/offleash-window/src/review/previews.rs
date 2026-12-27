@@ -9,9 +9,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, Img, IntoElement, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Context, Div, Entity, Image, ImageFormat, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::git::GitError;
 use offleash_core::previews::{
@@ -25,9 +24,8 @@ use crate::error_text::ErrorText as _;
 use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
 use crate::review::parts::show_parts;
+use crate::side_by_side::show_box;
 
-/// How strong the background of a picture is. Both dark and light pictures stand out on it.
-const BACKGROUND_STRENGTH: f32 = 0.35;
 /// Width and height.
 const THUMBNAIL_REMS: (f32, f32) = (9., 6.);
 const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
@@ -346,59 +344,6 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
 
 fn heading_of(title: &str, file: &ShownFile) -> String {
     format!("{title} · {}", text_for_size(file.size))
-}
-
-/// A picture as high as its place, with a title above it.
-pub(super) fn show_side(title: String, picture: Div, cx: &App) -> Div {
-    let title = div().text_color(cx.theme().muted_foreground).child(title);
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .child(title)
-        .child(picture.flex_1().min_h_0())
-}
-
-/// Null while the picture is being read.
-pub(super) fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
-    show_around(image.map(show_picture), cx)
-}
-
-/// Also makes a picture larger than it is.
-pub(super) fn show_large_box(image: Arc<Image>, cx: &App) -> Div {
-    show_around(Some(show_picture(image).size_full()), cx)
-}
-
-fn show_around(picture: Option<Img>, cx: &App) -> Div {
-    let background = cx.theme().muted_foreground.opacity(BACKGROUND_STRENGTH);
-    div()
-        .relative()
-        .rounded(cx.theme().radius)
-        .bg(background)
-        // On its own layer the picture can't make its box larger.
-        .child(
-            div()
-                .absolute()
-                .inset_2()
-                .flex()
-                .items_center()
-                .justify_center()
-                .children(picture),
-        )
-}
-
-/// As large as fits, and never larger than it is.
-fn show_picture(image: Arc<Image>) -> Img {
-    img(image)
-        .max_w_full()
-        .max_h_full()
-        .object_fit(ObjectFit::Contain)
-        .with_fallback(|| {
-            let text = t!("preview.not_a_picture").to_string();
-            div().child(text).into_any_element()
-        })
 }
 
 fn show_in_folder(path: &str, file: PathBuf) -> Button {

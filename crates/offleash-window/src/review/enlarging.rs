@@ -9,7 +9,7 @@ use gpui_kit::{
 use rust_i18n::t;
 
 use crate::review::loaded::LoadedReview;
-use crate::review::previews::{show_large_box, show_side};
+use crate::side_by_side::{show_large_box, show_side};
 
 /// Which picture, so a new one takes its place when the file changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
