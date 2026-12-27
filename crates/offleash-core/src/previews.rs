@@ -6,6 +6,7 @@
 
 mod content;
 mod picture;
+pub mod tree;
 
 use std::path::Path;
 
