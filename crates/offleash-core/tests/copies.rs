@@ -47,6 +47,35 @@ fn a_copy_has_the_wanted_files_of_that_version_and_follows_the_worktree() {
 }
 
 #[test]
+fn a_copy_can_move_to_another_commit() {
+    let worktree = worktree_with_one_commit();
+    let (root, folder) = (worktree.path(), TempDir::new().unwrap());
+    let mut copy = Copy::new(folder.path().to_owned());
+    let all = GlobSet::empty();
+    for text in ["one", "two"] {
+        // Just as long as the one before it.
+        write(root, "notes.txt", text);
+        commit(root);
+        let version = Version::of_branch(root, "main").unwrap();
+        assert!(copy.update(root, &version, part("", &all)).unwrap());
+
+        assert_eq!(read_all(&copy), [format!("notes.txt: {text}")]);
+    }
+}
+
+#[test]
+fn packages_stay_when_a_folder_is_used_again() {
+    let folder = TempDir::new().unwrap();
+    write(folder.path(), "app/old.js", "old");
+    write(folder.path(), "app/node_modules/react/index.js", "react");
+
+    let kept = ["node_modules".to_owned()];
+    let copy = Copy::in_used_folder(folder.path().to_owned(), &kept).unwrap();
+
+    assert_eq!(read_all(&copy), ["app/node_modules/react/index.js: react"]);
+}
+
+#[test]
 fn too_much_is_not_copied() {
     let worktree = worktree_with_one_commit();
     let (root, folder) = (worktree.path(), TempDir::new().unwrap());
