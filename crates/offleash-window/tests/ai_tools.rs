@@ -208,7 +208,7 @@ fn an_ai_tool_arranges_the_groups() {
         ),
         "Groups saved: 1. Changed files that are not in them: 1."
     );
-    let arranged = "1. (settings)\n   notes.txt\n2. Pages first (arranged by an AI tool)\n   Look at the name\n   src/Store.java\n   src/Page.java\n";
+    let arranged = "1. Pages first (arranged by an AI tool)\n   Look at the name\n   src/Store.java\n   src/Page.java\n2. (settings)\n   notes.txt\n";
     let shown = tool.call("get_groups", &place);
     assert_eq!(shown, arranged);
 
