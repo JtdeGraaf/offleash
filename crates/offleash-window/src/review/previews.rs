@@ -1,4 +1,4 @@
-//! Pictures as they were and as they are now, and the size of other files without text.
+//! What files show besides their lines: pictures, what changed in a scene, and the size of other files without text.
 
 use std::collections::HashMap;
 use std::mem::take;
@@ -14,13 +14,14 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::git::GitError;
-use offleash_core::previews::{Preview, PreviewedFile, read_preview};
+use offleash_core::previews::{PartChange, Preview, PreviewedFile, has_tree, read_preview};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::comments::BetweenCode;
 use crate::error_text::ErrorText as _;
 use crate::review::loaded::LoadedReview;
+use crate::review::parts::show_parts;
 
 /// How strong the background of a picture is. Both dark and light pictures stand out on it.
 const BACKGROUND_STRENGTH: f32 = 0.35;
@@ -39,7 +40,13 @@ struct KnownPreview {
     shown: Option<Result<ShownPreview, SharedString>>,
 }
 
-struct ShownPreview {
+enum ShownPreview {
+    Files(ShownFiles),
+    /// Null when the file can't be read.
+    Tree(Option<Vec<PartChange>>),
+}
+
+struct ShownFiles {
     before: Option<ShownFile>,
     now: Option<ShownFile>,
 }
@@ -51,22 +58,25 @@ struct ShownFile {
 }
 
 impl Previews {
-    /// Null while it is being read, and when that failed.
-    fn find(&self, path: &str) -> Option<&ShownPreview> {
-        self.0.get(path)?.shown.as_ref()?.as_ref().ok()
+    /// Null while it is being read, when that failed, and for a file with parts.
+    fn find_files(&self, path: &str) -> Option<&ShownFiles> {
+        match self.0.get(path)?.shown.as_ref()?.as_ref().ok()? {
+            ShownPreview::Files(files) => Some(files),
+            ShownPreview::Tree(_) => None,
+        }
     }
 
     /// Pictures stay in memory until they are let go of.
     pub(super) fn forget_all(&mut self, cx: &mut App) {
         for known in take(&mut self.0).into_values() {
-            if let Some(Ok(preview)) = known.shown {
-                preview.forget(cx);
+            if let Some(Ok(ShownPreview::Files(files))) = known.shown {
+                files.forget(cx);
             }
         }
     }
 }
 
-impl ShownPreview {
+impl ShownFiles {
     fn has_picture(&self) -> bool {
         let mut files = self.before.iter().chain(&self.now);
         files.any(|file| file.image.is_some())
@@ -82,10 +92,12 @@ impl ShownPreview {
 
 impl From<Preview> for ShownPreview {
     fn from(preview: Preview) -> Self {
-        let Preview::Files { before, now } = preview;
-        Self {
-            before: before.map(ShownFile::from),
-            now: now.map(ShownFile::from),
+        match preview {
+            Preview::Files { before, now } => Self::Files(ShownFiles {
+                before: before.map(ShownFile::from),
+                now: now.map(ShownFile::from),
+            }),
+            Preview::Tree(changes) => Self::Tree(changes),
         }
     }
 }
@@ -120,9 +132,9 @@ impl RenderOnce for Thumbnail {
 impl LoadedReview {
     fn show_thumbnail(&mut self, path: String, cx: &mut Context<Self>) -> Button {
         self.read_preview_of(&path, cx);
-        let preview = self.previews.find(&path);
+        let files = self.previews.find_files(&path);
         // Of a deleted one there is only the old picture.
-        let file = preview.and_then(|preview| preview.now.as_ref().or(preview.before.as_ref()));
+        let file = files.and_then(|files| files.now.as_ref().or(files.before.as_ref()));
         let picture = file.and_then(|file| file.image.clone());
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         Button::new(SharedString::from(format!("thumbnail {path}")))
@@ -149,6 +161,11 @@ impl LoadedReview {
     ) -> Vec<BetweenCode> {
         let paths = state.read(cx).files().iter().map(|file| file.path());
         let previewed = paths.filter(|path| self.live.previewed_paths.contains(path.as_str()));
+        // The parts tell about the whole change, so they don't fit with only the new lines.
+        let previewed = previewed.filter(|path| {
+            let has_tree = has_tree(path, &self.live.settings.previews);
+            !has_tree || self.live.only_new_on_page(path).is_none()
+        });
         previewed
             .map(|path| {
                 let (review, path) = (cx.entity(), path.clone());
@@ -165,28 +182,31 @@ impl LoadedReview {
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         self.read_preview_of(path, cx);
-        let height = px(self.live.settings.previews.height as f32);
+        let settings = &self.live.settings.previews;
+        let height = px(settings.height as f32);
         let known = self.previews.0.get(path.as_str());
         let content = match known.and_then(|known| known.shown.as_ref()) {
+            None if has_tree(path, settings) => div(),
             // As high as a picture, so the code below it stays in place.
             None => div().h(height),
             Some(Err(reason)) => div().child(reason.clone()),
-            Some(Ok(preview)) => {
-                let before = preview.before.as_ref();
-                let now = preview.now.as_ref();
+            Some(Ok(ShownPreview::Tree(None))) => div().child(t!("preview.no_parts").to_string()),
+            Some(Ok(ShownPreview::Tree(Some(parts)))) => {
+                show_parts(path, parts, settings.most_parts, cx)
+            }
+            Some(Ok(ShownPreview::Files(files))) => {
+                let before = files.before.as_ref();
+                let now = files.now.as_ref();
                 div()
                     .flex()
                     .gap_4()
-                    .when(preview.has_picture(), |files| files.h(height))
+                    .when(files.has_picture(), |shown| shown.h(height))
                     .children(before.map(|file| show_file(&t!("preview.before"), file, cx)))
                     .children(now.map(|file| show_file(&t!("preview.now"), file, cx)))
             }
         };
-        let is_on_disk = self.is_live()
-            && self
-                .previews
-                .find(path)
-                .is_some_and(|one| one.now.is_some());
+        let files = self.previews.find_files(path);
+        let is_on_disk = self.is_live() && files.is_some_and(|files| files.now.is_some());
         let file = self.live.source.root.join(path.as_str());
         div()
             .flex()
@@ -252,7 +272,7 @@ impl LoadedReview {
                 Err(text.to_string().into())
             }
         };
-        if let Some(Ok(earlier)) = known.shown.replace(shown) {
+        if let Some(Ok(ShownPreview::Files(earlier))) = known.shown.replace(shown) {
             earlier.forget(cx);
         }
         cx.notify();

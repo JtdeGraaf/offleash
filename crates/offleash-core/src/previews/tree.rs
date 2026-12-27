@@ -19,6 +19,8 @@ pub struct Part {
     pub parent: Option<usize>,
     pub line: usize,
     pub properties: Vec<(String, String)>,
+    /// The part itself is in another file, so only what is in it can be told.
+    pub is_elsewhere: bool,
 }
 
 /// What a reader sees of one part.
@@ -139,7 +141,8 @@ impl<'a> Comparison<'a> {
         let parent = self.pairs[part.parent?]?;
         self.find_only(|old| {
             let is_same = old.kind == part.kind && old.properties == part.properties;
-            old.parent == Some(parent) && is_same
+            let is_known = !old.is_elsewhere && !part.is_elsewhere;
+            old.parent == Some(parent) && is_same && is_known
         })
     }
 
@@ -158,6 +161,7 @@ impl<'a> Comparison<'a> {
             compare_properties(&self.before.0[old], part)
         });
         let fate = match old {
+            _ if part.is_elsewhere => PartFate::Same,
             None => PartFate::New,
             Some(old) if self.is_moved(part, old) => PartFate::Moved(self.before.path_to(old)),
             Some(_) if properties.is_empty() => PartFate::Same,
@@ -180,9 +184,14 @@ impl<'a> Comparison<'a> {
     fn tell_gone(&self, parent: Option<usize>, depth: usize, changes: &mut Vec<PartChange>) {
         let gone = self.before.parts_in(parent);
         let gone = gone.filter(|number| self.is_gone[*number]);
-        changes.extend(gone.map(|number| {
-            PartChange::new(&self.before.0[number], depth, PartFate::Gone, Vec::new())
-        }));
+        for number in gone {
+            let part = &self.before.0[number];
+            if part.is_elsewhere {
+                self.tell_gone(Some(number), depth, changes);
+            } else {
+                changes.push(PartChange::new(part, depth, PartFate::Gone, Vec::new()));
+            }
+        }
     }
 
     fn is_moved(&self, part: &Part, old: usize) -> bool {
@@ -275,6 +284,7 @@ mod tests {
                 parent: around.last().copied(),
                 line: number + 1,
                 properties,
+                is_elsewhere: kind == "elsewhere",
             });
             around.push(number);
         }
@@ -373,6 +383,22 @@ mod tests {
             [
                 "Root Same 1",
                 "  Heading Moved(\"Root/Rows\") 3 name:Title>Heading size:1>2",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_in_another_file_is_only_there_for_what_is_in_it() {
+        let before = "Panel Root\n  elsewhere Bar\n    Label Title\n    Label Old";
+        let now = "Panel Root\n  elsewhere Bar/Row\n    Label Title";
+
+        assert_eq!(
+            tell(before, now),
+            [
+                "Root Same 1",
+                "  Bar/Row Same 2",
+                "    Title Moved(\"Root/Bar\") 3",
+                "  Old Gone 4",
             ]
         );
     }

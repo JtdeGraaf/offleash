@@ -174,6 +174,8 @@ pub struct MovedCodeSettings {
 pub struct PreviewSettings {
     /// Of a picture between the code. Smaller ones are not made larger.
     pub height: usize,
+    /// Of a file with parts in parts, such as a scene.
+    pub most_parts: usize,
     /// By the names in `previews.rs`.
     pub types: HashMap<String, PreviewedType>,
 }

@@ -6,7 +6,7 @@
 
 mod content;
 mod picture;
-pub mod tree;
+mod tree;
 
 use std::path::Path;
 
@@ -15,6 +15,8 @@ use crate::git::GitError;
 use crate::patch::Patch;
 use crate::previews::content::{Content, Contents};
 pub use crate::previews::picture::Picture;
+pub use crate::previews::tree::{PartChange, PartFate, PropertyChange};
+use crate::previews::tree::{Tree, compare};
 use crate::settings::{PreviewSettings, PreviewedType};
 use crate::version::Version;
 
@@ -35,6 +37,9 @@ struct FileType {
 enum Reader {
     /// For files that are looked at instead of read.
     Picture(fn(&str, Vec<u8>) -> Option<Picture>),
+    /// For files with parts in parts. Its lines are there to read as well.
+    #[expect(dead_code, reason = "scenes are the first")]
+    Tree(fn(&str, Vec<u8>) -> Option<Tree>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub enum Preview {
         before: Option<PreviewedFile>,
         now: Option<PreviewedFile>,
     },
+    /// The parts that changed. Null when one of the versions can't be read.
+    Tree(Option<Vec<PartChange>>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +70,15 @@ pub fn has_picture(path: &str, settings: &PreviewSettings) -> bool {
     find_type(path, settings).is_some_and(|(reader, _)| matches!(reader, Reader::Picture(_)))
 }
 
+/// Whether there is more to show of it than its lines.
+pub fn has_preview(change: &FileChange, settings: &PreviewSettings) -> bool {
+    has_tree(&change.path, settings) || is_looked_at(change, settings)
+}
+
+pub fn has_tree(path: &str, settings: &PreviewSettings) -> bool {
+    find_type(path, settings).is_some_and(|(reader, _)| matches!(reader, Reader::Tree(_)))
+}
+
 pub fn read_preview(
     root: &Path,
     version: &Version,
@@ -71,20 +87,38 @@ pub fn read_preview(
 ) -> Result<Preview, GitError> {
     let found = find_type(&change.path, settings);
     let largest = found.map_or(0, |(_, limits)| limits.largest_file);
-    let Contents { before, now } = Contents::read(root, version, change, largest)?;
+    let contents = Contents::read(root, version, change, largest)?;
+    let read_picture = match found {
+        Some((Reader::Picture(read), _)) => Some(read),
+        Some((Reader::Tree(read), _)) => {
+            let read = |bytes| read(&change.path, bytes);
+            return Ok(Preview::Tree(compare_trees(contents, read)));
+        }
+        None => None,
+    };
     let show = |content: Content| PreviewedFile {
         size: content.size,
-        picture: match found {
-            Some((Reader::Picture(read), _)) => {
-                content.bytes.and_then(|bytes| read(&change.path, bytes))
-            }
-            None => None,
-        },
+        picture: read_picture.and_then(|read| read(&change.path, content.bytes?)),
     };
     Ok(Preview::Files {
-        before: before.map(show),
-        now: now.map(show),
+        before: contents.before.map(show),
+        now: contents.now.map(show),
     })
+}
+
+/// Null when one of them can't be read.
+fn compare_trees(
+    contents: Contents,
+    read: impl Fn(Vec<u8>) -> Option<Tree>,
+) -> Option<Vec<PartChange>> {
+    let read_side = |content: Option<Content>| match content {
+        Some(content) => read(content.bytes?),
+        None => Some(Tree::default()),
+    };
+    Some(compare(
+        &read_side(contents.before)?,
+        &read_side(contents.now)?,
+    ))
 }
 
 /// Null when there is only its size to tell.

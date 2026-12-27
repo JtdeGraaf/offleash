@@ -115,6 +115,20 @@ fn only_the_list_of_parsers_names_a_language() {
     assert_only_in(CORE, pattern, &["language.rs"]);
 }
 
+/// A type of file only gets the content. Reading, comparing and showing is the same for all of them.
+#[test]
+fn file_types_stay_apart_from_the_rest() {
+    let shared = ["previews/content.rs", "previews/tree.rs"];
+    for source in read_sources(CORE) {
+        if source.path.starts_with("previews/") && !shared.contains(&source.path.as_str()) {
+            let others = find_lines(&source, r"\bcrate::")
+                .into_iter()
+                .filter(|line| !line.contains("crate::previews::tree::"));
+            assert_eq!(others.collect::<Vec<_>>(), [""; 0], "in {}", source.path);
+        }
+    }
+}
+
 /// One that is missing leaves an empty button.
 #[test]
 fn every_extra_icon_is_in_the_program() {
