@@ -56,6 +56,7 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `get_comments` | Reads your comments |
 | `resolve_comment` | Answers a comment |
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
+| `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
 
 A hook is a command that Claude Code runs at a fixed moment:
