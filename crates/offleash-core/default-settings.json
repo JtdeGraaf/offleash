@@ -139,6 +139,18 @@
       }
     },
     "web": {
+      "browsers": [
+        "${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",
+        "${ProgramFiles}/Google/Chrome/Application/chrome.exe",
+        "google-chrome", "chromium", "chromium-browser", "microsoft-edge"
+      ],
+      "width": 1280,
+      "height": 800,
+      "pictureArguments": [
+        "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--user-data-dir={profile}",
+        "--host-resolver-rules=MAP {site} {server}", "--virtual-time-budget=15000", "--window-size={width},{height}",
+        "--screenshot={picture}", "{address}"
+      ],
       "longestInstallSeconds": 600,
       "keptFolders": ["node_modules"],
       "apps": []
