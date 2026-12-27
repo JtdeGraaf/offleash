@@ -147,6 +147,7 @@
       "width": 1280,
       "height": 800,
       "shownHeight": 180,
+      "pageCode": ["*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less"],
       "liveWidths": [{ "name": "Phone", "width": 390 }, { "name": "Tablet", "width": 820 }, { "name": "Desktop", "width": 1280 }],
       "pictureArguments": [
         "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--user-data-dir={profile}",
