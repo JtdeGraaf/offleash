@@ -1,0 +1,230 @@
+//! Talks to a browser that nobody sees, over a pipe that no other program can use.
+//!
+//! The messages are those of the Chrome DevTools Protocol: JSON, with a zero after each one.
+
+use std::collections::HashMap;
+use std::io::{self, BufReader, Read, Write};
+use std::process::Command;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::platform::{Family, start_with_pipes};
+
+/// A page can be busy for a while.
+const LONGEST_ANSWER: Duration = Duration::from_secs(15);
+
+type Answer = Result<Value, String>;
+
+/// Something that happened in the browser.
+pub struct Event {
+    /// The page it is about. Empty for the browser itself.
+    pub session: String,
+    pub method: String,
+    pub params: Value,
+}
+
+/// Can be used from more than one thread.
+#[derive(Clone)]
+pub struct Connection {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    writer: Mutex<Box<dyn Write + Send>>,
+    waiting: Mutex<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    last_id: u64,
+    /// Nobody answers any more after the browser stopped.
+    has_ended: bool,
+    answers: HashMap<u64, Sender<Answer>>,
+}
+
+/// The browser stops when this is gone.
+pub struct Running {
+    _family: Family,
+}
+
+impl Connection {
+    /// Starts a browser without a window. `listen` is as in `new`.
+    pub fn start(
+        command: Command,
+        listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
+    ) -> io::Result<(Self, Running)> {
+        let (family, reader, writer) = start_with_pipes(command)?;
+        let running = Running { _family: family };
+        Ok((Self::new(reader, writer, listen), running))
+    }
+
+    /// `listen` is called on a thread of its own, one event at a time. It gets null after the last one.
+    fn new(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        mut listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
+    ) -> Self {
+        let connection = Self {
+            shared: Arc::new(Shared {
+                writer: Mutex::new(Box::new(writer)),
+                waiting: Mutex::default(),
+            }),
+        };
+        let listening = connection.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(reader);
+            while let Some(message) = read_message(&mut reader) {
+                if let Some(event) = listening.take(message) {
+                    listen(&listening, Some(event));
+                }
+            }
+            let mut waiting = lock(&listening.shared.waiting);
+            waiting.has_ended = true;
+            waiting.answers.clear();
+            drop(waiting);
+            listen(&listening, None);
+        });
+        connection
+    }
+
+    /// Waits for the answer. `session` is the page it is for, or null for the browser itself.
+    pub fn ask(&self, session: Option<&str>, method: &str, params: Value) -> Answer {
+        let (sender, answer) = mpsc::channel();
+        self.send(session, method, params, Some(sender))
+            .map_err(|error| error.to_string())?;
+        answer
+            .recv_timeout(LONGEST_ANSWER)
+            .unwrap_or_else(|_| Err(format!("no answer to {method}")))
+    }
+
+    /// Doesn't wait, so nobody hears when it went wrong.
+    pub fn tell(&self, session: &str, method: &str, params: Value) {
+        // Someone who listens hears that the browser stopped.
+        let _ = self.send(Some(session), method, params, None);
+    }
+
+    fn send(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        answer: Option<Sender<Answer>>,
+    ) -> io::Result<()> {
+        let mut waiting = lock(&self.shared.waiting);
+        if waiting.has_ended {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        waiting.last_id += 1;
+        let id = waiting.last_id;
+        if let Some(answer) = answer {
+            waiting.answers.insert(id, answer);
+        }
+        drop(waiting);
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = session.into();
+        }
+        let mut writer = lock(&self.shared.writer);
+        writer.write_all(format!("{message}\0").as_bytes())?;
+        writer.flush()
+    }
+
+    /// Passes an answer on to who waits for it, and gives an event back.
+    fn take(&self, mut message: Value) -> Option<Event> {
+        let Some(id) = message["id"].as_u64() else {
+            return Some(Event {
+                session: message["sessionId"].as_str().unwrap_or_default().to_owned(),
+                method: message["method"].as_str()?.to_owned(),
+                params: message["params"].take(),
+            });
+        };
+        let waits = lock(&self.shared.waiting).answers.remove(&id)?;
+        let answer = match message["error"]["message"].as_str() {
+            Some(reason) => Err(reason.to_owned()),
+            None => Ok(message["result"].take()),
+        };
+        // It can have waited too long already.
+        let _ = waits.send(answer);
+        None
+    }
+}
+
+/// Null when the browser stopped.
+fn read_message(reader: &mut impl io::BufRead) -> Option<Value> {
+    let mut message = Vec::new();
+    reader.read_until(0, &mut message).ok()?;
+    message.pop_if(|last| *last == 0)?;
+    serde_json::from_slice(&message).ok()
+}
+
+/// What is inside stays right, also when another thread stopped halfway.
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers every question with its method, after an event that tells for which page it was.
+    fn start_browser(listen: impl FnMut(Option<Event>) + Send + 'static) -> Connection {
+        let (questions, writer) = io::pipe().unwrap();
+        let (reader, mut answers) = io::pipe().unwrap();
+        thread::spawn(move || {
+            let mut questions = BufReader::new(questions);
+            while let Some(question) = read_message(&mut questions) {
+                let event = json!({ "method": "asked", "params": question["sessionId"] });
+                let answer = match question["method"].as_str().unwrap() {
+                    "stop" => return,
+                    "wrong" => {
+                        json!({ "id": question["id"], "error": { "message": "no such thing" } })
+                    }
+                    method => json!({ "id": question["id"], "result": method }),
+                };
+                write!(answers, "{event}\0{answer}\0").unwrap();
+            }
+        });
+        let mut listen = listen;
+        Connection::new(reader, writer, move |_, event| listen(event))
+    }
+
+    #[test]
+    fn answers_go_to_who_asked_and_events_to_who_listens() {
+        let (sender, heard) = mpsc::channel();
+        let browser = start_browser(move |event| {
+            let _ = sender.send(event.map(|event| (event.method, event.params)));
+        });
+
+        assert_eq!(browser.ask(None, "first", json!({})), Ok("first".into()));
+        browser.tell("page", "second", json!({}));
+        let answer = browser.ask(Some("page"), "wrong", json!({}));
+        assert_eq!(answer, Err("no such thing".to_owned()));
+
+        let heard: Vec<_> = heard.iter().take(3).flatten().collect();
+        let asked = |page: Value| ("asked".to_owned(), page);
+        assert_eq!(
+            heard,
+            [
+                asked(Value::Null),
+                asked("page".into()),
+                asked("page".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn nobody_waits_for_a_browser_that_stopped() {
+        let (sender, heard) = mpsc::channel();
+        let browser = start_browser(move |event| {
+            let _ = sender.send(event.is_none());
+        });
+
+        assert!(browser.ask(None, "stop", json!({})).is_err());
+        assert_eq!(heard.recv(), Ok(true));
+        assert!(browser.ask(None, "first", json!({})).is_err());
+    }
+}
