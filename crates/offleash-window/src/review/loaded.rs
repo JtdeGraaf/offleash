@@ -33,6 +33,7 @@ use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
+use crate::review::pages::ShownPages;
 use crate::review::previews::Previews;
 use crate::review::rendering::RenderedFiles;
 use crate::review::searching::Search;
@@ -56,6 +57,7 @@ pub struct LoadedReview {
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
     pub(super) rendered: RenderedFiles,
+    pub(super) pages: ShownPages,
     /// Jumps to every new edit, until the reader takes over.
     pub(super) is_following: bool,
     pub(super) notice: Option<SharedString>,
@@ -147,12 +149,9 @@ impl LoadedReview {
 
         let mut live = LiveChanges::new(read, files, diff, side_panel);
         live.show_first(cx);
-        cx.on_release(|review, cx| {
-            review.previews.forget_all(cx);
-            review.rendered.forget_all(cx);
-        })
-        .detach();
-        Self::delete_copies_before_quitting(cx);
+        Self::clean_up_at_the_end(cx);
+        let pages = ShownPages::new(&live.source, cx);
+        Self::find_pages(&live, cx);
         Self {
             live,
             comments,
@@ -167,6 +166,7 @@ impl LoadedReview {
             search: None,
             previews: Previews::default(),
             rendered: RenderedFiles::new(cx),
+            pages,
             is_following: false,
             notice,
             not_refreshed: None,
@@ -187,6 +187,20 @@ impl LoadedReview {
             room_below_click: Pixels::ZERO,
             _updates: updates,
         }
+    }
+
+    /// Pictures stay in memory, and what other programs use stays on the PC, until they are let go of.
+    fn clean_up_at_the_end(cx: &mut Context<Self>) {
+        cx.on_release(|review, cx| {
+            review.previews.forget_all(cx);
+            review.rendered.forget_all(cx);
+            review.pages.forget(cx);
+            drop(review.pages.stop());
+        })
+        .detach();
+        cx.on_app_quit(|review, _| review.rendered.delete_copies())
+            .detach();
+        cx.on_app_quit(|review, _| review.pages.stop()).detach();
     }
 
     fn connect_comments(

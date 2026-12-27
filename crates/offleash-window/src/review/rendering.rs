@@ -7,7 +7,8 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, Context, Div, Image, ImageFormat, ParentElement as _, SharedString, Styled as _, div, px,
+    App, Context, Div, Image, ImageFormat, ParentElement as _, Pixels, SharedString, Styled as _,
+    div, px,
 };
 use offleash_core::previews::Picture;
 use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings, find_renderer};
@@ -23,7 +24,7 @@ use crate::review::previews::show_box;
 pub(super) struct RenderedFiles {
     files: HashMap<String, RenderedFile>,
     /// What the reader said yes to, until the review closes.
-    allowed: Option<Trust>,
+    pub(super) allowed: Option<Trust>,
     /// Makes one picture at a time, because each one starts a heavy program.
     renderings: BackgroundStore<Renderings>,
     /// Nobody needs the pictures that are still waiting when this is gone.
@@ -38,12 +39,14 @@ struct RenderedFile {
     shown: Option<Shown>,
 }
 
+pub(super) struct Pictures {
+    before: Option<Arc<Image>>,
+    now: Option<Arc<Image>>,
+    looks_the_same: bool,
+}
+
 enum Shown {
-    Pictures {
-        before: Option<Arc<Image>>,
-        now: Option<Arc<Image>>,
-        looks_the_same: bool,
-    },
+    Pictures(Pictures),
     /// Whether the reader wants to know more before they decide.
     Question(Trust, bool),
     Problem(SharedString),
@@ -67,7 +70,7 @@ impl RenderedFiles {
     }
 
     /// Copies of the files don't stay behind on the PC.
-    fn delete_copies(&mut self) -> impl Future<Output = ()> + use<> {
+    pub(super) fn delete_copies(&mut self) -> impl Future<Output = ()> + use<> {
         // What is still waiting is not made any more.
         self.is_open = Arc::new(());
         self.renderings
@@ -77,22 +80,20 @@ impl RenderedFiles {
 
 impl Shown {
     fn forget(self, cx: &mut App) {
-        if let Self::Pictures { before, now, .. } = self {
-            for image in before.into_iter().chain(now) {
-                image.remove_asset(cx);
-            }
+        if let Self::Pictures(pictures) = self {
+            pictures.forget(cx);
         }
     }
 }
 
-impl From<Rendered> for Shown {
+impl From<Rendered> for Pictures {
     fn from(rendered: Rendered) -> Self {
         let looks_the_same = rendered.looks_the_same();
         let as_image = |picture: Picture| {
             let image = Image::from_bytes(ImageFormat::Png, picture.content);
             Arc::new(image)
         };
-        Self::Pictures {
+        Self {
             looks_the_same,
             before: rendered.before.map(as_image),
             now: rendered.now.map(as_image),
@@ -100,12 +101,27 @@ impl From<Rendered> for Shown {
     }
 }
 
-impl LoadedReview {
-    pub(super) fn delete_copies_before_quitting(cx: &mut Context<Self>) {
-        cx.on_app_quit(|review, _| review.rendered.delete_copies())
-            .detach();
+impl Pictures {
+    pub(super) fn forget(self, cx: &mut App) {
+        for image in self.before.into_iter().chain(self.now) {
+            image.remove_asset(cx);
+        }
     }
 
+    /// Next to each other, or only one when nothing changed.
+    pub(super) fn show(&self, height: Pixels, cx: &App) -> Div {
+        let row = div().flex().gap_4().w_full().h(height);
+        let now = self.now.as_ref();
+        if self.looks_the_same {
+            return row.children(now.map(|image| show_side(&t!("rendering.same"), image, cx)));
+        }
+        let before = self.before.as_ref();
+        row.children(before.map(|image| show_side(&t!("preview.before"), image, cx)))
+            .children(now.map(|image| show_side(&t!("preview.now"), image, cx)))
+    }
+}
+
+impl LoadedReview {
     /// Null for a file that no program can make a picture of.
     pub(super) fn show_rendering(
         &mut self,
@@ -130,24 +146,7 @@ impl LoadedReview {
             Some(Shown::Problem(reason)) => {
                 div().text_color(cx.theme().danger).child(reason.clone())
             }
-            Some(Shown::Pictures {
-                now: Some(now),
-                looks_the_same: true,
-                ..
-            }) => div()
-                .flex()
-                .h(height)
-                .child(show_side(&t!("rendering.same"), now, cx)),
-            Some(Shown::Pictures { before, now, .. }) => {
-                let before = before.as_ref();
-                let now = now.as_ref();
-                div()
-                    .flex()
-                    .gap_4()
-                    .h(height)
-                    .children(before.map(|image| show_side(&t!("preview.before"), image, cx)))
-                    .children(now.map(|image| show_side(&t!("preview.now"), image, cx)))
-            }
+            Some(Shown::Pictures(pictures)) => pictures.show(height, cx),
         };
         let again = if file.is_busy {
             let text = t!("rendering.busy", program = renderer).to_string();
@@ -193,20 +192,31 @@ impl LoadedReview {
             Trust::WorkOfOthers => t!("rendering.work_of_others", program = renderer),
             Trust::NotGiven | Trust::Given => t!("rendering.not_trusted", program = renderer),
         };
-        let only_now = Button::new(SharedString::from(format!("render once {path}")))
+        self.show_choices(path, text.to_string(), trust, cx)
+    }
+
+    /// What it means to say yes, and to what the user can say it. `id` tells the buttons apart.
+    pub(super) fn show_choices(
+        &self,
+        id: &str,
+        text: String,
+        trust: Trust,
+        cx: &Context<Self>,
+    ) -> Div {
+        let only_now = Button::new(SharedString::from(format!("render once {id}")))
             .outline()
             .small()
             .label(t!("rendering.only_now").to_string())
             .on_click(cx.listener(move |review, _, _, cx| review.allow(trust, cx)));
         let always = (trust == Trust::NotGiven).then(|| {
-            Button::new(SharedString::from(format!("render always {path}")))
+            Button::new(SharedString::from(format!("render always {id}")))
                 .outline()
                 .small()
                 .label(t!("rendering.always").to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.trust_repository(cx)))
         });
         let choices = div().flex().gap_2().child(only_now).children(always);
-        let text = div().whitespace_normal().child(text.to_string());
+        let text = div().whitespace_normal().child(text);
         div().flex().flex_col().gap_2().child(text).child(choices)
     }
 
@@ -220,7 +230,12 @@ impl LoadedReview {
 
     fn allow(&mut self, trust: Trust, cx: &mut Context<Self>) {
         self.rendered.allowed = Some(trust);
+        self.make_pictures_after_yes(cx);
+    }
+
+    fn make_pictures_after_yes(&mut self, cx: &mut Context<Self>) {
         self.rendered.forget_all(cx);
+        self.render_pages_after_yes(cx);
         cx.notify();
     }
 
@@ -237,8 +252,7 @@ impl LoadedReview {
             let _ = review.update(cx, |review, cx| match saved {
                 Ok(settings) => {
                     review.live.settings.rendering = settings.rendering;
-                    review.rendered.forget_all(cx);
-                    cx.notify();
+                    review.make_pictures_after_yes(cx);
                 }
                 Err(reason) => {
                     let text = t!("review.not_remembered", reason = reason).to_string();
@@ -310,7 +324,7 @@ impl LoadedReview {
         };
         file.is_busy = false;
         let shown = match answer {
-            Ok(Answer::Rendered(rendered)) => Some(Shown::from(rendered)),
+            Ok(Answer::Rendered(rendered)) => Some(Shown::Pictures(rendered.into())),
             Ok(Answer::NeedsTrust(trust)) => Some(Shown::Question(trust, false)),
             Ok(Answer::NoRenderer) => None,
             Err(error) => Some(Shown::Problem(error.text().into())),
