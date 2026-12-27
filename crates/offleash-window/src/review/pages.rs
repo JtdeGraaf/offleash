@@ -19,6 +19,7 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::other_programs::show_choices;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::using_pages::UsedPages;
@@ -198,7 +199,7 @@ impl LoadedReview {
                     review.pages.shown = Shown::Nothing;
                     cx.notify();
                 });
-                self.show_choices("pages", text.to_string(), *trust, no, cx)
+                show_choices(&self.programs, "pages", text.to_string(), *trust, no)
             }
             Shown::Problem(reason) => div()
                 .text_color(cx.theme().danger)
@@ -276,9 +277,10 @@ impl LoadedReview {
             return;
         };
         self.pages.busy_with = Some(work);
-        let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
-        let settings = self.live.settings.rendering.web.clone();
-        let limits = self.live.settings.rendering.limits();
+        let programs = self.programs.read(cx);
+        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
+        let limits = programs.settings.limits();
+        let source = self.live.source.clone();
         let made_for = self.patches().cloned().collect();
         let used_by = self.pages.used_by;
         let working = self.pages.running.run(move |apps| {

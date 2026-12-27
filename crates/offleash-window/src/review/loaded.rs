@@ -28,6 +28,7 @@ use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
+use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
@@ -46,7 +47,7 @@ pub struct LoadedReview {
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
     pub(super) commented: BackgroundStore<CommentedStore>,
-    pub(super) settings: BackgroundStore<SettingsFile>,
+    settings: BackgroundStore<SettingsFile>,
     /// The branch that is built right on top of this one.
     pub(super) next_in_stack: Option<String>,
     pub(super) peek: Option<Peek>,
@@ -57,6 +58,7 @@ pub struct LoadedReview {
     pub(super) current_change: Option<CurrentChange>,
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
+    pub(super) programs: Entity<OtherPrograms>,
     pub(super) rendered: RenderedFiles,
     pub(super) pages: ShownPages,
     /// The picture that covers the page.
@@ -153,6 +155,7 @@ impl LoadedReview {
         let mut live = LiveChanges::new(read, files, diff, side_panel);
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
+        let programs = Self::connect_programs(&live, cx);
         let pages = ShownPages::new(&live.source, cx);
         Self::find_pages(&live, cx);
         Self {
@@ -168,6 +171,7 @@ impl LoadedReview {
             current_change: None,
             search: None,
             previews: Previews::default(),
+            programs,
             rendered: RenderedFiles::new(cx),
             pages,
             large: None,
@@ -205,6 +209,20 @@ impl LoadedReview {
         cx.on_app_quit(|review, _| review.rendered.delete_copies())
             .detach();
         cx.on_app_quit(|review, _| review.pages.stop()).detach();
+    }
+
+    fn connect_programs(live: &LiveChanges, cx: &mut Context<Self>) -> Entity<OtherPrograms> {
+        let settings = live.settings.rendering.clone();
+        let programs = cx.new(|cx| OtherPrograms::new(&live.source, settings, cx));
+        cx.subscribe(&programs, |review, _, event, cx| match event {
+            OtherProgramsEvent::Allowed => review.make_pictures_after_yes(cx),
+            OtherProgramsEvent::NotRemembered(reason) => {
+                let text = t!("review.not_remembered", reason = reason).to_string();
+                review.notify_about(text, cx);
+            }
+        })
+        .detach();
+        programs
     }
 
     fn connect_comments(
