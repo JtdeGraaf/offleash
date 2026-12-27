@@ -1,11 +1,12 @@
 //! Which code of a repository to look at: the files on disk, or a branch as git has it.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::Path;
-use std::{fs, io};
 
 use rayon::prelude::*;
 
+use crate::disk::{is_file_on_disk, read_from_disk};
 use crate::files::list_files;
 use crate::git::{GitError, find_commit, read_git, read_git_names, run_git, run_git_with_input};
 use crate::screen_thread::expect_slow_work_allowed;
@@ -95,7 +96,7 @@ impl Version {
 
     pub fn has_file(&self, root: &Path, path: &str) -> bool {
         match self {
-            Self::Worktree => root.join(path).is_file(),
+            Self::Worktree => is_file_on_disk(root, path),
             Self::Branch { commit, .. } => {
                 run_git(root, &["cat-file", "-e", &format!("{commit}:{path}")]).is_ok()
             }
@@ -105,7 +106,7 @@ impl Version {
     pub fn read_file(&self, root: &Path, path: &str) -> io::Result<Vec<u8>> {
         expect_slow_work_allowed();
         match self {
-            Self::Worktree => fs::read(root.join(path)),
+            Self::Worktree => read_from_disk(root, path),
             Self::Branch { commit, .. } => {
                 run_git(root, &["cat-file", "blob", &format!("{commit}:{path}")])
                     .map_err(io::Error::other)
@@ -122,7 +123,7 @@ impl Version {
         expect_slow_work_allowed();
         let Self::Branch { commit, .. } = self else {
             let read = |path: String| {
-                let content = fs::read(root.join(&path)).ok()?;
+                let content = read_from_disk(root, &path).ok()?;
                 Some((path, content))
             };
             return Ok(paths.into_par_iter().filter_map(read).collect());

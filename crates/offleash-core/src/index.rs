@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::disk::read_from_disk;
 use crate::files::list_files;
 use crate::git::GitError;
 use crate::language::{Language, Languages};
@@ -698,7 +698,7 @@ fn split_receiver(receiver: &str) -> (Option<&str>, &str) {
 /// Null for a file that is gone or in a language without a description.
 fn read_file(root: &Path, path: &str, languages: &Languages) -> Option<Symbols> {
     let language = languages.for_file(Path::new(path))?;
-    let content = fs::read(root.join(path)).ok()?;
+    let content = read_from_disk(root, path).ok()?;
     Some(read_symbols(language, &String::from_utf8_lossy(&content)))
 }
 

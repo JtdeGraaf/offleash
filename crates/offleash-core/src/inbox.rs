@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use rayon::prelude::*;
 use thiserror::Error;
 
-use crate::git::{GitError, find_worktree_root, read_git, read_git_names};
+use crate::git::{GitError, find_worktree_root, read_git, read_git_names, read_time};
 use crate::settings::{Settings, SettingsError, SettingsFile};
 use crate::stacks::Stacks;
 
@@ -290,8 +290,7 @@ fn read_commit_time(worktree: &Path) -> Option<SystemTime> {
         &["log", "-1", "--no-show-signature", "--format=%ct"],
     )
     .ok()?;
-    let seconds = seconds.trim_end().parse().ok()?;
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+    read_time(seconds.trim_end())
 }
 
 fn read_uncommitted(worktree: &Path) -> Result<Vec<String>, GitError> {

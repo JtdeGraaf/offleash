@@ -2,6 +2,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
 
@@ -62,7 +63,20 @@ pub fn read_git(folder: &Path, arguments: &[&str]) -> Result<String, GitError> {
     String::from_utf8(run_git(folder, arguments)?).map_err(|_| GitError::NotUtf8)
 }
 
-/// Runs a git command that prints file names as they are. On Linux a name can be in an old encoding. Such a file can't be
+/// The moment git gives in seconds. The writer of a commit can fill in any date, also one no calendar has.
+pub(crate) fn read_time(seconds: &str) -> Option<SystemTime> {
+    let seconds: i64 = seconds.parse().ok()?;
+    let away = Duration::from_secs(seconds.unsigned_abs());
+    let time = if seconds < 0 {
+        SystemTime::UNIX_EPOCH.checked_sub(away)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_add(away)
+    };
+    Some(time.unwrap_or(SystemTime::UNIX_EPOCH))
+}
+
+/// Runs a git command that prints names or titles as they were written. A commit, and on Linux a file name, can be in an
+/// old encoding. Such a file can't be
 /// opened with the name given here, but it doesn't hide the others.
 pub(crate) fn read_git_with_names(folder: &Path, arguments: &[&str]) -> Result<String, GitError> {
     Ok(String::from_utf8_lossy(&run_git(folder, arguments)?).into_owned())

@@ -4,7 +4,7 @@ use offleash_core::answers::{PlaceMistake, find_place};
 use offleash_core::comments::{About, CommentStore, NewAnswer, NewComment, WorktreeKey};
 use tempfile::TempDir;
 
-use repository::worktree_with_one_commit;
+use repository::{link_folder, worktree_with_one_commit};
 
 #[test]
 fn every_answer_keeps_the_lines_it_is_about() {
@@ -51,6 +51,20 @@ fn a_place_has_the_code_of_its_line() {
 
     assert_eq!((place.path.as_str(), place.line), ("src/Cart.java", 2));
     assert_eq!(place.code, "    int total;");
+}
+
+/// Code from somebody else can have a link to a folder with private files.
+#[test]
+fn a_file_behind_a_linked_folder_is_not_in_the_worktree() {
+    let (worktree, elsewhere) = (worktree_with_files(), worktree_with_files());
+    link_folder(
+        &worktree.path().join("linked"),
+        &elsewhere.path().join("src"),
+    );
+
+    let place = find_place(worktree.path(), "linked/Cart.java", 2);
+
+    assert!(matches!(place, Err(PlaceMistake::NotInWorktree(_))));
 }
 
 #[test]

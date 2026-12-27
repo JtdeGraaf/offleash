@@ -1,11 +1,12 @@
 //! The lines an agent changed for an answer, so the user can go there.
 
-use std::path::{Component, Path};
-use std::{fs, io};
+use std::io;
+use std::path::Path;
 
 use thiserror::Error;
 
 use crate::comments::{CommentPlace, Side};
+use crate::disk::{is_file_on_disk, read_from_disk};
 use crate::platform::with_slashes;
 
 /// Why an answer can't lead there. Nothing is saved then.
@@ -26,13 +27,10 @@ pub enum PlaceMistake {
 /// A line of a file as it is on disk now, with its code to find it back after edits.
 pub fn find_place(root: &Path, file: &str, line: usize) -> Result<CommentPlace, PlaceMistake> {
     let path = with_slashes(file);
-    let mut parts = Path::new(&path).components();
-    let is_inside = parts.all(|part| matches!(part, Component::Normal(_)));
-    let on_disk = root.join(&path);
-    if !is_inside || !on_disk.is_file() {
+    if !is_file_on_disk(root, &path) {
         return Err(PlaceMistake::NotInWorktree(path));
     }
-    let content = match fs::read(on_disk) {
+    let content = match read_from_disk(root, &path) {
         Ok(content) => content,
         Err(error) => return Err(PlaceMistake::NotReadable(path, error)),
     };

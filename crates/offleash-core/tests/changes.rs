@@ -250,6 +250,21 @@ fn read_changes_has_new_files_that_were_never_added() {
     assert_eq!(changed_lines(&changes), ["+*.log", "+one", "+two"]);
 }
 
+/// Making a link to a file needs extra rights on Windows.
+#[cfg(unix)]
+#[test]
+fn a_new_link_shows_where_it_leads_and_not_the_file_there() {
+    let (worktree, elsewhere) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let secret = elsewhere.path().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    std::os::unix::fs::symlink(&secret, worktree.path().join("link.txt")).unwrap();
+
+    let changes = read(worktree.path(), "HEAD").unwrap();
+
+    let target = secret.to_str().unwrap();
+    assert_eq!(changed_lines(&changes), [format!("+{target}")]);
+}
+
 #[test]
 fn a_file_git_no_longer_tracks_is_one_change() {
     let worktree = worktree_with_one_commit();

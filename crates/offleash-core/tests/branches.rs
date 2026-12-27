@@ -12,7 +12,7 @@ use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::version::Version;
 use tempfile::TempDir;
 
-use repository::{commit, run_git, worktree_with_one_commit};
+use repository::{commit, run_git, run_git_with_input, worktree_with_one_commit};
 
 #[test]
 fn a_branch_knows_what_it_is_stacked_on_and_what_is_stacked_on_it() {
@@ -33,6 +33,44 @@ fn a_branch_knows_what_it_is_stacked_on_and_what_is_stacked_on_it() {
     assert_eq!(branches.above, ["step-3"]);
     assert_eq!(branches.below, ["step-1", "main"]);
     assert_eq!(branches.others, ["copy", "idea"]);
+}
+
+/// Anybody can write a commit like this, and one of them must not hide the others.
+#[test]
+fn a_commit_with_an_impossible_date_and_an_old_encoding_is_only_a_branch() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    let tree = run_git_with_input(folder, &["rev-parse", "HEAD^{tree}"], "");
+    let who = format!("Test <test@example.com> {} +0000", i64::MAX);
+    let mut content = format!("tree {tree}\nauthor {who}\ncommitter {who}\n\n").into_bytes();
+    content.extend(b"Caf\xe9\n");
+    let arguments = [
+        "hash-object",
+        "-t",
+        "commit",
+        "-w",
+        "--literally",
+        "--stdin",
+    ];
+    let odd = run_git_with_input(folder, &arguments, content);
+    run_git(folder, &["update-ref", "refs/heads/odd", &odd]);
+
+    let settings = default_settings();
+    let branches = Branches::read(folder, &Version::Worktree, Some("main"), &settings).unwrap();
+
+    assert_eq!(branches.others, ["odd"]);
+}
+
+#[test]
+fn a_main_branch_with_another_name_on_the_server_by_now_is_still_found() {
+    let repository = worktree_with_one_commit();
+    let folder = repository.path();
+    let gone = "refs/remotes/origin/gone";
+    run_git(folder, &["symbolic-ref", "refs/remotes/origin/HEAD", gone]);
+
+    let worktree = find_worktree(folder, &default_settings()).unwrap();
+
+    assert_eq!(worktree.base, "main");
 }
 
 #[test]

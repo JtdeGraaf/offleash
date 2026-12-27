@@ -1,9 +1,10 @@
 //! Reads whole files from git and from disk.
 
+use std::io;
 use std::path::Path;
-use std::{fs, io};
 
 use crate::changes::FileChange;
+use crate::disk::{read_about, read_from_disk};
 use crate::git::{GitError, read_git, run_git};
 use crate::patch::Patch;
 use crate::screen_thread::expect_slow_work_allowed;
@@ -44,7 +45,7 @@ impl Contents {
         };
         let now = match (version, ids.and_then(|(_, now)| now)) {
             _ if patch.is_deleted_file() => None,
-            (Version::Worktree, _) => read_from_disk(&root.join(&change.path), largest),
+            (Version::Worktree, _) => read_now(root, &change.path, largest),
             (Version::Branch { .. }, Some(id)) => Some(read_from_git(root, id, largest)?),
             (Version::Branch { commit, .. }, None) => {
                 let id = format!("{commit}:{}", change.path);
@@ -66,13 +67,13 @@ fn read_from_git(root: &Path, id: &str, largest: u64) -> Result<Content, GitErro
 }
 
 /// Null when it is gone by now, or another program keeps it to itself.
-fn read_from_disk(file: &Path, largest: u64) -> Option<Content> {
+fn read_now(root: &Path, path: &str, largest: u64) -> Option<Content> {
     let read = || -> io::Result<Content> {
-        let size = fs::metadata(file)?.len();
+        let size = read_about(root, path)?.len();
         if size > largest {
             return Ok(Content { size, bytes: None });
         }
-        Ok(Content::from(fs::read(file)?))
+        Ok(Content::from(read_from_disk(root, path)?))
     };
     read().ok()
 }

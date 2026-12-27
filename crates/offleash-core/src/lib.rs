@@ -13,6 +13,7 @@ pub mod companions;
 pub mod crashes;
 pub mod database;
 pub mod discussions;
+mod disk;
 pub mod editor;
 pub mod files;
 pub mod git;

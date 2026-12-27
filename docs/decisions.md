@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · Files are only read inside the worktree
+
+`disk.rs` in the core reads the files of a worktree. For a link it gives the path the link leads to, as git does, and never
+the file there.
+**Why:** a branch of somebody else can have a link to a private file. Offleash showed what was in it, and an agent could
+be sent there.
+
 ## 2026-12-27 · F8 goes through everything before it starts again
 
 F8 goes to every question and answer in the open review first, then to the other reviews that wait, and then to each one

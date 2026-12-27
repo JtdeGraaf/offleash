@@ -69,3 +69,18 @@ pub fn run_git_with_input(folder: &Path, arguments: &[&str], input: impl AsRef<[
         .trim_end()
         .to_owned()
 }
+
+/// Such as the ones a package manager makes.
+pub fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([link, target])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link).is_ok();
+    assert!(made);
+}

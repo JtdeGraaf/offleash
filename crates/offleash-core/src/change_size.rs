@@ -1,11 +1,11 @@
 //! How big the change in a worktree is, without reading its code.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+use crate::disk::{read_about, read_from_disk};
 use crate::git::{GitError, find_commit, read_git_names};
 use crate::inbox::Worktree;
 use crate::settings::Settings;
@@ -93,7 +93,7 @@ pub fn read_change_size(
         // One that ends like a folder is another repository inside this one.
         if !path.ends_with('/') && !settings.generated_files.is_match(&path) {
             size.files += 1;
-            size.added += count_lines(&root.join(path), settings.largest_new_file);
+            size.added += count_lines(root, &path, settings.largest_new_file);
         }
     }
     Ok(size)
@@ -122,9 +122,10 @@ fn read_counts(parts: &[String]) -> Vec<(&str, usize, usize)> {
 }
 
 /// Zero for a file without text, one that is too large, and one that is gone by now.
-fn count_lines(file: &Path, largest: u64) -> usize {
-    let is_small = fs::metadata(file).is_ok_and(|about| about.is_file() && about.len() <= largest);
-    let content = is_small.then(|| fs::read(file).ok()).flatten();
+fn count_lines(root: &Path, path: &str, largest: u64) -> usize {
+    let is_small =
+        read_about(root, path).is_ok_and(|about| !about.is_dir() && about.len() <= largest);
+    let content = is_small.then(|| read_from_disk(root, path).ok()).flatten();
     let content = content.unwrap_or_default();
     if content.contains(&0) {
         return 0;

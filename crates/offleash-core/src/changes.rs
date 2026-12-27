@@ -1,14 +1,15 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::io;
 use std::path::Path;
 use std::time::SystemTime;
-use std::{fs, io};
 
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
+use crate::disk::{read_about, read_from_disk};
 use crate::git::{GitError, read_git_names, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
 use crate::settings::Settings;
@@ -281,7 +282,7 @@ pub fn read_changes(
         .filter(|path| listed.insert(path.clone()));
     files.extend(new_files.filter_map(|path| {
         let has_odd_name = path.contains(char::REPLACEMENT_CHARACTER);
-        let content = match read_new_file(&root.join(&path), settings.largest_new_file) {
+        let content = match read_new_file(root, &path, settings.largest_new_file) {
             Ok(content) => content,
             // It is gone again by now.
             Err(error) if error.kind() == io::ErrorKind::NotFound && !has_odd_name => return None,
@@ -351,7 +352,7 @@ fn sort_latest_first(files: &mut [FileChange]) {
 }
 
 fn read_edit_time(root: &Path, path: &str) -> Option<SystemTime> {
-    fs::metadata(root.join(path)).ok()?.modified().ok()
+    read_about(root, path).ok()?.modified().ok()
 }
 
 /// Code in a patch always starts with a space, plus, minus or backslash, so this never cuts in it.
@@ -401,10 +402,10 @@ enum NewFile {
     NotReadable,
 }
 
-fn read_new_file(file: &Path, largest: u64) -> io::Result<NewFile> {
-    let about = fs::metadata(file)?;
+fn read_new_file(root: &Path, path: &str, largest: u64) -> io::Result<NewFile> {
+    let about = read_about(root, path)?;
     if !about.is_file() || about.len() <= largest {
-        return fs::read(file).map(NewFile::Content);
+        return read_from_disk(root, path).map(NewFile::Content);
     }
     let written_at = about.modified()?.duration_since(SystemTime::UNIX_EPOCH);
     let written_at = written_at.unwrap_or_default().as_nanos();

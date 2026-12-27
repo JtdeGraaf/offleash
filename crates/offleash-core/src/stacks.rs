@@ -3,9 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use crate::git::{GitError, find_commit, read_git};
+use crate::git::{GitError, find_commit, read_git, read_git_with_names, read_time};
 use crate::settings::Settings;
 
 pub(crate) struct Branch {
@@ -200,7 +200,7 @@ fn read_unmerged(
 
 /// The last changed branch first.
 fn list_branches(root: &Path) -> Result<Vec<Branch>, GitError> {
-    let listing = read_git(
+    let listing = read_git_with_names(
         root,
         &[
             "for-each-ref",
@@ -216,9 +216,8 @@ fn list_branches(root: &Path) -> Result<Vec<Branch>, GitError> {
         .filter_map(|line| {
             let mut parts = line.splitn(5, '\t');
             let (name, commit) = (parts.next()?, parts.next()?);
-            let seconds = parts.next()?.parse().ok()?;
+            let changed_at = read_time(parts.next()?)?;
             let is_other_name = !parts.next()?.is_empty();
-            let changed_at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
             let title = parts.next()?;
             (!is_other_name).then_some((name, commit, changed_at, title))
         })
@@ -263,8 +262,16 @@ fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
         "--short",
         "refs/remotes/origin/HEAD",
     ];
+    let exists = |branch: &str| {
+        let commit = format!("{branch}^{{commit}}");
+        read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
+    };
     if let Ok(name) = read_git(repository, &remote_head) {
-        return name.trim_end().to_owned();
+        // It can still name a branch that got another name on the server.
+        let name = name.trim_end();
+        if exists(name) {
+            return name.to_owned();
+        }
     }
     // The version on the server first: compared with itself, work on the main branch would not show.
     let candidates = base_branches
@@ -273,10 +280,7 @@ fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
         .chain(base_branches.iter().cloned());
     candidates
         .into_iter()
-        .find(|branch| {
-            let commit = format!("{branch}^{{commit}}");
-            read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
-        })
+        .find(|branch| exists(branch))
         // Without a main branch there is still the work that isn't committed.
         .unwrap_or_else(|| "HEAD".to_owned())
 }
