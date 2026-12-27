@@ -25,7 +25,7 @@ use offleash_core::look::{
 };
 use offleash_core::moved::MovedCode;
 use offleash_core::outline::Declaration;
-use offleash_core::previews::{has_picture, is_looked_at};
+use offleash_core::previews::{has_picture, has_preview};
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
 use offleash_core::summary::Summary;
@@ -71,7 +71,7 @@ pub(super) struct LiveChanges {
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
-    /// The files that are more than text, such as pictures.
+    /// The files that show more than their lines, such as pictures.
     pub(super) previewed_paths: HashSet<String>,
     /// Files that changed again after their review, with only what is new.
     pub(super) since_review: HashMap<String, OnlyNew>,
@@ -418,7 +418,7 @@ impl LiveChanges {
             .map(|change| change.path.to_string());
         self.reviewed_paths = Rc::new(reviewed_paths.collect());
         let changes = self.changes.files().iter();
-        let previewed = changes.filter(|change| is_looked_at(change, &self.settings.previews));
+        let previewed = changes.filter(|change| has_preview(change, &self.settings.previews));
         self.previewed_paths = previewed.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();

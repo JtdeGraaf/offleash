@@ -63,6 +63,7 @@
   ],
   "previews": {
     "height": 240,
+    "mostParts": 60,
     "types": {
       "picture": {
         "files": ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.svg", "*.bmp", "*.tif", "*.tiff", "*.ico"],

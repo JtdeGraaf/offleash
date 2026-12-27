@@ -10,6 +10,7 @@ mod moved;
 mod navigation;
 mod outline;
 mod overview;
+mod parts;
 mod past;
 mod previews;
 mod searching;

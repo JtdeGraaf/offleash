@@ -308,6 +308,16 @@ preview:
     en: This picture can't be shown
   not_read:
     en: "This file could not be read: %{reason}"
+  no_parts:
+    en: The parts of this file can't be shown
+  same_parts:
+    en: No part changed by itself. It can be their order.
+  more_parts:
+    en: "%{count} more"
+  moved:
+    en: Moved
+  moved_from:
+    en: "from %{place}"
 discussion:
   on_pull_request:
     en: On the pull request
