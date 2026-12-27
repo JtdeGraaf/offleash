@@ -318,6 +318,21 @@ preview:
     en: Moved
   moved_from:
     en: "from %{place}"
+rendering:
+  ask:
+    en: Show how it looks
+  not_trusted:
+    en: "%{program} on this PC can make a picture of this file. A bad file can harm your PC, so only do this with code you trust."
+  work_of_others:
+    en: "Others worked on this code. A bad file can harm your PC when %{program} opens it, so read the code first. This counts for this review only, also in a repository you trust."
+  only_now:
+    en: Only in this review
+  busy:
+    en: "%{program} is making a picture…"
+  again:
+    en: Make it again
+  same:
+    en: Looks the same as before
 discussion:
   on_pull_request:
     en: On the pull request

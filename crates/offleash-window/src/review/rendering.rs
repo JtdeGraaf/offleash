@@ -1,0 +1,292 @@
+//! What a file looks like, in a picture that another program made of it.
+
+use std::collections::HashMap;
+use std::mem::replace;
+use std::sync::Arc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{
+    App, Context, Div, Image, ImageFormat, ParentElement as _, SharedString, Styled as _, div, px,
+};
+use offleash_core::previews::Picture;
+use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings, find_renderer};
+use offleash_core::trust::Trust;
+use rust_i18n::t;
+
+use crate::background::BackgroundStore;
+use crate::error_text::ErrorText as _;
+use crate::review::loaded::LoadedReview;
+use crate::review::previews::show_box;
+
+/// The pictures of the files that were on screen, by path.
+pub(super) struct RenderedFiles {
+    files: HashMap<String, RenderedFile>,
+    /// What the reader said yes to, until the review closes.
+    allowed: Option<Trust>,
+    /// Makes one picture at a time, because each one starts a heavy program.
+    renderings: BackgroundStore<Renderings>,
+    /// Nobody needs the pictures that are still waiting when this is gone.
+    is_open: Arc<()>,
+}
+
+struct RenderedFile {
+    /// The change it was made for.
+    patch: String,
+    is_busy: bool,
+    /// Null until the first answer.
+    shown: Option<Shown>,
+}
+
+enum Shown {
+    Pictures {
+        before: Option<Arc<Image>>,
+        now: Option<Arc<Image>>,
+        looks_the_same: bool,
+    },
+    /// Whether the reader wants to know more before they decide.
+    Question(Trust, bool),
+    Problem(SharedString),
+}
+
+impl RenderedFiles {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            files: HashMap::new(),
+            allowed: None,
+            renderings: BackgroundStore::new(Renderings::default(), cx),
+            is_open: Arc::new(()),
+        }
+    }
+
+    /// Pictures stay in memory until they are let go of.
+    pub(super) fn forget_all(&mut self, cx: &mut App) {
+        for (_, file) in self.files.drain() {
+            file.shown.into_iter().for_each(|shown| shown.forget(cx));
+        }
+    }
+}
+
+impl Shown {
+    fn forget(self, cx: &mut App) {
+        if let Self::Pictures { before, now, .. } = self {
+            for image in before.into_iter().chain(now) {
+                image.remove_asset(cx);
+            }
+        }
+    }
+}
+
+impl From<Rendered> for Shown {
+    fn from(rendered: Rendered) -> Self {
+        let looks_the_same = rendered.looks_the_same();
+        let as_image = |picture: Picture| {
+            let image = Image::from_bytes(ImageFormat::Png, picture.content);
+            Arc::new(image)
+        };
+        Self::Pictures {
+            looks_the_same,
+            before: rendered.before.map(as_image),
+            now: rendered.now.map(as_image),
+        }
+    }
+}
+
+impl LoadedReview {
+    /// Null for a file that no program can make a picture of.
+    pub(super) fn show_rendering(
+        &mut self,
+        path: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        self.render_again_after_change(path, cx);
+        let settings = &self.live.settings.rendering;
+        let (renderer, _) = find_renderer(path, settings)?;
+        let expects_pictures =
+            self.rendered.allowed.is_some() || !settings.trusted_repositories.is_empty();
+        let (renderer, height) = (renderer.to_owned(), px(settings.shown_height as f32));
+        let file = self.rendered.files.get(path.as_str())?;
+        let quiet = cx.theme().muted_foreground;
+        let shown = match &file.shown {
+            // It can still be that the reader has to decide first.
+            None if !expects_pictures => return None,
+            None => div().h(height),
+            Some(Shown::Question(trust, is_open)) => {
+                return Some(self.show_question(path, &renderer, *trust, *is_open, cx));
+            }
+            Some(Shown::Problem(reason)) => {
+                div().text_color(cx.theme().danger).child(reason.clone())
+            }
+            Some(Shown::Pictures {
+                now: Some(now),
+                looks_the_same: true,
+                ..
+            }) => div()
+                .flex()
+                .h(height)
+                .child(show_side(&t!("rendering.same"), now, cx)),
+            Some(Shown::Pictures { before, now, .. }) => {
+                let before = before.as_ref();
+                let now = now.as_ref();
+                div()
+                    .flex()
+                    .gap_4()
+                    .h(height)
+                    .children(before.map(|image| show_side(&t!("preview.before"), image, cx)))
+                    .children(now.map(|image| show_side(&t!("preview.now"), image, cx)))
+            }
+        };
+        let again = if file.is_busy {
+            let text = t!("rendering.busy", program = renderer).to_string();
+            div().text_color(quiet).child(text)
+        } else {
+            let shown_path = path.clone();
+            let again = Button::new(SharedString::from(format!("render {path}")))
+                .link()
+                .xsmall()
+                .label(t!("rendering.again").to_string())
+                .on_click(cx.listener(move |review, _, _, cx| review.render(&shown_path, cx)));
+            div().flex().child(again)
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(shown.w_full())
+                .child(again),
+        )
+    }
+
+    /// First only a quiet link. What it means comes when the reader is interested.
+    fn show_question(
+        &self,
+        path: &SharedString,
+        renderer: &str,
+        trust: Trust,
+        is_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if !is_open {
+            let path = path.clone();
+            let ask = Button::new(SharedString::from(format!("render {path}")))
+                .link()
+                .xsmall()
+                .label(t!("rendering.ask").to_string())
+                .on_click(cx.listener(move |review, _, _, cx| review.open_question(&path, cx)));
+            return div().flex().child(ask);
+        }
+        let text = match trust {
+            Trust::WorkOfOthers => t!("rendering.work_of_others", program = renderer),
+            Trust::NotGiven | Trust::Given => t!("rendering.not_trusted", program = renderer),
+        };
+        let only_now = Button::new(SharedString::from(format!("render once {path}")))
+            .outline()
+            .small()
+            .label(t!("rendering.only_now").to_string())
+            .on_click(cx.listener(move |review, _, _, cx| review.allow(trust, cx)));
+        let choices = div().flex().gap_2().child(only_now);
+        let text = div().whitespace_normal().child(text.to_string());
+        div().flex().flex_col().gap_2().child(text).child(choices)
+    }
+
+    fn open_question(&mut self, path: &str, cx: &mut Context<Self>) {
+        let file = self.rendered.files.get_mut(path);
+        if let Some(Shown::Question(_, is_open)) = file.and_then(|file| file.shown.as_mut()) {
+            *is_open = true;
+            cx.notify();
+        }
+    }
+
+    fn allow(&mut self, trust: Trust, cx: &mut Context<Self>) {
+        self.rendered.allowed = Some(trust);
+        self.rendered.forget_all(cx);
+        cx.notify();
+    }
+
+    fn render_again_after_change(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(change) = self.live.find_change(path) else {
+            return;
+        };
+        if find_renderer(path, &self.live.settings.rendering).is_none() {
+            return;
+        }
+        let known = self.rendered.files.get(path);
+        if known.is_none_or(|known| known.patch != change.patch) {
+            self.render(path, cx);
+        }
+    }
+
+    /// The last picture stays on screen until the next one is there.
+    fn render(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(change) = self.live.find_change(path).cloned() else {
+            return;
+        };
+        let shown = self.rendered.files.remove(path);
+        let file = RenderedFile {
+            patch: change.patch.clone(),
+            is_busy: true,
+            shown: shown.and_then(|file| file.shown),
+        };
+        self.rendered.files.insert(path.to_owned(), file);
+
+        let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
+        let settings = self.live.settings.rendering.clone();
+        let (path, patch) = (path.to_owned(), change.patch.clone());
+        let is_open = Arc::downgrade(&self.rendered.is_open);
+        let rendering = self.rendered.renderings.run(move |renderings| {
+            is_open.upgrade()?;
+            let (code, data_folder) = (source.compared(), &source.data_folder);
+            Some(renderings.render(code, data_folder, &change, &settings, allowed))
+        });
+        cx.spawn(async move |review, cx| {
+            let Some(answer) = rendering.await else {
+                return;
+            };
+            let _ = review.update(cx, |review, cx| {
+                review.take_over_rendering(&path, &patch, answer, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn take_over_rendering(
+        &mut self,
+        path: &str,
+        patch: &str,
+        answer: Result<Answer, RenderingError>,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self.rendered.files.get_mut(path);
+        // It can have changed again in the meantime.
+        let Some(file) = file.filter(|file| file.patch == patch) else {
+            return;
+        };
+        file.is_busy = false;
+        let shown = match answer {
+            Ok(Answer::Rendered(rendered)) => Some(Shown::from(rendered)),
+            Ok(Answer::NeedsTrust(trust)) => Some(Shown::Question(trust, false)),
+            Ok(Answer::NoRenderer) => None,
+            Err(error) => Some(Shown::Problem(error.text().into())),
+        };
+        if let Some(earlier) = replace(&mut file.shown, shown) {
+            earlier.forget(cx);
+        }
+        cx.notify();
+    }
+}
+
+fn show_side(title: &str, image: &Arc<Image>, cx: &App) -> Div {
+    let title = div()
+        .text_color(cx.theme().muted_foreground)
+        .child(title.to_owned());
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(title)
+        .child(show_box(Some(image.clone()), cx).flex_1().min_h_0())
+}

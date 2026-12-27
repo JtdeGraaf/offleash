@@ -14,7 +14,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::git::GitError;
-use offleash_core::previews::{PartChange, Preview, PreviewedFile, has_tree, read_preview};
+use offleash_core::previews::{
+    PartChange, Preview, PreviewedFile, has_preview, has_tree, read_preview,
+};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -181,6 +183,23 @@ impl LoadedReview {
     }
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let rendering = self.show_rendering(path, cx);
+        let change = self.live.find_change(path);
+        let has_more = change.is_some_and(|one| has_preview(one, &self.live.settings.previews));
+        let content = has_more.then(|| self.show_content(path, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .font_family(cx.theme().font_family.clone())
+            .children(rendering)
+            .children(content)
+            .into_any_element()
+    }
+
+    fn show_content(&mut self, path: &SharedString, cx: &mut Context<Self>) -> Div {
         self.read_preview_of(path, cx);
         let settings = &self.live.settings.previews;
         let height = px(settings.height as f32);
@@ -213,12 +232,8 @@ impl LoadedReview {
             .flex_col()
             .items_start()
             .gap_1()
-            .px_4()
-            .py_2()
-            .font_family(cx.theme().font_family.clone())
             .child(content.w_full())
             .children(is_on_disk.then(|| show_in_folder(path, file)))
-            .into_any_element()
     }
 
     /// Reads it again after it changed. Until then the last one stays on screen.
@@ -295,7 +310,7 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
 }
 
 /// Null while the picture is being read.
-fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
+pub(super) fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
     let background = cx.theme().muted_foreground.opacity(BACKGROUND_STRENGTH);
     div()
         .relative()
