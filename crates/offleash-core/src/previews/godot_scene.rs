@@ -50,8 +50,10 @@ pub fn read(_: &str, content: Vec<u8>) -> Option<Tree> {
     let resources = Resources::new(&sections);
     let mut nodes = Nodes::default();
     for section in &sections {
-        if section.kind == "node" {
-            nodes.add(section, &resources);
+        match section.kind {
+            "node" => nodes.add(section, &resources),
+            "connection" => nodes.connect(section),
+            _ => {}
         }
     }
     Some(nodes.tree)
@@ -90,6 +92,22 @@ impl Nodes {
                 is_elsewhere: false,
             },
         );
+    }
+
+    /// A signal counts as a property of the node that sends it.
+    fn connect(&mut self, section: &Section) {
+        let find = |name| section.text(name).unwrap_or_default();
+        let from = self.find_or_add(find("from"), section.line);
+        let method = match find("to") {
+            ROOT => format!("{}()", find("method")),
+            to => format!("{to}.{}()", find("method")),
+        };
+        let name = format!("signal {}", find("signal"));
+        let properties = &mut self.tree.0[from].properties;
+        match properties.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, methods)) => *methods = format!("{methods}, {method}"),
+            None => properties.push((name, method)),
+        }
     }
 
     /// A node of another scene that this one is made from is not in the file, so it gets its path as its name.
