@@ -4,7 +4,10 @@ use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::pull_requests::PullRequestError;
+use offleash_core::rendering::RenderingError;
+use offleash_core::rendering::copies::CopyError;
 use offleash_core::settings::SettingsError;
+use offleash_core::trust::TrustError;
 use offleash_core::updates::UpdateError;
 use offleash_core::window::WindowError;
 use rust_i18n::t;
@@ -108,6 +111,44 @@ impl ErrorText for CommentError {
             }
             Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
         }
+    }
+}
+
+impl ErrorText for TrustError {
+    fn text(&self) -> String {
+        match self {
+            Self::Git(error) => error.text(),
+            Self::Comments(error) => error.text(),
+        }
+    }
+}
+
+impl ErrorText for CopyError {
+    fn text(&self) -> String {
+        match self {
+            Self::Git(error) => error.text(),
+            Self::File(reason) => t!("error.not_copied", reason = reason).to_string(),
+            Self::TooLarge(size) => t!("error.copy_too_large", size = size / 1_000_000).to_string(),
+        }
+    }
+}
+
+impl ErrorText for RenderingError {
+    fn text(&self) -> String {
+        match self {
+            Self::Trust(error) => return error.text(),
+            Self::Copy(error) => return error.text(),
+            Self::NotInstalled(program) => t!("error.no_renderer", program = program),
+            Self::NoProject(name) => t!("error.no_project", name = name),
+            Self::Folder(reason) => t!("error.not_copied", reason = reason),
+            Self::Failed(program, reason) => {
+                t!("error.failed", program = program, reason = reason)
+            }
+            Self::TooSlow(program, seconds) => {
+                t!("error.no_answer", program = program, seconds = seconds)
+            }
+        }
+        .to_string()
     }
 }
 

@@ -601,6 +601,14 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  no_renderer:
+    en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
+  no_project:
+    en: "There is no %{name} in a folder above this file."
+  copy_too_large:
+    en: "This needs a copy of %{size} MB of files, which is more than the limit in the settings."
+  not_copied:
+    en: "The files for the picture could not be copied: %{reason}"
   not_on_this_pc:
     en: "%{program} is not on this PC."
   not_started:
