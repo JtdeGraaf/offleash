@@ -3,6 +3,7 @@ mod bar;
 mod comparing;
 mod enlarging;
 mod groups;
+mod linked_text;
 mod links;
 mod live;
 mod loaded;

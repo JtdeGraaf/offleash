@@ -1,5 +1,6 @@
 //! The MCP server. An AI tool starts it as its own process, so it also works while the window is closed.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -22,6 +23,7 @@ use crate::groups::group_changes;
 use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
+use crate::named_places::link_names;
 use crate::open_tabs::OpenTabs;
 use crate::platform::with_slashes;
 use crate::sessions::{Sessions, current_session};
@@ -187,6 +189,13 @@ struct ChangedWorktree {
     changes: Vec<FileChange>,
 }
 
+impl ChangedWorktree {
+    fn read_index(&self) -> Result<Index, String> {
+        let languages = Languages::load().expect("the built-in language files are valid");
+        Index::of_repository(&self.root, &Version::Worktree, languages).map_err(as_text)
+    }
+}
+
 #[tool_router]
 impl OffleashTools {
     #[tool(
@@ -321,9 +330,7 @@ impl OffleashTools {
         let arranged = Arrangements::open(&self.data_folder)
             .and_then(|arrangements| arrangements.read(&worktree.key))
             .map_err(as_text)?;
-        let languages = Languages::load().expect("the built-in language files are valid");
-        let index =
-            Index::of_repository(&worktree.root, &Version::Worktree, languages).map_err(as_text)?;
+        let index = worktree.read_index()?;
         let grouping = group_changes(&index, &worktree.changes, &worktree.settings, &arranged);
         Ok(describe_groups(&grouping.groups))
     }
@@ -345,11 +352,27 @@ impl OffleashTools {
             return Ok("Offleash uses its own groups again.".to_owned());
         }
         let grouped: usize = groups.iter().map(|group| group.paths.len()).sum();
-        Ok(format!(
+        let changed = worktree.changes.iter().map(|change| change.path.clone());
+        let changed: BTreeSet<String> = changed.collect();
+        let index = worktree.read_index()?;
+        let unknown = groups.iter().filter_map(|group| {
+            let linked = link_names(group.note.as_ref()?, &index, &group.paths, &changed);
+            Some(linked.unknown)
+        });
+        let unknown: BTreeSet<String> = unknown.flatten().collect();
+        let mut answer = format!(
             "Groups saved: {}. Changed files that are not in them: {}.",
             groups.len(),
             worktree.changes.len() - grouped
-        ))
+        );
+        if !unknown.is_empty() {
+            let unknown: Vec<String> = unknown.into_iter().collect();
+            answer += &format!(
+                " These names in your notes are not links, because the changes have none or more than one of them: {}. Check them.",
+                unknown.join(", ")
+            );
+        }
+        Ok(answer)
     }
 
     #[tool(

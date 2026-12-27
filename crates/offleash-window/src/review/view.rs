@@ -28,6 +28,7 @@ use crate::jump::jump_to_line;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
 use crate::review::groups::Page;
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::marks::{mark_discussions, show_marks};
@@ -721,11 +722,12 @@ impl LoadedReview {
 }
 
 /// What an AI tool wrote about the group on screen.
-fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
+fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<impl IntoElement> {
     let Page::Group(shown) = &live.page else {
         return None;
     };
-    let note = live.listed_groups.get(shown.number)?.note.clone()?;
+    let note = live.listed_groups.get(shown.number)?.note.as_ref()?;
+    let id = format!("note of {}", shown.number);
     Some(
         div()
             .flex_none()
@@ -736,7 +738,7 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
             .border_color(cx.theme().border)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(note),
+            .child(show_linked_text(id.into(), note, cx)),
     )
 }
 

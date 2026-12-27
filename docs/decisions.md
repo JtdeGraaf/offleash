@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · The names in a note are links
+
+A note or summary of an agent links to the files, methods and types it names. A word without backticks is only a link when
+it looks like code, and a name that fits more than one place is no link. `set_groups` tells the agent which names it could
+not find.
+**Why:** testers read "look at `find_type_at`" and then had to search for it.
+
 ## 2026-12-27 · Files are only read inside the worktree
 
 `disk.rs` in the core reads the files of a worktree. For a link it gives the path the link leads to, as git does, and never

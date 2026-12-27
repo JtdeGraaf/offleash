@@ -10,6 +10,7 @@ use offleash_core::commits::CommitTitles;
 use offleash_core::summary::Summary;
 use rust_i18n::t;
 
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::sections::show_section;
@@ -33,12 +34,11 @@ fn show_summary(summary: &Summary, live: &LiveChanges, cx: &Context<LoadedReview
             .child(t!("summary.outdated", count = newer).to_string())
     });
     show_section(t!("summary.title").to_string(), cx)
-        .child(
-            div()
-                .w_full()
-                .whitespace_normal()
-                .child(summary.text.clone()),
-        )
+        .child(div().w_full().whitespace_normal().child(show_linked_text(
+            "summary".into(),
+            &live.summary_text,
+            cx,
+        )))
         .child(
             div()
                 .flex()

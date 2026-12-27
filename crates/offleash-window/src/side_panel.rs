@@ -19,6 +19,7 @@ use gpui_kit::{
 use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::{TreeRow, search_files, show_tree};
 use offleash_core::groups::GroupKind;
+use offleash_core::named_places::LinkedText;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::sessions::SessionStatus;
 use offleash_core::version::Version;
@@ -90,7 +91,7 @@ pub struct ListedGroup {
     pub title: SharedString,
     pub folder: SharedString,
     /// What an AI tool wrote about it.
-    pub note: Option<SharedString>,
+    pub note: Option<LinkedText>,
     pub files: Vec<ListedChange>,
 }
 

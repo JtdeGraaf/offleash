@@ -12,6 +12,7 @@ use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
 use crate::review::groups::EasyToMiss;
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
@@ -300,12 +301,16 @@ impl LoadedReview {
 fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
     let is_reviewed = group.is_reviewed();
-    let note = group.note.clone().map(|note| {
+    // Beside the button of the group and not in it, because the names in the note are links.
+    let note = group.note.as_ref().map(|note| {
+        let id = format!("note on overview {number}");
         div()
             .w_full()
-            .whitespace_normal()
+            .px_2()
+            .pb_1()
+            .line_height(relative(LINE_HEIGHT))
             .text_color(quiet)
-            .child(note)
+            .child(show_linked_text(id.into(), note, cx))
     });
     let checkbox = Checkbox::new(("group reviewed", number))
         .small()
@@ -316,28 +321,20 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
         }));
     let row = Button::new(("group", number))
         .ghost()
-        .flex_1()
-        .min_w_0()
+        .w_full()
         .h_auto()
         .py_1()
         .overflow_hidden()
         .accessibility_label(group.title.clone())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .line_height(relative(LINE_HEIGHT))
-                .child(show_group_title(group, cx))
-                .children(note),
-        )
+        .child(show_group_title(group, cx))
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
+    let texts = div().flex_1().min_w_0().child(row).children(note);
     div()
         .flex()
         .w_full()
-        .items_center()
-        .child(checkbox)
-        .child(row)
+        .items_start()
+        .child(div().pt_1p5().child(checkbox))
+        .child(texts)
         .into_any_element()
 }
 

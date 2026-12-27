@@ -130,6 +130,7 @@ impl LoadedReview {
         let live = &mut self.live;
         if summary != live.summary {
             live.summary = summary;
+            live.link_summary();
             cx.notify();
         }
         if arranged != live.arranged {

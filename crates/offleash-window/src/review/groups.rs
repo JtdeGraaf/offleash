@@ -100,7 +100,10 @@ impl LiveChanges {
                 number: *number,
                 title: title_of(group).into(),
                 folder: group.folder.clone().into(),
-                note: group.note.clone().map(SharedString::from),
+                note: group
+                    .note
+                    .as_ref()
+                    .map(|note| self.link_names(note, &group.paths)),
                 files: group
                     .paths
                     .iter()

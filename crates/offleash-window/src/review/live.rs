@@ -24,6 +24,7 @@ use offleash_core::look::{
     look_first,
 };
 use offleash_core::moved::MovedCode;
+use offleash_core::named_places::LinkedText;
 use offleash_core::outline::Declaration;
 use offleash_core::previews::{has_picture, has_preview};
 use offleash_core::rendering::find_renderer;
@@ -59,6 +60,7 @@ pub(super) struct LiveChanges {
     pub(super) shows_own_groups: bool,
     /// Null when no AI tool wrote one.
     pub(super) summary: Option<Summary>,
+    pub(super) summary_text: LinkedText,
     pub(super) commits: CommitTitles,
     pub(super) easy_to_miss_paths: Vec<String>,
     /// Files that usually change along with one that did.
@@ -163,6 +165,7 @@ impl LiveChanges {
             arranged: read.arranged,
             shows_own_groups: false,
             summary: read.summary,
+            summary_text: LinkedText::default(),
             commits: read.commits,
             easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
             missing: read.grouped.missing,
@@ -426,11 +429,17 @@ impl LiveChanges {
         self.previewed_paths = previewed.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();
+        self.link_summary();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
             panel.show_groups(groups, page, cx);
         });
+    }
+
+    pub(super) fn link_summary(&mut self) {
+        let text = self.summary.as_ref().map(|summary| summary.text.as_str());
+        self.summary_text = self.link_names(text.unwrap_or_default(), &[]);
     }
 
     pub(super) fn progress(&self) -> Progress {
