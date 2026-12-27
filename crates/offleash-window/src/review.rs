@@ -1,5 +1,4 @@
 mod arranging;
-mod assets;
 mod bar;
 mod comparing;
 mod groups;
@@ -12,6 +11,7 @@ mod navigation;
 mod outline;
 mod overview;
 mod past;
+mod previews;
 mod searching;
 mod since_comments;
 mod stepping;

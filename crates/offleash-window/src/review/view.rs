@@ -601,7 +601,7 @@ impl LoadedReview {
                 place: DiffAnnotation::line(OPENED_CODE, line),
                 show: Box::new(move |cx| review.update(cx, |review, cx| review.show_opened(cx))),
             });
-        self.show_assets_in(state, cx)
+        self.show_previews_in(state, cx)
             .into_iter()
             .chain(opened)
             .collect()

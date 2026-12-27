@@ -31,9 +31,9 @@ use crate::jump::jump_to_line;
 use crate::peek::Peek;
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
-use crate::review::assets::Assets;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
+use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
@@ -53,7 +53,7 @@ pub struct LoadedReview {
     pub(super) hovered_links: Option<(DiffLinePosition, Vec<Range<usize>>)>,
     pub(super) current_change: Option<CurrentChange>,
     pub(super) search: Option<Search>,
-    pub(super) assets: Assets,
+    pub(super) previews: Previews,
     /// Jumps to every new edit, until the reader takes over.
     pub(super) is_following: bool,
     pub(super) notice: Option<SharedString>,
@@ -145,7 +145,7 @@ impl LoadedReview {
 
         let mut live = LiveChanges::new(read, files, diff, side_panel);
         live.show_first(cx);
-        cx.on_release(|review, cx| review.assets.forget_all(cx))
+        cx.on_release(|review, cx| review.previews.forget_all(cx))
             .detach();
         Self {
             live,
@@ -159,7 +159,7 @@ impl LoadedReview {
             hovered_links: None,
             current_change: None,
             search: None,
-            assets: Assets::default(),
+            previews: Previews::default(),
             is_following: false,
             notice,
             not_refreshed: None,
