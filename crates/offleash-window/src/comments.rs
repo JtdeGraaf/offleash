@@ -13,7 +13,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
     Styled as _, Subscription, Task, Window, div,
 };
-use offleash_core::comments::{Comment, CommentCounts, CommentError, Side};
+use offleash_core::comments::{About, Comment, CommentCounts, CommentError, Side};
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
@@ -59,7 +59,7 @@ pub struct Comments {
 
 struct SavedComment {
     comment: Comment,
-    line: CommentedLine,
+    about: ShownAbout,
     /// Null when the line in the database is the newest.
     line_being_saved: Option<usize>,
 }
@@ -240,14 +240,14 @@ impl Comments {
         self.code.has(comment)
     }
 
-    /// Where the code of a comment is now.
-    pub fn find_line(&self, id: i64) -> Option<DiffLinePosition> {
+    /// What a comment is about, with its code where it is now.
+    pub fn find_about(&self, id: i64) -> Option<ShownAbout> {
         let shown = self.saved.iter().find(|saved| saved.comment.id == id);
         if let Some(shown) = shown {
-            return Some(shown.line.position.clone());
+            return Some(shown.about.clone());
         }
         let closed = self.find(id)?;
-        Some(CommentedLine::from(&closed.place).position)
+        Some(ShownAbout::from(&closed.about))
     }
 
     /// Why comments could not be read or saved the last time.
@@ -289,14 +289,14 @@ impl Comments {
             let shown = find_shown(comment.id);
             let mut saved = SavedComment::from(comment);
             match shown {
-                None => saved.line.find_again(&self.files),
+                None => saved.about.find_again(&self.files),
                 // Another tab with the same code moved it already.
                 Some(shown)
                     if shown.line_being_saved.is_none()
-                        && shown.comment.place.line != saved.comment.place.line => {}
+                        && shown.comment.about != saved.comment.about => {}
                 // A comment that is already on screen stays where it is.
                 Some(shown) => {
-                    saved.line = shown.line.clone();
+                    saved.about = shown.about.clone();
                     saved.line_being_saved = shown.line_being_saved;
                 }
             }
@@ -355,9 +355,9 @@ impl Comments {
         let saved = self.saved.iter().enumerate();
         let saved = saved
             .filter(|(_, saved)| Some(saved.comment.id) != edited)
-            .map(|(number, saved)| {
+            .filter_map(|(number, saved)| {
                 let id = (SAVED_ID, number).into();
-                saved.line.annotation(id, &place_on_page)
+                saved.about.annotation(id, &place_on_page)
             });
         let draft = self
             .draft
@@ -379,7 +379,7 @@ impl Comments {
             draft.about.follow_code(&before, &self.files);
         }
         for saved in &mut self.saved {
-            saved.line.follow_code(&before, &self.files);
+            saved.about.follow_code(&before, &self.files);
         }
         for discussion in &mut self.discussions {
             discussion.follow_code(&before, &self.files);
@@ -391,10 +391,14 @@ impl Comments {
     fn save_lines(&mut self, cx: &mut Context<Self>) {
         let mut moves = Vec::new();
         for saved in &mut self.saved {
-            let line = saved.line.position.line();
-            let last_line = saved.line_being_saved.unwrap_or(saved.comment.place.line);
+            let (Some(shown), Some(place)) = (saved.about.line(), saved.comment.about.lines())
+            else {
+                continue;
+            };
+            let line = shown.position.line();
+            let last_line = saved.line_being_saved.unwrap_or(place.line);
             // Old lines only move with another base, which says nothing about the comment.
-            if line != last_line && saved.comment.place.side != Side::Old {
+            if line != last_line && place.side != Side::Old {
                 saved.line_being_saved = Some(line);
                 moves.push((saved.comment.id, line));
             }
@@ -421,8 +425,10 @@ impl Comments {
         let Some(saved) = self.saved.iter_mut().find(|saved| saved.comment.id == id) else {
             return;
         };
-        if is_saved {
-            saved.comment.place.line = line;
+        if let About::Lines(place) = &mut saved.comment.about
+            && is_saved
+        {
+            place.line = line;
         }
         // It can have moved again in the meantime.
         if saved.line_being_saved == Some(line) {
@@ -443,24 +449,19 @@ impl Comments {
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let answered = self.saved.iter().find(|saved| saved.comment.id == id);
-        if let Some(line) = answered.map(|saved| saved.line.clone()) {
-            self.start(ShownAbout::Line(line), Purpose::ReplyTo(id), window, cx);
+        if let Some(about) = answered.map(|saved| saved.about.clone()) {
+            self.start(about, Purpose::ReplyTo(id), window, cx);
         }
     }
 
     fn edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.saved.iter().find(|saved| saved.comment.id == id);
-        let Some((line, text)) = saved.map(|saved| (saved.line.clone(), &saved.comment.text))
+        let Some((about, text)) = saved.map(|saved| (saved.about.clone(), &saved.comment.text))
         else {
             return;
         };
         let text_before = text.clone();
-        self.start(
-            ShownAbout::Line(line),
-            Purpose::Edit { id, text_before },
-            window,
-            cx,
-        );
+        self.start(about, Purpose::Edit { id, text_before }, window, cx);
     }
 
     fn start(
@@ -589,15 +590,11 @@ impl Comments {
             return;
         }
 
-        // Only a comment on lines can be saved.
-        let Some(line) = draft.about.line() else {
-            return;
-        };
-        let (purpose, place) = (draft.purpose.clone(), line.place());
         draft.is_saving = true;
+        let (purpose, about) = (draft.purpose.clone(), draft.about.to_save());
         self.change_saved(
             move |saved_in| match purpose {
-                Purpose::New => saved_in.add(&place, &text, is_held),
+                Purpose::New => saved_in.add(&about, &text, is_held),
                 Purpose::ReplyTo(id) => saved_in.store.reply(id, &text, is_held),
                 // It stays held or sent, as it was.
                 Purpose::Edit { id, .. } => saved_in.store.edit(id, &text),
@@ -889,8 +886,9 @@ fn show_saved(
             .label(t!("comment.open_link").to_string())
             .on_click(move |_, _, cx| cx.open_url(&link))
     });
-    let place = &comment.place;
-    let lines = (place.lines_above > 0).then(|| {
+    let place = comment.about.lines();
+    let place = place.filter(|place| place.lines_above > 0);
+    let lines = place.map(|place| {
         let first = place.line.saturating_sub(place.lines_above).max(1);
         let text = t!("comment.lines", first = first, last = place.line);
         div()
@@ -920,7 +918,7 @@ fn show_saved(
 impl From<Comment> for SavedComment {
     fn from(comment: Comment) -> Self {
         Self {
-            line: CommentedLine::from(&comment.place),
+            about: ShownAbout::from(&comment.about),
             comment,
             line_being_saved: None,
         }
@@ -969,13 +967,7 @@ mod tests {
             id: 1,
             commit: String::new(),
             branch: None,
-            place: CommentPlace {
-                path: "a.txt".to_owned(),
-                side: Side::New,
-                line: 1,
-                lines_above: 0,
-                code: String::new(),
-            },
+            about: About::Everything,
             earlier: Vec::new(),
             text: "Why?".to_owned(),
             is_held,
@@ -1102,23 +1094,24 @@ mod tests {
     #[gpui_kit::test]
     fn a_review_without_the_code_does_not_move_a_comment_back(cx: &mut TestAppContext) {
         let data = TempDir::new().unwrap();
-        let place = CommentPlace {
+        let about = About::Lines(CommentPlace {
             path: "a.txt".to_owned(),
             side: Side::New,
             line: 1,
             lines_above: 0,
             code: "save".to_owned(),
-        };
+        });
         let comment = NewComment {
             commit: "",
             branch: None,
-            place: &place,
+            about: &about,
             text: "Why?",
             is_held: false,
         };
         let store = saved_in(&data);
         store.store.add(&store.worktree, &comment).unwrap();
-        let line = || store.store.read(&store.worktree).unwrap()[0].place.line;
+        let line_of = |comment: &Comment| comment.about.lines().unwrap().line;
+        let line = || line_of(&store.store.read(&store.worktree).unwrap()[0]);
         let open = |files, cx: &mut TestAppContext| {
             let comments = cx.new(|cx| Comments::new(saved_in(&data), files, REFRESH_TIME, cx));
             cx.run_until_parked();
@@ -1137,7 +1130,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(line(), 2);
         let shown = |comments: &Entity<Comments>, cx: &mut TestAppContext| {
-            comments.read_with(cx, |comments, _| comments.saved[0].comment.place.line)
+            comments.read_with(cx, |comments, _| line_of(&comments.saved[0].comment))
         };
         assert_eq!((shown(&with_code, cx), shown(&without_code, cx)), (2, 2));
     }

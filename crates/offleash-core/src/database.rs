@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 16] = [
+const STEPS: [&str; 17] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -28,6 +28,7 @@ const STEPS: [&str; 16] = [
     include_str!("../database/14-needs-user.sql"),
     include_str!("../database/15-discussions.sql"),
     include_str!("../database/16-messages.sql"),
+    include_str!("../database/17-about.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -159,6 +160,7 @@ mod tests {
         "b83c29a5111709ab",
         "362cb8370469ab86",
         "bfd0d38ad76d1c83",
+        "e75224fb8f2360df",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -174,8 +176,8 @@ mod tests {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
                      VALUES ('shop', 'abc', 'a.rs', 'new', 3, 'code', 'Why?', 1)",
-            read: "SELECT text || line || is_held || lines_above || needs_user FROM comments",
-            expected: "Why?3000",
+            read: "SELECT text || line || is_held || lines_above || needs_user || about FROM comments",
+            expected: "Why?3000lines",
         },
         Saved {
             version: 3,

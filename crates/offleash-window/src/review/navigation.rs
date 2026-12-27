@@ -9,6 +9,7 @@ use offleash_core::look::Source;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
+use crate::comments::ShownAbout;
 use crate::error_text::ErrorText as _;
 use crate::jump::jump_to_line;
 use crate::peek::{FoundPlace, Peek, PeekContent, ReadCode, WayToOpen, position_of};
@@ -358,21 +359,28 @@ impl LoadedReview {
             return;
         };
         if comments.is_about_shown_code(comment) {
-            if let Some(position) = comments.find_line(id) {
-                self.show_line(position, cx);
+            match comments.find_about(id) {
+                Some(ShownAbout::Everything) => self.show_overview(cx),
+                Some(ShownAbout::File(path)) => {
+                    let path = path.to_string();
+                    self.show_place(ShownPlace { path, line: None }, cx);
+                }
+                Some(ShownAbout::Line(line)) => self.show_line(line.position, cx),
+                None => {}
             }
             return;
         }
-        let place = ShownPlace {
-            path: comment.place.path.clone(),
-            line: Some(comment.place.line),
-        };
+        let about = &comment.about;
+        let place = about.path().map(|path| ShownPlace {
+            path: path.to_owned(),
+            line: about.lines().map(|place| place.line),
+        });
         let branch = comment.branch.clone();
         if comments.is_writing(cx) {
             self.comments
                 .update(cx, |comments, cx| comments.ask_to_save(cx));
         } else {
-            cx.emit(LoadedEvent::BranchChosen(branch, Some(place)));
+            cx.emit(LoadedEvent::BranchChosen(branch, place));
         }
     }
 

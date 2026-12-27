@@ -3,7 +3,7 @@ mod repository;
 use std::time::Duration;
 
 use offleash_core::agent;
-use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::news::NewsKind::{self, Answered, NeedsUser, Stopped};
 use offleash_core::news::NewsReader;
 use serde_json::json;
@@ -145,17 +145,17 @@ impl Desk {
     }
 
     fn comment(&self) -> i64 {
-        let place = CommentPlace {
+        let about = About::Lines(CommentPlace {
             path: "notes.txt".to_owned(),
             side: Side::New,
             line: 1,
             lines_above: 0,
             code: "first".to_owned(),
-        };
+        });
         let comment = NewComment {
             commit: "abc123",
             branch: None,
-            place: &place,
+            about: &about,
             text: "Why?",
             is_held: false,
         };

@@ -3,7 +3,7 @@ mod repository;
 use std::path::Path;
 
 use offleash_core::changes::FileChange;
-use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::renamed::follow_renames;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedStore, read_progress, save_progress};
 use tempfile::TempDir;
@@ -54,17 +54,17 @@ fn save_review_of(branch: &str, data: &Path, key: &WorktreeKey) {
     let mut reviewed = ReviewedStore::open(data, key.clone(), Some(branch), "main").unwrap();
     reviewed.mark(&[change()]).unwrap();
     save_progress(data, key, Some(branch), REVIEWED).unwrap();
-    let place = CommentPlace {
+    let about = About::Lines(CommentPlace {
         path: "a.txt".to_owned(),
         side: Side::New,
         line: 1,
         lines_above: 0,
         code: "one".to_owned(),
-    };
+    });
     let comment = NewComment {
         commit: "abc123",
         branch: Some(branch),
-        place: &place,
+        about: &about,
         text: "Why?",
         is_held: false,
     };

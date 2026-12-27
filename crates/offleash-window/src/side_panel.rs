@@ -334,10 +334,13 @@ impl SidePanel {
             .filter(|comment| {
                 let earlier = comment.earlier.iter();
                 let earlier = earlier.flat_map(|exchange| [&exchange.text, &exchange.answer]);
-                [&comment.place.path, &comment.text]
+                let texts = [&comment.text].into_iter().chain(&comment.answer);
+                let texts = texts.chain(earlier).map(String::as_str);
+                comment
+                    .about
+                    .path()
                     .into_iter()
-                    .chain(&comment.answer)
-                    .chain(earlier)
+                    .chain(texts)
                     .any(|text| text.to_lowercase().contains(&search))
             })
             .partition(|comment| comment.is_closed);
@@ -640,16 +643,18 @@ fn show_comment(
     let id = comment.id;
     let number = id as usize;
     let quiet = cx.theme().muted_foreground;
-    let (_, file) = comment
-        .place
-        .path
-        .rsplit_once('/')
-        .unwrap_or(("", &comment.place.path));
+    let path = comment.about.path();
+    let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
+    let label = match (file, comment.about.lines()) {
+        (None, _) => t!("comment.on_everything").to_string(),
+        (Some(file), None) => file.to_owned(),
+        (Some(file), Some(place)) => place.text_with(file),
+    };
     let place = Button::new(("comment place", number))
         .link()
         .small()
-        .label(comment.place.text_with(file))
-        .tooltip(comment.place.path.clone())
+        .label(label)
+        .when_some(path.map(str::to_owned), |button, path| button.tooltip(path))
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::CommentChosen(id))));
     let button = |change: CommentChange, text: String| {
         Button::new(("comment change", number * CHANGES + change as usize))

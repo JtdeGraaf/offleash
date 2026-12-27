@@ -57,6 +57,14 @@ impl About {
             Self::Lines(place) => Some(&place.path),
         }
     }
+
+    /// Null when it is not about a line.
+    pub fn lines(&self) -> Option<&CommentPlace> {
+        match self {
+            Self::Everything | Self::File(_) => None,
+            Self::Lines(place) => Some(place),
+        }
+    }
 }
 
 /// Exactly which line a comment is about.
@@ -86,13 +94,13 @@ impl CommentPlace {
 /// Whether the comments of worktree `?1` are held, whatever the user chose.
 const IS_FOR_PULL_REQUEST: &str = "EXISTS (SELECT 1 FROM pull_request_reviews WHERE worktree = ?1)";
 
-/// What the user writes on a line.
+/// What the user writes.
 pub struct NewComment<'a> {
     /// The last commit in the code it is written on.
     pub commit: &'a str,
     /// Null when a commit is checked out.
     pub branch: Option<&'a str>,
-    pub place: &'a CommentPlace,
+    pub about: &'a About,
     pub text: &'a str,
     /// Agents don't get it until the user sends it.
     pub is_held: bool,
@@ -112,7 +120,7 @@ pub struct Comment {
     pub commit: String,
     /// The branch it is about. Null when a commit was checked out, or when an older Offleash saved it.
     pub branch: Option<String>,
-    pub place: CommentPlace,
+    pub about: About,
     /// Oldest first.
     pub earlier: Vec<Exchange>,
     /// The last thing the user wrote.
@@ -280,25 +288,27 @@ impl CommentStore {
     }
 
     pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
-        let place = comment.place;
+        let about = comment.about;
+        let lines = about.lines();
         self.to_change()?.execute(
             &format!(
                 "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at,
-                                       branch, is_held, lines_above)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11)"
+                                       branch, is_held, lines_above, about)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11, ?12)"
             ),
             params![
                 worktree.0,
                 comment.commit,
-                place.path,
-                side_name(place.side),
-                place.line as i64,
-                place.code,
+                about.path().unwrap_or_default(),
+                side_name(lines.map_or(Side::New, |place| place.side)),
+                lines.map_or(0, |place| place.line as i64),
+                lines.map_or("", |place| &place.code),
                 comment.text,
                 seconds_now(),
                 comment.branch,
                 comment.is_held,
-                place.lines_above as i64
+                lines.map_or(0, |place| place.lines_above as i64),
+                about_name(about)
             ],
         )?;
         Ok(())
@@ -526,7 +536,7 @@ fn select(
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
                     answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above,
-                    needs_user
+                    needs_user, about
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -545,19 +555,37 @@ fn select(
     Ok(comments)
 }
 
-fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
+fn about_name(about: &About) -> &'static str {
+    match about {
+        About::Everything => "everything",
+        About::File(_) => "file",
+        About::Lines(_) => "lines",
+    }
+}
+
+fn read_about(row: &Row) -> rusqlite::Result<About> {
+    let name: String = row.get(16)?;
+    match name.as_str() {
+        "everything" => return Ok(About::Everything),
+        "file" => return Ok(About::File(row.get(1)?)),
+        _ => {}
+    }
     let side: String = row.get(2)?;
     let line: i64 = row.get(3)?;
     let lines_above: i64 = row.get(14)?;
+    Ok(About::Lines(CommentPlace {
+        path: row.get(1)?,
+        side: side_from(&side),
+        line: line as usize,
+        lines_above: lines_above as usize,
+        code: row.get(4)?,
+    }))
+}
+
+fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
     Ok(Comment {
         id: row.get(0)?,
-        place: CommentPlace {
-            path: row.get(1)?,
-            side: side_from(&side),
-            line: line as usize,
-            lines_above: lines_above as usize,
-            code: row.get(4)?,
-        },
+        about: read_about(row)?,
         // Read after the comments themselves.
         earlier: Vec::new(),
         text: row.get(5)?,

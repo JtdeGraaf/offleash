@@ -10,7 +10,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use offleash_core::comments::{CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::Discussions;
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
@@ -338,18 +338,18 @@ fn stop(folder: &Path) -> String {
 
 fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {
     let key = WorktreeKey::find(folder).unwrap();
-    let place = CommentPlace {
+    let about = About::Lines(CommentPlace {
         path: "notes.txt".to_owned(),
         side: Side::Old,
         line: 1,
         lines_above: 0,
         code: "first".to_owned(),
-    };
+    });
     let store = CommentStore::open(data).unwrap();
     let comment = NewComment {
         commit: "abc123",
         branch: None,
-        place: &place,
+        about: &about,
         text,
         is_held: false,
     };

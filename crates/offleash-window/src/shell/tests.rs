@@ -986,13 +986,7 @@ fn a_review_with_an_answer_is_above_newer_work_in_the_inbox(cx: &mut TestAppCont
         let comment = NewComment {
             commit: "abc123",
             branch: Some("older"),
-            place: &CommentPlace {
-                path: "notes.txt".to_owned(),
-                side: Side::New,
-                line: 1,
-                lines_above: 0,
-                code: "first".to_owned(),
-            },
+            about: &About::Everything,
             text: "Why?",
             is_held: false,
         };
@@ -1340,7 +1334,10 @@ impl<'a> Program<'a> {
         });
         comments
             .into_iter()
-            .map(|comment| (comment.place.path, comment.place.line, comment.text))
+            .map(|comment| {
+                let place = comment.about.lines().unwrap();
+                (place.path.clone(), place.line, comment.text)
+            })
             .collect()
     }
 
