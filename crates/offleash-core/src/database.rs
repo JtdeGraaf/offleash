@@ -35,6 +35,8 @@ const STEPS: [&str; 20] = [
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
+/// Another program can be making the database or bringing it up to date, which is slow on a busy PC.
+const LONGEST_WAIT_TO_OPEN: Duration = Duration::from_secs(20);
 const PAUSE_BETWEEN_TRIES: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
@@ -83,11 +85,16 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseErro
     expect_slow_work_allowed();
     fs::create_dir_all(data_folder).map_err(DatabaseError::Folder)?;
     let mut connection = Connection::open(data_folder.join(FILE_NAME))?;
-    connection.busy_timeout(LONGEST_WAIT)?;
-    if is_newest(&connection)? {
-        return Ok(Database(connection));
+    connection.busy_timeout(LONGEST_WAIT_TO_OPEN)?;
+    if !is_newest(&connection)? {
+        bring_up_to_date(&mut connection)?;
     }
-    let_others_read_while_writing(&connection)?;
+    connection.busy_timeout(LONGEST_WAIT)?;
+    Ok(Database(connection))
+}
+
+fn bring_up_to_date(connection: &mut Connection) -> Result<(), DatabaseError> {
+    let_others_read_while_writing(connection)?;
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -99,12 +106,12 @@ pub(crate) fn open_database(data_folder: &Path) -> Result<Database, DatabaseErro
         transaction.pragma_update(None, "user_version", STEPS.len() as u32)?;
     }
     transaction.commit()?;
-    Ok(Database(connection))
+    Ok(())
 }
 
 /// SQLite doesn't wait for this one by itself when another program opens the same new database.
 fn let_others_read_while_writing(connection: &Connection) -> Result<(), DatabaseError> {
-    let end = Instant::now() + LONGEST_WAIT;
+    let end = Instant::now() + LONGEST_WAIT_TO_OPEN;
     loop {
         let switched = connection
             .pragma_update(None, "journal_mode", "wal")
@@ -314,6 +321,21 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn opening_waits_while_another_program_makes_the_database() {
+        let folder = TempDir::new().unwrap();
+        let mut other = Connection::open(folder.path().join(FILE_NAME)).unwrap();
+        let behavior = TransactionBehavior::Exclusive;
+        let making = other.transaction_with_behavior(behavior).unwrap();
+
+        thread::scope(|scope| {
+            let opening = scope.spawn(|| open_database(folder.path()).map(|_| ()));
+            sleep(LONGEST_WAIT * 2);
+            making.commit().unwrap();
+            opening.join().unwrap().unwrap();
+        });
     }
 
     #[test]
