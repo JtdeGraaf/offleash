@@ -351,6 +351,53 @@ fn a_comment_is_saved_with_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let save = |program: &mut Program, text: &'static str| {
+        program.cx.update(|window, cx| window.input(text, cx));
+        assert!(program.is_writing());
+        program.press("enter");
+        program.wait_until("the comment", |program| !program.is_writing());
+    };
+
+    program.press("alt-c");
+    save(&mut program, "Too much at once");
+    program.wait_for("the comment on the start page", |window, _| {
+        window.try_find(("close-comment", 1usize)).is_some()
+    });
+
+    program.press("f7");
+    program.wait_for("the file", |window, _| {
+        window.try_find("comment on notes.txt").is_some()
+    });
+    program.click("comment on notes.txt");
+    save(&mut program, "Split this file");
+    program.wait_for("the comment at the file", |window, _| {
+        window.try_find(("close-comment", 2usize)).is_some()
+            && window.try_find(("close-comment", 1usize)).is_none()
+    });
+
+    let saved = run_slow_work(|| {
+        let store = CommentStore::open(program.data.path()).unwrap();
+        store.read(&key_of(&worktree)).unwrap()
+    });
+    let saved: Vec<(&About, &str)> = saved
+        .iter()
+        .map(|comment| (&comment.about, comment.text.as_str()))
+        .collect();
+    let file = About::File("notes.txt".to_owned());
+    assert_eq!(
+        saved,
+        [
+            (&About::Everything, "Too much at once"),
+            (&file, "Split this file")
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn a_comment_that_can_not_be_saved_keeps_its_text(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

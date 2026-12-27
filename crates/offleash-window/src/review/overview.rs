@@ -10,6 +10,7 @@ use gpui_kit::{
 use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
+use crate::comments::CommentsOnEverything;
 use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
@@ -135,6 +136,13 @@ impl LoadedReview {
                 .label(t!("overview.discussions", count = discussions).to_string())
                 .on_click(cx.listener(|review, _, window, cx| review.list_comments(window, cx)))
         });
+        let comment = Button::new("comment-on-everything")
+            .link()
+            .small()
+            .label(t!("overview.comment").to_string())
+            .on_click(cx.listener(|review, _, window, cx| {
+                review.comment_on_everything(window, cx);
+            }));
         let progress = div()
             .flex()
             .items_center()
@@ -143,13 +151,15 @@ impl LoadedReview {
             .child(div().text_color(color).child(progress))
             .children(next)
             .children(choice)
-            .children(discussions);
+            .children(discussions)
+            .child(comment);
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(progress)
             .children(left)
+            .child(CommentsOnEverything(self.comments.clone()))
     }
 
     /// The comments that still need something. Null when there are none.
