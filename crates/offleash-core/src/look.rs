@@ -53,7 +53,7 @@ pub struct Comparison {
 pub enum FirstLook {
     Read(Box<ReadReview>),
     /// Another branch is checked out by now. This is what the worktree is.
-    Moved(Worktree),
+    Moved(Box<Worktree>),
 }
 
 /// Everything read when a review opens.
@@ -142,7 +142,7 @@ pub fn look_first(
     let settings = SettingsFile::in_folder(&data_folder).read()?;
     let root = find_worktree_root(folder)?;
     if *version == Version::Worktree && read_branch(&root) != *branch {
-        return Ok(FirstLook::Moved(find_worktree(&root, &settings)?));
+        return Ok(FirstLook::Moved(Box::new(find_worktree(&root, &settings)?)));
     }
     // Watching starts before reading, so no edit falls in between.
     let watch = (*version == Version::Worktree).then(|| {

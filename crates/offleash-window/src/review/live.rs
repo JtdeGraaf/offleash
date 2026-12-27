@@ -119,7 +119,7 @@ pub(super) enum Opening {
         Receiver<WatchEvent>,
     ),
     /// Another branch is checked out by now. This is what the worktree is.
-    Moved(Worktree),
+    Moved(Box<Worktree>),
 }
 
 #[derive(Debug, Error)]

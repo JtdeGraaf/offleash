@@ -247,7 +247,7 @@ impl Review {
         let (read, files, events) = match read {
             Ok(Opening::Read(read, files, events)) => (*read, files, events),
             Ok(Opening::Moved(worktree)) => {
-                let opened = Opened::from(&worktree);
+                let opened = Opened::from(worktree.as_ref());
                 cx.emit(WorktreeMoved(Opened { place, ..opened }));
                 return;
             }

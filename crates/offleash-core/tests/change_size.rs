@@ -46,6 +46,33 @@ fn a_size_is_only_counted_again_after_a_change() {
     assert_eq!(later.of(&worktree), Some(size(2, 2, 0)));
 }
 
+#[test]
+fn a_size_is_counted_again_after_a_merge_and_after_a_file_is_gone() {
+    let repository = worktree_with_one_commit();
+    let settings = default_settings();
+    let read = || {
+        read_worktrees(repository.path(), &settings)
+            .unwrap()
+            .remove(0)
+    };
+    run_git(repository.path(), &["switch", "--quiet", "-c", "work"]);
+    fs::write(repository.path().join("cart.txt"), "one\n").unwrap();
+    commit(repository.path());
+    let worktree = read();
+    let first = ChangeSizes::read(&[&worktree], &ChangeSizes::default(), &settings);
+    assert_eq!(first.of(&worktree), Some(size(1, 1, 0)));
+
+    fs::remove_file(repository.path().join("cart.txt")).unwrap();
+    let without = read();
+    let gone = ChangeSizes::read(&[&without], &first, &settings);
+    assert_eq!(gone.of(&without), Some(size(0, 0, 0)));
+
+    run_git(repository.path(), &["restore", "cart.txt"]);
+    run_git(repository.path(), &["branch", "--force", "main", "work"]);
+    let merged = ChangeSizes::read(&[&worktree], &first, &settings);
+    assert_eq!(merged.of(&worktree), Some(size(0, 0, 0)));
+}
+
 fn size(files: usize, added: usize, removed: usize) -> ChangeSize {
     ChangeSize {
         files,

@@ -27,6 +27,8 @@ pub struct Worktree {
     pub last_change: Option<SystemTime>,
     /// The title of its last commit. Null when a commit is checked out, or there is none yet.
     pub last_commit: Option<String>,
+    /// What git says about each file that is not committed: two letters, a space and the path.
+    pub uncommitted: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,9 +125,17 @@ fn read_details(
             Some(name) => stacks.changed_at(name),
             None => read_commit_time(&path),
         };
+        let uncommitted = read_uncommitted(&path);
+        let last_edit = uncommitted
+            .as_ref()
+            .map(|files| find_last_edit(&path, files));
         Worktree {
             ticket: name.and_then(|name| find_ticket(name, &repository, settings)),
-            last_change: read_last_change(&path, committed_at).ok(),
+            // In a new repository there is nothing of both.
+            last_change: last_edit
+                .ok()
+                .map(|edit| edit.max(committed_at).unwrap_or(SystemTime::UNIX_EPOCH)),
+            uncommitted: uncommitted.unwrap_or_default(),
             last_commit: name.and_then(|name| stacks.last_commit_of(name)),
             base: stacks.find_base(&path, &commit, name),
             repository,
@@ -284,12 +294,8 @@ fn read_commit_time(worktree: &Path) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
-/// `committed_at` is null in a new repository, which has no commit yet.
-fn read_last_change(
-    worktree: &Path,
-    committed_at: Option<SystemTime>,
-) -> Result<SystemTime, GitError> {
-    let status = read_git_names(
+fn read_uncommitted(worktree: &Path) -> Result<Vec<String>, GitError> {
+    read_git_names(
         worktree,
         &[
             "status",
@@ -299,16 +305,16 @@ fn read_last_change(
             // Otherwise a new folder is one line, and an edit in it changes nothing about the folder itself.
             "--untracked-files=all",
         ],
-    )?;
-    let last_edit = status
+    )
+}
+
+/// Null when every file is committed.
+fn find_last_edit(worktree: &Path, uncommitted: &[String]) -> Option<SystemTime> {
+    uncommitted
         .iter()
-        // Two letters and a space come before the path.
         .filter_map(|line| line.get(3..))
         .filter_map(|path| fs::metadata(worktree.join(path)).ok()?.modified().ok())
-        .max();
-    Ok(last_edit
-        .max(committed_at)
-        .unwrap_or(SystemTime::UNIX_EPOCH))
+        .max()
 }
 
 #[cfg(test)]

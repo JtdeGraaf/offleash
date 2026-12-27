@@ -173,6 +173,7 @@ fn worktree(name: &str, ticket: Option<Ticket>, days_ago: u32) -> Worktree {
         base: "main".to_owned(),
         last_change: Some(SystemTime::UNIX_EPOCH + (100 - days_ago) * DAY),
         last_commit: None,
+        uncommitted: Vec::new(),
     }
 }
 

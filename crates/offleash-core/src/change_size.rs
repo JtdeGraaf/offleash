@@ -3,11 +3,10 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use rayon::prelude::*;
 
-use crate::git::{GitError, read_git_names};
+use crate::git::{GitError, find_commit, read_git_names};
 use crate::inbox::Worktree;
 use crate::settings::Settings;
 use crate::version::Version;
@@ -26,8 +25,10 @@ pub struct ChangeSizes(HashMap<PathBuf, KnownSize>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KnownSize {
-    last_change: Option<SystemTime>,
-    base: String,
+    /// As it was then.
+    worktree: Worktree,
+    /// The latest one of its base, which moves when something is merged.
+    base_commit: String,
     size: ChangeSize,
 }
 
@@ -36,16 +37,18 @@ impl ChangeSizes {
     /// has no size.
     pub fn read(worktrees: &[&Worktree], before: &Self, settings: &Settings) -> Self {
         let sizes = worktrees.par_iter().filter_map(|worktree| {
-            let known = before.0.get(&worktree.path).filter(|known| {
-                known.last_change == worktree.last_change && known.base == worktree.base
-            });
+            let base_commit = find_commit(&worktree.path, &worktree.base).ok()?;
+            let known = before
+                .0
+                .get(&worktree.path)
+                .filter(|known| known.worktree == **worktree && known.base_commit == base_commit);
             let size = match known {
                 Some(known) => known.size,
                 None => read_change_size(&worktree.path, &worktree.base, settings).ok()?,
             };
             let known = KnownSize {
-                last_change: worktree.last_change,
-                base: worktree.base.clone(),
+                worktree: (*worktree).clone(),
+                base_commit,
                 size,
             };
             Some((worktree.path.clone(), known))
