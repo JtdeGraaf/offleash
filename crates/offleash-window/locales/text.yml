@@ -355,19 +355,19 @@ pages:
   opening:
     en: "Opening the page before and now…"
   close:
-    en: "Back to the review"
+    en: "Review"
   back:
-    en: "Previous page"
+    en: "Previous page (Alt+Left)"
+  reload:
+    en: "Load the page again (F5)"
   width:
     en: "Width"
   fit:
-    en: "Fit the window"
-  only_this:
-    en: "Only this one"
+    en: "Fit"
   both:
-    en: "Show both"
+    en: "Both"
   same:
-    en: "Do the same in both"
+    en: "Same in both"
   not_here:
     en: "Your last click was not done here"
   ok:

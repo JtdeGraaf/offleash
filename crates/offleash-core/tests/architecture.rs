@@ -139,7 +139,7 @@ fn every_extra_icon_is_in_the_program() {
         let found = codes.flat_map(|code| pattern.captures_iter(code));
         found.map(|found| found[1].to_owned()).collect()
     };
-    let listed = find(r"icon_assets!\(ExtraIcons, \[([^\]]*)\]");
+    let listed = find(r"icon_assets!\(\s*ExtraIcons,\s*\[([^\]]*)\]");
     let listed: BTreeSet<String> = listed
         .iter()
         .flat_map(|icons| icons.split(','))
