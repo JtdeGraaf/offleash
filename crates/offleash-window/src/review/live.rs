@@ -9,7 +9,7 @@ use async_channel::{Receiver, unbounded};
 use gpui_kit::component::diff::{
     DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
-use gpui_kit::{App, Context, Entity, Window, px};
+use gpui_kit::{App, Context, Entity, SharedString, Window, px};
 use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
@@ -160,9 +160,7 @@ impl LiveChanges {
         if self.settings.hide_spaces {
             self.refresh_diffs(cx);
         }
-        for change in self.changes.files() {
-            self.fold(change, cx);
-        }
+        self.fold(self.changes.files().iter(), cx);
         self.list_changes(cx);
         // Folding moves the view.
         scroll_to_top(&self.diff, cx);
@@ -174,9 +172,13 @@ impl LiveChanges {
     }
 
     /// Folds what doesn't need attention, and unfolds what does again.
-    pub(super) fn fold(&self, change: &FileChange, cx: &mut App) {
+    pub(super) fn fold<'a>(
+        &self,
+        changes: impl Iterator<Item = &'a FileChange> + Clone,
+        cx: &mut App,
+    ) {
         for diff in self.diffs() {
-            self.fold_in(diff, change, cx);
+            self.fold_in(diff, changes.clone(), cx);
         }
     }
 
@@ -226,12 +228,10 @@ impl LiveChanges {
         let top = diff.read(cx).top_visible_line(DiffSide::Modified);
         let top = top.and_then(|top| follow_line(&top, &before, &files));
         diff.update(cx, |diff, cx| diff.set_files(files.clone(), cx));
-        for file in &files {
-            let change = self.find_change(file.path());
-            if let Some(change) = change.filter(|change| needs_folding(change)) {
-                self.fold_in(diff, change, cx);
-            }
-        }
+        let changes = files
+            .iter()
+            .filter_map(|file| self.find_change(file.path()));
+        self.fold_in(diff, changes.filter(|change| needs_folding(change)), cx);
         // Folding moves the view, so this comes last.
         diff.update(cx, |diff, cx| {
             if let Some(top) = top
@@ -247,10 +247,23 @@ impl LiveChanges {
         self.code_version.set(self.code_version.get() + 1);
     }
 
-    fn fold_in(&self, diff: &Entity<DiffState>, change: &FileChange, cx: &mut App) {
-        let is_done = self.reviewed.state_of(change) == ReviewState::Reviewed;
+    /// All at once, because every call lays out the whole page again.
+    fn fold_in<'a>(
+        &self,
+        diff: &Entity<DiffState>,
+        changes: impl Iterator<Item = &'a FileChange>,
+        cx: &mut App,
+    ) {
+        let (folded, unfolded): (Vec<&FileChange>, Vec<_>) = changes.partition(|change| {
+            change.is_generated || self.reviewed.state_of(change) == ReviewState::Reviewed
+        });
+        let paths_of = |changes: Vec<&FileChange>| -> Vec<SharedString> {
+            let paths = changes.into_iter().map(|change| change.path.clone().into());
+            paths.collect()
+        };
         diff.update(cx, |diff, cx| {
-            diff.set_file_collapsed(&change.path, is_done || change.is_generated, cx);
+            diff.set_files_collapsed(paths_of(folded), true, cx);
+            diff.set_files_collapsed(paths_of(unfolded), false, cx);
         });
     }
 

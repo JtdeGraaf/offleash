@@ -53,10 +53,10 @@ fn main() {
         ));
         let watch = watch_worktree(path.clone(), "main", &settings.watch, {
             let (root, reads, gone): (PathBuf, _, _) = (path.clone(), reads.clone(), gone.clone());
-            let generated_files = settings.generated_files.clone();
+            let settings = settings.clone();
             move |event| match event {
                 WatchEvent::Edited(_) => {
-                    let _ = read_changes(&root, &Version::Worktree, "main", 3, &generated_files);
+                    let _ = read_changes(&root, &Version::Worktree, "main", &settings);
                     reads.fetch_add(1, Ordering::Relaxed);
                 }
                 WatchEvent::Gone => {

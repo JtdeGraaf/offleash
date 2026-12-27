@@ -135,13 +135,7 @@ pub fn look_first(
             .map_err(|error| error.to_string())
     });
 
-    let changes = Changes::new(read_changes(
-        &root,
-        version,
-        base,
-        settings.hidden_lines_around_change,
-        &settings.generated_files,
-    )?);
+    let changes = Changes::new(read_changes(&root, version, base, &settings)?);
     let languages = Languages::load().expect("the built-in language files are valid");
     let (index, past) = thread::scope(|scope| {
         let past = scope.spawn(|| PastChanges::read(&root, version, base, &settings));
@@ -198,13 +192,7 @@ impl Source {
         if read_branch(&self.root) != self.branch {
             return self.find_again();
         }
-        let changes = match read_changes(
-            &self.root,
-            &self.version,
-            &self.base,
-            self.settings.hidden_lines_around_change,
-            &self.settings.generated_files,
-        ) {
+        let changes = match read_changes(&self.root, &self.version, &self.base, &self.settings) {
             Err(GitError::NotFound(_)) => return self.find_again(),
             changes => changes?,
         };

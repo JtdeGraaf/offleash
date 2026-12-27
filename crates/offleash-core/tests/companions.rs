@@ -97,14 +97,7 @@ fn find_missing(folder: &Path) -> Vec<MissingFile> {
     let settings = SettingsFile::in_folder(TempDir::new().unwrap().path())
         .read()
         .unwrap();
-    let changes = read_changes(
-        folder,
-        &Version::Worktree,
-        "base",
-        3,
-        &settings.generated_files,
-    )
-    .unwrap();
+    let changes = read_changes(folder, &Version::Worktree, "base", &settings).unwrap();
     let past = PastChanges::read(folder, &Version::Worktree, "base", &settings).unwrap();
     past.find_missing(folder, &Version::Worktree, &changes, &settings.history)
 }

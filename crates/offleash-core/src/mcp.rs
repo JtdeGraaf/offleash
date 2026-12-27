@@ -364,14 +364,8 @@ impl OffleashTools {
             .map_err(as_text)?
             .find_base(&key, worktree.branch.as_deref());
         let base = shown_base.unwrap_or(worktree.base);
-        let changes = read_changes(
-            &worktree.path,
-            &Version::Worktree,
-            &base,
-            settings.hidden_lines_around_change,
-            &settings.generated_files,
-        )
-        .map_err(as_text)?;
+        let changes =
+            read_changes(&worktree.path, &Version::Worktree, &base, &settings).map_err(as_text)?;
         Ok(ChangedWorktree {
             key,
             root: worktree.path,

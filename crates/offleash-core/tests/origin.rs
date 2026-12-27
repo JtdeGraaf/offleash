@@ -139,14 +139,7 @@ fn find(folder: &Path, path: &str, side: Side, line: usize) -> LineOrigin {
     let settings = SettingsFile::in_folder(TempDir::new().unwrap().path())
         .read()
         .unwrap();
-    let changes = read_changes(
-        folder,
-        &Version::Worktree,
-        "base",
-        3,
-        &settings.generated_files,
-    )
-    .unwrap();
+    let changes = read_changes(folder, &Version::Worktree, "base", &settings).unwrap();
     let is_wanted = |change: &&FileChange| change.path == path;
     let change = changes.iter().find(is_wanted).unwrap();
     find_line_origin(folder, &Version::Worktree, "base", change, side, line, 2).unwrap()

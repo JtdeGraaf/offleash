@@ -66,7 +66,9 @@ impl Mentions {
             if file.kind == FileKind::Generated {
                 continue;
             }
-            for word in file.words.union(&file.changed_words) {
+            // Always in the same order, because adding decimals in another one gives another sum.
+            let words: BTreeSet<&&str> = file.words.union(&file.changed_words).collect();
+            for word in words {
                 let Some(owners) = declared_in.get(word) else {
                     continue;
                 };

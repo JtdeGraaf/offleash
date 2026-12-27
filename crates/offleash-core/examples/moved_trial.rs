@@ -18,13 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("give a folder and a base".into());
     };
     let settings = SettingsFile::in_folder(&find_data_folder()?).read()?;
-    let changes = read_changes(
-        Path::new(folder),
-        &Version::Worktree,
-        base,
-        settings.hidden_lines_around_change,
-        &settings.generated_files,
-    )?;
+    let changes = read_changes(Path::new(folder), &Version::Worktree, base, &settings)?;
     let start = Instant::now();
     let moved = find_moved_code(&changes, &settings.moved_code);
     println!("{} files, {:?}", changes.len(), start.elapsed());

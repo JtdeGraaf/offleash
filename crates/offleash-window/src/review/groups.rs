@@ -279,9 +279,7 @@ impl LoadedReview {
             cx,
         );
         let live = &self.live;
-        for change in paths.iter().filter_map(|path| live.find_change(path)) {
-            live.fold(change, cx);
-        }
+        live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         // Folding moves the view.
         scroll_to_top(&diff, cx);
         self.wants_focus_on_code = true;

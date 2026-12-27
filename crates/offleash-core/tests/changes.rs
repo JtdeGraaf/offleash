@@ -413,7 +413,30 @@ fn read(folder: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
 fn read_version(folder: &Path, version: &Version, base: &str) -> Result<Vec<FileChange>, GitError> {
     let data = TempDir::new().unwrap();
     let settings = SettingsFile::in_folder(data.path()).read().unwrap();
-    read_changes(folder, version, base, 3, &settings.generated_files)
+    read_changes(folder, version, base, &settings)
+}
+
+#[test]
+fn a_new_file_that_is_too_large_is_listed_without_its_content() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    let data = TempDir::new().unwrap();
+    let mut settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    settings.largest_new_file = 4;
+    let read = || read_changes(folder, &Version::Worktree, "HEAD", &settings).unwrap();
+    fs::write(folder.join("fits.txt"), "1234").unwrap();
+    fs::write(folder.join("large.txt"), "12345").unwrap();
+    let find = |path: &str| read().into_iter().find(|change| change.path == path);
+
+    let large = find("large.txt").unwrap();
+
+    assert_eq!(find("fits.txt").unwrap().changed_lines(), ["+1234"]);
+    assert_eq!(large.changed_lines(), [""; 0]);
+    fs::write(folder.join("large.txt"), "123456").unwrap();
+    assert_ne!(
+        find("large.txt").unwrap().fingerprint(),
+        large.fingerprint()
+    );
 }
 
 #[test]

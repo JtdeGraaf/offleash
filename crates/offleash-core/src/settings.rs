@@ -54,6 +54,8 @@ pub struct Settings {
     pub lines_around_change: usize,
     /// How much further the code can be unfolded.
     pub hidden_lines_around_change: usize,
+    /// In bytes. A new file that is larger is shown without its content, until git knows it.
+    pub largest_new_file: u64,
     pub lines_to_unfold: usize,
     /// More hits than this in a search are not shown.
     pub most_search_hits: usize,

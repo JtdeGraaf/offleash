@@ -5,13 +5,13 @@ use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};
 
-use globset::GlobSet;
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::{GitError, read_git_names, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
+use crate::settings::Settings;
 use crate::version::Version;
 
 const WRITING: &str = "writing to a string never fails";
@@ -203,8 +203,7 @@ pub fn read_changes(
     root: &Path,
     version: &Version,
     base: &str,
-    lines_around_change: usize,
-    generated_files: &GlobSet,
+    settings: &Settings,
 ) -> Result<Vec<FileChange>, GitError> {
     let start = match version.find_start(root, base)? {
         Some(start) => start,
@@ -218,7 +217,7 @@ pub fn read_changes(
     } else {
         Vec::new()
     };
-    let around = format!("--unified={lines_around_change}");
+    let around = format!("--unified={}", settings.hidden_lines_around_change);
     let mut arguments = vec![
         // Paths are written as they are, also with accents in them.
         "-c",
@@ -255,7 +254,7 @@ pub fn read_changes(
             })?;
             Ok(FileChange {
                 changed_at: is_on_disk.then(|| read_edit_time(root, &path)).flatten(),
-                is_generated: generated_files.is_match(&path),
+                is_generated: settings.generated_files.is_match(&path),
                 patch: patch.to_owned(),
                 path,
             })
@@ -272,17 +271,17 @@ pub fn read_changes(
         .filter(|path| listed.insert(path.clone()));
     files.extend(new_files.filter_map(|path| {
         let has_odd_name = path.contains(char::REPLACEMENT_CHARACTER);
-        let content = match fs::read(root.join(&path)) {
-            Ok(content) => Some(content),
+        let content = match read_new_file(&root.join(&path), settings.largest_new_file) {
+            Ok(content) => content,
             // It is gone again by now.
             Err(error) if error.kind() == io::ErrorKind::NotFound && !has_odd_name => return None,
             // Such as a file that another program keeps to itself. It still has to be in the list.
-            Err(_) => None,
+            Err(_) => NewFile::NotReadable,
         };
         Some(FileChange {
-            patch: as_new_file_patch(&path, content.as_deref()),
+            patch: as_new_file_patch(&path, &content),
             changed_at: read_edit_time(root, &path),
-            is_generated: generated_files.is_match(&path),
+            is_generated: settings.generated_files.is_match(&path),
             path,
         })
     }));
@@ -384,17 +383,42 @@ fn path_in(patch: &str) -> Option<String> {
     read_path(second).strip_prefix("b/").map(str::to_owned)
 }
 
-/// Without `content` it is a file that can't be read.
-fn as_new_file_patch(path: &str, content: Option<&[u8]>) -> String {
+/// What there is to show of a file that git doesn't know yet.
+enum NewFile {
+    Content(Vec<u8>),
+    /// Reading it after every edit takes too long. The text is different after it changed.
+    TooLarge(String),
+    NotReadable,
+}
+
+fn read_new_file(file: &Path, largest: u64) -> io::Result<NewFile> {
+    let about = fs::metadata(file)?;
+    if !about.is_file() || about.len() <= largest {
+        return fs::read(file).map(NewFile::Content);
+    }
+    let written_at = about.modified()?.duration_since(SystemTime::UNIX_EPOCH);
+    let written_at = written_at.unwrap_or_default().as_nanos();
+    Ok(NewFile::TooLarge(format!(
+        "{:x}{written_at:x}",
+        about.len()
+    )))
+}
+
+fn as_new_file_patch(path: &str, file: &NewFile) -> String {
     let mut patch = format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
-    if let Some(content) = content {
+    let id = match file {
+        NewFile::Content(content) => Some(git_id(content)),
+        NewFile::TooLarge(id) => Some(id.clone()),
+        NewFile::NotReadable => None,
+    };
+    if let Some(id) = id {
         // As git writes it. Without text it is the only sign that the content changed.
         let nothing = "0".repeat(40);
-        writeln!(patch, "index {nothing}..{}", git_id(content)).expect(WRITING);
+        writeln!(patch, "index {nothing}..{id}").expect(WRITING);
     }
-    let content = match content {
-        Some([]) => return patch,
-        Some(content) if !content.contains(&0) => content,
+    let content = match file {
+        NewFile::Content(content) if content.is_empty() => return patch,
+        NewFile::Content(content) if !content.contains(&0) => content,
         _ => {
             patch.push_str(&format!("Binary files /dev/null and b/{path} differ\n"));
             return patch;
