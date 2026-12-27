@@ -197,6 +197,9 @@ pub struct PreviewedType {
 pub struct RenderingSettings {
     /// Only their files are opened with other programs. A repository can't put itself here.
     pub trusted_repositories: Vec<PathBuf>,
+    /// Of a picture, in pixels.
+    pub width: usize,
+    pub height: usize,
 }
 
 /// Patterns that tell what files without code are for. What fits none of them is a settings file.
