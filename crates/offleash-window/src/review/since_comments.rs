@@ -120,7 +120,6 @@ impl LoadedReview {
         self.show_page(Page::SinceComments(diff.clone()), cx);
         self.live.count_change();
         scroll_to_top(&diff, cx);
-        self.wants_focus_on_code = true;
     }
 
     /// Null when nothing is new, unless it is what the page shows.

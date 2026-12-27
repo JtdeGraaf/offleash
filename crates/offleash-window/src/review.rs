@@ -376,6 +376,16 @@ impl Review {
     }
 
     #[cfg(test)]
+    pub fn select_lines(&self, path: &'static str, first: usize, last: usize, cx: &mut App) {
+        use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+
+        let live = &self.loaded().unwrap().read(cx).live;
+        let diff = live.shown_diff().unwrap().clone();
+        let lines = DiffLineRange::new(path, DiffSide::Modified, first, last);
+        diff.update(cx, |diff, cx| diff.set_selected_lines(Some(lines), cx));
+    }
+
+    #[cfg(test)]
     pub fn count_files(&self, cx: &App) -> usize {
         let loaded = self.loaded();
         loaded.map_or(0, |loaded| loaded.read(cx).live.files.len())

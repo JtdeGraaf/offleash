@@ -354,9 +354,9 @@ impl Comments {
                 };
                 let first = position(range.side(), range.start());
                 let last = position(range.end_side(), range.end());
-                let line = CommentedLine::at(last, state.read(cx).files()).starting_at(&first);
+                let files = state.read(cx).files().to_vec();
                 started.update(cx, |comments, cx| {
-                    comments.start(ShownAbout::Line(line), Purpose::New, window, cx)
+                    comments.start_on_lines(&first, last, &files, window, cx);
                 });
             })
             .render_annotation(move |annotation, _, cx| {
@@ -479,14 +479,15 @@ impl Comments {
         }
     }
 
-    pub fn start_at(
+    pub fn start_on_lines(
         &mut self,
-        line: DiffLinePosition,
+        first: &DiffLinePosition,
+        last: DiffLinePosition,
         files: &[DiffFile],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let line = CommentedLine::at(line, files);
+        let line = CommentedLine::at(last, files).starting_at(first);
         self.start(ShownAbout::Line(line), Purpose::New, window, cx);
     }
 
@@ -1338,7 +1339,9 @@ mod tests {
     fn start_draft(comments: &Entity<Comments>, cx: &mut VisualTestContext) {
         let line = DiffLinePosition::new("a.txt", DiffSide::Modified, 1);
         cx.update(|window, cx| {
-            comments.update(cx, |comments, cx| comments.start_at(line, &[], window, cx));
+            comments.update(cx, |comments, cx| {
+                comments.start_on_lines(&line, line.clone(), &[], window, cx)
+            });
         });
     }
 

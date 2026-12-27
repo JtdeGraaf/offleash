@@ -6,7 +6,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
-    ParentElement as _, SharedString, Stateful, Styled as _, Window, div,
+    ParentElement as _, SharedString, Stateful, Styled as _, Task, Window, div,
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
@@ -21,7 +21,10 @@ use crate::web_pages::pictures::Shown;
 use crate::web_pages::{NotOpened, WebPages};
 
 pub(super) enum UsedPages {
-    Opening,
+    /// Stops when the reader asks for another page.
+    Opening {
+        _task: Task<()>,
+    },
     Open(OpenPages),
     Problem(SharedString),
 }
@@ -80,7 +83,6 @@ impl WebPages {
         let Some(app) = self.app.clone() else {
             return;
         };
-        self.used = Some(UsedPages::Opening);
         let programs = self.programs.read(cx);
         let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
         let limits = programs.settings.limits();
@@ -108,11 +110,11 @@ impl WebPages {
             };
             apps.open_live(review, &asked, listeners)
         });
-        cx.spawn_in(window, async move |pages, cx| {
+        let task = cx.spawn_in(window, async move |pages, cx| {
             let answer: Result<LiveAnswer, RunningError> = opening.await;
             let _ = pages.update_in(cx, |pages, window, cx| {
                 // The user can have closed it again.
-                if !matches!(pages.used, Some(UsedPages::Opening)) {
+                if !matches!(pages.used, Some(UsedPages::Opening { .. })) {
                     return;
                 }
                 pages.used = match answer {
@@ -135,8 +137,8 @@ impl WebPages {
                 };
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.used = Some(UsedPages::Opening { _task: task });
         cx.notify();
     }
 
@@ -337,7 +339,7 @@ impl WebPages {
         let bar = div().flex().flex_none().items_center().gap_4();
         let bar = bar.child(Self::show_way_back(cx));
         let shown = match used {
-            UsedPages::Opening => bar.child(t!("pages.opening").to_string()),
+            UsedPages::Opening { .. } => bar.child(t!("pages.opening").to_string()),
             UsedPages::Problem(reason) => bar.child(
                 div()
                     .text_color(cx.theme().danger)

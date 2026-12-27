@@ -355,6 +355,45 @@ fn a_comment_is_saved_with_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn alt_c_is_about_the_selected_lines(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("cart.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.wait_until("the group", |program| {
+        program.shown_paths().contains(&"cart.txt".to_owned())
+    });
+    let review = program.shown_review();
+    program.cx.update(|_, cx| {
+        review.update(cx, |review, cx| review.select_lines("cart.txt", 2, 3, cx));
+    });
+
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("Why?", cx));
+    program.press("enter");
+
+    program.wait_until("the comment", |program| {
+        program.comments(&worktree) == [("cart.txt".to_owned(), 3, "Why?".to_owned())]
+    });
+}
+
+#[gpui_kit::test]
+fn the_keys_still_work_after_going_back_to_the_start_page(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.click("overview");
+
+    program.press("f7");
+
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+}
+
+#[gpui_kit::test]
 fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -1754,6 +1793,13 @@ impl<'a> Program<'a> {
             sleep(step);
             self.cx.executor().advance_clock(step);
         }
+    }
+
+    fn shown_review(&mut self) -> Entity<Review> {
+        self.cx.update(|_, cx| {
+            let tabs = &self.shell.read(cx).tabs;
+            tabs.reviews()[tabs.shown().unwrap()].review.clone()
+        })
     }
 
     fn on_screen<Answer>(&mut self, read: impl FnOnce(&Review, &App) -> Answer) -> Answer {

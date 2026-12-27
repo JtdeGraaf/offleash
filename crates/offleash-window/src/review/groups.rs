@@ -283,6 +283,7 @@ impl LoadedReview {
     pub(super) fn open_group(&mut self, number: usize, cx: &mut Context<Self>) {
         let live = &self.live;
         if matches!(&live.page, Page::Group(shown) if shown.number == number) {
+            self.large = None;
             self.close_peek();
             cx.notify();
             return;
@@ -306,7 +307,6 @@ impl LoadedReview {
         live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         // Folding moves the view.
         scroll_to_top(&diff, cx);
-        self.wants_focus_on_code = true;
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -321,6 +321,8 @@ impl LoadedReview {
         self.current_change = None;
         self.made_room = None;
         self.pause_following(cx);
+        // The code that had the keys can be gone.
+        self.wants_focus_on_code = true;
         cx.notify();
     }
 

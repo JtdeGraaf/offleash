@@ -196,6 +196,7 @@ impl LoadedReview {
 
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_following(cx);
+        self.large = None;
         let live = &self.live;
         let Some(diff) = live.shown_diff() else {
             return;
@@ -255,13 +256,19 @@ impl LoadedReview {
             }
             return;
         };
-        let Some(line) = self.shown_line(diff) else {
+        let files = diff.files().to_vec();
+        let selected = diff.selected_lines().map(|lines| {
+            let position = |side, line| DiffLinePosition::new(lines.path().clone(), side, line);
+            let first = position(lines.side(), lines.start());
+            (first, position(lines.end_side(), lines.end()))
+        });
+        let shown = || self.shown_line(diff).map(|line| (line.clone(), line));
+        let Some((first, last)) = selected.or_else(shown) else {
             return;
         };
-        let line = self.as_new_line(line);
-        let files = diff.files().to_vec();
+        let (first, last) = (self.as_new_line(first), self.as_new_line(last));
         self.comments.update(cx, |comments, cx| {
-            comments.start_at(line, &files, window, cx);
+            comments.start_on_lines(&first, last, &files, window, cx);
         });
     }
 

@@ -172,7 +172,8 @@ impl LoadedReview {
                 return;
             }
             // Escape is for the comment first.
-            if review.comments.read(cx).draft_about().is_some() || review.peek.is_none() {
+            let comments = review.comments.read(cx);
+            if comments.is_typing(window, cx) || review.peek.is_none() {
                 cx.propagate();
             } else {
                 review.close_opened(cx);

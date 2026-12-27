@@ -57,7 +57,7 @@ enum CodeToSearch {
     /// What a link opened.
     Opened(EntityId),
     /// In the order they are listed.
-    ShownPage,
+    ShownPage(EntityId),
     /// In the order to review them.
     Groups,
 }
@@ -142,11 +142,12 @@ impl LoadedReview {
     }
 
     fn code_to_search(&self, is_in_opened_code: bool) -> CodeToSearch {
-        match self.opened_code().filter(|_| is_in_opened_code) {
-            Some(opened) => CodeToSearch::Opened(opened.entity_id()),
-            None if matches!(self.live.page, Page::AllChanges | Page::SinceComments(_)) => {
-                CodeToSearch::ShownPage
-            }
+        if let Some(opened) = self.opened_code().filter(|_| is_in_opened_code) {
+            return CodeToSearch::Opened(opened.entity_id());
+        }
+        let is_one_page = matches!(self.live.page, Page::AllChanges | Page::SinceComments(_));
+        match self.live.shown_diff().filter(|_| is_one_page) {
+            Some(diff) => CodeToSearch::ShownPage(diff.entity_id()),
             None => CodeToSearch::Groups,
         }
     }
@@ -155,7 +156,7 @@ impl LoadedReview {
     fn searched_diff(&self, code: CodeToSearch) -> Option<&Entity<DiffState>> {
         match code {
             CodeToSearch::Opened(_) => self.opened_code(),
-            CodeToSearch::ShownPage | CodeToSearch::Groups => self.live.shown_diff(),
+            CodeToSearch::ShownPage(_) | CodeToSearch::Groups => self.live.shown_diff(),
         }
     }
 
