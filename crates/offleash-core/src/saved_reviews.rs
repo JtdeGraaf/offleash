@@ -50,6 +50,12 @@ impl SavedReviews {
         }
     }
 
+    /// Also in repositories that are not in the inbox. The comments stay when a worktree is deleted.
+    pub(crate) fn folders_with_comments(&self) -> impl Iterator<Item = &Path> {
+        let folders = self.comments.keys().map(WorktreeKey::folder);
+        folders.filter(|folder| folder.is_dir())
+    }
+
     pub fn of(&self, worktree: &Worktree) -> Option<ReviewSoFar> {
         let key = WorktreeKey::find(&worktree.path)?;
         let comments = self.comments.get(&key).copied().unwrap_or_default();
@@ -65,12 +71,13 @@ impl SavedReviews {
 
 impl ReviewSoFar {
     /// `size` is null when it is not known.
-    pub fn standing(&self, size: Option<ChangeSize>) -> Standing {
+    pub fn standing(&self, size: Option<ChangeSize>, is_old: bool) -> Standing {
         Standing {
             comments: self.comments,
             session: self.session.as_ref().and_then(|session| session.status),
             progress: self.progress,
             size,
+            is_old,
         }
     }
 }

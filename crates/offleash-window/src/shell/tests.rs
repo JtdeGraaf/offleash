@@ -1256,6 +1256,43 @@ fn f8_goes_to_the_review_that_waits_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn f8_goes_to_every_answer_in_a_review_before_it_goes_on(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        for (id, path) in [(1, "notes.txt"), (2, "notes.txt")] {
+            let comment = NewComment {
+                commit: "abc123",
+                branch: Some("first"),
+                about: &About::File(path.to_owned()),
+                text: "Why?",
+                is_held: false,
+            };
+            store.add(&key_of(&first), &comment).unwrap();
+            let answer = NewAnswer::new("Because", false);
+            store.resolve(&key_of(&first), id, &answer).unwrap();
+        }
+    });
+    let answered =
+        |program: &mut Program| program.on_screen(|review, cx| review.count_comments(cx));
+    program.wait_until("the answers", |program| answered(program).answered == 2);
+    program.open(&second);
+
+    program.press("f8");
+    program.wait_until("the review", |program| program.shown_tab() == Some(0));
+    let seen =
+        |program: &mut Program| program.on_screen(|review, cx| review.has_seen_answer(1, cx));
+    program.wait_until("the first answer", |program| seen(program));
+    program.press("f8");
+    program.cx.run_until_parked();
+
+    assert_eq!(program.shown_tab(), Some(0));
+    assert!(!seen(&mut program));
+}
+
+#[gpui_kit::test]
 fn nothing_is_told_by_the_system_after_the_user_turned_it_off(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     cx.update(|cx| cx.set_app_identity("offleash", "Offleash"));

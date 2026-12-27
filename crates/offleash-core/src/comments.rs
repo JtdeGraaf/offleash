@@ -192,6 +192,33 @@ impl Comment {
     }
 }
 
+/// Where an answer is among those of its review: the ones that ask for a decision come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AnswerOrder(WaitsForUser, i64);
+
+impl AnswerOrder {
+    pub fn of(comment: &Comment) -> Self {
+        let waits = if comment.needs_user {
+            WaitsForUser::ForDecision
+        } else {
+            WaitsForUser::ForReading
+        };
+        Self(waits, comment.id)
+    }
+}
+
+/// The next question or answer the user is not finished with. `after` is null to begin with the first.
+pub fn find_next_answer(comments: &[Comment], after: Option<AnswerOrder>) -> Option<i64> {
+    let answered = comments
+        .iter()
+        .filter(|comment| !comment.is_closed && comment.handled_at.is_some())
+        .map(AnswerOrder::of);
+    let next = answered
+        .filter(|order| after.is_none_or(|after| *order > after))
+        .min()?;
+    Some(next.1)
+}
+
 /// The comments on one worktree the user is not finished with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommentCounts {
@@ -220,6 +247,11 @@ impl CommentCounts {
             return WaitsForUser::ForReading;
         }
         WaitsForUser::No
+    }
+
+    /// Also for the comments that are not sent yet.
+    pub fn needs_user_now(&self) -> bool {
+        self.waits_for_user() != WaitsForUser::No || self.held > 0
     }
 
     pub fn of<'a>(comments: impl IntoIterator<Item = &'a Comment>) -> Self {
@@ -397,22 +429,6 @@ impl CommentStore {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(counts)
-    }
-
-    /// The reviews with something for the user: the ones that need a decision first, and then those with an answer to
-    /// read.
-    pub fn list_waiting_for_user(&self) -> Result<Vec<WorktreeKey>, CommentError> {
-        let counts = self.count_by_worktree()?.into_iter();
-        let mut waiting: Vec<(WaitsForUser, WorktreeKey)> = counts
-            .map(|(worktree, counts)| (counts.waits_for_user(), worktree))
-            .filter(|(waits, _)| *waits != WaitsForUser::No)
-            // The comments stay when a worktree is deleted.
-            .filter(|(_, worktree)| worktree.folder().is_dir())
-            .collect();
-        waiting.sort_by(|(waits, worktree), (others, other)| {
-            (waits, worktree.as_str()).cmp(&(others, other.as_str()))
-        });
-        Ok(waiting.into_iter().map(|(_, worktree)| worktree).collect())
     }
 
     /// What an agent still has to do.

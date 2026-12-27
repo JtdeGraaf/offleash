@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use crate::change_size::ChangeSize;
-use crate::comments::{CommentCounts, WaitsForUser};
+use crate::comments::CommentCounts;
 use crate::inbox::Worktree;
 use crate::reviewed::Progress;
 use crate::sessions::SessionStatus;
@@ -11,7 +11,7 @@ use crate::sessions::SessionStatus;
 /// What needs the user most comes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NextStep {
-    /// A question or an answer, or comments that are not sent yet.
+    /// A question or an answer, comments that are not sent yet, or an agent that has to be told to go on.
     NeedsYou,
     ReadyToReview,
     /// It is still at work, or has comments to do.
@@ -29,21 +29,37 @@ pub struct Standing {
     pub progress: Option<(Progress, SystemTime)>,
     /// Null when it is not known.
     pub size: Option<ChangeSize>,
+    /// Nothing happened in it for days, so only its comments can still need the user.
+    pub is_old: bool,
 }
 
 impl Standing {
     pub fn next_step(&self, worktree: &Worktree) -> NextStep {
         let counts = self.comments;
-        if counts.waits_for_user() != WaitsForUser::No || counts.held > 0 {
+        if counts.needs_user_now() {
             return NextStep::NeedsYou;
         }
-        if self.session == Some(SessionStatus::Working) || counts.waiting > 0 {
+        if self.session == Some(SessionStatus::Working) {
             return NextStep::WithAgent;
         }
+        // A comment on one file is no reason to leave the others unread.
         if self.has_something_to_read(worktree) {
             return NextStep::ReadyToReview;
         }
-        NextStep::Nothing
+        match counts.waiting {
+            0 => NextStep::Nothing,
+            _ if self.has_to_wake_agent() => NextStep::NeedsYou,
+            _ => NextStep::WithAgent,
+        }
+    }
+
+    /// Comments wait for an agent that only the user can make go on.
+    pub fn has_to_wake_agent(&self) -> bool {
+        let is_away = matches!(
+            self.session,
+            Some(SessionStatus::Stopped | SessionStatus::Closed)
+        );
+        is_away && self.comments.waiting > 0
     }
 
     /// Whether something changed after the review was last on screen.
@@ -58,8 +74,8 @@ impl Standing {
     }
 
     fn has_something_to_read(&self, worktree: &Worktree) -> bool {
-        // Whatever was read before is gone again.
-        if self.size.is_some_and(|size| size.files == 0) {
+        // Whatever was read before can be gone again.
+        if self.is_old || self.size.is_some_and(|size| size.files == 0) {
             return false;
         }
         match self.progress {

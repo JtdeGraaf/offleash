@@ -28,6 +28,8 @@ use gpui_kit::{
     SharedString, Task,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
+#[cfg(test)]
+use offleash_core::comments::AnswerOrder;
 use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
@@ -287,6 +289,18 @@ impl Review {
         }
     }
 
+    /// False when there is none after the last one the reader went to.
+    pub fn go_to_next_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let loaded = self.loaded().cloned();
+        loaded.is_some_and(|loaded| loaded.update(cx, |loaded, cx| loaded.go_to_next_answer(cx)))
+    }
+
+    /// False when there is no other one than the last the reader went to.
+    pub fn go_to_first_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let loaded = self.loaded().cloned();
+        loaded.is_some_and(|loaded| loaded.update(cx, |loaded, cx| loaded.go_to_first_answer(cx)))
+    }
+
     pub fn comments<'a>(&self, cx: &'a App) -> Option<&'a Comments> {
         Some(self.loaded()?.read(cx).comments().read(cx))
     }
@@ -311,6 +325,17 @@ impl Review {
             loaded.wants_comment = Some(id);
             loaded.go_to_wanted_comment(cx);
         });
+    }
+
+    /// Whether it is the last one the reader went to.
+    #[cfg(test)]
+    pub fn has_seen_answer(&self, id: i64, cx: &App) -> bool {
+        let Some(loaded) = self.loaded() else {
+            return false;
+        };
+        let loaded = loaded.read(cx);
+        let comment = loaded.comments().read(cx).find(id);
+        comment.is_some_and(|comment| loaded.seen_answer == Some(AnswerOrder::of(comment)))
     }
 
     #[cfg(test)]

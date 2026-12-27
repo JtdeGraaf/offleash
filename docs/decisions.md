@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · F8 goes through everything before it starts again
+
+F8 goes to every question and answer in the open review first, then to the other reviews that wait, and then to each one
+that is ready. A comment that waits for an agent no longer hides a review with files left to read. When the agent
+stopped before it saw a comment, the review is under "Needs you".
+**Why:** F8 went back and forth between two reviews and never reached a third. Two testers thought they were done.
+
 ## 2026-12-27 · Marking as reviewed can be undone
 
 Shift+Alt+Enter marks one file, and Ctrl+Z takes back the last mark. The bar above the code shows how many files it was.

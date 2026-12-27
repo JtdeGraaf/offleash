@@ -59,6 +59,8 @@ inbox:
     en: "Reading %{path}…"
   waiting:
     en: "waiting for an agent: %{count}"
+  wake_agent:
+    en: "tell the agent to go on, comments: %{count}"
   show_older:
     en: "Show %{count} without recent changes"
   hide_older:

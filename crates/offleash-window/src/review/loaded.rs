@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
-use offleash_core::comments::{CommentStore, PagePlace};
+use offleash_core::comments::{AnswerOrder, CommentStore, PagePlace};
 use offleash_core::database::DatabaseError;
 use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
@@ -88,6 +88,8 @@ pub struct LoadedReview {
     pub(super) finished: Option<EarlierMarks>,
     /// A comment to go to as soon as it is read.
     pub(super) wants_comment: Option<i64>,
+    /// The last one the reader went to, also when it is closed by now.
+    pub(super) seen_answer: Option<AnswerOrder>,
     had_draft: bool,
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
@@ -140,8 +142,7 @@ impl LoadedReview {
         Self::listen_to(&diff, cx);
         let side_panel = Self::make_side_panel(source, cx);
 
-        let mut notice = None;
-        let mut updates = Vec::new();
+        let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
         if let Some(watch) = watch {
             let from_agent = FromAgent {
@@ -194,6 +195,7 @@ impl LoadedReview {
             wants_web_page: None,
             finished: None,
             wants_comment: None,
+            seen_answer: None,
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,

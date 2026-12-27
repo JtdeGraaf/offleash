@@ -121,7 +121,6 @@ impl ErrorText for NextReviewError {
         match self {
             Self::Settings(error) => error.text(),
             Self::Comments(error) => error.text(),
-            Self::Git(error) => error.text(),
         }
     }
 }

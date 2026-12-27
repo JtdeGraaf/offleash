@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
 use gpui_kit::{App, Context, Entity};
+use offleash_core::comments::AnswerOrder;
 use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
 use offleash_core::look::Source;
@@ -359,6 +360,7 @@ impl LoadedReview {
         let Some(comment) = comments.find(id) else {
             return;
         };
+        self.seen_answer = Some(AnswerOrder::of(comment));
         if comments.is_about_shown_code(comment) {
             match comments.find_about(id) {
                 Some(ShownAbout::Everything) => self.show_overview(cx),
@@ -387,6 +389,23 @@ impl LoadedReview {
         } else {
             cx.emit(LoadedEvent::BranchChosen(branch, place));
         }
+    }
+
+    /// False when there is none after the last one the reader went to.
+    pub(super) fn go_to_next_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let next = self.comments.read(cx).find_next_answer(self.seen_answer);
+        if let Some(id) = next {
+            self.show_comment(id, cx);
+        }
+        next.is_some()
+    }
+
+    /// False when there is no other one than the last the reader went to.
+    pub(super) fn go_to_first_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let last = self.seen_answer.take();
+        let is_other = self.go_to_next_answer(cx) && self.seen_answer != last;
+        self.seen_answer = self.seen_answer.or(last);
+        is_other
     }
 
     /// The comments of a review that was just opened are read a moment later than its code.

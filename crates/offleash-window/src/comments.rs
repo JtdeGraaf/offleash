@@ -14,7 +14,9 @@ use gpui_kit::{
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
-use offleash_core::comments::{About, Comment, CommentCounts, CommentError, PagePlace, Side};
+use offleash_core::comments::{
+    About, AnswerOrder, Comment, CommentCounts, CommentError, PagePlace, Side, find_next_answer,
+};
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
@@ -245,6 +247,10 @@ impl Comments {
 
     pub fn find(&self, id: i64) -> Option<&Comment> {
         self.history.iter().find(|comment| comment.id == id)
+    }
+
+    pub fn find_next_answer(&self, after: Option<AnswerOrder>) -> Option<i64> {
+        find_next_answer(&self.history, after)
     }
 
     /// The answers in which an agent asks for a decision. The ones on all changes are on the start page already.

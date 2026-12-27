@@ -125,12 +125,14 @@ impl Found {
     fn standing_of(&self, worktree: &Worktree) -> Standing {
         let mut read = self.read_repositories();
         let size = read.find_map(|read| read.sizes.of(worktree));
+        let is_old = !worktree.is_active(SystemTime::now(), self.settings.active_days);
         let unknown = Standing {
             size,
+            is_old,
             ..Standing::default()
         };
         self.review_of(worktree)
-            .map_or(unknown, |review| review.standing(size))
+            .map_or(unknown, |review| review.standing(size, is_old))
     }
 
     /// Of the worktree that needs the user most.

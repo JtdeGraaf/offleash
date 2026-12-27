@@ -8,7 +8,6 @@ use gpui_kit::{
     AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
     relative,
 };
-use offleash_core::comments::CommentCounts;
 use offleash_core::inbox::{Entry, Worktree};
 use offleash_core::next_step::{NextStep, Standing};
 use offleash_core::pull_requests::PullRequest;
@@ -112,7 +111,7 @@ fn show_row(row: &Row, has_room: bool, cx: &Context<Inbox>) -> AnyElement {
         .w_full()
         .gap_4()
         .child(show_names(row, has_room, cx))
-        .children(show_comment_counts(row.standing.comments, cx))
+        .children(show_comment_counts(&row.standing, cx))
         .child(div().w(relative(0.13)).truncate().children(pull_request))
         .child(show_size(row, cx))
         .children(repository)
@@ -165,7 +164,8 @@ fn show_names(row: &Row, has_room: bool, cx: &Context<Inbox>) -> Div {
 }
 
 /// What the user can do something about comes first.
-fn show_comment_counts(counts: CommentCounts, cx: &Context<Inbox>) -> Option<impl IntoElement> {
+fn show_comment_counts(standing: &Standing, cx: &Context<Inbox>) -> Option<impl IntoElement> {
+    let counts = standing.comments;
     let (text, color) = if counts.needs_user > 0 {
         let text = t!("inbox.needs_user", count = counts.needs_user);
         (text, cx.theme().warning)
@@ -175,6 +175,9 @@ fn show_comment_counts(counts: CommentCounts, cx: &Context<Inbox>) -> Option<imp
     } else if counts.held > 0 {
         let text = t!("inbox.held", count = counts.held);
         (text, cx.theme().foreground)
+    } else if standing.has_to_wake_agent() {
+        let text = t!("inbox.wake_agent", count = counts.waiting);
+        (text, cx.theme().warning)
     } else if counts.waiting > 0 {
         let text = t!("inbox.waiting", count = counts.waiting);
         (text, cx.theme().muted_foreground)

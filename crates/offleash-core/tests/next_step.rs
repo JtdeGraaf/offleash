@@ -39,7 +39,19 @@ fn a_question_goes_before_reading_and_reading_before_the_agent() {
     let working = Some(SessionStatus::Working);
     assert_eq!(step(with_comments(answered)), NextStep::NeedsYou);
     assert_eq!(step(with_comments(held)), NextStep::NeedsYou);
-    assert_eq!(step(with_comments(waiting)), NextStep::WithAgent);
+    assert_eq!(step(with_comments(waiting)), NextStep::ReadyToReview);
+    let after_reading = |session| {
+        step(Standing {
+            progress: progress(3, 3, seen_at),
+            session,
+            ..with_comments(waiting)
+        })
+    };
+    assert_eq!(after_reading(None), NextStep::WithAgent);
+    let is_waiting = Some(SessionStatus::Waiting);
+    assert_eq!(after_reading(is_waiting), NextStep::WithAgent);
+    let has_stopped = Some(SessionStatus::Stopped);
+    assert_eq!(after_reading(has_stopped), NextStep::NeedsYou);
     assert_eq!(
         step(Standing {
             session: working,
@@ -55,6 +67,12 @@ fn a_question_goes_before_reading_and_reading_before_the_agent() {
         ..ready
     };
     assert_eq!(step(empty), NextStep::Nothing);
+    let old = Standing {
+        size: None,
+        is_old: true,
+        ..ready
+    };
+    assert_eq!(step(old), NextStep::Nothing);
 }
 
 #[test]

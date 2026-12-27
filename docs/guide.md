@@ -20,7 +20,7 @@ The basics are in the [README](../README.md). This is the rest.
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select lines to comment on |
 | Escape | Close what is open |
-| F8 | Next review that waits for you |
+| F8 | Next question, answer or review that waits for you |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
@@ -119,7 +119,10 @@ It starts again when you send a comment and the agent has none left to do.
 ## What comes next
 
 The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
-F8 follows the same order. It goes to a question first, then to an answer, and then to the next review.
+F8 first goes through every question and answer in the review you have open. Then it goes to the other reviews with a
+question, an answer or comments you did not send, and then to each review that is ready. After the last one it starts again.
+
+When an agent stopped before it saw your comments, the inbox says so. Tell the agent to go on.
 
 ## Settings
 
