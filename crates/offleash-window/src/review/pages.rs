@@ -11,7 +11,7 @@ use gpui_kit::{
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::{
-    AppInReview, PagesAnswer, RenderedPage, UsedBy, WebApps, find_web_app,
+    AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides, UsedBy, WebApps, find_web_app,
 };
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
@@ -61,6 +61,7 @@ pub(super) struct ShownPage {
     pictures: Pictures,
     /// How far down the pictures start, in pixels.
     top: usize,
+    problems: Sides<Option<PageProblem>>,
 }
 
 impl From<RenderedPage> for ShownPage {
@@ -69,6 +70,7 @@ impl From<RenderedPage> for ShownPage {
             page: rendered.page,
             pictures: rendered.rendered.into(),
             top: rendered.top,
+            problems: rendered.problems,
         }
     }
 }
@@ -101,6 +103,23 @@ impl ShownPages {
         let used_by = self.used_by;
         self.running.run(move |apps| apps.stop(used_by))
     }
+}
+
+/// One line when it was the same before.
+fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
+    let tell = |problem: &PageProblem| match problem {
+        PageProblem::WentTo(address) => t!("pages.went_to", address = address).to_string(),
+        PageProblem::Status(status) => t!("pages.status", status = status).to_string(),
+        PageProblem::Error(error) => t!("pages.error", error = error).to_string(),
+    };
+    let before = problems.before.as_ref().map(tell);
+    let now = problems.now.as_ref().map(tell);
+    if let Some(problem) = before.as_ref().filter(|_| before == now) {
+        return vec![t!("pages.problem_in_both", problem = problem).to_string()];
+    }
+    let before = before.map(|problem| t!("pages.problem_before", problem = problem).to_string());
+    let now = now.map(|problem| t!("pages.problem_now", problem = problem).to_string());
+    before.into_iter().chain(now).collect()
 }
 
 impl LoadedReview {
@@ -191,13 +210,16 @@ impl LoadedReview {
         Some(section.child(div().flex().flex_col().gap_2().child(shown).child(links)))
     }
 
-    /// One line when nothing changed. A click on the pictures opens the page too.
+    /// One line when nothing changed, except when the pictures may show something else than the page. A click on the pictures opens the page too.
     fn show_pictures_of(&self, shown: &ShownPage, cx: &Context<Self>) -> Div {
         let ShownPage {
             page,
             pictures,
             top,
+            problems,
         } = shown;
+        let problems = tell_problems(problems);
+        let is_as_before = pictures.looks_the_same && problems.is_empty();
         let use_it = |page: String| {
             cx.listener(move |review, _: &ClickEvent, window, cx| {
                 review.use_page(page.clone(), window, cx);
@@ -208,7 +230,7 @@ impl LoadedReview {
             .xsmall()
             .label(t!("pages.use").to_string())
             .on_click(use_it(page.to_owned()));
-        let about = if pictures.looks_the_same {
+        let about = if is_as_before {
             Some(t!("rendering.same"))
         } else {
             (*top > 0).then(|| t!("pages.further_down", pixels = top))
@@ -217,7 +239,7 @@ impl LoadedReview {
             let quiet = div().text_color(cx.theme().muted_foreground);
             quiet.child(about.to_string())
         });
-        let shown = (!pictures.looks_the_same).then(|| {
+        let shown = (!is_as_before).then(|| {
             let web = &self.live.settings.rendering.web;
             let height = web.shown_height as f32;
             // Two pages beside each other.
@@ -232,7 +254,10 @@ impl LoadedReview {
         let name = div().flex().items_center().gap_3();
         let name = name.child(page.to_owned()).children(about).child(open);
         let all = div().flex().flex_col().gap_1();
-        all.child(name).children(shown)
+        let warning = cx.theme().warning;
+        let problems = problems.into_iter();
+        let problems = problems.map(|text| div().text_color(warning).child(text));
+        all.child(name).children(problems).children(shown)
     }
 
     /// Only when the pages asked for that yes.

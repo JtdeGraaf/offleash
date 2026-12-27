@@ -12,7 +12,8 @@ use std::{env, fs, process, thread};
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::{Listener, LiveEvent};
 use offleash_core::rendering::web::{
-    AppInReview, AskedPage, LiveAnswer, PagesAnswer, Sides, UsedBy, WebApps, find_web_app,
+    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
+    find_web_app,
 };
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
@@ -30,7 +31,7 @@ static ONE_TEST: Mutex<()> = Mutex::new(());
 
 const PORT: &str = "TEST_PORT";
 
-/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`, and `/stop` stops it.
+/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`. `/gone` is an error, and `/stop` stops it.
 #[test]
 #[ignore = "the tests start it themselves"]
 fn serve() {
@@ -59,10 +60,15 @@ fn answer(mut visitor: TcpStream) {
     let page = fs::read_to_string(format!("{name}.txt"));
     let page = page.unwrap_or_else(|_| fs::read_to_string("page.txt").unwrap());
     let page = if is_right { &page } else { "another address" };
+    let status = if name == "gone" {
+        "404 Not Found"
+    } else {
+        "200 OK"
+    };
     // The browser can be gone already.
     let _ = write!(
         visitor,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
         page.len()
     );
 }
@@ -144,6 +150,48 @@ fn an_app_runs_for_one_review_at_a_time() {
     apps.stop(first);
     let is_running = |server: &String| TcpStream::connect(server).is_ok();
     assert!(servers.iter().all(is_running));
+}
+
+#[test]
+fn a_page_tells_why_its_picture_can_be_of_something_else() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let write = |name: &str, page: &str| fs::write(root.join("web").join(name), page).unwrap();
+    write(
+        "cart.txt",
+        "<script>location.replace('/login?next=cart')</script>",
+    );
+    write("broken.txt", "<script>throw new Error('no cart')</script>");
+    write(
+        "fine.txt",
+        "<script>history.replaceState(null, '', '/fine/?tab=1')</script>",
+    );
+    commit(root);
+    run_git(root, &["branch", "--force", "main"]);
+    write("fine.txt", "<script>throw 'only now'</script>");
+    let mut app = app_in(root);
+    app["pages"] = json!(["/cart", "/gone", "/broken", "/fine"]);
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let settings = settings_with(&app);
+    let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+
+    let PagesAnswer::Rendered(pages) = pages else {
+        panic!("it needs no more trust");
+    };
+    let both = |problem: PageProblem| (Some(problem.clone()), Some(problem));
+    let problems = pages
+        .into_iter()
+        .map(|page| (page.problems.before, page.problems.now));
+    assert_eq!(
+        problems.collect::<Vec<_>>(),
+        [
+            both(PageProblem::WentTo("/login".to_owned())),
+            both(PageProblem::Status(404)),
+            both(PageProblem::Error("Error: no cart".to_owned())),
+            (None, Some(PageProblem::Error("only now".to_owned()))),
+        ]
+    );
 }
 
 #[test]

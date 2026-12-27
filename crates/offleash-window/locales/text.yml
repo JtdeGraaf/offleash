@@ -352,6 +352,18 @@ pages:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
     en: "The code changed. Make them again"
+  went_to:
+    en: "the app went to %{address}"
+  status:
+    en: "the server answered with error %{status}"
+  error:
+    en: "the page has an error: %{error}"
+  problem_in_both:
+    en: "Before and now, %{problem}"
+  problem_before:
+    en: "Before, %{problem}"
+  problem_now:
+    en: "Now, %{problem}"
   further_down:
     en: "Shown from %{pixels} pixels down, at the first change"
   use:

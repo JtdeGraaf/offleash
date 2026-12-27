@@ -162,6 +162,7 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   to start sending pictures again.
 - **Pictures of pages** come from such a browser too, one for each version (`rendering/web/pictures.rs`). The page gets a clock of
   the browser and its animations are stopped, because two pictures of the same page have to be exactly the same.
+  Two pictures of a sign-in page or of an error are the same too, so each page also tells how it ended (`PageProblem`).
   `compare.rs` finds the first row that differs, and only the part around it goes to the window.
 - A page can also open in a window of the browser. That is another browser with a copy of the profile, for one version, and it
   stops with the server of that version.
