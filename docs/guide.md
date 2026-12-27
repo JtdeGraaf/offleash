@@ -48,6 +48,36 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - An HTML page gets no network.
 - With `isOn` you turn one off. You can also add your own program there.
 
+**Pages of a web app:** Offleash can start the old and the new version of a React app, or another web app, and show their pages
+next to each other. Tell it once how your app starts, in the settings file:
+
+```json
+"rendering": {
+  "web": {
+    "apps": [{
+      "repository": "C:/code/shop",
+      "folder": "frontend",
+      "install": ["npm", "install"],
+      "installWhenChanged": ["package.json", "package-lock.json"],
+      "start": ["npx", "vite", "--port", "{port}", "--strictPort"],
+      "environment": { "VITE_API_URL": "https://dev.example.com" },
+      "address": "http://localhost:5173",
+      "pages": ["/", "/settings"]
+    }]
+  }
+}
+```
+
+- `address` is where you normally open the app. Both versions have that address in the browser, so a sign-in and a backend for
+  development keep working. Your own app can run at the same time.
+- The start page of a review then has "Pages". Click the link, and say yes to running the code.
+- For pages behind a sign-in, click "Sign in to the app". A browser window opens. Sign in, and close it. The browser remembers
+  you, and Offleash never sees your password. An app that forgets you when the browser closes can't be shown signed in.
+- Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
+- Both versions use the same backend. When the API changed, the old page can show an error.
+- The first time takes longer, because packages are installed for both versions. They stay in the folder `web` beside the
+  settings file, and you can delete that folder when Offleash is closed.
+
 A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
 
 ## Comments

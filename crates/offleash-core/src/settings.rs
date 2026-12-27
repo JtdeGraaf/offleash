@@ -223,6 +223,9 @@ pub struct WebSettings {
     /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to
     /// open `{server}` when it is asked for `{site}`.
     pub picture_arguments: Vec<String>,
+    /// For a window in which the user signs in.
+    pub sign_in_arguments: Vec<String>,
+    pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,

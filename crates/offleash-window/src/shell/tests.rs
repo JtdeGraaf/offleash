@@ -1278,14 +1278,14 @@ fn pages_of_an_app_are_only_shown_after_the_user_says_yes(cx: &mut TestAppContex
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
     program.wait_until("the pages", |program| program.shows("make pages"));
+    assert!(!program.shows("sign in"));
 
     program.click("make pages");
     program.wait_until("the question", |program| program.shows("render once pages"));
     program.click("render once pages");
 
-    program.wait_until("the answer", |program| {
-        !program.shows("render once pages") && program.shows("make pages")
-    });
+    program.wait_until("the answer", |program| program.shows("sign in"));
+    assert!(!program.shows("render once pages"));
 }
 
 fn worktree_with_a_model() -> TempDir {

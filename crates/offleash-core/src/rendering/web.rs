@@ -111,6 +111,33 @@ impl WebApps {
         Ok(PagesAnswer::Rendered(pages))
     }
 
+    /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
+    /// sees a password. Gives back what the user has to say yes to first.
+    pub fn sign_in(
+        &mut self,
+        code: Compared,
+        app: &WebApp,
+        settings: &RenderingSettings,
+        allowed: Option<Trust>,
+    ) -> Result<Option<Trust>, RenderingError> {
+        let missing = find_missing_trust(code, &self.data_folder, settings, allowed)?;
+        if missing.is_some() {
+            return Ok(missing);
+        }
+        let asked = Asked {
+            root: code.root,
+            app,
+            all: settings,
+        };
+        let folder = self.folder_of(app);
+        let running = self.find_running(app);
+        running.now.follow(code.version, asked)?;
+        if let Some(server) = &running.now.server {
+            Browser { folder, asked }.sign_in(server)?;
+        }
+        Ok(None)
+    }
+
     pub fn stop(&mut self) {
         self.running.clear();
     }
@@ -156,6 +183,14 @@ impl Browser<'_> {
             format: "png".to_owned(),
             content,
         })
+    }
+
+    fn sign_in(&self, server: &Server) -> Result<(), RenderingError> {
+        let web = &self.asked.all.web;
+        let longest = Duration::from_secs(web.longest_sign_in_seconds);
+        let page = self.asked.app.pages.first().map_or("/", String::as_str);
+        self.open(server, page, &web.sign_in_arguments, longest)?;
+        Ok(())
     }
 
     /// The name of the browser, and what it says.
