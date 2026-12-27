@@ -278,7 +278,7 @@ pub fn read_progress(data_folder: &Path) -> Result<ProgressByBranch, DatabaseErr
 }
 
 /// No branch has a space in its name, so this never fits another one.
-fn start_of_comparison(branch: Option<&str>) -> String {
+pub(crate) fn start_of_comparison(branch: Option<&str>) -> String {
     match branch {
         Some(branch) => format!("{branch} since "),
         None => "since ".to_owned(),
