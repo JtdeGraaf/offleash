@@ -46,6 +46,22 @@ fn every_piece_of_changed_code_has_one_start() {
 }
 
 #[test]
+fn a_long_piece_of_new_code_also_stops_at_what_it_declares() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("new.txt"), "line\n".repeat(20)).unwrap();
+    let change = &read(folder, "HEAD").unwrap()[0];
+
+    let stops = |declared: &[usize]| -> Vec<usize> {
+        let stops = change.places_to_stop(declared, 5).into_iter();
+        stops.map(|stop| stop.new_line).collect()
+    };
+    assert_eq!(stops(&[]), [1]);
+    // Too close to the start, and too close to the one before it.
+    assert_eq!(stops(&[3, 6, 8, 11, 40]), [1, 6, 11]);
+}
+
+#[test]
 fn read_changes_leaves_out_what_happened_on_the_base_later() {
     let worktree = worktree_with_one_commit();
     let folder = worktree.path();

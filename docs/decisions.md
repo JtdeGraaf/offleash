@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-27 · New code is read with the keys too
+
+F7 also stops at each new method and type when it is at least `linesBetweenStops` lines further. Alt+C always has a line to
+comment on: the change, the search result, or else the first line on screen.
+**Why:** a new file was one change, so F7 skipped all of it. Agents write a lot of new files.
+
 ## 2026-12-27 · Types are links too, and a guess says that it is one
 
 A click on a type shows its declaration, and a click on a declaration shows where the type is used. Each language says in

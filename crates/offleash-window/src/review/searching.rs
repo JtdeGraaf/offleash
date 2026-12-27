@@ -244,10 +244,14 @@ impl LoadedReview {
         }
         let lines_above = self.live.settings.lines_above_edit;
         if let Some(diff) = self.searched_diff(code) {
+            let diff = diff.clone();
             diff.update(cx, |diff, cx| {
                 diff.set_file_collapsed(line.path(), false, cx);
                 jump_to_line(diff, &line, lines_above, cx);
             });
+        }
+        if !matches!(code, CodeToSearch::Opened(_)) {
+            self.stand_at(line, window, cx);
         }
         if let Some(search) = &mut self.search {
             search.current = Some(next);

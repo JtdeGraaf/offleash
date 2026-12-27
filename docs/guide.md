@@ -6,11 +6,11 @@ The basics are in the [README](../README.md). This is the rest.
 
 | Key | What it does |
 | --- | --- |
-| F7, Shift+F7 | Next and previous change |
+| F7, Shift+F7 | Next and previous change. In long new code also the next method or type |
 | Alt+Enter | Mark the group as reviewed, go to the next |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
-| Alt+C | Comment on this change. On the start page: on all changes |
+| Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |
 | F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search |
 | Click on a method or a type | Show its code under the line. On the line that declares it: show where it is used |

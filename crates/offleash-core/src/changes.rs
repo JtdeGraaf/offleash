@@ -57,21 +57,24 @@ impl FileChange {
 
     /// One for all changed lines that touch each other.
     pub fn change_starts(&self) -> Vec<ChangeStart> {
-        Patch::read(&self.patch)
-            .blocks()
-            .map(|block| {
-                let first = block[0];
-                let (side, line) = match first.kind {
-                    LineKind::Removed => (Side::Old, first.old),
-                    LineKind::Added | LineKind::Same => (Side::New, first.new),
-                };
-                ChangeStart {
-                    side,
-                    line,
-                    new_line: first.new,
+        Patch::read(&self.patch).blocks().map(start_of).collect()
+    }
+
+    /// Where a reader who steps through it stops: at every change, and in a long piece of new code also at what is
+    /// declared there. `declared` has the first line of each type and method, in order.
+    pub fn places_to_stop(&self, declared: &[usize], lines_between: usize) -> Vec<ChangeStart> {
+        let mut stops = Vec::new();
+        for block in Patch::read(&self.patch).blocks() {
+            stops.push(start_of(block));
+            let mut last = block[0].new;
+            for line in block.iter().filter(|line| line.kind == LineKind::Added) {
+                if line.new >= last + lines_between && declared.binary_search(&line.new).is_ok() {
+                    stops.push(start_of(&[*line]));
+                    last = line.new;
                 }
-            })
-            .collect()
+            }
+        }
+        stops
     }
 
     /// The path before the change.
@@ -470,4 +473,17 @@ fn first_difference(old: &str, new: &str) -> Option<usize> {
         // When a change was undone, the last one left is the closest.
         .or_else(|| new_lines.iter().rfind(is_changed))
         .map(|line| line.new)
+}
+
+fn start_of(block: &[PatchLine]) -> ChangeStart {
+    let first = block[0];
+    let (side, line) = match first.kind {
+        LineKind::Removed => (Side::Old, first.old),
+        LineKind::Added | LineKind::Same => (Side::New, first.new),
+    };
+    ChangeStart {
+        side,
+        line,
+        new_line: first.new,
+    }
 }

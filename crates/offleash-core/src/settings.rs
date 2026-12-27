@@ -55,6 +55,8 @@ pub struct Settings {
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.
     pub lines_around_change: usize,
+    /// In a long piece of new code, stepping stops at a type or a method when it is at least this far on.
+    pub lines_between_stops: usize,
     /// How much further the code can be unfolded.
     pub hidden_lines_around_change: usize,
     /// In bytes. A new file that is larger is shown without its content, until git knows it.

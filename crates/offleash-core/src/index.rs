@@ -614,6 +614,19 @@ impl Index {
             .collect()
     }
 
+    /// The first line of every type and method in a file, in order.
+    pub fn declared_lines(&self, path: &str) -> Vec<usize> {
+        let Some(symbols) = self.files.get(path) else {
+            return Vec::new();
+        };
+        let types = symbols.types.iter().map(|declared| declared.line);
+        let methods = symbols.methods.iter().map(|method| method.first_line);
+        let mut lines: Vec<usize> = types.chain(methods).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
     /// Whether any file in the repository declares something with this name.
     pub fn declares(&self, name: &str) -> bool {
         self.declared_in
