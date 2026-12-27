@@ -15,6 +15,7 @@ use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::assets::is_asset;
 use offleash_core::changes::{ChangeWithoutSpaces, Changes, Edit, FileChange};
 use offleash_core::comments::WorktreeKey;
+use offleash_core::commits::CommitTitles;
 use offleash_core::companions::MissingFile;
 use offleash_core::groups::Group;
 use offleash_core::inbox::Worktree;
@@ -26,6 +27,7 @@ use offleash_core::look::{
 use offleash_core::moved::MovedCode;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedFiles};
 use offleash_core::settings::Settings;
+use offleash_core::summary::Summary;
 use offleash_core::watch::WatchEvent;
 use rust_i18n::t;
 use thiserror::Error;
@@ -53,6 +55,9 @@ pub(super) struct LiveChanges {
     /// What an AI tool arranged, also while our own groups are shown.
     pub(super) arranged: Vec<ArrangedGroup>,
     pub(super) shows_own_groups: bool,
+    /// Null when no AI tool wrote one.
+    pub(super) summary: Option<Summary>,
+    pub(super) commits: CommitTitles,
     pub(super) easy_to_miss_paths: Vec<String>,
     /// Files that usually change along with one that did.
     pub(super) missing: Vec<MissingFile>,
@@ -153,6 +158,8 @@ impl LiveChanges {
             worktree: read.worktree,
             arranged: read.arranged,
             shows_own_groups: false,
+            summary: read.summary,
+            commits: read.commits,
             easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
             missing: read.grouped.missing,
             moved: read.grouped.moved,
@@ -444,6 +451,7 @@ impl LiveChanges {
             LatestCode::All(index) => self.index = Arc::new(index),
         }
         self.files = files;
+        self.commits = latest.commits;
         let edits = self.changes.update(latest.changes, SystemTime::now());
         self.find_without_spaces();
         self.find_since_review();

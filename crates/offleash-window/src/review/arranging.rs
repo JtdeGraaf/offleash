@@ -8,12 +8,34 @@ use offleash_core::comments::WorktreeKey;
 use offleash_core::database::DatabaseError;
 use offleash_core::groups::GroupKind;
 use offleash_core::look::GroupedChanges;
+use offleash_core::summary::{Summaries, Summary};
 use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
+
+/// What an AI tool can write about the changes while the review is open.
+pub(super) struct FromAgent {
+    pub(super) arrangements: Arrangements,
+    pub(super) summaries: Summaries,
+    pub(super) worktree: WorktreeKey,
+    /// Null when a commit is checked out.
+    pub(super) branch: Option<String>,
+}
+
+type Written = (Vec<ArrangedGroup>, Option<Summary>);
+
+impl FromAgent {
+    fn read(&self) -> Result<Written, DatabaseError> {
+        let arranged = self.arrangements.read(&self.worktree)?;
+        let summary = self
+            .summaries
+            .read(&self.worktree, self.branch.as_deref())?;
+        Ok((arranged, summary))
+    }
+}
 
 impl LiveChanges {
     /// Whether there is a choice between the groups of an AI tool and our own.
@@ -62,28 +84,26 @@ impl LoadedReview {
         cx.notify();
     }
 
-    /// Shows what an AI tool arranges while the review is open.
-    pub(super) fn follow_arrangements(
-        arrangements: Arrangements,
-        worktree: WorktreeKey,
+    /// Shows what an AI tool writes while the review is open.
+    pub(super) fn follow_agent(
+        from_agent: FromAgent,
         refresh_time: Duration,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let arrangements = BackgroundStore::new(arrangements, cx);
+        let from_agent = BackgroundStore::new(from_agent, cx);
         cx.spawn(async move |review, cx| {
             let mut known_version = None;
             loop {
                 cx.background_executor().timer(refresh_time).await;
-                let worktree = worktree.clone();
-                let read = arrangements.run(move |arrangements| {
-                    let version = arrangements.version().ok();
-                    (version != known_version).then(|| (version, arrangements.read(&worktree)))
+                let read = from_agent.run(move |from_agent| {
+                    let version = from_agent.arrangements.version().ok();
+                    (version != known_version).then(|| (version, from_agent.read()))
                 });
                 let read = read.await;
                 let updated = review.update(cx, |review, cx| {
-                    if let Some((version, arranged)) = read {
+                    if let Some((version, written)) = read {
                         known_version = version;
-                        review.take_over_arrangement(arranged, cx);
+                        review.take_over_written(written, cx);
                     }
                 });
                 if updated.is_err() {
@@ -93,24 +113,29 @@ impl LoadedReview {
         })
     }
 
-    fn take_over_arrangement(
+    fn take_over_written(
         &mut self,
-        arranged: Result<Vec<ArrangedGroup>, DatabaseError>,
+        written: Result<Written, DatabaseError>,
         cx: &mut Context<Self>,
     ) {
-        let live = &mut self.live;
-        match arranged {
-            Ok(arranged) if arranged == live.arranged => {}
-            Ok(arranged) => {
-                live.arranged = arranged;
-                live.shows_own_groups = false;
-                self.regroup(cx);
-            }
-            // The groups on screen stay.
+        let (arranged, summary) = match written {
+            Ok(written) => written,
+            // What is on screen stays.
             Err(error) => {
                 let text = t!("review.groups_not_read", reason = error.text());
                 self.notify_about(text.to_string(), cx);
+                return;
             }
+        };
+        let live = &mut self.live;
+        if summary != live.summary {
+            live.summary = summary;
+            cx.notify();
+        }
+        if arranged != live.arranged {
+            live.arranged = arranged;
+            live.shows_own_groups = false;
+            self.regroup(cx);
         }
     }
 

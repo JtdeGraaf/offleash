@@ -588,6 +588,22 @@ impl Comments {
         );
     }
 
+    /// Sends a comment on all changes for the user, without the text field.
+    pub fn send(&self, text: String, cx: &mut Context<Self>) {
+        let starts_work = !self.has_agent_work();
+        self.change_saved(
+            move |saved_in| saved_in.add(&About::Everything, &text, false),
+            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
+            cx,
+        );
+    }
+
+    /// Whether an agent still has to do this.
+    pub fn is_waiting_for(&self, text: &str) -> bool {
+        let mut here = self.history.iter().filter(|one| self.code.has(one));
+        here.any(|one| one.text == text && !one.is_closed && one.handled_at.is_none())
+    }
+
     pub fn send_held(&self, cx: &mut Context<Self>) {
         let starts_work = !self.has_agent_work();
         self.change_saved(

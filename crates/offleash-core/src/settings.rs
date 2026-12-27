@@ -79,6 +79,8 @@ pub struct Settings {
     pub settings_lines_on_overview: usize,
     /// Lines that start like this are left out there, as long as there are others.
     pub comment_starts: Vec<String>,
+    /// The latest ones are shown.
+    pub commits_on_overview: usize,
     /// In characters. An AI tool has to write a shorter one.
     pub longest_summary: usize,
     /// Whether to offer to install Offleash, and a place in the start menu.

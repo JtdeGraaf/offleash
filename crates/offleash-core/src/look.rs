@@ -10,6 +10,7 @@ use crate::arrangement::{ArrangedGroup, Arrangements};
 use crate::changes::{Changes, FileChange, read_changes};
 use crate::commented::{CommentedChanges, CommentedStore};
 use crate::comments::{CommentStore, WorktreeKey};
+use crate::commits::{CommitTitles, read_commit_titles};
 use crate::companions::{MissingFile, PastChanges};
 use crate::database::DatabaseError;
 use crate::discussions::Discussions;
@@ -22,6 +23,7 @@ use crate::moved::{MovedCode, find_moved_code};
 use crate::renamed::follow_renames;
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{Settings, SettingsError, SettingsFile};
+use crate::summary::{Summaries, Summary};
 use crate::version::Version;
 use crate::watch::{EditedPaths, WatchEvent, WorktreeWatch, watch_worktree};
 
@@ -58,6 +60,7 @@ pub struct ReadReview {
     pub comments: CommentStore,
     pub discussions: Discussions,
     pub arrangements: Arrangements,
+    pub summaries: Summaries,
     pub reviewed: ReviewedStore,
     pub commented: CommentedStore,
     /// The reason when new edits can't be noticed. Null for a branch in git, which has no edits.
@@ -72,6 +75,9 @@ pub struct ReadChanges {
     pub settings: Settings,
     pub grouped: GroupedChanges,
     pub arranged: Vec<ArrangedGroup>,
+    /// Null when no AI tool wrote one.
+    pub summary: Option<Summary>,
+    pub commits: CommitTitles,
     pub worktree: WorktreeKey,
     pub reviewed: ReviewedFiles,
     /// Null when no comment was sent yet.
@@ -108,6 +114,7 @@ pub enum Latest {
 
 pub struct LatestLook {
     pub changes: Vec<FileChange>,
+    pub commits: CommitTitles,
     pub code: LatestCode,
 }
 
@@ -168,6 +175,9 @@ pub fn look_first(
         Version::Worktree => arrangements.read(&worktree)?,
         Version::Branch { .. } => Vec::new(),
     };
+    let summaries = Summaries::open(&data_folder)?;
+    let summary = summaries.read(&worktree, branch.as_deref())?;
+    let commits = source.read_commits()?;
     let grouped = source.group(&index, changes.files(), &arranged);
     let reviewed = ReviewedStore::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
     let commented = CommentedStore::open(&data_folder, worktree.clone(), branch.as_deref(), base)?;
@@ -178,6 +188,8 @@ pub fn look_first(
         settings,
         grouped,
         arranged,
+        summary,
+        commits,
         worktree,
         reviewed: reviewed.read()?,
         commented: commented.read()?,
@@ -187,6 +199,7 @@ pub fn look_first(
         comments: CommentStore::open(&data_folder)?,
         discussions: Discussions::open(&data_folder)?,
         arrangements,
+        summaries,
         reviewed,
         commented,
         watch,
@@ -213,7 +226,16 @@ impl Source {
                 self.languages.clone(),
             )?),
         };
-        Ok(Latest::Look(LatestLook { changes, code }))
+        Ok(Latest::Look(LatestLook {
+            changes,
+            commits: self.read_commits()?,
+            code,
+        }))
+    }
+
+    fn read_commits(&self) -> Result<CommitTitles, GitError> {
+        let most = self.settings.commits_on_overview;
+        read_commit_titles(&self.root, &self.version, &self.base, most)
     }
 
     fn find_again(&self) -> Result<Latest, LookError> {

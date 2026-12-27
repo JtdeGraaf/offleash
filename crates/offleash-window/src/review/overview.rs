@@ -14,6 +14,7 @@ use crate::comments::CommentsOnEverything;
 use crate::review::groups::EasyToMiss;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::review::summary::show_what_it_is_about;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
 /// Longer lines are hard to follow from the name to the counts.
@@ -71,6 +72,7 @@ impl LoadedReview {
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
                     .child(self.show_progress(live, cx))
+                    .children(show_what_it_is_about(live, cx))
                     .children(easy_to_miss)
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
@@ -128,6 +130,28 @@ impl LoadedReview {
                 .label(text.to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
         });
+        let progress = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .children((reviewed < count).then_some(start))
+            .child(div().text_color(color).child(progress))
+            .children(next)
+            .children(choice)
+            .children(self.show_ways_to_talk(live, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(progress)
+            .children(left)
+            .child(CommentsOnEverything(self.comments.clone()))
+    }
+
+    /// To read and write what is said about the changes as a whole.
+    fn show_ways_to_talk(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<Button> {
         let discussions = self.comments.read(cx).discussions().len();
         let discussions = (discussions > 0).then(|| {
             Button::new("list-discussions")
@@ -143,23 +167,12 @@ impl LoadedReview {
             .on_click(cx.listener(|review, _, window, cx| {
                 review.comment_on_everything(window, cx);
             }));
-        let progress = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .children((reviewed < count).then_some(start))
-            .child(div().text_color(color).child(progress))
-            .children(next)
-            .children(choice)
-            .children(discussions)
-            .child(comment);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(progress)
-            .children(left)
-            .child(CommentsOnEverything(self.comments.clone()))
+        let ask = self.show_ask_for_summary(live, cx);
+        discussions
+            .into_iter()
+            .chain([comment])
+            .chain(ask)
+            .collect()
     }
 
     /// The comments that still need something. Null when there are none.
@@ -203,7 +216,7 @@ impl LoadedReview {
     }
 }
 
-fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
+pub(super) fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
     div().flex().flex_col().w_full().child(
         div()
             .pb_1()

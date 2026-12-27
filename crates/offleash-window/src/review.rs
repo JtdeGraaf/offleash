@@ -14,6 +14,7 @@ mod past;
 mod searching;
 mod since_comments;
 mod stepping;
+mod summary;
 mod view;
 
 use std::path::{Path, PathBuf};

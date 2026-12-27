@@ -1,7 +1,7 @@
 //! What an AI tool wrote about a change, for the user to read first.
 
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use thiserror::Error;
@@ -19,8 +19,10 @@ pub struct Summary {
 impl Summary {
     /// The files it can't know about, because they changed after it was written.
     pub fn count_newer(&self, changes: &[FileChange]) -> usize {
+        // It is saved in whole seconds, and the last edit is often in the same one.
+        let written_at = self.written_at + Duration::from_secs(1);
         let times = changes.iter().filter_map(|change| change.changed_at);
-        times.filter(|time| *time > self.written_at).count()
+        times.filter(|time| *time > written_at).count()
     }
 }
 

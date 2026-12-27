@@ -392,6 +392,23 @@ overview:
     en: 1 more line
   hidden_lines:
     en: "%{count} more lines"
+summary:
+  title:
+    en: Summary
+  commits:
+    en: Commits
+  earlier:
+    en: "%{count} earlier ones"
+  written:
+    en: "Written by your agent, %{age}"
+  outdated:
+    en: "Files changed after it: %{count}"
+  ask:
+    en: Ask for a summary
+  ask_again:
+    en: Ask for a new summary
+  request:
+    en: Write a short summary of these changes with set_summary.
 panel:
   in_branch:
     en: "in %{branch}"
