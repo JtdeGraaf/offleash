@@ -1,6 +1,6 @@
 mod grouping;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -202,6 +202,10 @@ pub struct RenderingSettings {
     pub height: usize,
     /// A program that takes longer is stopped.
     pub longest_seconds: u64,
+    /// In bytes, of all files that are copied for one picture.
+    pub largest_copy: u64,
+    /// By name. The user can add others.
+    pub renderers: BTreeMap<String, RendererSettings>,
 }
 
 /// A program that can make a picture of a file.

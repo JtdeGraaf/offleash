@@ -79,7 +79,9 @@
     "trustedRepositories": [],
     "width": 960,
     "height": 600,
-    "longestSeconds": 60
+    "longestSeconds": 60,
+    "largestCopy": 500000000,
+    "renderers": {}
   },
   "fileKinds": {
     "translations": [
