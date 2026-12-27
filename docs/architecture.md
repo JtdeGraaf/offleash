@@ -137,10 +137,11 @@ the compiler tells where the window has to draw it.
 Blender, Godot and a browser can show how a file looks, before and now. `rendering.rs` in the core runs them, and
 `review/rendering.rs` shows the pictures.
 
+- `running.rs` starts programs and servers on a copy of the code, and has the errors of that. It doesn't know what they are for.
 - **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
   ask. The user can add one without code. A program that needs to be told how to make a picture gets a script from
   `renderers/`.
-- **A program only gets a copy.** `rendering/copies.rs` makes one of the old version from git and one of the files on disk,
+- **A program only gets a copy.** `running/copies.rs` makes one of the old version from git and one of the files on disk,
   outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
   left out. The copies go away when the review closes. After a crash, they go away with the first
   picture after a week.

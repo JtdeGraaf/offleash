@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use globset::GlobSet;
 
-use crate::rendering::RenderingError;
-use crate::rendering::copies::{Copy, CopyError, Part};
-use crate::rendering::programs::find_first;
-use crate::rendering::running::{Values, make_command, run};
-use crate::rendering::server::{Server, find_free_port};
 use crate::rendering::web::browser::BrowserWindow;
 use crate::rendering::web::connection::Running;
+use crate::running::RunningError;
+use crate::running::copies::{Copy, CopyError, Part};
+use crate::running::programs::find_first;
+use crate::running::server::{Server, find_free_port};
+use crate::running::{Values, make_command, run};
 use crate::settings::{RenderingSettings, WebApp};
 use crate::version::Version;
 
@@ -49,11 +49,7 @@ impl RunningVersion {
     }
 
     /// Runs the app as it is in this version. There is no server when this version has no such app, or is null.
-    pub fn follow(
-        &mut self,
-        version: Option<&Version>,
-        asked: Asked,
-    ) -> Result<(), RenderingError> {
+    pub fn follow(&mut self, version: Option<&Version>, asked: Asked) -> Result<(), RunningError> {
         let Some(version) = version else {
             self.server = None;
             return Ok(());
@@ -97,7 +93,7 @@ impl RunningVersion {
                 .is_ok_and(|installed| installed == what_to_install(app_folder, app))
     }
 
-    fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RenderingError> {
+    fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RunningError> {
         let app = asked.app;
         let longest = Duration::from_secs(asked.all.web.longest_install_seconds);
         run_step(
@@ -108,12 +104,12 @@ impl RunningVersion {
             |name, command| run(name, command, longest),
         )?;
         let installed = what_to_install(app_folder, app);
-        fs::write(self.installed_file(), installed).map_err(RenderingError::Folder)
+        fs::write(self.installed_file(), installed).map_err(RunningError::Folder)
     }
 
-    fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RenderingError> {
+    fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RunningError> {
         let app = asked.app;
-        let port = find_free_port().map_err(RenderingError::Folder)?;
+        let port = find_free_port().map_err(RunningError::Folder)?;
         let longest = Duration::from_secs(asked.all.longest_seconds);
         let log = self.folder.with_extension("log");
         let values = vec![("{port}", port.to_string())];
@@ -133,13 +129,13 @@ fn run_step<T>(
     app: &WebApp,
     folder: &Path,
     values: &Values,
-    run: impl FnOnce(&str, Command) -> Result<T, RenderingError>,
-) -> Result<T, RenderingError> {
+    run: impl FnOnce(&str, Command) -> Result<T, RunningError>,
+) -> Result<T, RunningError> {
     let (name, arguments) = step
         .split_first()
-        .ok_or_else(|| RenderingError::NotInstalled(String::new()))?;
+        .ok_or_else(|| RunningError::NotInstalled(String::new()))?;
     let program = find_first(std::slice::from_ref(name));
-    let program = program.ok_or_else(|| RenderingError::NotInstalled(name.clone()))?;
+    let program = program.ok_or_else(|| RunningError::NotInstalled(name.clone()))?;
     let mut command = make_command(&program, arguments, &app.environment, values);
     command.current_dir(folder);
     run(name, command)

@@ -7,14 +7,14 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::platform::Family;
-use crate::rendering::RenderingError;
-use crate::rendering::programs::find_first;
-use crate::rendering::running::{delete_after_stop, failed, make_command, run};
-use crate::rendering::server::Server;
 use crate::rendering::web::AskedPage;
 use crate::rendering::web::live::{Listener, LivePage, PageSize};
 use crate::rendering::web::pictures::{Drawing, PageOnPicture, PictureMaker};
 use crate::rendering::web::version::Asked;
+use crate::running::RunningError;
+use crate::running::programs::find_first;
+use crate::running::server::Server;
+use crate::running::{delete_after_stop, failed, make_command, run};
 
 /// The folder in which the browser remembers the user.
 const PROFILE: &str = "browser";
@@ -33,7 +33,7 @@ impl Browser<'_> {
         &self,
         server: &Server,
         version: &str,
-    ) -> Result<Vec<PageOnPicture>, RenderingError> {
+    ) -> Result<Vec<PageOnPicture>, RunningError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-picture-{version}");
         let asked = AskedPage {
@@ -43,7 +43,7 @@ impl Browser<'_> {
         let longest = Duration::from_secs(self.asked.all.longest_seconds);
         let start = |drawing| {
             replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
-                .map_err(RenderingError::Folder)?;
+                .map_err(RunningError::Folder)?;
             let (name, command) = self.command(server, &asked, &web.live_arguments, &profile)?;
             PictureMaker::start(name, command, drawing, longest)
         };
@@ -68,7 +68,7 @@ impl Browser<'_> {
         Ok(pictures)
     }
 
-    pub fn sign_in(&self, server: &Server) -> Result<(), RenderingError> {
+    pub fn sign_in(&self, server: &Server) -> Result<(), RunningError> {
         let web = &self.asked.all.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
@@ -89,11 +89,11 @@ impl Browser<'_> {
         asked: &AskedPage,
         version: &str,
         listen: Listener,
-    ) -> Result<LivePage, RenderingError> {
+    ) -> Result<LivePage, RunningError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-{version}");
         replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
-            .map_err(RenderingError::Folder)?;
+            .map_err(RunningError::Folder)?;
         let (name, command) = self.command(server, asked, &web.live_arguments, &profile)?;
         // Until it is on screen.
         let size = PageSize {
@@ -117,7 +117,7 @@ impl Browser<'_> {
         page: &str,
         version: &str,
         last: &mut Option<BrowserWindow>,
-    ) -> Result<(), RenderingError> {
+    ) -> Result<(), RunningError> {
         let web = &self.asked.all.web;
         let asked = AskedPage {
             page: page.to_owned(),
@@ -134,7 +134,7 @@ impl Browser<'_> {
         }
         *last = None;
         replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
-            .map_err(RenderingError::Folder)?;
+            .map_err(RunningError::Folder)?;
         let started = Family::start(command.stdout(Stdio::null()).stderr(Stdio::null()));
         let (first, family) = started.map_err(|error| failed(&name, &error.to_string()))?;
         *last = Some(BrowserWindow {
@@ -152,11 +152,10 @@ impl Browser<'_> {
         asked: &AskedPage,
         arguments: &[String],
         profile: &str,
-    ) -> Result<(String, Command), RenderingError> {
+    ) -> Result<(String, Command), RunningError> {
         let web = &self.asked.all.web;
         let program = find_first(&web.browsers);
-        let program =
-            program.ok_or_else(|| RenderingError::NotInstalled(web.browsers.join(", ")))?;
+        let program = program.ok_or_else(|| RunningError::NotInstalled(web.browsers.join(", ")))?;
         let name = program.file_stem().unwrap_or_default().to_string_lossy();
         let profile = self.folder.join(profile);
         let values = vec![

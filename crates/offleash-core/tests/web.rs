@@ -9,12 +9,12 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
-use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::{Listener, LiveEvent};
 use offleash_core::rendering::web::{
     AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
     find_web_app,
 };
+use offleash_core::running::RunningError;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
@@ -307,7 +307,7 @@ fn an_app_starts_only_after_a_yes_and_tells_why_it_stopped() {
     assert!(!data.path().join("web").exists());
 
     let answer = render(&mut apps, root, &settings, Some(Trust::NotGiven));
-    let Err(RenderingError::Failed(program, reason)) = answer else {
+    let Err(RunningError::Failed(program, reason)) = answer else {
         panic!("it can't start");
     };
     assert_eq!(program, "git");
@@ -376,7 +376,7 @@ fn render(
     root: &Path,
     settings: &Settings,
     allowed: Option<Trust>,
-) -> Result<PagesAnswer, RenderingError> {
+) -> Result<PagesAnswer, RunningError> {
     render_for(UsedBy(1), apps, root, settings, allowed)
 }
 
@@ -386,7 +386,7 @@ fn render_for(
     root: &Path,
     settings: &Settings,
     allowed: Option<Trust>,
-) -> Result<PagesAnswer, RenderingError> {
+) -> Result<PagesAnswer, RunningError> {
     // Another test can have failed.
     let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     apps.render(app_in_review(used_by, root, settings, allowed))

@@ -2,12 +2,8 @@
 //!
 //! A renderer is only data: a program and what to ask it, under `rendering` in the settings.
 
-pub mod copies;
 mod job;
-mod programs;
 mod renderer;
-mod running;
-mod server;
 pub mod web;
 
 use std::collections::HashMap;
@@ -20,13 +16,13 @@ use tempfile::TempDir;
 use thiserror::Error;
 
 use crate::changes::FileChange;
-use crate::git::GitError;
 use crate::previews::{Picture, Rendered};
-use crate::rendering::copies::{Copy, CopyError, Part};
 use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
+use crate::running::RunningError;
+use crate::running::copies::{Copy, Part};
 use crate::settings::{RendererSettings, RenderingSettings};
-use crate::trust::{Trust, TrustError, find_missing_trust};
+use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
 
 /// What some programs need to know how to make a picture.
@@ -39,24 +35,15 @@ const LONGEST_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 #[derive(Debug, Error)]
 pub enum RenderingError {
     #[error(transparent)]
-    Trust(#[from] TrustError),
-    #[error("{0} was not found on this PC")]
-    NotInstalled(String),
+    Running(RunningError),
     #[error("there is no {0} in a folder above the file")]
     NoProject(String),
-    #[error(transparent)]
-    Copy(#[from] CopyError),
-    #[error("the folder for the pictures could not be made: {0}")]
-    Folder(#[source] io::Error),
-    #[error("{0} failed: {1}")]
-    Failed(String, String),
-    #[error("{0} was not ready after {1} seconds")]
-    TooSlow(String, u64),
 }
 
-impl From<GitError> for RenderingError {
-    fn from(error: GitError) -> Self {
-        Self::Copy(error.into())
+/// Everything that can go wrong with a program, such as with the copy it gets.
+impl<E: Into<RunningError>> From<E> for RenderingError {
+    fn from(error: E) -> Self {
+        Self::Running(error.into())
     }
 }
 
@@ -188,7 +175,7 @@ impl Renderings {
             SCRIPTS.extract(folder.path())?;
             Ok(folder)
         };
-        let folder = self.folder.insert(make().map_err(RenderingError::Folder)?);
+        let folder = self.folder.insert(make().map_err(RunningError::Folder)?);
         Ok(folder.path().to_owned())
     }
 }
