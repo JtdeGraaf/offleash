@@ -76,7 +76,9 @@
     }
   },
   "rendering": {
-    "trustedRepositories": []
+    "trustedRepositories": [],
+    "width": 960,
+    "height": 600
   },
   "fileKinds": {
     "translations": [
