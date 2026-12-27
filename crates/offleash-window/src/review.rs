@@ -31,7 +31,6 @@ use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::Settings;
 use offleash_core::version::Version;
 use offleash_core::window::WindowRequest;
-use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::comments::Comments;
@@ -62,13 +61,16 @@ pub struct Review {
     links: Links,
     notice: Option<SharedString>,
     is_on_screen: bool,
+    /// So the keys work in a tab that has nothing to show yet.
+    wants_focus: bool,
     focus: FocusHandle,
     _reading: Task<()>,
 }
 
 enum Content {
-    /// That it is being read, or why it can't be.
-    Message(SharedString),
+    Loading,
+    /// Why it can't be read.
+    Failed(SharedString),
     Changes(Entity<LoadedReview>),
 }
 
@@ -104,6 +106,12 @@ pub struct OpenedFrom {
 pub struct ShownPlace {
     path: String,
     line: Option<usize>,
+}
+
+impl ShownPlace {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 impl Opened {
@@ -204,13 +212,14 @@ impl Review {
             links: Links::keep_reading(&data_folder, folder, branch, cx),
             data_folder,
             about: opened,
-            content: Content::Message(t!("review.loading").to_string().into()),
+            content: Content::Loading,
             branches: None,
             pickers: None,
             next_in_stack: None,
             choosing: None,
             notice: None,
             is_on_screen: false,
+            wants_focus: false,
             focus: cx.focus_handle(),
             _reading: reading,
         };
@@ -229,7 +238,7 @@ impl Review {
                 return;
             }
             Err(error) => {
-                self.content = Content::Message(error.text().into());
+                self.content = Content::Failed(error.text().into());
                 return;
             }
         };
@@ -257,7 +266,7 @@ impl Review {
 
     fn loaded(&self) -> Option<&Entity<LoadedReview>> {
         match &self.content {
-            Content::Message(_) => None,
+            Content::Loading | Content::Failed(_) => None,
             Content::Changes(loaded) => Some(loaded),
         }
     }
@@ -280,7 +289,7 @@ impl Review {
     #[cfg(test)]
     pub fn has_notice(&self, cx: &App) -> bool {
         let loaded = self.loaded();
-        self.notice.is_some() || loaded.is_some_and(|loaded| loaded.read(cx).notice.is_some())
+        self.notice.is_some() || loaded.is_some_and(|loaded| loaded.read(cx).has_notice())
     }
 
     #[cfg(test)]
@@ -310,14 +319,22 @@ impl Review {
 
     #[cfg(test)]
     pub fn has_failed(&self) -> bool {
-        let loading = t!("review.loading");
-        matches!(&self.content, Content::Message(text) if *text != loading.as_ref())
+        matches!(self.content, Content::Failed(_))
     }
 
     #[cfg(test)]
     pub fn count_files(&self, cx: &App) -> usize {
         let loaded = self.loaded();
         loaded.map_or(0, |loaded| loaded.read(cx).live.files.len())
+    }
+
+    /// Whether nothing is read any more: it could not be opened, or its worktree was deleted.
+    pub fn has_ended(&self, cx: &App) -> bool {
+        match &self.content {
+            Content::Loading => false,
+            Content::Failed(_) => true,
+            Content::Changes(loaded) => loaded.read(cx).is_gone,
+        }
     }
 
     pub fn shows(&self, opened: &Opened) -> bool {
@@ -365,6 +382,7 @@ impl Review {
 
     pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
         self.is_on_screen = is_on_screen;
+        self.wants_focus = is_on_screen;
         if let Some(loaded) = self.loaded() {
             loaded.update(cx, |loaded, cx| loaded.set_on_screen(is_on_screen, cx));
         }

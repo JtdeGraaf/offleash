@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use gpui_kit::{
     App, AppContext as _, AsyncWindowContext, ClickEvent, Context, Decorations, Entity,
@@ -27,6 +26,7 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
+use crate::notice::show_closable_notice;
 use crate::review::{ComparisonChosen, Opened, OpenedFrom, Review, Step, WorktreeMoved};
 use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
@@ -286,6 +286,17 @@ impl Shell {
             review.shows(&opened) || !has_own_base && review.shows_branch(&opened)
         });
         let index = match known {
+            Some(index) if self.has_to_open_again(index, cx) => {
+                self.replace(index, opened, cx);
+                index
+            }
+            Some(index) if is_reading && self.is_writing_in(index, cx) => {
+                if let Some(place) = opened.place {
+                    let text = t!("window.asked_to_show", path = place.path());
+                    self.notice = Some(text.to_string().into());
+                }
+                index
+            }
             Some(index) => {
                 let review = &self.tabs.reviews()[index].review;
                 review.update(cx, |review, cx| review.show_place(opened.place, cx));
@@ -301,6 +312,18 @@ impl Shell {
         } else {
             self.tabs.mark_unseen(index);
         }
+    }
+
+    /// Such as after the worktree was made again.
+    fn has_to_open_again(&self, index: usize, cx: &App) -> bool {
+        let review = self.tabs.reviews()[index].review.read(cx);
+        review.has_ended(cx) && !review.is_writing(cx)
+    }
+
+    /// On screen, so another page would take the keys away.
+    fn is_writing_in(&self, index: usize, cx: &App) -> bool {
+        self.tabs.shown() == Some(index)
+            && self.tabs.reviews()[index].review.read(cx).is_writing(cx)
     }
 
     fn open(&self, opened: Opened, cx: &mut Context<Self>) -> Entity<Review> {
@@ -454,10 +477,13 @@ impl Render for Shell {
         if self.tabs.shown().is_none() && !self.focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
         }
-        let notice = self.notice.iter().map(|notice| {
-            let text = Label::new(notice.clone()).text_color(cx.theme().warning);
-            div().flex_none().px_3().py_1().child(text)
+        let close = cx.listener(|shell, _, _, cx| {
+            shell.notice = None;
+            cx.notify();
         });
+        let notice = self.notice.as_ref();
+        let notice =
+            notice.map(|text| show_closable_notice("close-window-notice", text, cx, close));
         let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
         let shown = shown.map(|open| open.review.clone());
         // Some Linux desktops, such as GNOME, leave the title bar to the program.

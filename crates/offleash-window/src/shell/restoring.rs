@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use gpui_kit::{AsyncApp, Context, Entity};
 use offleash_core::database::DatabaseError;
-use offleash_core::open_tabs::{OpenTabs, SavedTabs};
+use offleash_core::git::GitError;
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::settings::Settings;
 use rust_i18n::t;
 
@@ -18,14 +19,17 @@ use crate::shell::Shell;
 pub(super) struct RememberedTabs {
     store: BackgroundStore<OpenTabs>,
     saved: SavedTabs,
+    /// They could not be opened this time, and get another try the next time.
+    not_opened: Vec<SavedTab>,
 }
 
 /// What was open the last time, as it is now.
 pub(super) struct TabsBefore {
     store: OpenTabs,
     saved: SavedTabs,
-    /// With whether it was on screen. A worktree or branch that is gone is left out.
+    /// With whether it was on screen. A worktree or branch that is gone is left out for good.
     found: Vec<(OpenedFrom, Opened, bool)>,
+    not_opened: Vec<(SavedTab, GitError)>,
 }
 
 impl TabsBefore {
@@ -37,13 +41,17 @@ impl TabsBefore {
         let reading = run_in_background(cx, move || {
             let store = OpenTabs::open(&data_folder)?;
             let saved = store.read()?;
-            let tabs = saved.tabs.iter().cloned().enumerate();
-            let found = tabs.filter_map(|(index, tab)| {
-                let (from, opened) = Opened::find_again(tab, &settings).ok()?;
-                Some((from, opened, saved.shown == Some(index)))
-            });
+            let (mut found, mut not_opened) = (Vec::new(), Vec::new());
+            for (index, tab) in saved.tabs.iter().enumerate() {
+                match Opened::find_again(tab.clone(), &settings) {
+                    Ok((from, opened)) => found.push((from, opened, saved.shown == Some(index))),
+                    Err(reason) if tab.is_gone(&reason) => {}
+                    Err(reason) => not_opened.push((tab.clone(), reason)),
+                }
+            }
             Ok(Self {
-                found: found.collect(),
+                found,
+                not_opened,
                 store,
                 saved,
             })
@@ -68,6 +76,10 @@ impl Shell {
                 return None;
             }
         };
+        if let Some((_, reason)) = before.not_opened.first() {
+            let text = t!("window.tabs_not_restored", reason = reason.text());
+            self.notice = Some(text.to_string().into());
+        }
         let mut shown = None;
         for (from, opened, was_shown) in before.found {
             let is_same = |review: &Entity<Review>| review.read(cx).shows(&opened);
@@ -84,6 +96,7 @@ impl Shell {
         self.remembered = Some(RememberedTabs {
             store: BackgroundStore::new(before.store, cx),
             saved: before.saved,
+            not_opened: before.not_opened.into_iter().map(|(tab, _)| tab).collect(),
         });
         shown
     }
@@ -98,7 +111,7 @@ impl Shell {
 
     pub(super) fn remember_tabs(&mut self, cx: &mut Context<Self>) {
         let reviews = self.tabs.reviews().iter();
-        let open = SavedTabs {
+        let mut open = SavedTabs {
             tabs: reviews
                 .map(|open| open.review.read(cx).as_saved_tab())
                 .collect(),
@@ -107,6 +120,7 @@ impl Shell {
         let Some(remembered) = &mut self.remembered else {
             return;
         };
+        open.tabs.extend(remembered.not_opened.iter().cloned());
         if remembered.saved == open {
             return;
         }

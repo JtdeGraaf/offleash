@@ -405,6 +405,14 @@ fn a_mark_that_can_not_be_saved_is_taken_back(cx: &mut TestAppContext) {
     program.wait_until("the progress", |program| {
         program.progress(&worktree, "first") == Some((0, 1))
     });
+    // An edit says nothing about the mark, so the reader still has to see it.
+    fs::write(worktree.path().join("new.txt"), "new").unwrap();
+    program.wait_until("the edit", |program| program.count_files("first") == 2);
+    assert!(program.on_screen(Review::has_notice));
+    program.click("close-notice");
+    assert!(!program.on_screen(Review::has_notice));
+    fs::remove_file(worktree.path().join("new.txt")).unwrap();
+    program.wait_until("the edit", |program| program.count_files("first") == 1);
     // The first try was the last group, so it went back to the start page.
     program.press("f7");
     program.press("alt-enter");
@@ -816,6 +824,98 @@ fn a_base_that_does_not_exist_leaves_a_tab_that_can_be_closed(cx: &mut TestAppCo
     program.press("ctrl-w");
 
     assert_eq!(program.tabs(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn a_review_that_failed_opens_after_it_is_asked_for_again(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(worktree.path().to_owned()),
+        base: Some("nowhere".to_owned()),
+        ..WindowRequest::default()
+    });
+    program.wait_until("the tab", |program| program.tabs() == ["first"]);
+    program.wait_until("the reason", |program| {
+        program.on_screen(|review, _| review.has_failed())
+    });
+
+    program.ask_for(&worktree);
+
+    program.wait_until("the changes", |program| program.count_files("first") == 1);
+    assert_eq!(program.tabs(), ["first"]);
+}
+
+#[gpui_kit::test]
+fn a_tab_that_git_can_not_read_for_a_moment_is_kept(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let head = second.path().join(".git/HEAD");
+    fs::write(&head, "broken").unwrap();
+    let data = data_with_tabs(&[(&first, "first"), (&second, "second")], 0);
+    let mut program = Program::start_with(data, cx);
+    program.wait_until("the review", |program| program.shown_tab() == Some(0));
+
+    // Any change saves the tabs again.
+    program.press("ctrl-w");
+
+    program.wait_until("the tab that is left", |program| {
+        program.saved_tabs() == (vec!["second".to_owned()], None)
+    });
+}
+
+#[gpui_kit::test]
+fn typing_goes_on_after_a_visit_to_another_tab(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    program.open(&second);
+    program.write_comment("Why");
+
+    program.press("ctrl-shift-tab");
+    program.wait_for("the other tab", |window, _| {
+        window.try_find("start-review").is_some()
+    });
+    program.press("ctrl-tab");
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("?", cx);
+    });
+    program.press("enter");
+
+    program.wait_until("the comment", |program| {
+        program
+            .comments(&second)
+            .iter()
+            .any(|(_, _, text)| text == "Why?")
+    });
+}
+
+#[gpui_kit::test]
+fn an_ai_tool_does_not_move_the_page_while_the_user_writes(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("Page.java"), "class Page {}").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    let shown = program.shown_paths();
+    let other = ["notes.txt", "Page.java"]
+        .into_iter()
+        .find(|path| !shown.iter().any(|shown| shown == path));
+    program.cx.update(|window, _| window.activate_window());
+    program.cx.run_until_parked();
+
+    program.ask(WindowRequest {
+        worktree: Some(worktree.path().to_owned()),
+        path: Some(other.unwrap().to_owned()),
+        ..WindowRequest::default()
+    });
+
+    let shell = program.shell.clone();
+    program.wait_until("the notice", |program| {
+        program.cx.update(|_, cx| shell.read(cx).notice.is_some())
+    });
+    assert_eq!(program.shown_paths(), shown);
+    assert!(program.is_writing());
 }
 
 #[gpui_kit::test]

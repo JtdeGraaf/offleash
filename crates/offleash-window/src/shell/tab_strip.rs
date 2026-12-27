@@ -130,7 +130,7 @@ fn show_tab(
         Some(_) => status_hint(status, review.is_someone_elses(cx)),
         None => t!("session.none_hint").to_string().into(),
     };
-    let status_button = status.filter(|_| news.is_none()).map(|status| {
+    let status_button = status.map(|status| {
         let open = cx.listener(move |shell, _, _, cx| shell.open_session(index, cx));
         show_status(("session", index), status, &comments_go_to, cx, open)
     });

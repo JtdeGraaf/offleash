@@ -2,6 +2,8 @@ _version: 2
 app:
   name:
     en: Offleash
+  close_notice:
+    en: Close this message
 inbox:
   version:
     en: "Offleash %{version}"
@@ -412,6 +414,8 @@ window:
     en: "AI tools can't open worktrees here: %{reason}"
   not_shown:
     en: "The worktree could not be opened: %{reason}"
+  asked_to_show:
+    en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:
     en: "The tabs of the last time could not be opened: %{reason}"
   new:

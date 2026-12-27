@@ -9,6 +9,7 @@ mod history;
 mod icons;
 mod inbox;
 mod jump;
+mod notice;
 mod peek;
 mod pull_request;
 mod review;

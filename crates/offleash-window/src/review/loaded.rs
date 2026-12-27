@@ -49,6 +49,10 @@ pub struct LoadedReview {
     /// Jumps to every new edit, until the reader takes over.
     pub(super) is_following: bool,
     pub(super) notice: Option<SharedString>,
+    /// Why the review is not what the worktree is now. Null again after the next edit that can be shown.
+    pub(super) not_refreshed: Option<SharedString>,
+    /// The worktree was deleted.
+    pub(super) is_gone: bool,
     is_on_screen: bool,
     /// What the worktree is now, while a comment on what it was is being written.
     moved_to: Option<Worktree>,
@@ -59,6 +63,7 @@ pub struct LoadedReview {
     pub(super) focus: FocusHandle,
     /// So Page Down works right after opening a group.
     pub(super) wants_focus_on_code: bool,
+    pub(super) wants_focus_on_draft: bool,
     had_draft: bool,
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
@@ -153,12 +158,15 @@ impl LoadedReview {
             search: None,
             is_following: false,
             notice,
+            not_refreshed: None,
+            is_gone: false,
             is_on_screen: false,
             moved_to: None,
             history: History::default(),
             shows_files: None,
             focus,
             wants_focus_on_code: false,
+            wants_focus_on_draft: false,
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,
@@ -235,7 +243,9 @@ impl LoadedReview {
     pub(super) fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
         self.is_on_screen = is_on_screen;
         // So the keys work right away.
-        self.wants_focus_on_code = is_on_screen && !self.comments.read(cx).is_writing(cx);
+        let is_writing = self.comments.read(cx).is_writing(cx);
+        self.wants_focus_on_code = is_on_screen && !is_writing;
+        self.wants_focus_on_draft = is_on_screen && is_writing;
         self.remember_progress();
         cx.notify();
     }
@@ -289,7 +299,9 @@ impl LoadedReview {
                     Some(WatchEvent::Edited(paths)) => Some(paths),
                     Some(WatchEvent::Gone) => {
                         let _ = review.update(cx, |review, cx| {
-                            review.notify_about(t!("review.gone").to_string(), cx);
+                            review.is_gone = true;
+                            review.not_refreshed = Some(t!("review.gone").to_string().into());
+                            cx.notify();
                         });
                         return;
                     }
@@ -323,7 +335,8 @@ impl LoadedReview {
             Err(error) => Err(error.into()),
         };
         if let Err(error) = &shown {
-            self.notify_about(error.text(), cx);
+            self.not_refreshed = Some(error.text().into());
+            cx.notify();
         }
         shown.is_ok()
     }
@@ -333,8 +346,9 @@ impl LoadedReview {
         if self.comments.read(cx).is_writing(cx) {
             let name = worktree_name(&worktree);
             let text = t!("review.moved", name = name, base = worktree.base);
-            self.notify_about(text.to_string(), cx);
+            self.not_refreshed = Some(text.to_string().into());
             self.moved_to = Some(worktree);
+            cx.notify();
         } else {
             cx.emit(LoadedEvent::Moved(worktree));
         }
@@ -342,7 +356,7 @@ impl LoadedReview {
 
     fn take_over(&mut self, latest: LatestLook, cx: &mut Context<Self>) -> Result<(), ReviewError> {
         let edits = self.live.take_over(latest)?;
-        self.notice = None;
+        self.not_refreshed = None;
         self.moved_to = None;
         self.refresh_peek(cx);
         if !edits.is_empty() {
@@ -382,6 +396,11 @@ impl LoadedReview {
         }
         self.link = None;
         self.hovered_links = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_notice(&self) -> bool {
+        self.notice.is_some() || self.not_refreshed.is_some()
     }
 
     pub(super) fn notify_about(&mut self, text: String, cx: &mut Context<Self>) {
