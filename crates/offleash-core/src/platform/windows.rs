@@ -129,8 +129,30 @@ pub(crate) fn system_folder() -> Option<PathBuf> {
     env::var_os("SystemRoot").map(|folder| Path::new(&folder).join("System32"))
 }
 
+/// The console has its own idea of quotes, so what it has to do is given to it as it is.
+pub(crate) fn add_arguments(command: &mut Command, arguments: impl Iterator<Item = String>) {
+    let program = Path::new(command.get_program()).file_stem();
+    let is_console = program.is_some_and(|name| name.eq_ignore_ascii_case("cmd"));
+    let arguments: Vec<String> = arguments.collect();
+    match arguments.as_slice() {
+        [before @ .., does, text] if is_console && does.eq_ignore_ascii_case("/c") => {
+            command
+                .args(before)
+                .arg(does)
+                .raw_arg(format!("\"{text}\""));
+        }
+        _ => {
+            command.args(arguments);
+        }
+    }
+}
+
 pub(crate) fn is_program(file: &Path) -> bool {
-    file.is_file()
+    let name = file.to_string_lossy().to_lowercase();
+    let ending = PROGRAM_ENDINGS
+        .iter()
+        .find(|ending| name.ends_with(*ending));
+    ending.is_some() && file.is_file()
 }
 
 /// The path as git writes it.

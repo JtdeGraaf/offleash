@@ -11,6 +11,11 @@ const BUTTONS = {"left": MOUSE_BUTTON_LEFT, "right": MOUSE_BUTTON_RIGHT, "middle
 var line = StreamPeerTCP.new()
 var point_at = null
 var last_spot = Vector2.ZERO
+# By name, as Offleash calls them.
+var held_keys = {}
+var held_buttons = 0
+# A step was done, and Offleash still waits for how it looks.
+var owes_moment = false
 
 
 func _enter_tree():
@@ -20,6 +25,8 @@ func _enter_tree():
 
 func _ready():
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Else nothing is drawn while nothing changes.
+	OS.low_processor_usage_mode = false
 	line.connect_to_host("127.0.0.1", int(OS.get_environment("OFFLEASH_PORT")))
 	var until = Time.get_ticks_msec() + LONGEST_CONNECT
 	while line.get_status() == StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec() < until:
@@ -37,11 +44,16 @@ func _ready():
 
 # Waits here, so the game stands still until the next step.
 func take_step():
+	if owes_moment:
+		RenderingServer.force_draw()
+	if owes_moment:
+		show_moment()
 	var length = line.get_u32()
 	if line.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		get_tree().quit()
 		return
 	var step = JSON.parse_string(line.get_utf8_string(length))
+	owes_moment = true
 	point_at = step.pointAt
 	for input in step.inputs:
 		do_input(input)
@@ -57,7 +69,7 @@ func do_input(input):
 			move_to(in_window(input.to))
 		"button":
 			move_to(in_window(input.at))
-			press_button(BUTTONS[input.button], input.isDown)
+			press_button(BUTTONS[input.button], input.isDown, input.clicks > 1)
 		"scroll":
 			move_to(in_window(input.at))
 			for one in [[input.down, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP], [input.right, MOUSE_BUTTON_WHEEL_RIGHT, MOUSE_BUTTON_WHEEL_LEFT]]:
@@ -66,15 +78,28 @@ func do_input(input):
 					press_button(one[1] if one[0] > 0 else one[2], false)
 		"key":
 			var key = InputEventKey.new()
-			key.keycode = OS.find_keycode_from_string(input.name)
+			key.keycode = keycode_of(input.name)
 			key.physical_keycode = key.keycode
-			key.echo = input.isDown and Input.is_key_pressed(key.keycode)
-			key.shift_pressed = Input.is_key_pressed(KEY_SHIFT)
-			key.ctrl_pressed = Input.is_key_pressed(KEY_CTRL)
-			key.alt_pressed = Input.is_key_pressed(KEY_ALT)
+			key.echo = input.isDown and held_keys.has(input.name)
+			add_modifiers(key)
 			key.unicode = input.text.unicode_at(0) if input.text else 0
 			key.pressed = input.isDown
+			if input.isDown:
+				held_keys[input.name] = true
+			else:
+				held_keys.erase(input.name)
 			Input.parse_input_event(key)
+
+
+# Godot only knows letters, numbers and longer names by their name.
+func keycode_of(name):
+	return name.to_upper().unicode_at(0) if name.length() == 1 else OS.find_keycode_from_string(name)
+
+
+func add_modifiers(event):
+	event.shift_pressed = held_keys.has("shift")
+	event.ctrl_pressed = held_keys.has("ctrl")
+	event.alt_pressed = held_keys.has("alt")
 
 
 func move_to(spot):
@@ -82,23 +107,29 @@ func move_to(spot):
 	move.position = spot
 	move.global_position = spot
 	move.relative = spot - last_spot
+	move.button_mask = held_buttons
+	add_modifiers(move)
 	last_spot = spot
 	Input.parse_input_event(move)
 
 
-func press_button(button, is_down):
+func press_button(button, is_down, is_double = false):
+	var mask = 1 << (button - 1)
+	held_buttons = held_buttons | mask if is_down else held_buttons & ~mask
 	var press = InputEventMouseButton.new()
 	press.position = last_spot
 	press.global_position = last_spot
 	press.button_index = button
 	press.pressed = is_down
+	press.double_click = is_down and is_double
+	press.button_mask = held_buttons
+	add_modifiers(press)
 	Input.parse_input_event(press)
 
 
-# A game can draw smaller or larger than its window.
+# A game can draw smaller or larger than its window, and with bars around it.
 func in_window(place):
-	var root = get_tree().root
-	return Vector2(place.x, place.y) * Vector2(root.size) / root.get_texture().get_size()
+	return get_tree().root.get_final_transform() * in_view(place)
 
 
 func in_view(place):
@@ -107,6 +138,10 @@ func in_view(place):
 
 
 func show_moment():
+	# A game can draw more often.
+	if not owes_moment:
+		return
+	owes_moment = false
 	var found = null if point_at == null else find_under(in_view(point_at))
 	say(JSON.stringify({"pointedAt": found}).to_utf8_buffer())
 	say(get_tree().root.get_texture().get_image().save_jpg_to_buffer(PICTURE_QUALITY))
@@ -120,10 +155,11 @@ func say(message):
 # The name in the scene. A menu is in front of the world behind it.
 func find_under(spot):
 	var root = get_tree().root
-	var control = root.gui_get_hovered_control()
+	# Older ones can't tell.
+	var control = root.gui_get_hovered_control() if root.has_method("gui_get_hovered_control") else null
 	if control:
 		return name_of(control)
-	var sprite = find_sprite(get_tree().current_scene, spot)
+	var sprite = find_sprite(top_of_scene(), spot)
 	if sprite:
 		return name_of(sprite)
 	var camera = root.get_camera_3d()
@@ -159,4 +195,12 @@ func find_sprite(node, spot):
 
 
 func name_of(node):
-	return str(get_tree().current_scene.get_path_to(node))
+	var path = str(top_of_scene().get_path_to(node))
+	# A node that was made by code has a name that nobody knows.
+	return "%s in %s" % [node.get_class(), node.get_parent().name] if str(node.name).begins_with("@") else path
+
+
+# Some games change scenes in their own way.
+func top_of_scene():
+	var scene = get_tree().current_scene
+	return scene if scene else get_tree().root

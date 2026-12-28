@@ -1,4 +1,4 @@
-//! The gear in the tab bar, with the settings that are only on or off. The others are in the file.
+//! The gear in the tab bar, with the settings that are changed most. The others are in the file.
 
 use std::path::PathBuf;
 
@@ -275,7 +275,8 @@ fn show_trusted(folders: &[PathBuf], setup: &Entity<Setup>, cx: &App) -> impl In
             .flex()
             .items_center()
             .gap_3()
-            .child(div().flex_1().min_w_0().truncate().child(path))
+            // In full, because two can differ only at the end.
+            .child(div().flex_1().min_w_0().whitespace_normal().child(path))
             .child(div().flex_none().child(take_back))
     });
     let hint = div()

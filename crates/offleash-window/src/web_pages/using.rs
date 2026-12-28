@@ -4,16 +4,19 @@ pub(super) mod agents;
 mod bar;
 mod picture;
 
+use std::mem::take;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
+    App, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
     ParentElement as _, SharedString, Stateful, Styled as _, Task, Window, div,
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Step, Working};
 use offleash_core::settings::PageWidth;
+use offleash_core::trust::Trust;
 use offleash_core::web_apps::live::PageSize;
 use offleash_core::web_apps::shots::ShotPart;
 use offleash_core::web_apps::{AskedPage, LiveAnswer};
@@ -33,13 +36,6 @@ pub(super) enum UsedPages {
     },
     Open(OpenPages),
     Problem(SharedString),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ShowNewCode {
-    Now,
-    /// Loading a page again would throw away what the user typed in it.
-    WhenAsked,
 }
 
 pub(super) struct OpenPages {
@@ -63,6 +59,8 @@ pub(super) struct OpenPages {
     picture: Option<Box<TakenPicture>>,
     /// Null unless the pages are getting the code as it is now.
     updating: Option<Task<()>>,
+    /// The user wants to see the new code. Until then loading a page again would throw away what they typed in it.
+    wants_reload: bool,
 }
 
 impl OpenPages {
@@ -86,6 +84,11 @@ impl OpenPages {
         let mut all = self.all();
         all.find(|(side, _)| *side == self.marked)
             .map(|(_, page)| page)
+    }
+
+    /// A page without its browser can only be opened again.
+    fn has_ended(&self, cx: &App) -> bool {
+        self.all().any(|(_, page)| page.read(cx).has_ended)
     }
 
     fn picks(&self, cx: &Context<WebPages>) -> Option<PickFor> {
@@ -160,7 +163,7 @@ impl WebPages {
                     .as_ref()
                     .is_err_and(|error| !matches!(error, RunningError::Cancelled));
                 pages.stop_following(has_failed, cx);
-                pages.used = match answer {
+                let used = match answer {
                     Ok(LiveAnswer::Opened(sides)) => {
                         let mut show = |page: Option<_>, news| {
                             page.map(|page| cx.new(|cx| ShownPage::new(page, news, size, cx)))
@@ -174,23 +177,30 @@ impl WebPages {
                         )))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
-                        pages.forget_pictures(cx);
-                        pages.shown = Shown::Question(trust);
-                        pages.wanted_after_yes = Some(wanted);
+                        pages.ask_before(wanted, trust, cx);
                         None
                     }
                     Err(RunningError::Cancelled) => None,
                     Err(error) => Some(UsedPages::Problem(error.text().into())),
                 };
+                pages.set_used(used, cx);
                 pages.tell_opened(cx);
                 cx.notify();
             });
         });
-        self.used = Some(UsedPages::Opening {
+        let opening = UsedPages::Opening {
             working,
             _task: task,
-        });
+        };
+        self.set_used(Some(opening), cx);
         cx.notify();
+    }
+
+    /// The page opens after a yes.
+    fn ask_before(&mut self, page: String, trust: Trust, cx: &mut Context<Self>) {
+        self.forget_pictures(cx);
+        self.shown = Shown::Question(trust);
+        self.wanted_after_yes = Some(page);
     }
 
     fn connect_pages(
@@ -247,6 +257,7 @@ impl WebPages {
             code,
             picture: None,
             updating: None,
+            wants_reload: false,
         };
         open.mark(marked, cx);
         open
@@ -273,6 +284,9 @@ impl WebPages {
         let Some(UsedPages::Open(open)) = &mut self.used else {
             return self.use_page(place.page.clone(), window, cx);
         };
+        if open.only.is_some_and(|only| only != place.side) {
+            open.only = Some(place.side);
+        }
         open.mark(place.side, cx);
         self.fill_in_address(window, cx);
         let is_there =
@@ -306,29 +320,39 @@ impl WebPages {
 
     /// Loads the pages again with the code as it is now. The one from before the changes only when it is on screen.
     pub(super) fn load_new_code(&mut self, cx: &mut Context<Self>) {
-        self.bring_new_code(ShowNewCode::Now, cx);
+        let Some(UsedPages::Open(open)) = &mut self.used else {
+            return;
+        };
+        if open.has_ended(cx) {
+            self.wants_page = Some(open.page().to_owned());
+            return cx.notify();
+        }
+        open.wants_reload = true;
+        self.bring_new_code(cx);
     }
 
     /// Many apps show it by themselves then, and what the user typed stays.
-    pub(super) fn bring_new_code(&mut self, show: ShowNewCode, cx: &mut Context<Self>) {
+    pub(super) fn bring_new_code(&mut self, cx: &mut Context<Self>) {
         let app = self.ask_app(cx);
         let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, app) else {
             return;
         };
         let code = self.code;
-        let updating = self.running.run(move |apps| apps.update_live(app.review()));
+        let wants_reload = open.wants_reload;
+        let updating = self
+            .running
+            .run(move |apps| apps.update_live(app.review(), wants_reload));
         open.updating = Some(cx.spawn(async move |pages, cx| {
-            let updated: Result<(), RunningError> = updating.await;
-            let _ = pages.update(cx, |pages, cx| pages.show_new_code(updated, code, show, cx));
+            let updated = updating.await;
+            let _ = pages.update(cx, |pages, cx| pages.show_new_code(updated, code, cx));
         }));
         cx.notify();
     }
 
     fn show_new_code(
         &mut self,
-        updated: Result<(), RunningError>,
+        updated: Result<Option<Trust>, RunningError>,
         code: u64,
-        show: ShowNewCode,
         cx: &mut Context<Self>,
     ) {
         let Some(UsedPages::Open(open)) = &mut self.used else {
@@ -336,12 +360,17 @@ impl WebPages {
         };
         open.updating = None;
         cx.notify();
-        if show == ShowNewCode::WhenAsked {
+        if let Ok(Some(trust)) = updated {
+            // Such as after a commit of someone else.
+            let page = open.page().to_owned();
+            self.set_used(None, cx);
+            return self.ask_before(page, trust, cx);
+        }
+        if !take(&mut open.wants_reload) {
             return;
         }
         if let Err(error) = updated {
-            self.used = Some(UsedPages::Problem(error.text().into()));
-            return;
+            return self.set_used(Some(UsedPages::Problem(error.text().into())), cx);
         }
         open.code = code;
         for (_, page) in open.shown() {

@@ -49,7 +49,7 @@ struct Starting<'a> {
 
 /// Another browser is used then.
 pub fn no_browser(name: &str, reason: &dyn Display, log: &Path) -> RunningError {
-    RunningError::NoBrowser(name.to_owned(), format!("{reason} ({})", log.display()))
+    RunningError::NotUsable(name.to_owned(), format!("{reason} ({})", log.display()))
 }
 
 impl Start {
@@ -172,7 +172,7 @@ mod tests {
         };
         let started = Instant::now();
 
-        let Err(RunningError::NoBrowser(name, reason)) = start.open(|_, _| ()) else {
+        let Err(RunningError::NotUsable(name, reason)) = start.open(|_, _| ()) else {
             panic!("git is no browser");
         };
 

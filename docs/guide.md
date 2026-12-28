@@ -57,9 +57,14 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - **"Try both versions"** under the pictures of a Godot scene plays it, as it was and as it is now, next to each other. What you
   do with the mouse and keys happens in both. You can pause, start again with the newest code, and see the log of each version.
   To comment, click "Comment" and then what it is about; the name it has in the scene is filled in. There is no sound.
+- When the code changes while it plays, "The code changed. Start again" appears above it.
+- A scene of a whole game has the picture of the whole window. Of a loose part, such as a button, the empty edges are cut off.
 - An HTML page gets no network.
 - With `isOn` you turn one off. You can also add your own program there. When it opens a window, set `opensWindow`, so that it
   doesn't take your keyboard on Windows.
+- For a program of your own that depends on the version, `versions` tells where a project names it: the files, a pattern to
+  find it, and `answerHas`, a word that the program has to give in its answer, such as `mono` for a Godot with C#. Empty when
+  any will do. `errorsIn` is a file in which it writes why the code doesn't build.
 
 **Pages of a web app:** Offleash can start the old and the new version of a React app, or another web app, and show their pages
 next to each other. A review of web code has "Pages" at the top of the list on the left. There you tell it once how your app
@@ -69,12 +74,13 @@ starts, or let your agent do that: "Set up this app in Offleash".
   opens its first page. It asks you first, unless you trust the repository. When something fails, you see at which step,
   with what the program said.
 - What an agent fills in waits until you read the commands and save it. Nothing runs before. An agent only gets the names in
-  "Environment", never the values.
+  "Environment". The values are taken out of all text it reads, but not out of pictures. So use values for testing, never
+  a real password.
 - A value of several lines in "Environment" goes between double quotes, with `\"` for a quote inside it.
 - "Build" is for an app that needs other packages of the same repository. It runs after installing, and again after a change in
   the files you name.
 - You can choose a browser for each app.
-- A change counts right away, without a restart.
+- A change in this list counts right away.
 
 All of it is in the settings file too:
 
@@ -110,7 +116,8 @@ All of it is in the settings file too:
 - Click the pictures, or "Open", to click, type and scroll in the old and the new version, next to each other. Copy, paste,
   the arrow keys and dropdowns work too.
 - The bar above them is about the version with the coloured border, where you clicked last. You can go back (Alt+Left),
-  load the page again with the newest code (F5), and type which page to open in both.
+  load the page again with the newest code (F5). When the server has to start again for that, it does, and what you typed on
+  the page is gone. `rendering.web.noRestartAfterChange` has the files that need no restart. You can also type which page to open in both.
 - An error on the page, and a page that is still loading, is told below it.
 - "Before", "Both" and "Now" choose what you see. "Width" makes the page as wide as on a phone, a tablet or a desktop. You can
   add your own in `rendering.web.liveWidths`.
@@ -119,8 +126,8 @@ All of it is in the settings file too:
 - The last button opens the page in a window of your browser, such as for its developer tools. It is about the same version as
   the bar. Close the review, and the window closes too.
 - With "Same in both", what you do in one version also happens in the other: pointing, clicking, dragging, scrolling and typing.
-  A second pointer shows where. Offleash looks for the same button or field there by its name, label or text, and the pointer
-  says "Not surely here" when it is not sure which one it is. Then nothing is clicked. Both use the same backend, so something you save is saved twice.
+  A second pointer shows where. Offleash looks for the same button or field there by its name, label or text, and a line
+  above the page says so when it is not sure which one it is. Then nothing is clicked, and you can click it there yourself. Both use the same backend, so something you save is saved twice.
 - The camera (Ctrl+Shift+S) takes a picture of both versions as they are now, side by side and with open lists and dialogs. Copy it
   or save it, for a pull request. Choose what is on screen, the whole page or one element. The versions can also be above
   each other, on both sides of a line, see-through, or with only what differs. How sharp it is, is in

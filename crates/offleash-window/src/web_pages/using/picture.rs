@@ -10,7 +10,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
 };
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable as _, Image,
+    App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable as _, Image,
     ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     SharedString, Styled as _, Task, Window, assets, div, rems,
 };
@@ -56,7 +56,7 @@ impl OpenPages {
         pages.all(|(_, page)| page.read(cx).can_take_shot())
     }
 
-    fn forget_picture(&mut self, cx: &mut Context<WebPages>) {
+    pub(in crate::web_pages) fn forget_picture(&mut self, cx: &mut App) {
         let taken = self.picture.take();
         if let Some(picture) = taken.and_then(|taken| taken.picture) {
             picture.remove_asset(cx);
@@ -68,7 +68,7 @@ fn texts() -> ComparisonTexts {
     ComparisonTexts {
         before: t!("preview.before").to_string(),
         now: t!("preview.now").to_string(),
-        missing: t!("pages.picture_missing").to_string(),
+        missing: t!("preview.not_here").to_string(),
     }
 }
 

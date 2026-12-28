@@ -479,6 +479,7 @@ impl LoadedReview {
         self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
+            self.tell_tried_file(cx);
         }
         self.live.list_changes(cx);
         self.remember_progress();

@@ -75,8 +75,8 @@ them behind the bell in the tab bar, through `messages.rs` in the core. An outda
 
 ## Settings
 
-`setup/menu.rs` is the menu behind the gear, for settings that are only on or off. All others are in the file, which the menu
-opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
+`setup/menu.rs` is the menu behind the gear: what is only on or off, the browser, and the trusted repositories. All others are in
+the file, which the menu opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
 
 ## Notifications
 
@@ -187,8 +187,12 @@ that the user uses, and `app_list.rs` how the apps are set up.
   settings file is not: a mistake in that shows when the app starts.
 - **A test of a setup needs the same yes as the pages.** `web_apps.rs` asks `trust.rs` for each of them, and the window only shows
   the question.
+- The server gets the same port when it starts again, so open pages still find it. New code only restarts it when the user asks
+  (`may_restart`), and only for files that are not in `noRestartAfterChange`.
+- Everything an app says goes to an agent between `<from_app>`, in one place (`page_requests/answers.rs`), so it never looks like
+  our own words.
 - A change in the start command, the environment or the built folders starts the app again, and the environment also counts for
-  installing and building. Open pages stop with their server, because their browser only knows that one.
+  installing and building. When the port is taken, open pages stop with their server, because their browser only knows that one.
 - Values of the environment are taken out where a log or an error is read (`WebApp::hide_values`), with the app it belongs to, and
   once more from everything an agent gets (`page_requests/answers.rs`).
 - When a page doesn't open, the browser itself gets an easy question. Without an answer, the next browser is used. With one,

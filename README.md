@@ -39,7 +39,8 @@ More to ask:
 
 ## Not only code
 
-- **Pictures, 3D models, Godot scenes and HTML pages:** see how they were and how they are now.
+- **Pictures, 3D models, Godot scenes and HTML pages:** see how they were and how they are now. Play a
+  Godot scene in both versions at once.
 - **Web apps:** Offleash starts the old and the new version of your app, and shows which pages changed. Click and type in
   both, next to each other. Click "Comment" to tell your agent what is wrong on a page.
 

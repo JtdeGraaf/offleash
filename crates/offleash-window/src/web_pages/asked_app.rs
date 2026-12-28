@@ -7,7 +7,9 @@ use offleash_core::look::Source;
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{RenderingSettings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps, look_at};
+use offleash_core::web_apps::{
+    AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps, look_at, steps_of,
+};
 use rust_i18n::t;
 
 use crate::following::Following;
@@ -56,15 +58,19 @@ impl AskedApp {
 
 impl WebPages {
     /// Null without an app.
-    pub(super) fn ask_app(&self, cx: &App) -> Option<AskedApp> {
+    pub(super) fn ask_app(&mut self, cx: &App) -> Option<AskedApp> {
+        let app = self.app.clone()?;
+        let working = Working::default();
+        self.works.retain(Working::is_shared);
+        self.works.push(working.clone());
         let programs = self.programs.read(cx);
         Some(AskedApp {
             source: self.source.clone(),
-            app: self.app.clone()?,
+            app,
             settings: programs.settings.clone(),
             allowed: programs.allowed,
             used_by: self.used_by,
-            working: Working::default(),
+            working,
         })
     }
 
@@ -118,11 +124,7 @@ pub(super) fn follow_app(
     most_lines: usize,
     cx: &mut Context<Following>,
 ) -> Following {
-    let mut steps = vec![Step::Copying];
-    steps.extend((!app.install.is_empty()).then_some(Step::Installing));
-    steps.extend((!app.build.is_empty()).then_some(Step::Building));
-    steps.push(Step::Starting);
-    steps.extend(last);
+    let steps = steps_of(app, last);
     let (app, looked_at) = (app.clone(), working.clone());
     let look = move || look_at(&app, &looked_at, most_lines);
     Following::new(working, steps, look, cx)

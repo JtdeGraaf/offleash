@@ -7,19 +7,16 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
-
 use crate::changes::FileChange;
 use crate::comments::Side;
 use crate::live_programs::{LiveProgram, Moment, Start, Step, step_together};
-use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
-use crate::rendering::{RenderingError, SCRIPTS, UsedVersions, find_renderer, make_work_folder};
-use crate::running::copies::{Copy, Part};
+use crate::rendering::{RenderingError, SCRIPTS, UsedVersions, WorkFolder, find_renderer};
+use crate::running::copies::Copy;
 use crate::running::progress::{Log, Sides, Step as Doing, Working};
 use crate::running::versions::UsedVersion;
-use crate::running::{RunningError, delete_after_stop, fill_in, run_and_log};
-use crate::settings::{LiveSettings, RenderingSettings};
+use crate::running::{RunningError, fill_in, run_and_log};
+use crate::settings::{LiveSettings, RendererSettings, RenderingSettings};
 use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
 
@@ -31,6 +28,17 @@ pub enum LiveAnswer {
     NeedsTrust(Trust),
 }
 
+/// What has to be done before both versions are open.
+pub fn steps_to_open(renderer: &RendererSettings) -> Vec<Doing> {
+    let builds = !renderer.prepare.is_empty();
+    let steps = [
+        Some(Doing::Copying),
+        builds.then_some(Doing::Building),
+        Some(Doing::Starting),
+    ];
+    steps.into_iter().flatten().collect()
+}
+
 /// Both versions of a file, each in a program of its own. They stop when this is gone, and their copies are deleted.
 pub struct LiveFile {
     versions: Sides<LiveVersion>,
@@ -39,7 +47,8 @@ pub struct LiveFile {
     time_for_step: Duration,
     /// When the next step starts, so a game is not faster than it should be.
     next_step: Instant,
-    folder: TempDir,
+    /// The last one, because the programs hold on to their files.
+    _folder: WorkFolder,
 }
 
 enum LiveVersion {
@@ -79,7 +88,7 @@ impl LiveFile {
             return Ok(LiveAnswer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
-        let folder = make_work_folder()?;
+        let folder = WorkFolder::new()?;
         let open = |side, version: Option<&Version>, path: &str| {
             let version = version.filter(|version| version.has_file(code.root, path))?;
             let opening = Opening {
@@ -125,9 +134,9 @@ impl LiveFile {
                 },
                 most_lines: live.shown_log_lines,
             },
-            time_for_step: Duration::from_secs(1) / live.steps_per_second.max(1),
+            time_for_step: Duration::from_secs(1) / live.steps_per_second.get(),
             next_step: Instant::now(),
-            folder,
+            _folder: folder,
         };
         Ok(LiveAnswer::Opened(Box::new(opened)))
     }
@@ -160,18 +169,6 @@ impl LiveFile {
             before: before.take_over(&mut moments),
             now: now.take_over(&mut moments),
         }
-    }
-}
-
-impl Drop for LiveFile {
-    fn drop(&mut self) {
-        // They hold on to their files.
-        self.versions = Sides {
-            before: LiveVersion::Gone,
-            now: LiveVersion::Gone,
-        };
-        // What stays behind is deleted after a while.
-        let _ = delete_after_stop(|| fs::remove_dir_all(self.folder.path()));
     }
 }
 
@@ -262,16 +259,8 @@ impl Opening<'_> {
         self.working.start(self.side, Doing::Copying, &log)?;
         let folders = renderer.find_folders(self.root, self.version, self.path)?;
         let mut copy = Copy::new(self.work.join("code"));
-        let part = Part {
-            folder: &folders.copied,
-            leave_out: &renderer.settings.leave_out,
-            largest: renderer.all.largest_copy,
-        };
-        copy.update(self.root, self.version, part)?;
-        let project = copy.folder().join(&folders.project);
-        let file = copy.folder().join(self.path);
-        let chosen = renderer.choose_program(&project)?;
-        let mut job = Job::new(chosen.program, &self.work, &project, &file, renderer.all);
+        renderer.update_copy(&mut copy, self.root, self.version, &folders)?;
+        let (mut job, used) = renderer.make_job(&copy, &folders, self.path, &self.work)?;
         let steps_per_second = self.live.steps_per_second.to_string();
         job.values.push(("{stepsPerSecond}", steps_per_second));
 
@@ -280,12 +269,13 @@ impl Opening<'_> {
             self.working.start(self.side, Doing::Building, &log)?;
             let command = renderer.make_command(&renderer.settings.prepare, &job)?;
             let command = renderer.keep_out_of_sight(command)?;
-            run_and_log(renderer.name, command, Log(&log), longest, self.working)?;
+            let built = run_and_log(renderer.name, command, Log(&log), longest, self.working);
+            built.map_err(|error| renderer.explain(error, &job))?;
         }
         self.working.start(self.side, Doing::Starting, &log)?;
         for added in &self.live.added_files {
             let from = PathBuf::from(fill_in(&added.from, &job.values));
-            add_to(&project.join(&added.to), &from).map_err(RunningError::Folder)?;
+            add_to(&job.project.join(&added.to), &from).map_err(RunningError::Folder)?;
         }
         let start = Start {
             name: renderer.name.to_owned(),
@@ -297,7 +287,7 @@ impl Opening<'_> {
         };
         Ok(Opened {
             program: LiveProgram::start(start, self.working)?,
-            version: chosen.version,
+            version: used,
         })
     }
 }

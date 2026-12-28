@@ -29,6 +29,7 @@ fn both_versions_take_the_same_steps() {
                 at: SPOT,
                 button: MouseButton::Right,
                 is_down: true,
+                clicks: 1,
             },
             Input::Key {
                 name: "right".to_owned(),
@@ -49,7 +50,7 @@ fn both_versions_take_the_same_steps() {
         picture: format!("{count} {step}").into_bytes(),
         pointed_at: pointed_at.map(str::to_owned),
     };
-    let pressed = r#"{"inputs":[{"kind":"move","to":{"x":10.5,"y":20.0}},{"kind":"button","at":{"x":10.5,"y":20.0},"button":"right","isDown":true},{"kind":"key","name":"right","text":"","isDown":true}],"pointAt":{"x":10.5,"y":20.0}}"#;
+    let pressed = r#"{"inputs":[{"kind":"move","to":{"x":10.5,"y":20.0}},{"kind":"button","at":{"x":10.5,"y":20.0},"button":"right","isDown":true,"clicks":1},{"kind":"key","name":"right","text":"","isDown":true}],"pointAt":{"x":10.5,"y":20.0}}"#;
     let nothing = r#"{"inputs":[],"pointAt":null}"#;
     assert_eq!(first, vec![moment(1, pressed, Some("Menu/Play")); 2]);
     assert_eq!(second, vec![moment(2, nothing, None); 2]);

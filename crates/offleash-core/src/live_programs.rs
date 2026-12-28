@@ -76,6 +76,8 @@ pub enum Input {
         at: Spot,
         button: MouseButton,
         is_down: bool,
+        /// Right after each other, from one.
+        clicks: usize,
     },
     /// How far, to the right and down.
     Scroll {

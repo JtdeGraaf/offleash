@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
 use std::fs;
+use std::iter::repeat;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -46,9 +47,10 @@ impl ProgramVersion {
         versions.next()
     }
 
-    /// 4.7.2 is a 4.7.
+    /// 4.7.2 is a 4.7, and 4.7 is a 4.7.0.
     fn is_a(&self, other: &Self) -> bool {
-        self.0.starts_with(&other.0)
+        let numbers = self.0.iter().copied().chain(repeat(0));
+        other.0.iter().zip(numbers).all(|(one, own)| *one == own)
     }
 
     fn has_same_start(&self, other: &Self) -> bool {
@@ -85,13 +87,26 @@ pub fn choose_program(
         return Ok(first());
     };
     let written = settings.written.iter();
-    let Some(needed) = written.filter_map(|one| read_written(project, one)).next() else {
+    let mut needed = written.filter_map(|one| Some((read_written(project, one)?, one)));
+    let Some((needed, WrittenVersion { answer_has, .. })) = needed.next() else {
         return Ok(first());
     };
-    let found: Vec<_> = programs
+    let answers = programs
         .iter()
-        .filter_map(|program| Some((program, ask_version(name, program, &settings.ask)?)))
-        .collect();
+        .filter_map(|program| Some((program, ask_version(name, program, &settings.ask)?)));
+    let answers: Vec<_> = answers.collect();
+    let is_right_kind = |(_, said): &&(_, String)| said.contains(answer_has);
+    let found = answers.iter().filter(is_right_kind);
+    let found =
+        found.filter_map(|(program, said)| Some((*program, ProgramVersion::find_in(said)?)));
+    let found: Vec<_> = found.collect();
+    if found.is_empty() && !answers.is_empty() {
+        return Err(RunningError::OtherKind {
+            name: name.to_owned(),
+            needed,
+            kind: answer_has.clone(),
+        });
+    }
     let versions: Vec<_> = found.iter().map(|(_, version)| version).collect();
     let Some(newest) = versions.iter().max() else {
         return Ok(first());
@@ -146,20 +161,22 @@ fn read_written(project: &Path, written: &WrittenVersion) -> Option<ProgramVersi
     })
 }
 
-/// Null when it gives no answer. It is only asked again after the program changed.
-fn ask_version(name: &str, program: &Path, ask: &[String]) -> Option<ProgramVersion> {
-    type Known = HashMap<(PathBuf, SystemTime), Option<ProgramVersion>>;
+/// All that it says. Null when it gives no answer. After an answer, it is only asked again when the program changed.
+fn ask_version(name: &str, program: &Path, ask: &[String]) -> Option<String> {
+    type Known = HashMap<(PathBuf, SystemTime), String>;
     static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
 
     let written_at = fs::metadata(program).and_then(|about| about.modified());
     let key = (program.to_owned(), written_at.ok()?);
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let version = known.entry(key).or_insert_with(|| {
-        let command = make_command(program, ask, &Default::default(), &Vec::new());
-        let said = run(name, command, LONGEST_ANSWER).ok()?;
-        ProgramVersion::find_in(&said)
-    });
-    version.clone()
+    if let Some(said) = known.get(&key) {
+        return Some(said.clone());
+    }
+    let command = make_command(program, ask, &Default::default(), &Vec::new());
+    // The first start can be slow, so another time it can still answer.
+    let said = run(name, command, LONGEST_ANSWER).ok()?;
+    known.insert(key, said.clone());
+    Some(said)
 }
 
 #[cfg(test)]
@@ -197,6 +214,9 @@ mod tests {
         assert_eq!(best(&["4.2.2", "4.7.1"], "4.7.2"), Some(1));
         assert_eq!(best(&["4.7.2", "4.7.2"], "4.7"), Some(0));
         assert_eq!(best(&["4.2.2", "4.6.2"], "4.7"), None);
+        // The first of a row has no last number.
+        assert_eq!(best(&["4.8", "4.7"], "4.7.0"), Some(1));
+        assert_eq!(best(&["4.7", "4.7.2"], "4.7.1"), Some(1));
     }
 
     #[test]
@@ -204,8 +224,12 @@ mod tests {
         let project = TempDir::new().unwrap();
         let write = |name, text| fs::write(project.path().join(name), text).unwrap();
         let read = |file: &str, after: &str| {
-            let (file, after) = (file.to_owned(), after.to_owned());
-            let found = read_written(project.path(), &WrittenVersion { file, after });
+            let written = WrittenVersion {
+                file: file.to_owned(),
+                after: after.to_owned(),
+                answer_has: String::new(),
+            };
+            let found = read_written(project.path(), &written);
             found.map(|version| version.to_string())
         };
         write(

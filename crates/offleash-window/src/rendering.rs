@@ -12,8 +12,9 @@ use gpui_kit::{
 };
 use offleash_core::changes::FileChange;
 use offleash_core::look::Source;
-use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
-use offleash_core::running::progress::Sides;
+use offleash_core::rendering::{
+    Answer, RenderedFile as RenderedSides, RenderingError, Renderings, find_renderer,
+};
 use offleash_core::trust::Trust;
 use rust_i18n::t;
 
@@ -54,7 +55,7 @@ struct RenderedFile {
 }
 
 enum Shown {
-    /// With a line about the version of the program for each side that needs one.
+    /// With a line for each side that needs one, such as about the version of the program.
     Pictures(Pictures, Vec<String>),
     /// Whether the reader wants to know more before they decide.
     Question(Trust, bool),
@@ -278,12 +279,21 @@ impl RenderedFiles {
         };
         file.is_busy = false;
         let shown = match answer {
-            Ok(Answer::Rendered(rendered, versions)) => {
-                let Sides { before, now } = tell_versions(&versions);
-                let before = before.map(|text| format!("{}: {text}", t!("preview.before")));
-                let now = now.map(|text| format!("{}: {text}", t!("preview.now")));
+            Ok(Answer::Rendered(rendered)) => {
+                let RenderedSides {
+                    pictures,
+                    versions,
+                    problems,
+                } = *rendered;
+                let versions = tell_versions(&versions);
+                let line = |title, version: Option<String>, problem: Option<RenderingError>| {
+                    let text = problem.map(|problem| problem.text()).or(version)?;
+                    Some(format!("{title}: {text}"))
+                };
+                let before = line(t!("preview.before"), versions.before, problems.before);
+                let now = line(t!("preview.now"), versions.now, problems.now);
                 let lines = before.into_iter().chain(now).collect();
-                Some(Shown::Pictures(rendered.into(), lines))
+                Some(Shown::Pictures(pictures.into(), lines))
             }
             Ok(Answer::NeedsTrust(trust)) => Some(Shown::Question(trust, false)),
             Ok(Answer::NoRenderer) => None,

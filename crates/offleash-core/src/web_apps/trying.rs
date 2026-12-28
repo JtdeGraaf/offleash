@@ -81,7 +81,7 @@ impl Browsers {
         let mut program = self.choose(web)?;
         loop {
             let (name, reason) = match work(&program) {
-                Err(RunningError::NoBrowser(name, reason)) => (name, reason),
+                Err(RunningError::NotUsable(name, reason)) => (name, reason),
                 done => return done,
             };
             self.silent.push((program, reason.clone()));
@@ -91,7 +91,7 @@ impl Browsers {
                 None => {
                     self.silent.clear();
                     let (name, reason) = first_error.clone();
-                    return Err(RunningError::NoBrowser(name, reason));
+                    return Err(RunningError::NotUsable(name, reason));
                 }
             }
         }
@@ -173,7 +173,7 @@ mod tests {
     }
 
     fn fail(program: &Path) -> RunningError {
-        RunningError::NoBrowser(name_of(program), "silent".to_owned())
+        RunningError::NotUsable(name_of(program), "silent".to_owned())
     }
 
     #[test]
@@ -218,7 +218,7 @@ mod tests {
                 tried += 1;
                 Err::<(), _>(fail(program))
             });
-            assert!(matches!(answer, Err(RunningError::NoBrowser(name, _)) if name == "git"));
+            assert!(matches!(answer, Err(RunningError::NotUsable(name, _)) if name == "git"));
             assert_eq!(tried, 2);
         }
     }

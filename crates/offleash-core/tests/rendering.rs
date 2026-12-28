@@ -137,35 +137,48 @@ fn each_version_of_the_code_tells_which_program_it_needs() {
     let root = worktree.path();
     fs::write(root.join("game/game.txt"), "needs: 1.0").unwrap();
     fs::write(root.join("game/shop.thing"), "new").unwrap();
-    let mut renderer = renderer(&json!({ "repositoryWithProject": "game.txt" }));
-    renderer["versions"] = json!({
-        "ask": ["--version"],
-        "written": [{ "file": "*.txt", "after": "needs:" }]
-    });
-    let settings = settings_with(renderer);
+    let settings = |answer_has: &str| {
+        let mut renderer = renderer(&json!({ "repositoryWithProject": "game.txt" }));
+        renderer["versions"] = json!({
+            "ask": ["--version"],
+            "written": [{ "file": "*.txt", "after": "needs:", "answerHas": answer_has }]
+        });
+        settings_with(renderer)
+    };
     let mut renderings = Renderings::default();
-    let mut ask = || {
+    let mut ask = |answer_has| {
         ask(
             &mut renderings,
             root,
             "game/shop.thing",
-            &settings,
+            &settings(answer_has),
             Some(Trust::NotGiven),
         )
     };
-
-    let Ok(Answer::Rendered(_, versions)) = ask() else {
-        panic!("there is no picture");
+    let rendered = |answer| match answer {
+        Ok(Answer::Rendered(rendered)) => rendered,
+        _ => panic!("there is no picture"),
     };
-    assert_eq!(versions.before, None);
-    let now = versions.now.unwrap();
+
+    let made = rendered(ask("git version"));
+    assert_eq!(made.versions.before, None);
+    let now = made.versions.now.unwrap();
     assert_eq!(now.needed.to_string(), "1.0");
     assert!(!now.is_as_needed());
 
-    fs::write(root.join("game/game.txt"), "needs: 99.0").unwrap();
+    // The other version still has its picture.
+    let made = rendered(ask("mono"));
+    assert!(made.pictures.before.is_some());
     assert!(matches!(
-        ask(),
-        Err(RenderingError::Running(RunningError::TooOld { needed, .. })) if needed.to_string() == "99.0"
+        made.problems.now,
+        Some(RenderingError::Running(RunningError::OtherKind { kind, .. })) if kind == "mono"
+    ));
+    fs::write(root.join("game/game.txt"), "needs: 99.0").unwrap();
+    let made = rendered(ask(""));
+    assert!(made.pictures.before.is_some());
+    assert!(matches!(
+        made.problems.now,
+        Some(RenderingError::Running(RunningError::TooOld { needed, .. })) if needed.to_string() == "99.0"
     ));
 }
 
@@ -217,7 +230,7 @@ fn render(
     settings: &Settings,
 ) -> Result<Rendered, RenderingError> {
     match ask(renderings, root, path, settings, Some(Trust::NotGiven))? {
-        Answer::Rendered(rendered, _) => Ok(rendered),
+        Answer::Rendered(rendered) => Ok(rendered.pictures),
         _ => panic!("{path} was not rendered"),
     }
 }

@@ -183,6 +183,16 @@ pub fn first_to_look_at(apps: &[WebApp], changed: &[&str]) -> Option<WebApp> {
     apps.iter().find(is_changed).or(apps.first()).cloned()
 }
 
+/// What has to be done, up to and including `last`.
+pub fn steps_of(app: &WebApp, last: &[Step]) -> Vec<Step> {
+    let mut steps = vec![Step::Copying];
+    steps.extend((!app.install.is_empty()).then_some(Step::Installing));
+    steps.extend((!app.build.is_empty()).then_some(Step::Building));
+    steps.push(Step::Starting);
+    steps.extend(last);
+    steps
+}
+
 /// Where each version of the app is, with the last lines of its log.
 pub fn look_at(app: &WebApp, working: &Working, most_lines: usize) -> Sides<Option<Followed>> {
     working.look(most_lines, |said| app.hide_values(said))
@@ -234,6 +244,7 @@ impl<'a> AppInReview<'a> {
             web: self.settings,
             limits: self.limits,
             working: self.working,
+            may_restart: true,
         }
     }
 }
@@ -401,6 +412,7 @@ impl WebApps {
             web: settings,
             limits,
             working,
+            may_restart: true,
         };
         let folder = self.folder_of(app);
         let running = take_over(&mut self.running, &folder, UsedBy::Test);
@@ -441,15 +453,26 @@ impl WebApps {
     }
 
     /// Gives the open pages the code as it is now. They have to be loaded again to show it. Does nothing when these pages
-    /// don't run any more.
-    pub fn update_live(&mut self, review: AppInReview) -> Result<(), RunningError> {
-        let asked = review.asked();
+    /// don't run any more. Only with `may_restart` it can start again, which can take what the user typed in it. Gives back what the user has to say yes to first, such as after a commit of someone else.
+    pub fn update_live(
+        &mut self,
+        review: AppInReview,
+        may_restart: bool,
+    ) -> Result<Option<Trust>, RunningError> {
+        let missing = find_missing_trust(review.code, &self.data_folder, review.allowed)?;
+        if missing.is_some() {
+            return Ok(missing);
+        }
+        let asked = Asked {
+            may_restart,
+            ..review.asked()
+        };
         let folder = self.folder_of(review.app);
         let running = self.running.get_mut(&folder);
-        match running.filter(|app| app.used_by == review.used_by) {
-            Some(app) => app.versions.follow(asked, review.code),
-            None => Ok(()),
+        if let Some(app) = running.filter(|app| app.used_by == review.used_by) {
+            app.versions.follow(asked, review.code)?;
         }
+        Ok(None)
     }
 
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
@@ -490,20 +513,21 @@ impl WebApps {
             web: settings,
             limits,
             working: &Working::default(),
+            may_restart: false,
         };
         let folder = self.folder_of(app);
         let program = self.browsers.choose(&settings.for_app(app))?;
-        let running = take_over(&mut self.running, &folder, used_by);
+        let running = self.running.get_mut(&folder);
+        let running = running.filter(|app| app.used_by == used_by);
+        let running = running.ok_or(RunningError::NotRunning)?;
         let version = match side {
-            Side::Old => &mut running.before,
-            Side::New => &mut running.now,
+            Side::Old => &mut running.versions.before,
+            Side::New => &mut running.versions.now,
         };
         let name = version.name();
-        if let Some(server) = &version.server {
-            let browser = Browser::new(&program, &folder, asked);
-            browser.open_window(server, page, name, &mut version.window)?;
-        }
-        Ok(())
+        let server = version.server.as_ref().ok_or(RunningError::NotRunning)?;
+        let browser = Browser::new(&program, &folder, asked);
+        browser.open_window(server, page, name, &mut version.window)
     }
 
     /// Only what still runs for this review.
