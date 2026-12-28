@@ -264,8 +264,8 @@ impl LoadedReview {
         all.child(name).children(problems).children(shown)
     }
 
-    /// Only when the pages asked for that yes.
-    pub(super) fn render_pages_after_yes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn go_on_after_yes(&mut self, cx: &mut Context<Self>) {
+        // Only when the pages asked for that yes.
         if matches!(self.pages.shown, Shown::Question(_)) {
             self.pages.shown = Shown::Nothing;
             self.work_on_pages(PageWork::Pictures, cx);

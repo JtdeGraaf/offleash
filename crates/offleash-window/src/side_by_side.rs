@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Div, Image, ImageFormat, Img, IntoElement, ObjectFit, ParentElement as _, Pixels,
-    Styled as _, StyledImage as _, div, img,
+    App, ClickEvent, Div, Image, ImageFormat, Img, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img,
 };
 use offleash_core::previews::{Picture, Rendered};
 use rust_i18n::t;
@@ -75,6 +76,20 @@ pub fn show_side(title: String, picture: Div, cx: &App) -> Div {
         .gap_1()
         .child(title)
         .child(picture.flex_1().min_h_0())
+}
+
+/// Makes a small picture one to click on. `id` tells it from the others.
+pub fn show_clickable(
+    id: &str,
+    small: Div,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("enlarge {id}")))
+        .w_full()
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(small)
 }
 
 /// Null while the picture is being read.

@@ -30,6 +30,7 @@ use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
+use crate::rendering::{Enlarged, RenderedFiles};
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
@@ -37,7 +38,6 @@ use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_dif
 use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::pages::ShownPages;
 use crate::review::previews::Previews;
-use crate::review::rendering::RenderedFiles;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
@@ -59,7 +59,7 @@ pub struct LoadedReview {
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
     pub(super) programs: Entity<OtherPrograms>,
-    pub(super) rendered: RenderedFiles,
+    pub(super) rendered: Entity<RenderedFiles>,
     pub(super) pages: ShownPages,
     /// The picture that covers the page.
     pub(super) large: Option<LargePicture>,
@@ -155,7 +155,7 @@ impl LoadedReview {
         let mut live = LiveChanges::new(read, files, diff, side_panel);
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
-        let programs = Self::connect_programs(&live, cx);
+        let (programs, rendered) = Self::connect_programs(&live, cx);
         let pages = ShownPages::new(&live.source, cx);
         Self::find_pages(&live, cx);
         Self {
@@ -172,7 +172,7 @@ impl LoadedReview {
             search: None,
             previews: Previews::default(),
             programs,
-            rendered: RenderedFiles::new(cx),
+            rendered,
             pages,
             large: None,
             is_following: false,
@@ -201,28 +201,36 @@ impl LoadedReview {
     fn clean_up_at_the_end(cx: &mut Context<Self>) {
         cx.on_release(|review, cx| {
             review.previews.forget_all(cx);
-            review.rendered.forget_all(cx);
             review.pages.forget(cx);
             drop(review.pages.stop());
         })
         .detach();
-        cx.on_app_quit(|review, _| review.rendered.delete_copies())
-            .detach();
         cx.on_app_quit(|review, _| review.pages.stop()).detach();
     }
 
-    fn connect_programs(live: &LiveChanges, cx: &mut Context<Self>) -> Entity<OtherPrograms> {
+    fn connect_programs(
+        live: &LiveChanges,
+        cx: &mut Context<Self>,
+    ) -> (Entity<OtherPrograms>, Entity<RenderedFiles>) {
         let settings = live.settings.rendering.clone();
         let programs = cx.new(|cx| OtherPrograms::new(&live.source, settings, cx));
         cx.subscribe(&programs, |review, _, event, cx| match event {
-            OtherProgramsEvent::Allowed => review.make_pictures_after_yes(cx),
+            OtherProgramsEvent::Allowed => review.go_on_after_yes(cx),
             OtherProgramsEvent::NotRemembered(reason) => {
                 let text = t!("review.not_remembered", reason = reason).to_string();
                 review.notify_about(text, cx);
             }
         })
         .detach();
-        programs
+
+        let source = live.source.clone();
+        let rendered = cx.new(|cx| RenderedFiles::new(source, programs.clone(), cx));
+        cx.observe(&rendered, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&rendered, |review, _, Enlarged(path), cx| {
+            review.enlarge(LargePicture::Rendering(path.clone()), cx);
+        })
+        .detach();
+        (programs, rendered)
     }
 
     fn connect_comments(

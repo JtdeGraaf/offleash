@@ -9,8 +9,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Image, ImageFormat, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::git::GitError;
 use offleash_core::previews::{
@@ -24,7 +25,7 @@ use crate::error_text::ErrorText as _;
 use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
 use crate::review::parts::show_parts;
-use crate::side_by_side::show_box;
+use crate::side_by_side::{show_box, show_clickable};
 
 /// Width and height.
 const THUMBNAIL_REMS: (f32, f32) = (9., 6.);
@@ -207,8 +208,11 @@ impl LoadedReview {
                 .label(t!("pages.from_code").to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)))
         });
-        let rendering = self.show_rendering(path, cx);
         let change = self.live.find_change(path);
+        let rendering = change.and_then(|change| {
+            self.rendered
+                .update(cx, |rendered, cx| rendered.show(change, cx))
+        });
         let has_more = change.is_some_and(|one| has_preview(one, &self.live.settings.previews));
         let content = has_more.then(|| self.show_content(path, cx));
         div()
@@ -256,7 +260,10 @@ impl LoadedReview {
         let content = content.w_full();
         let content = if files.is_some_and(ShownFiles::has_picture) {
             let large = LargePicture::File(path.clone());
-            self.show_clickable(content, large, cx).into_any_element()
+            let enlarge = cx.listener(move |review, _: &ClickEvent, _, cx| {
+                review.enlarge(large.clone(), cx);
+            });
+            show_clickable(path, content, enlarge).into_any_element()
         } else {
             content.into_any_element()
         };
