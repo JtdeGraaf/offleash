@@ -635,6 +635,36 @@ mod tests {
     }
 
     #[test]
+    fn a_button_is_never_pressed_when_another_one_could_be_meant() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, buttons: &str| {
+            opened.find(&format!(
+                "document.body.innerHTML = `{buttons}`; onclick = (event) => document.title = event.target.closest('p').innerText"
+            ));
+        };
+        let row = |top: usize, name: &str, button: &str| {
+            format!(
+                "<p style='position: absolute; margin: 0; top: {top}px'>{name}<button>{button}</button></p>"
+            )
+        };
+        let press = |y| old.page.press(Spot { x: 20., y }, 1).unwrap().target;
+
+        show(&old, &row(0, "", "Export"));
+        show(&new, &row(0, "", "Delete"));
+        assert!(!new.page.click_on(&press(20.)));
+
+        let rows = |names: [&str; 2]| {
+            let [first, second] = names;
+            row(0, first, "Delete") + &row(100, second, "Delete")
+        };
+        show(&old, &rows(["Ann", "Bob"]));
+        show(&new, &rows(["Bob", "Cas"]));
+        assert!(!new.page.click_on(&press(20.)));
+        assert!(new.page.click_on(&press(120.)));
+        new.wait_for("document.title.includes('Bob')", true);
+    }
+
+    #[test]
     fn selected_text_can_be_copied_but_no_password() {
         let opened = Opened::new();
         opened.find("field = document.querySelector('input'); field.value = 'some text'; field.focus(); field.setSelectionRange(5, 9)");
