@@ -189,6 +189,8 @@ struct ChangedWorktree {
     root: PathBuf,
     base: String,
     key: WorktreeKey,
+    /// Null when a commit is checked out.
+    branch: Option<String>,
     settings: Settings,
     changes: Vec<FileChange>,
 }
@@ -335,7 +337,7 @@ impl OffleashTools {
             return Ok(format!("There are no changes since {}.", worktree.base));
         }
         let arranged = Arrangements::open(&self.data_folder)
-            .and_then(|arrangements| arrangements.read(&worktree.key))
+            .and_then(|arrangements| arrangements.read(&worktree.key, worktree.branch.as_deref()))
             .map_err(as_text)?;
         let index = worktree.read_index()?;
         let grouping = group_changes(&index, &worktree.changes, &worktree.settings, &arranged);
@@ -353,7 +355,9 @@ impl OffleashTools {
         let groups: Vec<ArrangedGroup> = groups.into_iter().map(ArrangedGroup::from).collect();
         check_arrangement(&groups, &worktree.changes).map_err(as_text)?;
         Arrangements::open(&self.data_folder)
-            .and_then(|mut arrangements| arrangements.save(&worktree.key, &groups))
+            .and_then(|mut arrangements| {
+                arrangements.save(&worktree.key, worktree.branch.as_deref(), &groups)
+            })
             .map_err(as_text)?;
         if groups.is_empty() {
             return Ok("Offleash uses its own groups again.".to_owned());
@@ -468,7 +472,9 @@ impl OffleashTools {
             .ok()?;
         let wanted = &worktree.settings.explanations;
         let arrangements = Arrangements::open(&self.data_folder).ok()?;
-        let arranged = arrangements.read(&worktree.key).ok()?;
+        let arranged = arrangements
+            .read(&worktree.key, worktree.branch.as_deref())
+            .ok()?;
         let count = count_without_group(&worktree.changes, &arranged);
         let is_wanted = wanted.ask && count >= wanted.fewest_files;
         is_wanted.then(|| EXPLAIN_CHANGES.replace("{count}", &count.to_string()))
@@ -495,6 +501,7 @@ impl OffleashTools {
             read_changes(&worktree.path, &Version::Worktree, &base, &settings).map_err(as_text)?;
         Ok(ChangedWorktree {
             key,
+            branch: worktree.branch,
             root: worktree.path,
             base,
             settings,

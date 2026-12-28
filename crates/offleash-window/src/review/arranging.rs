@@ -29,7 +29,9 @@ type Written = (Vec<ArrangedGroup>, Option<Summary>);
 
 impl FromAgent {
     fn read(&self) -> Result<Written, DatabaseError> {
-        let arranged = self.arrangements.read(&self.worktree)?;
+        let arranged = self
+            .arrangements
+            .read(&self.worktree, self.branch.as_deref())?;
         let summary = self
             .summaries
             .read(&self.worktree, self.branch.as_deref())?;

@@ -176,7 +176,7 @@ pub fn look_first(
     let arrangements = Arrangements::open(&data_folder)?;
     // An AI tool arranges the changes in the worktree, not those of another branch.
     let arranged = match version {
-        Version::Worktree => arrangements.read(&worktree)?,
+        Version::Worktree => arrangements.read(&worktree, branch.as_deref())?,
         Version::Branch { .. } => Vec::new(),
     };
     let summaries = Summaries::open(&data_folder)?;

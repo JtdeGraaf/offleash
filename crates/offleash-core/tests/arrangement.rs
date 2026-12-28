@@ -16,7 +16,7 @@ fn saved_groups_keep_their_order_and_take_the_place_of_earlier_ones() {
     let key = WorktreeKey::find(worktree.path()).unwrap();
     let other_key = WorktreeKey::find(other.path()).unwrap();
     let mut arrangements = Arrangements::open(data.path()).unwrap();
-    assert_eq!(arrangements.read(&key).unwrap(), []);
+    assert_eq!(arrangements.read(&key, Some("work")).unwrap(), []);
 
     let first = [group("Old", &["a", "b", "c"])];
     let noted = ArrangedGroup {
@@ -24,15 +24,18 @@ fn saved_groups_keep_their_order_and_take_the_place_of_earlier_ones() {
         ..group("Twin", &["c", "a"])
     };
     let second = [noted, group("Twin", &["b"])];
-    arrangements.save(&other_key, &first).unwrap();
-    arrangements.save(&key, &first).unwrap();
-    arrangements.save(&key, &second).unwrap();
+    arrangements.save(&other_key, None, &first).unwrap();
+    arrangements.save(&key, Some("work"), &first).unwrap();
+    arrangements.save(&key, Some("work"), &second).unwrap();
 
     let mut arrangements = Arrangements::open(data.path()).unwrap();
-    assert_eq!(arrangements.read(&key).unwrap(), second);
-    arrangements.save(&key, &[]).unwrap();
-    assert_eq!(arrangements.read(&key).unwrap(), []);
-    assert_eq!(arrangements.read(&other_key).unwrap(), first);
+    assert_eq!(arrangements.read(&key, Some("work")).unwrap(), second);
+    arrangements.save(&key, Some("work"), &[]).unwrap();
+    assert_eq!(arrangements.read(&key, Some("work")).unwrap(), []);
+    assert_eq!(arrangements.read(&other_key, None).unwrap(), first);
+    arrangements.save(&key, None, &first).unwrap();
+    assert_eq!(arrangements.read(&key, None).unwrap(), first);
+    assert_eq!(arrangements.read(&key, Some("work")).unwrap(), []);
 }
 
 #[test]

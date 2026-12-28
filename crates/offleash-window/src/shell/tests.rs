@@ -918,7 +918,9 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
     };
     run_slow_work(|| {
         let mut arrangements = Arrangements::open(program.data.path()).unwrap();
-        arrangements.save(&key_of(&worktree), &[group]).unwrap();
+        arrangements
+            .save(&key_of(&worktree), Some("first"), &[group])
+            .unwrap();
     });
 
     program.wait_for("the choice between groups", has_choice);

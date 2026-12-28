@@ -79,17 +79,22 @@ impl Arrangements {
         Ok(Self(open_database(data_folder)?))
     }
 
-    /// Empty when Offleash's own groups are used.
-    pub fn read(&self, worktree: &WorktreeKey) -> Result<Vec<ArrangedGroup>, DatabaseError> {
+    /// Empty when Offleash's own groups are used. `branch` is null when a commit is checked out.
+    pub fn read(
+        &self,
+        worktree: &WorktreeKey,
+        branch: Option<&str>,
+    ) -> Result<Vec<ArrangedGroup>, DatabaseError> {
         let mut statement = self.0.prepare(
             "SELECT arranged_groups.position, title, note, path
              FROM arranged_groups JOIN arranged_files
                ON arranged_files.worktree = arranged_groups.worktree
+              AND arranged_files.branch IS arranged_groups.branch
               AND arranged_files.group_position = arranged_groups.position
-             WHERE arranged_groups.worktree = ?1
+             WHERE arranged_groups.worktree = ?1 AND arranged_groups.branch IS ?2
              ORDER BY arranged_groups.position, arranged_files.position",
         )?;
-        let mut rows = statement.query([worktree.as_str()])?;
+        let mut rows = statement.query(params![worktree.as_str(), branch])?;
         let mut groups: Vec<ArrangedGroup> = Vec::new();
         let mut last_position = None;
         while let Some(row) = rows.next()? {
@@ -112,28 +117,30 @@ impl Arrangements {
     pub fn save(
         &mut self,
         worktree: &WorktreeKey,
+        branch: Option<&str>,
         groups: &[ArrangedGroup],
     ) -> Result<(), DatabaseError> {
         let worktree = worktree.as_str();
         let transaction = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "DELETE FROM arranged_groups WHERE worktree = ?1",
-            [worktree],
-        )?;
-        transaction.execute("DELETE FROM arranged_files WHERE worktree = ?1", [worktree])?;
+        for table in ["arranged_groups", "arranged_files"] {
+            transaction.execute(
+                &format!("DELETE FROM {table} WHERE worktree = ?1 AND branch IS ?2"),
+                params![worktree, branch],
+            )?;
+        }
         for (number, group) in groups.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO arranged_groups (worktree, position, title, note)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![worktree, number as i64, group.title, group.note],
+                "INSERT INTO arranged_groups (worktree, branch, position, title, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![worktree, branch, number as i64, group.title, group.note],
             )?;
             for (position, path) in group.paths.iter().enumerate() {
                 transaction.execute(
-                    "INSERT INTO arranged_files (worktree, path, group_position, position)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![worktree, path, number as i64, position as i64],
+                    "INSERT INTO arranged_files (worktree, branch, path, group_position, position)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![worktree, branch, path, number as i64, position as i64],
                 )?;
             }
         }

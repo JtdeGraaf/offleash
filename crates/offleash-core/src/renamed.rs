@@ -38,6 +38,20 @@ pub fn follow_renames(
             "UPDATE OR IGNORE summaries SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
             names,
         )?;
+        let has_groups: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM arranged_groups WHERE worktree = ?1 AND branch = ?2)",
+            params![worktree.as_str(), branch],
+            |row| row.get(0),
+        )?;
+        // Two lists of groups can't be mixed.
+        if !has_groups {
+            for table in ["arranged_groups", "arranged_files"] {
+                transaction.execute(
+                    &format!("UPDATE {table} SET branch = ?3 WHERE worktree = ?1 AND branch = ?2"),
+                    names,
+                )?;
+            }
+        }
         transaction.execute(
             "UPDATE comments SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
             names,
