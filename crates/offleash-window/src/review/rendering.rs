@@ -42,7 +42,7 @@ struct RenderedFile {
 pub(super) struct Pictures {
     before: Option<Arc<Image>>,
     now: Option<Arc<Image>>,
-    looks_the_same: bool,
+    pub(super) looks_the_same: bool,
 }
 
 enum Shown {

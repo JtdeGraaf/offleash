@@ -288,14 +288,26 @@ impl LoadedReview {
 }
 
 pub(super) fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
+    show_section_with(title, None, cx)
+}
+
+/// With something to do beside the title.
+pub(super) fn show_section_with(
+    title: String,
+    work: Option<Button>,
+    cx: &Context<LoadedReview>,
+) -> Div {
     div().flex().flex_col().w_full().child(
         div()
+            .flex()
+            .gap_4()
             .pb_1()
             .mb_1()
             .border_b_1()
             .border_color(cx.theme().border)
             .text_color(cx.theme().muted_foreground)
-            .child(title),
+            .child(title)
+            .children(work),
     )
 }
 

@@ -4,7 +4,10 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::{App, Context, Div, Global, ParentElement as _, SharedString, Styled as _, div, px};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, Global, InteractiveElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+};
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::{PagesAnswer, WebApps, find_web_app};
@@ -16,7 +19,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::overview::show_section;
+use crate::review::overview::show_section_with;
 use crate::review::rendering::Pictures;
 use crate::review::using_pages::UsedPages;
 
@@ -99,7 +102,6 @@ impl LoadedReview {
     /// Null when there is no app to look at.
     pub(super) fn show_pages(&self, cx: &Context<Self>) -> Option<Div> {
         let app = self.pages.app.as_ref()?;
-        let section = show_section(t!("pages.title").to_string(), cx);
         let quiet = cx.theme().muted_foreground;
         let work = |id: &'static str, text: String, work: PageWork| {
             Button::new(id)
@@ -109,7 +111,10 @@ impl LoadedReview {
                 .on_click(cx.listener(move |review, _, _, cx| review.work_on_pages(work, cx)))
         };
         let make = |text: String| work("make pages", text, PageWork::Pictures);
-        let sign_in = work("sign in", t!("pages.sign_in").to_string(), PageWork::SignIn);
+        let has_tried = matches!(self.pages.shown, Shown::Pages(..) | Shown::Problem(_));
+        let sign_in = (has_tried && self.pages.busy_with.is_none())
+            .then(|| work("sign in", t!("pages.sign_in").to_string(), PageWork::SignIn));
+        let section = show_section_with(t!("pages.title").to_string(), sign_in, cx);
         let links = div().flex().gap_4();
         let links = match self.pages.busy_with {
             Some(PageWork::Pictures) => links.text_color(quiet).child(t!("pages.busy").to_string()),
@@ -122,12 +127,12 @@ impl LoadedReview {
                     links.child(make(text.to_string()))
                 }
                 Shown::Question(_) => links,
-                Shown::Pages(_, made_for) if made_for.iter().ne(self.patches()) => links
-                    .child(make(t!("pages.changed").to_string()))
-                    .child(sign_in),
-                Shown::Pages(..) | Shown::Problem(_) => links
-                    .child(make(t!("rendering.again").to_string()))
-                    .child(sign_in),
+                Shown::Pages(_, made_for) if made_for.iter().ne(self.patches()) => {
+                    links.child(make(t!("pages.changed").to_string()))
+                }
+                Shown::Pages(..) | Shown::Problem(_) => {
+                    links.child(make(t!("rendering.again").to_string()))
+                }
             },
         };
         let shown = match &self.pages.shown {
@@ -151,29 +156,46 @@ impl LoadedReview {
                 .whitespace_normal()
                 .child(reason.clone()),
             Shown::Pages(pages, _) => {
-                let height = px(self.live.settings.rendering.shown_height as f32);
-                let pages = pages.iter().map(|(page, pictures)| {
-                    let used_page = page.clone();
-                    let use_it = Button::new(SharedString::from(format!("use page {page}")))
-                        .link()
-                        .xsmall()
-                        .label(t!("pages.use").to_string())
-                        .on_click(cx.listener(move |review, _, window, cx| {
-                            review.use_page(used_page.clone(), window, cx);
-                        }));
-                    let name = div().flex().items_center().gap_2();
-                    let name = name.child(page.clone()).child(use_it);
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(name)
-                        .child(pictures.show(height, cx))
-                });
-                div().flex().flex_col().gap_4().children(pages)
+                let pages = pages.iter();
+                let pages = pages.map(|(page, pictures)| self.show_pictures_of(page, pictures, cx));
+                div().flex().flex_col().gap_3().children(pages)
             }
         };
         Some(section.child(div().flex().flex_col().gap_2().child(shown).child(links)))
+    }
+
+    /// One line when nothing changed. A click on the pictures opens the page too.
+    fn show_pictures_of(&self, page: &str, pictures: &Pictures, cx: &Context<Self>) -> Div {
+        let use_it = |page: String| {
+            cx.listener(move |review, _: &ClickEvent, window, cx| {
+                review.use_page(page.clone(), window, cx);
+            })
+        };
+        let open = Button::new(SharedString::from(format!("use page {page}")))
+            .link()
+            .xsmall()
+            .label(t!("pages.use").to_string())
+            .on_click(use_it(page.to_owned()));
+        let same = pictures.looks_the_same.then(|| {
+            let same = div().text_color(cx.theme().muted_foreground);
+            same.child(t!("rendering.same").to_string())
+        });
+        let shown = (!pictures.looks_the_same).then(|| {
+            let web = &self.live.settings.rendering.web;
+            let height = web.shown_height as f32;
+            // Two pages beside each other.
+            let widest = 2. * height * web.width as f32 / web.height as f32;
+            div()
+                .id(SharedString::from(format!("pictures of page {page}")))
+                .cursor_pointer()
+                .max_w(px(widest))
+                .on_click(use_it(page.to_owned()))
+                .child(pictures.show(px(height), cx))
+        });
+        let name = div().flex().items_center().gap_3();
+        let name = name.child(page.to_owned()).children(same).child(open);
+        let all = div().flex().flex_col().gap_1();
+        all.child(name).children(shown)
     }
 
     /// Only when the pages asked for that yes.
