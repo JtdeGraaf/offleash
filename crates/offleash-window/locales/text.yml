@@ -648,7 +648,7 @@ search:
   found_many_in_all_files:
     en: "\"%{text}\" in all files: more than %{count}, these are the first"
   nothing:
-    en: Nothing found
+    en: Not in the changes
   found:
     en: "%{count} found"
   found_many:
