@@ -2,7 +2,7 @@ mod repository;
 
 use std::fs;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use offleash_core::settings::SettingsFile;
@@ -12,7 +12,9 @@ use tempfile::TempDir;
 use repository::{commit, run_git, worktree_with_one_commit};
 
 const LONG_ENOUGH: Duration = Duration::from_secs(10);
-const SILENCE: Duration = Duration::from_millis(1500);
+const SILENCE: Duration = Duration::from_millis(2500);
+/// A slow PC can take a while between two edits of one burst.
+const QUIET_MILLISECONDS: u64 = 1000;
 
 #[test]
 fn a_burst_of_edits_is_reported_once() {
@@ -24,7 +26,7 @@ fn a_burst_of_edits_is_reported_once() {
     }
 
     assert_eq!(edited_paths(&events), ["notes.txt"]);
-    assert!(events.recv_timeout(SILENCE).is_err());
+    assert_eq!(events.recv_timeout(SILENCE), Err(RecvTimeoutError::Timeout));
 }
 
 #[test]
@@ -60,7 +62,7 @@ fn ignored_files_are_not_edits() {
     // This one is new, so it isn't known yet that git ignores it.
     fs::write(folder.join("server.log"), "started").unwrap();
 
-    assert!(events.recv_timeout(SILENCE).is_err());
+    assert_eq!(events.recv_timeout(SILENCE), Err(RecvTimeoutError::Timeout));
 }
 
 #[test]
@@ -114,9 +116,11 @@ fn edited_paths(events: &Receiver<WatchEvent>) -> Vec<String> {
 
 fn watch(folder: &Path) -> (WorktreeWatch, Receiver<WatchEvent>) {
     let settings_folder = TempDir::new().unwrap();
-    let settings = SettingsFile::in_folder(settings_folder.path())
+    let mut settings = SettingsFile::in_folder(settings_folder.path())
         .read()
         .unwrap();
+    settings.watch.quiet_milliseconds = QUIET_MILLISECONDS;
+    settings.watch.longest_wait_milliseconds = 5 * QUIET_MILLISECONDS;
     let (sender, events) = channel();
     let watch = watch_worktree(folder.to_owned(), "main", &settings.watch, move |event| {
         let _ = sender.send(event);

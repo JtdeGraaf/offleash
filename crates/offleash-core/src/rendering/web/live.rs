@@ -89,9 +89,10 @@ impl LivePage {
         command: Command,
         address: &str,
         size: PageSize,
+        longest_answer: Duration,
         listen: Listener,
     ) -> Result<Self, RenderingError> {
-        let started = Connection::start(command, follow(listen));
+        let started = Connection::start(command, longest_answer, follow(listen));
         let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
         // The first one is the page itself, see `follow`.
         let pages = browser.ask(
@@ -442,8 +443,15 @@ mod tests {
             let (sender, events) = mpsc::channel();
             // The test can be over.
             let listen = Box::new(move |event| sender.send(event).unwrap_or_default());
-            let page =
-                LivePage::open("browser", command, &address, size(800., 600.), listen).unwrap();
+            let page = LivePage::open(
+                "browser",
+                command,
+                &address,
+                size(800., 600.),
+                LONGEST_START,
+                listen,
+            )
+            .unwrap();
             let opened = Self {
                 page,
                 events,
