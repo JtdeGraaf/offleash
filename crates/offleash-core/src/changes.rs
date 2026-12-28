@@ -1,14 +1,16 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
-use std::{fs, io};
 
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
+use crate::disk::{read_about, read_from_disk};
 use crate::git::{GitError, read_git_names, run_git, run_git_with_input};
 use crate::patch::{LineKind, Patch, PatchLine, PatchWithoutSpaces, leave_out_spaces, read_path};
 use crate::settings::Settings;
@@ -57,21 +59,31 @@ impl FileChange {
 
     /// One for all changed lines that touch each other.
     pub fn change_starts(&self) -> Vec<ChangeStart> {
-        Patch::read(&self.patch)
-            .blocks()
-            .map(|block| {
-                let first = block[0];
-                let (side, line) = match first.kind {
-                    LineKind::Removed => (Side::Old, first.old),
-                    LineKind::Added | LineKind::Same => (Side::New, first.new),
-                };
-                ChangeStart {
-                    side,
-                    line,
-                    new_line: first.new,
+        Patch::read(&self.patch).blocks().map(start_of).collect()
+    }
+
+    /// Where a reader who steps through it stops: at every change, and in a long piece of new code also at what is
+    /// declared there. `declared` has the first line of each type and method, in order.
+    pub fn places_to_stop(&self, declared: &[usize], lines_between: usize) -> Vec<ChangeStart> {
+        let mut stops = Vec::new();
+        for block in Patch::read(&self.patch).blocks() {
+            stops.push(start_of(block));
+            let mut last = block[0].new;
+            for line in block.iter().filter(|line| line.kind == LineKind::Added) {
+                if line.new >= last + lines_between && declared.binary_search(&line.new).is_ok() {
+                    stops.push(start_of(&[*line]));
+                    last = line.new;
                 }
-            })
-            .collect()
+            }
+        }
+        stops
+    }
+
+    /// Null when nothing of the new code is in the patch.
+    pub fn last_new_line(&self) -> Option<usize> {
+        let patch = Patch::read(&self.patch);
+        let new = patch.lines().filter(|line| line.kind != LineKind::Removed);
+        new.map(|line| line.new).max()
     }
 
     /// The path before the change.
@@ -101,12 +113,32 @@ impl FileChange {
         Some(line.new.min(last.new))
     }
 
+    /// By their numbers in the new code. Lines that touch each other are together.
+    pub fn added_lines(&self) -> Vec<Range<usize>> {
+        let mut added: Vec<Range<usize>> = Vec::new();
+        let patch = Patch::read(&self.patch);
+        for line in patch.lines().filter(|line| line.kind == LineKind::Added) {
+            match added.last_mut() {
+                Some(last) if last.end == line.new => last.end += 1,
+                _ => added.push(line.new..line.new + 1),
+            }
+        }
+        added
+    }
+
     /// Added and removed lines, with their sign in front.
     pub fn changed_lines(&self) -> Vec<&str> {
         Patch::read(&self.patch)
             .changed_lines()
             .map(|line| line.text.trim_end())
             .collect()
+    }
+
+    /// Git wrote both versions in it, and somebody still has to choose.
+    pub fn has_conflict(&self) -> bool {
+        let lines = self.changed_lines();
+        let starts = |mark: &str| lines.iter().any(|line| line.starts_with(mark));
+        starts("+<<<<<<< ") && starts("+>>>>>>> ")
     }
 
     /// The first changed lines that say something: no comments or empty lines, unless there is nothing else.
@@ -271,7 +303,7 @@ pub fn read_changes(
         .filter(|path| listed.insert(path.clone()));
     files.extend(new_files.filter_map(|path| {
         let has_odd_name = path.contains(char::REPLACEMENT_CHARACTER);
-        let content = match read_new_file(&root.join(&path), settings.largest_new_file) {
+        let content = match read_new_file(root, &path, settings.largest_new_file) {
             Ok(content) => content,
             // It is gone again by now.
             Err(error) if error.kind() == io::ErrorKind::NotFound && !has_odd_name => return None,
@@ -341,7 +373,7 @@ fn sort_latest_first(files: &mut [FileChange]) {
 }
 
 fn read_edit_time(root: &Path, path: &str) -> Option<SystemTime> {
-    fs::metadata(root.join(path)).ok()?.modified().ok()
+    read_about(root, path).ok()?.modified().ok()
 }
 
 /// Code in a patch always starts with a space, plus, minus or backslash, so this never cuts in it.
@@ -391,10 +423,10 @@ enum NewFile {
     NotReadable,
 }
 
-fn read_new_file(file: &Path, largest: u64) -> io::Result<NewFile> {
-    let about = fs::metadata(file)?;
+fn read_new_file(root: &Path, path: &str, largest: u64) -> io::Result<NewFile> {
+    let about = read_about(root, path)?;
     if !about.is_file() || about.len() <= largest {
-        return fs::read(file).map(NewFile::Content);
+        return read_from_disk(root, path).map(NewFile::Content);
     }
     let written_at = about.modified()?.duration_since(SystemTime::UNIX_EPOCH);
     let written_at = written_at.unwrap_or_default().as_nanos();
@@ -470,4 +502,17 @@ fn first_difference(old: &str, new: &str) -> Option<usize> {
         // When a change was undone, the last one left is the closest.
         .or_else(|| new_lines.iter().rfind(is_changed))
         .map(|line| line.new)
+}
+
+fn start_of(block: &[PatchLine]) -> ChangeStart {
+    let first = block[0];
+    let (side, line) = match first.kind {
+        LineKind::Removed => (Side::Old, first.old),
+        LineKind::Added | LineKind::Same => (Side::New, first.new),
+    };
+    ChangeStart {
+        side,
+        line,
+        new_line: first.new,
+    }
 }

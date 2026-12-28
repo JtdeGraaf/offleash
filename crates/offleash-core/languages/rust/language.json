@@ -10,5 +10,5 @@
   "constructorName": null,
   "emptyTypes": [],
   "accessorPrefixes": [],
-  "testFiles": ["**/tests/**"]
+  "testFiles": ["**/tests/**", "**/tests.rs"]
 }

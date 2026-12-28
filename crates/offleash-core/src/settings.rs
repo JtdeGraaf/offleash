@@ -55,6 +55,8 @@ pub struct Settings {
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.
     pub lines_around_change: usize,
+    /// In a long piece of new code, stepping stops at a type or a method when it is at least this far on.
+    pub lines_between_stops: usize,
     /// How much further the code can be unfolded.
     pub hidden_lines_around_change: usize,
     /// In bytes. A new file that is larger is shown without its content, until git knows it.
@@ -62,6 +64,8 @@ pub struct Settings {
     pub lines_to_unfold: usize,
     /// More hits than this in a search are not shown.
     pub most_search_hits: usize,
+    /// Of a search in all files. They are in one list.
+    pub most_lines_found: usize,
     /// How soon the window notices what an AI tool did.
     pub refresh_milliseconds: u64,
     /// In characters. Claude Code doesn't show Claude a longer text from a hook in full.
@@ -93,6 +97,7 @@ pub struct Settings {
     /// How many messages of Offleash can be read again.
     pub kept_messages: usize,
     pub updates: UpdateSettings,
+    pub explanations: ExplanationSettings,
     pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -129,6 +134,15 @@ pub struct UpdateSettings {
     pub every_hours: u64,
     /// Tells about the latest release, in the way of GitHub.
     pub source: String,
+}
+
+/// When an agent that opens a review is asked to group, name and sum up its changes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExplanationSettings {
+    pub ask: bool,
+    /// With fewer files the code explains itself. Only counts files the agent has not put in a group yet.
+    pub fewest_files: usize,
 }
 
 /// What the system tells while the user works in another program.
@@ -211,6 +225,22 @@ pub struct RenderingSettings {
     pub web: WebSettings,
 }
 
+/// For every program that runs on the code of the user.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub longest_seconds: u64,
+    pub largest_copy: u64,
+}
+
+impl RenderingSettings {
+    pub fn limits(&self) -> Limits {
+        Limits {
+            longest_seconds: self.longest_seconds,
+            largest_copy: self.largest_copy,
+        }
+    }
+}
+
 /// Pages of web apps, before and now. Both versions run at the same time.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -220,18 +250,35 @@ pub struct WebSettings {
     /// Of a page, in pixels.
     pub width: usize,
     pub height: usize,
-    /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to
-    /// open `{server}` when it is asked for `{site}`.
-    pub picture_arguments: Vec<String>,
-    /// For a window in which the user signs in.
-    pub sign_in_arguments: Vec<String>,
-    /// For pages that the user can use. How Offleash talks to the browser is added to them.
+    /// How far down the old and the new page are compared.
+    pub compared_height: usize,
+    /// Of a picture on the start page of a review.
+    pub shown_height: usize,
+    /// Files that change how a page looks. Above them is a link to the pages.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub page_code: GlobSet,
+    /// To choose from, for pages that the user can use.
+    pub live_widths: Vec<PageWidth>,
+    /// For a window, to sign in or to look at a page. `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The
+    /// browser has to open `{server}` when it is asked for `{site}`.
+    pub window_arguments: Vec<String>,
+    /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
+    /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
     pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,
+}
+
+/// How wide a page can be, such as on a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PageWidth {
+    pub name: String,
+    /// In pixels of the page.
+    pub width: usize,
 }
 
 /// How to start the web app of a repository.
@@ -395,6 +442,14 @@ impl SettingsFile {
         self.write_in("rendering", "trustedRepositories", json!(trusted))
     }
 
+    /// Its files are only opened again after a new question.
+    pub fn stop_trusting(&self, repository: &Path) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut trusted = self.read()?.rendering.trusted_repositories;
+        trusted.retain(|known| known != repository);
+        self.write_in("rendering", "trustedRepositories", json!(trusted))
+    }
+
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("sideBySide", Value::Bool(is_on))
     }
@@ -409,6 +464,10 @@ impl SettingsFile {
 
     pub fn set_show_notifications(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("notifications", "show", Value::Bool(is_on))
+    }
+
+    pub fn set_ask_for_explanations(&self, is_on: bool) -> Result<(), SettingsError> {
+        self.save_in("explanations", "ask", Value::Bool(is_on))
     }
 
     /// Makes an empty one when there is none yet, so an editor has something to open.

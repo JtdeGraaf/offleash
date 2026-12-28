@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext, init, point,
-    px, size,
+    ElementId, Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext,
+    init, point, px, size,
 };
 use offleash_core::answers::find_place;
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
@@ -355,6 +355,80 @@ fn a_comment_is_saved_with_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn f7_stops_at_a_picture_and_alt_c_is_about_that_file(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("logo.png"), [0, 1, 2]).unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    fs::write(worktree.path().join("logo.png"), [0, 1, 2, 3]).unwrap();
+    commit(worktree.path());
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("f7");
+    assert_eq!(program.shown_paths(), ["notes.txt"]);
+    program.press("f7");
+    program.wait_until("the picture", |program| {
+        program.shown_paths() == ["logo.png"]
+    });
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("Too dark", cx));
+    program.press("enter");
+
+    let about = |program: &mut Program| {
+        run_slow_work(|| {
+            let store = CommentStore::open(program.data.path()).unwrap();
+            let comments = store.read(&key_of(&worktree)).unwrap();
+            comments.first().map(|comment| comment.about.clone())
+        })
+    };
+    program.wait_until("the comment", |program| about(program).is_some());
+    assert_eq!(
+        about(&mut program),
+        Some(About::File("logo.png".to_owned()))
+    );
+}
+
+#[gpui_kit::test]
+fn alt_c_is_about_the_selected_lines(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("cart.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.wait_until("the group", |program| {
+        program.shown_paths().contains(&"cart.txt".to_owned())
+    });
+    let review = program.shown_review();
+    program.cx.update(|_, cx| {
+        review.update(cx, |review, cx| review.select_lines("cart.txt", 2, 3, cx));
+    });
+
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("Why?", cx));
+    program.press("enter");
+
+    program.wait_until("the comment", |program| {
+        program.comments(&worktree) == [("cart.txt".to_owned(), 3, "Why?".to_owned())]
+    });
+}
+
+#[gpui_kit::test]
+fn the_keys_still_work_after_going_back_to_the_start_page(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.click("overview");
+
+    program.press("f7");
+
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+}
+
+#[gpui_kit::test]
 fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -402,6 +476,75 @@ fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn one_file_is_reviewed_by_key_and_taken_back(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("other.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("f7");
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+
+    program.press("shift-alt-enter");
+    program.wait_until("one file", |program| {
+        program.progress(&worktree, "first") == Some((1, 2))
+    });
+    program.press("ctrl-z");
+    program.wait_until("no file", |program| {
+        program.progress(&worktree, "first") == Some((0, 2))
+    });
+    program.press("alt-enter");
+    program.wait_until("both files", |program| {
+        program.progress(&worktree, "first") == Some((2, 2))
+    });
+}
+
+#[gpui_kit::test]
+fn undo_in_a_text_field_never_takes_back_a_mark(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("other.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("f7");
+    program.press("shift-alt-enter");
+    program.wait_until("one file", |program| {
+        program.progress(&worktree, "first") == Some((1, 2))
+    });
+
+    // Once for the text, and once when the field is empty again.
+    program.write_comment("Why?");
+    program.press("ctrl-z");
+    program.press("ctrl-z");
+    program.press("ctrl-z");
+    program.cx.run_until_parked();
+
+    assert_eq!(program.progress(&worktree, "first"), Some((1, 2)));
+    program.cx.update(|window, cx| window.input("Because", cx));
+    assert!(program.is_writing());
+}
+
+#[gpui_kit::test]
+fn a_deleted_file_is_the_one_that_is_reviewed_while_it_fills_the_screen(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("gone.txt"), "gone\n".repeat(400)).unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    fs::remove_file(worktree.path().join("gone.txt")).unwrap();
+    fs::write(worktree.path().join("another.txt"), "new\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.click("start-review");
+    program.press("pagedown");
+    program.press("pagedown");
+    program.press("shift-alt-enter");
+
+    program.wait_until("the deleted file", |program| {
+        program.reviewed_paths() == ["gone.txt"]
+    });
+}
+
+#[gpui_kit::test]
 fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let edit = |file: &str, text: &str| fs::write(worktree.path().join(file), text).unwrap();
@@ -423,6 +566,11 @@ fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     program.click(choice);
     assert_eq!(program.shown_paths(), ["fixed.txt"]);
 
+    program.press("alt-enter");
+    program.wait_until("the mark", |program| {
+        program.reviewed_paths() == ["fixed.txt"]
+    });
+
     // Another edit is shown at once, the latest first.
     edit("other.txt", "other");
     program.wait_until("the edit", |program| {
@@ -436,6 +584,112 @@ fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     program.wait_until("the closed field", |program| !program.is_writing());
     program.click(choice);
     assert_eq!(program.shown_paths(), ["other.txt", "fixed.txt"]);
+}
+
+#[gpui_kit::test]
+fn a_file_is_only_marked_after_all_of_it_was_on_screen(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let many: String = (1..60).map(|line| format!("line {line}\n")).collect();
+    let file = worktree.path().join("notes.txt");
+    fs::write(&file, &many).unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(&file, many.replace("line 5\n", "fixed\n")).unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    let reviewed = |program: &Program| program.progress(&worktree, "first").map(|(count, _)| count);
+
+    program.click(choice);
+    program.click("review notes.txt");
+    program.wait_for("the whole file", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    assert_eq!(reviewed(&program), Some(0));
+    program.click("review notes.txt");
+    program.wait_until("the mark", |program| reviewed(program) == Some(1));
+}
+
+#[gpui_kit::test]
+fn a_reply_keeps_what_the_agent_did_in_sight(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(worktree.path().join("fixed.txt"), "fixed").unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        let answer = NewAnswer::new("Which one?", true);
+        store.resolve(&key_of(&worktree), 1, &answer).unwrap();
+    });
+    let reply = ("reply-to-comment", 1usize);
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+    program.cx.update(|window, cx| window.click(reply, cx));
+    program
+        .cx
+        .update(|window, cx| window.input("The first", cx));
+    assert!(program.is_writing());
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+}
+
+#[gpui_kit::test]
+fn a_new_comment_keeps_fixes_that_nobody_read_in_sight(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(worktree.path().join("fixed.txt"), "fixed").unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    let mut store = run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        let answer = NewAnswer::new("Because", false);
+        store.resolve(&key_of(&worktree), 1, &answer).unwrap();
+        store
+    });
+    let reply = ("reply-to-comment", 1usize);
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+
+    program.write_comment("And this?");
+    program.press("enter");
+    program.wait_until("the second comment", |_| {
+        run_slow_work(|| store.read(&key_of(&worktree)).unwrap().len()) == 2
+    });
+
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+
+    // Also after a comment on that page itself, until the user marks the file.
+    run_slow_work(|| {
+        let answer = NewAnswer::new("Because", false);
+        store.resolve(&key_of(&worktree), 2, &answer).unwrap();
+    });
+    let reply = ("reply-to-comment", 2usize);
+    program.click(choice);
+    program.press("f7");
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+    program.click(choice);
+    program.press("f7");
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("One more", cx));
+    assert!(program.is_writing());
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    program.click(choice);
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
 }
 
 #[gpui_kit::test]
@@ -719,7 +973,9 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
     };
     run_slow_work(|| {
         let mut arrangements = Arrangements::open(program.data.path()).unwrap();
-        arrangements.save(&key_of(&worktree), &[group]).unwrap();
+        arrangements
+            .save(&key_of(&worktree), Some("first"), &[group])
+            .unwrap();
     });
 
     program.wait_for("the choice between groups", has_choice);
@@ -735,6 +991,7 @@ fn escape_closes_the_search_and_gives_the_keys_back(cx: &mut TestAppContext) {
     program.wait_for("the search", |window, _| {
         window.try_find("close-search").is_some()
     });
+    program.click("overview-row");
     program.press("escape");
     program.wait_for("the closed search", |window, _| {
         window.try_find("close-search").is_none()
@@ -766,6 +1023,33 @@ fn a_search_goes_through_all_groups(cx: &mut TestAppContext) {
 
     assert_eq!(first, ["notes.txt"]);
     assert_eq!(program.shown_paths(), ["Page.java"]);
+}
+
+#[gpui_kit::test]
+fn a_search_finds_code_that_did_not_change_too(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("Shop.java"), "\nclass Shop {}\n").unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("ctrl-shift-f");
+    program.cx.update(|window, cx| window.input("shop", cx));
+    program.press("enter");
+
+    program.wait_for("the place", |window, _| {
+        window.try_find("close-peek").is_some()
+    });
+    // The first one closes the search.
+    program.press("escape");
+    program.wait_for("the closed search", |window, _| {
+        window.try_find("close-search").is_none()
+    });
+    program.press("escape");
+    program.wait_for("the closed list", |window, _| {
+        window.try_find("close-peek").is_none()
+    });
 }
 
 #[gpui_kit::test]
@@ -1131,6 +1415,43 @@ fn f8_goes_to_the_review_that_waits_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn f8_goes_to_every_answer_in_a_review_before_it_goes_on(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        for (id, path) in [(1, "notes.txt"), (2, "notes.txt")] {
+            let comment = NewComment {
+                commit: "abc123",
+                branch: Some("first"),
+                about: &About::File(path.to_owned()),
+                text: "Why?",
+                is_held: false,
+            };
+            store.add(&key_of(&first), &comment).unwrap();
+            let answer = NewAnswer::new("Because", false);
+            store.resolve(&key_of(&first), id, &answer).unwrap();
+        }
+    });
+    let answered =
+        |program: &mut Program| program.on_screen(|review, cx| review.count_comments(cx));
+    program.wait_until("the answers", |program| answered(program).answered == 2);
+    program.open(&second);
+
+    program.press("f8");
+    program.wait_until("the review", |program| program.shown_tab() == Some(0));
+    let seen =
+        |program: &mut Program| program.on_screen(|review, cx| review.has_seen_answer(1, cx));
+    program.wait_until("the first answer", |program| seen(program));
+    program.press("f8");
+    program.cx.run_until_parked();
+
+    assert_eq!(program.shown_tab(), Some(0));
+    assert!(!seen(&mut program));
+}
+
+#[gpui_kit::test]
 fn nothing_is_told_by_the_system_after_the_user_turned_it_off(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     cx.update(|cx| cx.set_app_identity("offleash", "Offleash"));
@@ -1215,13 +1536,34 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
     program.open(&worktree);
     program.press("alt-down");
-    program.press("alt-down");
     let node = "part shop.tscn Shop:3";
     program.wait_for(node, |window, _| window.try_find(node).is_some());
 
     program.click(node);
 
     assert_eq!(program.shown_paths(), ["shop.tscn"]);
+}
+
+#[gpui_kit::test]
+fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    run_slow_work(|| settings.trust_repository(Path::new("shop")).unwrap());
+    let trusted = || run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
+    assert_eq!(trusted(), [Path::new("shop")]);
+
+    program.click("settings");
+    let first = ("take-back-trust", 0_usize);
+    program.wait_for("the trusted repository", |window, _| {
+        window.try_find(first).is_some()
+    });
+    program.click(first);
+    program.wait_for("the empty list", |window, _| {
+        window.try_find(first).is_none()
+    });
+
+    assert!(trusted().is_empty());
 }
 
 #[gpui_kit::test]
@@ -1288,7 +1630,7 @@ fn pages_of_an_app_are_only_shown_after_the_user_says_yes(cx: &mut TestAppContex
     assert!(!program.shows("render once pages"));
 }
 
-/// Git is on every PC that runs the tests. It is a server, and a browser that only writes a file.
+/// Git is on every PC that runs the tests. It is a server that nobody asks anything, because the address is a page itself.
 #[gpui_kit::test]
 fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     let worktree = worktree_with_a_model();
@@ -1296,11 +1638,8 @@ fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     settings["rendering"]["web"]["apps"] = json!([{
         "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
         "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"], "environment": {},
-        "address": "http://localhost:5173", "pages": ["/"],
+        "address": "data:text/html,shop", "pages": ["/"],
     }]);
-    settings["rendering"]["web"]["browsers"] = json!(["git"]);
-    let look = "alias.look=!f() { echo picture > \"$1\"; }; f";
-    settings["rendering"]["web"]["pictureArguments"] = json!(["-c", look, "look", "{picture}"]);
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
@@ -1347,9 +1686,20 @@ fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
     program.click("ask-for-summary");
 
     program.wait_for("asking once", |window, _| !can_ask(window));
-    let store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
-    let comments = run_slow_work(|| store.read(&key_of(&worktree)).unwrap());
+    let mut store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
+    let key = key_of(&worktree);
+    let comments = run_slow_work(|| store.read(&key).unwrap());
     assert!(comments[0].text.contains("set_summary"));
+
+    // The request is of no use to the user once there is a summary.
+    save(&program, "Short");
+    run_slow_work(|| {
+        let answer = NewAnswer::new("Done", false);
+        store.resolve(&key, comments[0].id, &answer).unwrap();
+    });
+    program.wait_until("the closed request", |_| {
+        run_slow_work(|| store.read_all(&key).unwrap()[0].is_closed)
+    });
 }
 
 #[gpui_kit::test]
@@ -1505,7 +1855,7 @@ impl<'a> Program<'a> {
         assert!(self.is_writing());
     }
 
-    fn click(&mut self, id: &'static str) {
+    fn click(&mut self, id: impl Into<ElementId>) {
         self.cx.update(|window, cx| {
             window.render_frame(cx);
             window.click(id, cx);
@@ -1598,6 +1948,13 @@ impl<'a> Program<'a> {
         }
     }
 
+    fn shown_review(&mut self) -> Entity<Review> {
+        self.cx.update(|_, cx| {
+            let tabs = &self.shell.read(cx).tabs;
+            tabs.reviews()[tabs.shown().unwrap()].review.clone()
+        })
+    }
+
     fn on_screen<Answer>(&mut self, read: impl FnOnce(&Review, &App) -> Answer) -> Answer {
         self.cx.update(|_, cx| {
             let tabs = &self.shell.read(cx).tabs;
@@ -1632,6 +1989,15 @@ impl<'a> Program<'a> {
         let progress = run_slow_work(|| read_progress(self.data.path()).unwrap());
         let (progress, _) = progress.get(&key)?;
         Some((progress.reviewed, progress.files))
+    }
+
+    fn reviewed_paths(&self) -> Vec<String> {
+        run_slow_work(|| {
+            let database = Connection::open(self.data.path().join("offleash.db")).unwrap();
+            let mut paths = database.prepare("SELECT path FROM reviewed_files").unwrap();
+            let paths = paths.query_map([], |row| row.get(0)).unwrap();
+            paths.collect::<rusqlite::Result<_>>().unwrap()
+        })
     }
 
     fn wait_for_progress(&mut self, worktree: &TempDir, branch: &str) -> (usize, usize) {

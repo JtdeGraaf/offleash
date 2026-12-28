@@ -7,14 +7,16 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter,
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
-use offleash_core::comments::{About, Comment, CommentCounts, CommentError, Side};
+use offleash_core::comments::{
+    About, AnswerOrder, Comment, CommentCounts, CommentError, PagePlace, Side, find_next_answer,
+};
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
@@ -34,6 +36,9 @@ use crate::time::text_for_age;
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
 const DISCUSSION_ID: &str = "discussion";
+
+/// The text field grows with its text up to here, and scrolls after that.
+const MOST_LINES_IN_FIELD: usize = 8;
 
 /// The comments on the worktree of a review.
 pub struct Comments {
@@ -70,7 +75,7 @@ struct SavedComment {
 struct Draft {
     about: ShownAbout,
     purpose: Purpose,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     is_saving: bool,
     /// The next cancel throws the text away. Starts again with every change of the text, like the one below.
     has_tried_to_cancel: bool,
@@ -187,6 +192,7 @@ impl Comments {
         let place = match self.draft_about()? {
             ShownAbout::Everything => t!("comment.on_everything").to_string(),
             ShownAbout::File(path) => path.to_string(),
+            ShownAbout::Page(place) => format!("{} {}", text_for_page(place), place.element),
             ShownAbout::Line(line) => {
                 format!("{}:{}", line.position.path(), line.position.line())
             }
@@ -244,6 +250,10 @@ impl Comments {
 
     pub fn find(&self, id: i64) -> Option<&Comment> {
         self.history.iter().find(|comment| comment.id == id)
+    }
+
+    pub fn find_next_answer(&self, after: Option<AnswerOrder>) -> Option<i64> {
+        find_next_answer(&self.history, after)
     }
 
     /// The answers in which an agent asks for a decision. The ones on all changes are on the start page already.
@@ -347,9 +357,9 @@ impl Comments {
                 };
                 let first = position(range.side(), range.start());
                 let last = position(range.end_side(), range.end());
-                let line = CommentedLine::at(last, state.read(cx).files()).starting_at(&first);
+                let files = state.read(cx).files().to_vec();
                 started.update(cx, |comments, cx| {
-                    comments.start(ShownAbout::Line(line), Purpose::New, window, cx)
+                    comments.start_on_lines(&first, last, &files, window, cx);
                 });
             })
             .render_annotation(move |annotation, _, cx| {
@@ -402,7 +412,7 @@ impl Comments {
         let draft = self.draft_about().map(|about| (DRAFT_ID.into(), about));
         saved
             .chain(draft)
-            .filter(|(_, about)| matches!(about, ShownAbout::Everything))
+            .filter(|(_, about)| matches!(about, ShownAbout::Everything | ShownAbout::Page(_)))
             .map(|(id, _)| self.show(&id, cx))
             .collect()
     }
@@ -472,14 +482,15 @@ impl Comments {
         }
     }
 
-    pub fn start_at(
+    pub fn start_on_lines(
         &mut self,
-        line: DiffLinePosition,
+        first: &DiffLinePosition,
+        last: DiffLinePosition,
         files: &[DiffFile],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let line = CommentedLine::at(line, files);
+        let line = CommentedLine::at(last, files).starting_at(first);
         self.start(ShownAbout::Line(line), Purpose::New, window, cx);
     }
 
@@ -494,6 +505,21 @@ impl Comments {
 
     pub fn start_on_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start(ShownAbout::Everything, Purpose::New, window, cx);
+    }
+
+    /// With text that the user can still change.
+    pub fn start_with_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let is_writing = self.is_writing(cx);
+        self.start_on_everything(window, cx);
+        if let Some(draft) = self.draft.as_ref().filter(|_| !is_writing) {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+    }
+
+    pub fn start_on_page(&mut self, place: PagePlace, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(ShownAbout::Page(place), Purpose::New, window, cx);
     }
 
     fn reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -542,8 +568,11 @@ impl Comments {
         }
 
         let input = cx.new(|cx| {
-            let input = InputState::new(window, cx);
-            input.placeholder(t!("comment.placeholder").to_string())
+            let input = TextareaState::new(window, cx);
+            input
+                .auto_grow(1, MOST_LINES_IN_FIELD)
+                .submit_on_enter(true)
+                .placeholder(t!("comment.placeholder").to_string())
         });
         input.update(cx, |input, cx| {
             if let Purpose::Edit { text_before, .. } = &purpose {
@@ -594,14 +623,25 @@ impl Comments {
         );
     }
 
-    /// Sends a comment on all changes for the user, without the text field.
+    /// Asks an agent for something that changes no code, for the user and without the text field.
     pub fn send(&self, text: String, cx: &mut Context<Self>) {
-        let starts_work = !self.has_agent_work();
         self.change_saved(
             move |saved_in| saved_in.add(&About::Everything, &text, false),
-            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
+            |_, _, _| {},
             cx,
         );
+    }
+
+    /// Closes what the user asked with a button, once it is done. Its text is for the agent.
+    pub fn close_done(&self, request: &str, cx: &mut Context<Self>) {
+        let done = |one: &&Comment| {
+            one.text == request && !one.is_closed && one.handled_at.is_some() && !one.needs_user
+        };
+        let mut here = self.history.iter().filter(|one| self.code.has(one));
+        if let Some(id) = here.find(done).map(|one| one.id) {
+            let close = move |saved_in: &mut SavedIn| saved_in.store.close(id);
+            self.change_saved(close, |_, _, _| {}, cx);
+        }
     }
 
     /// Whether an agent still has to do this.
@@ -611,7 +651,9 @@ impl Comments {
     }
 
     pub fn send_held(&self, cx: &mut Context<Self>) {
-        let starts_work = !self.has_agent_work();
+        let mut held = self.history.iter().filter(|comment| comment.is_held);
+        let has_new = held.any(|comment| comment.earlier.is_empty());
+        let starts_work = has_new && !self.has_agent_work();
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
             move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
@@ -665,8 +707,9 @@ impl Comments {
 
         draft.is_saving = true;
         let (purpose, about) = (draft.purpose.clone(), draft.about.to_save());
-        let is_sent =
-            !is_held && self.pull_request.is_none() && !matches!(purpose, Purpose::Edit { .. });
+        // A reply goes on with what the agent did, which the user may not have read yet.
+        let is_new = matches!(purpose, Purpose::New);
+        let is_sent = !is_held && self.pull_request.is_none() && is_new;
         let starts_work = is_sent && !self.has_agent_work();
         self.change_saved(
             move |saved_in| match purpose {
@@ -801,7 +844,7 @@ impl Comments {
                     comments.cancel(cx);
                 }
             }))
-            .child(Input::new(&draft.input).disabled(draft.is_saving))
+            .child(Textarea::new(&draft.input).disabled(draft.is_saving))
             .child(
                 div()
                     .flex()
@@ -863,6 +906,16 @@ impl RenderOnce for CommentsOnEverything {
     }
 }
 
+/// The page, which version of it, and how wide it was.
+pub fn text_for_page(place: &PagePlace) -> String {
+    let version = match place.side {
+        Side::Old => t!("preview.before"),
+        Side::New => t!("preview.now"),
+    };
+    let width = t!("comment.page_width", width = place.width);
+    format!("{} · {version} · {width}", place.page)
+}
+
 /// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.
 pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx: &App) -> Div {
     let (text, needs_user) = text_for_status(comment, session);
@@ -871,7 +924,32 @@ pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx
     } else {
         cx.theme().muted_foreground
     };
-    div().flex_1().min_w_0().text_color(color).child(text)
+    let copy = waits_for_a_word(comment, session).then(|| {
+        let request = t!("comment.request").to_string();
+        Button::new(("copy-request", comment.id as usize))
+            .link()
+            .xsmall()
+            .label(t!("comment.copy_request").to_string())
+            .tooltip(request.clone())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(request.clone()));
+            })
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_1()
+        .min_w_0()
+        .gap_x_2()
+        .child(div().min_w_0().text_color(color).child(text))
+        .children(copy)
+}
+
+/// No agent will look at it by itself, or Offleash can't know whether one does.
+fn waits_for_a_word(comment: &Comment, session: Option<SessionStatus>) -> bool {
+    comment.can_be_edited()
+        && !comment.is_held
+        && matches!(session, None | Some(SessionStatus::Stopped))
 }
 
 /// Also says whether it needs the user. `session` is what the one that gets the comment does.
@@ -887,6 +965,7 @@ fn text_for_status(comment: &Comment, session: Option<SessionStatus>) -> (String
         (None, Some(sent_at), _) => (t!("comment.seen", age = age(sent_at)), false),
         (None, None, Some(SessionStatus::Stopped)) => (t!("comment.agent_stopped"), true),
         (None, None, Some(SessionStatus::Closed)) => (t!("comment.session_closed"), true),
+        (None, None, None) => (t!("comment.ask_agent"), false),
         (None, None, _) => (t!("comment.not_seen"), false),
     };
     (text.to_string(), needs_user)
@@ -995,16 +1074,19 @@ fn show_saved(
     let place = place.filter(|place| place.lines_above > 0);
     let lines = place.map(|place| {
         let first = place.line.saturating_sub(place.lines_above).max(1);
-        let text = t!("comment.lines", first = first, last = place.line);
-        div()
-            .text_color(cx.theme().muted_foreground)
-            .child(text.to_string())
+        t!("comment.lines", first = first, last = place.line).to_string()
+    });
+    let page = comment.about.page();
+    let page = page.map(|place| format!("{} {}", text_for_page(place), place.element));
+    let place = lines.or(page).map(|text| {
+        let quiet = cx.theme().muted_foreground;
+        div().truncate().text_color(quiet).child(text)
     });
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .children(lines)
+        .children(place)
         .children(show_conversation(
             comment,
             |answer| show_places(id, &saved.places, answer, cx),
@@ -1097,7 +1179,7 @@ mod tests {
         let doubted = comment(now, now, false, true);
 
         for (comment, session, text, needs_user) in [
-            (&new, None, "Not seen by an agent yet", false),
+            (&new, None, &*t!("comment.ask_agent"), false),
             (
                 &new,
                 Some(SessionStatus::Waiting),
@@ -1129,6 +1211,11 @@ mod tests {
             let shown = text_for_status(comment, session);
             assert_eq!(shown, (text.to_owned(), needs_user));
         }
+        assert!(waits_for_a_word(&new, None));
+        assert!(waits_for_a_word(&new, Some(SessionStatus::Stopped)));
+        assert!(!waits_for_a_word(&new, Some(SessionStatus::Waiting)));
+        assert!(!waits_for_a_word(&held, None));
+        assert!(!waits_for_a_word(&seen, None));
     }
 
     #[gpui_kit::test]
@@ -1281,7 +1368,9 @@ mod tests {
     fn start_draft(comments: &Entity<Comments>, cx: &mut VisualTestContext) {
         let line = DiffLinePosition::new("a.txt", DiffSide::Modified, 1);
         cx.update(|window, cx| {
-            comments.update(cx, |comments, cx| comments.start_at(line, &[], window, cx));
+            comments.update(cx, |comments, cx| {
+                comments.start_on_lines(&line, line.clone(), &[], window, cx)
+            });
         });
     }
 

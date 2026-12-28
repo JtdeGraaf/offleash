@@ -2,13 +2,8 @@
 //!
 //! A renderer is only data: a program and what to ask it, under `rendering` in the settings.
 
-pub mod copies;
 mod job;
-mod programs;
 mod renderer;
-mod running;
-mod server;
-pub mod web;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,13 +15,13 @@ use tempfile::TempDir;
 use thiserror::Error;
 
 use crate::changes::FileChange;
-use crate::git::GitError;
-use crate::previews::Picture;
-use crate::rendering::copies::{Copy, CopyError, Part};
+use crate::previews::{Picture, Rendered};
 use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
+use crate::running::RunningError;
+use crate::running::copies::{Copy, Part};
 use crate::settings::{RendererSettings, RenderingSettings};
-use crate::trust::{Trust, TrustError, find_trust};
+use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
 
 /// What some programs need to know how to make a picture.
@@ -39,39 +34,15 @@ const LONGEST_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 #[derive(Debug, Error)]
 pub enum RenderingError {
     #[error(transparent)]
-    Trust(#[from] TrustError),
-    #[error("{0} was not found on this PC")]
-    NotInstalled(String),
+    Running(RunningError),
     #[error("there is no {0} in a folder above the file")]
     NoProject(String),
-    #[error(transparent)]
-    Copy(#[from] CopyError),
-    #[error("the folder for the pictures could not be made: {0}")]
-    Folder(#[source] io::Error),
-    #[error("{0} failed: {1}")]
-    Failed(String, String),
-    #[error("{0} was not ready after {1} seconds")]
-    TooSlow(String, u64),
 }
 
-impl From<GitError> for RenderingError {
-    fn from(error: GitError) -> Self {
-        Self::Copy(error.into())
-    }
-}
-
-/// What a changed file looks like.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rendered {
-    /// Null for a new file.
-    pub before: Option<Picture>,
-    /// Null for a deleted file.
-    pub now: Option<Picture>,
-}
-
-impl Rendered {
-    pub fn looks_the_same(&self) -> bool {
-        self.before == self.now
+/// Everything that can go wrong with a program, such as with the copy it gets.
+impl<E: Into<RunningError>> From<E> for RenderingError {
+    fn from(error: E) -> Self {
+        Self::Running(error.into())
     }
 }
 
@@ -91,26 +62,6 @@ pub fn find_renderer<'a>(
     let mut renderers = settings.renderers.iter();
     let found = renderers.find(|(_, one)| one.is_on && one.files.is_match(path))?;
     Some((found.0, found.1))
-}
-
-/// What the user has to say yes to first. Asked each time, because others can add work to a review while it is open.
-fn find_missing_trust(
-    code: Compared,
-    data_folder: &Path,
-    settings: &RenderingSettings,
-    allowed: Option<Trust>,
-) -> Result<Option<Trust>, TrustError> {
-    let trust = find_trust(code, data_folder, &settings.trusted_repositories)?;
-    Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
-}
-
-/// The version that `code` is compared with. Null when there is none.
-fn find_before(code: Compared) -> Result<Option<Version>, GitError> {
-    let start = code.find_start()?;
-    Ok(start.map(|commit| Version::Branch {
-        name: code.base.to_owned(),
-        commit,
-    }))
 }
 
 /// Copies and pictures of one review. They are deleted together with this.
@@ -152,11 +103,11 @@ impl Renderings {
         let Some((name, own_settings)) = find_renderer(&change.path, settings) else {
             return Ok(Answer::NoRenderer);
         };
-        if let Some(trust) = find_missing_trust(code, data_folder, settings, allowed)? {
+        if let Some(trust) = find_missing_trust(code, data_folder, allowed)? {
             return Ok(Answer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
-        let before = match find_before(code)? {
+        let before = match code.find_before()? {
             Some(start) => self.render_one(code.root, &start, &change.old_path(), &renderer)?,
             None => None,
         };
@@ -223,7 +174,7 @@ impl Renderings {
             SCRIPTS.extract(folder.path())?;
             Ok(folder)
         };
-        let folder = self.folder.insert(make().map_err(RenderingError::Folder)?);
+        let folder = self.folder.insert(make().map_err(RunningError::Folder)?);
         Ok(folder.path().to_owned())
     }
 }

@@ -1,16 +1,23 @@
+//! These need a browser that is on this PC, as the pull request checks have.
+
 mod repository;
 
-use std::fs;
-use std::net::TcpStream;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::thread;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
 
-use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::web::{PagesAnswer, WebApps, find_web_app};
+use offleash_core::running::RunningError;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
+use offleash_core::web_apps::live::{Listener, LiveEvent};
+use offleash_core::web_apps::{
+    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
+    find_web_app,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -19,7 +26,57 @@ use repository::{commit, run_git, worktree_with_one_commit};
 /// The system stops them just after it was asked.
 const LONGEST_STOP: Duration = Duration::from_secs(5);
 
-/// Git is on every PC that runs the tests, and it can also be a server. As a browser it writes what it was asked.
+/// A small PC is too busy to answer in time when every test has browsers at once.
+static ONE_TEST: Mutex<()> = Mutex::new(());
+
+const PORT: &str = "TEST_PORT";
+
+/// Not a test, but the web app of the tests. It shows `tall.txt` at `/tall`, or else `page.txt`. `/gone` is an error,
+/// `/never` never answers, and `/stop` stops it.
+#[test]
+#[ignore = "the tests start it themselves"]
+fn serve() {
+    let Ok(port) = env::var(PORT) else {
+        return;
+    };
+    fs::write("node_modules/port.txt", &port).unwrap();
+    let server = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    for visitor in server.incoming() {
+        thread::spawn(|| answer(visitor.unwrap()));
+    }
+}
+
+fn answer(mut visitor: TcpStream) {
+    let lines = BufReader::new(visitor.try_clone().unwrap()).lines();
+    let asked: Vec<String> = lines
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let asked = asked.join("\n").to_lowercase();
+    if asked.starts_with("get /stop ") {
+        process::exit(0);
+    }
+    if asked.starts_with("get /never ") {
+        thread::sleep(Duration::from_secs(600));
+    }
+    let is_right = asked.contains("host: localhost:5173");
+    let name = asked.split([' ', '/']).nth(2).unwrap_or_default();
+    let page = fs::read_to_string(format!("{name}.txt"));
+    let page = page.unwrap_or_else(|_| fs::read_to_string("page.txt").unwrap());
+    let page = if is_right { &page } else { "another address" };
+    let status = if name == "gone" {
+        "404 Not Found"
+    } else {
+        "200 OK"
+    };
+    // The browser can be gone already.
+    let _ = write!(
+        visitor,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    );
+}
+
 #[test]
 fn both_versions_run_at_the_same_address() {
     let worktree = worktree_with_an_app();
@@ -34,15 +91,8 @@ fn both_versions_run_at_the_same_address() {
     };
     let names: Vec<&str> = pages.iter().map(|page| page.page.as_str()).collect();
     assert_eq!(names, ["/", "/settings"]);
-    let rendered = &pages[1].rendered;
-    let asked = |picture: &Option<_>| {
-        let picture: &offleash_core::previews::Picture = picture.as_ref().unwrap();
-        let text = String::from_utf8(picture.content.clone()).unwrap();
-        let (address, server) = text.trim().split_once(' ').unwrap();
-        assert_eq!(address, "http://localhost:5173/settings");
-        server.to_owned()
-    };
-    let servers = [asked(&rendered.before), asked(&rendered.now)];
+    assert!(pages.iter().all(|page| !page.rendered.looks_the_same()));
+    let servers = servers_in(data.path());
     assert_ne!(servers[0], servers[1]);
     assert!(
         servers
@@ -51,37 +101,218 @@ fn both_versions_run_at_the_same_address() {
     );
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
 
-    apps.stop();
+    apps.stop(UsedBy(1));
     let is_stopped = |server: &String| TcpStream::connect(server).is_err();
     wait_until(|| servers.iter().all(is_stopped));
+}
+
+#[test]
+fn an_app_runs_for_one_review_at_a_time() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let beside = data.path().join("beside");
+    let add = ["worktree", "add", "--quiet", "-b", "more", "--"];
+    run_git(root, &[&add[..], &[beside.to_str().unwrap()]].concat());
+    fs::write(beside.join("web/page.txt"), "other").unwrap();
+    let settings = settings_with(&app_in(root));
+    let (first, second) = (UsedBy(1), UsedBy(2));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    let page = AskedPage {
+        page: "/".to_owned(),
+        sharpness: 1.,
+    };
+    let (before, _) = mpsc::channel();
+    let (now, events) = mpsc::channel();
+    // The test can be over.
+    let listeners: Sides<Listener> = Sides {
+        before: Box::new(move |event| before.send(event).unwrap_or_default()),
+        now: Box::new(move |event| now.send(event).unwrap_or_default()),
+    };
+    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let opened = apps.open_live(
+        app_in_review(first, root, &settings, allowed),
+        &page,
+        listeners,
+    );
+    drop(turn);
+    assert!(matches!(opened, Ok(LiveAnswer::Opened(_))));
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
+    let lost = servers_in(data.path());
+
+    render_for(second, &mut apps, &beside, &settings, allowed).unwrap();
+
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["old", "other"]);
+    let mut events = events.iter();
+    assert!(events.any(|event| matches!(event, LiveEvent::Ended)));
+    let servers = servers_in(data.path());
+
+    wait_until(|| {
+        lost.iter()
+            .all(|server| TcpStream::connect(server).is_err())
+    });
+    apps.stop(first);
+    let is_running = |server: &String| TcpStream::connect(server).is_ok();
+    assert!(servers.iter().all(is_running));
+}
+
+#[test]
+fn a_page_tells_why_its_picture_can_be_of_something_else() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let write = |name: &str, page: &str| fs::write(root.join("web").join(name), page).unwrap();
+    write(
+        "cart.txt",
+        "<script>location.replace('/login?next=cart')</script>",
+    );
+    write("broken.txt", "<script>throw new Error('no cart')</script>");
+    write(
+        "fine.txt",
+        "<script>history.replaceState(null, '', '/fine/?tab=1')</script>",
+    );
+    commit(root);
+    run_git(root, &["branch", "--force", "main"]);
+    write("fine.txt", "<script>throw 'only now'</script>");
+    let mut app = app_in(root);
+    app["pages"] = json!(["/cart", "/gone", "/broken", "/fine"]);
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let settings = settings_with(&app);
+    let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+
+    let PagesAnswer::Rendered(pages) = pages else {
+        panic!("it needs no more trust");
+    };
+    let both = |problem: PageProblem| (Some(problem.clone()), Some(problem));
+    let problems = pages
+        .into_iter()
+        .map(|page| (page.problems.before, page.problems.now));
+    assert_eq!(
+        problems.collect::<Vec<_>>(),
+        [
+            both(PageProblem::WentTo("/login".to_owned())),
+            both(PageProblem::Status(404)),
+            both(PageProblem::Error("Error: no cart".to_owned())),
+            (None, Some(PageProblem::Error("only now".to_owned()))),
+        ]
+    );
+}
+
+#[test]
+fn a_page_that_is_never_ready_does_not_hide_the_others() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut app = app_in(root);
+    app["pages"] = json!(["/never", "/"]);
+    let mut settings = settings_with(&app);
+    settings.rendering.longest_seconds = 15;
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+
+    let PagesAnswer::Rendered(pages) = pages else {
+        panic!("it needs no more trust");
+    };
+    let never = Some(PageProblem::NeverReady(15));
+    assert!(pages[0].rendered.now.is_none());
+    assert_eq!(pages[0].problems.before, never);
+    assert_eq!(pages[0].problems.now, never);
+    assert!(pages[1].rendered.now.is_some());
+    assert_eq!(pages[1].problems.now, None);
+}
+
+#[test]
+fn a_whole_page_is_compared() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let write = |end: &str| {
+        let write = |name: &str, page: &str| {
+            fs::write(root.join("web").join(name), page.replace("{end}", end)).unwrap();
+        };
+        write("tall.txt", "<body><p style='height: 3000px'>Top</p>{end}");
+        write(
+            "inside.txt",
+            "<div style='height: 100vh; overflow: auto'><p style='height: 3000px'>Top</p>{end}</div>",
+        );
+        // The end only appears after scrolling to it, and the line at the top never stops moving.
+        write(
+            "later.txt",
+            "<style>@keyframes turn { to { rotate: 360deg } }</style>
+             <hr style='width: 90px; animation: turn 1s infinite'><p style='height: 3000px'>Top</p>
+             <b id=mark>End</b><i id=late hidden>{end}</i>
+             <script>
+               new IntersectionObserver(([seen]) => { if (seen.isIntersecting) late.hidden = false }).observe(mark)
+             </script>",
+        );
+    };
+    write("old");
+    commit(root);
+    run_git(root, &["branch", "--force", "main"]);
+    let mut app = app_in(root);
+    app["pages"] = json!(["/tall", "/inside", "/later"]);
+    let settings = settings_with(&app);
+    let mut apps = WebApps::new(data.path().to_owned());
+    let mut look = || {
+        let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+        let PagesAnswer::Rendered(pages) = pages else {
+            panic!("it needs no more trust");
+        };
+        let pages = pages.into_iter();
+        let tops = pages.map(|page| (!page.rendered.looks_the_same()).then_some(page.top));
+        tops.collect::<Vec<_>>()
+    };
+
+    write("new");
+    let tops = look();
+    let is_low = |top: &Option<usize>| top.is_some_and(|top| (2500..3000).contains(&top));
+    assert!(tops.iter().all(is_low), "{tops:?}");
+
+    write("old<!-- nobody sees this -->");
+    assert_eq!(look(), [None; 3]);
 }
 
 #[test]
 fn a_server_that_stopped_by_itself_starts_again() {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
-    let stop = data.path().join("stop");
-    let path = stop.to_string_lossy().replace('\\', "/");
-    let serve = format!(
-        "alias.serve=!f() {{ \"$(git --exec-path)/git-daemon\" --listen=127.0.0.1 --port=$1 & \
-         until [ -e '{path}' ]; do sleep 0.1; done; kill $!; }}; f"
-    );
-    let mut app = app_in(root);
-    app["start"] = json!(["git", "-c", serve, "serve", "{port}"]);
-    let settings = settings_with(&app);
+    let settings = settings_with(&app_in(root));
     let mut apps = WebApps::new(data.path().to_owned());
-    let mut find_server = || {
-        let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
-        server_of(&pages)
+    let mut find_servers = || {
+        render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
+        servers_in(data.path())
     };
-    let first = find_server();
-    assert_eq!(find_server(), first);
+    let first = find_servers();
+    assert_eq!(find_servers(), first);
 
-    fs::write(&stop, "").unwrap();
-    wait_until(|| TcpStream::connect(&first).is_err());
-    fs::remove_file(&stop).unwrap();
+    for server in &first {
+        let mut visitor = TcpStream::connect(server).unwrap();
+        visitor.write_all(b"GET /stop HTTP/1.1\r\n\r\n").unwrap();
+        wait_until(|| TcpStream::connect(server).is_err());
+    }
 
-    wait_until(|| find_server() != first);
+    let second = find_servers();
+    assert!(first.iter().all(|server| !second.contains(server)));
+}
+
+#[test]
+fn open_pages_get_the_code_as_it_is_now_unless_another_review_runs() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let settings = settings_with(&app_in(root));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    render(&mut apps, root, &settings, allowed).unwrap();
+    let page = root.join("web/page.txt");
+
+    fs::write(&page, "newer").unwrap();
+    apps.update_live(app_in_review(UsedBy(1), root, &settings, allowed))
+        .unwrap();
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
+
+    fs::write(&page, "of another review").unwrap();
+    apps.update_live(app_in_review(UsedBy(2), root, &settings, allowed))
+        .unwrap();
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
 }
 
 #[test]
@@ -124,7 +355,7 @@ fn an_app_starts_only_after_a_yes_and_tells_why_it_stopped() {
     assert!(!data.path().join("web").exists());
 
     let answer = render(&mut apps, root, &settings, Some(Trust::NotGiven));
-    let Err(RenderingError::Failed(program, reason)) = answer else {
+    let Err(RunningError::Failed(program, reason)) = answer else {
         panic!("it can't start");
     };
     assert_eq!(program, "git");
@@ -135,7 +366,7 @@ fn an_app_starts_only_after_a_yes_and_tells_why_it_stopped() {
 fn an_app_belongs_to_its_repository() {
     let (worktree, other) = (worktree_with_an_app(), worktree_with_one_commit());
     let settings = settings_with(&app_in(worktree.path()));
-    let find = |root| find_web_app(root, &settings.rendering).unwrap();
+    let find = |root| find_web_app(root, &settings.rendering.web).unwrap();
 
     assert_eq!(find(worktree.path()).unwrap().pages, ["/", "/settings"]);
     assert!(find(other.path()).is_none());
@@ -149,14 +380,10 @@ fn wait_until(mut is_so: impl FnMut() -> bool) {
     }
 }
 
-/// Where the browser was sent for the first page of the version now.
-fn server_of(pages: &PagesAnswer) -> String {
-    let PagesAnswer::Rendered(pages) = pages else {
-        panic!("it needs no more trust");
-    };
-    let picture = pages[0].rendered.now.as_ref().unwrap();
-    let text = String::from_utf8(picture.content.clone()).unwrap();
-    text.trim().split_once(' ').unwrap().1.to_owned()
+/// Of both versions.
+fn servers_in(data_folder: &Path) -> Vec<String> {
+    let ports = read_copies(data_folder, "web/node_modules/port.txt").into_iter();
+    ports.map(|port| format!("127.0.0.1:{port}")).collect()
 }
 
 fn worktree_with_an_app() -> TempDir {
@@ -178,8 +405,8 @@ fn app_in(root: &Path) -> Value {
         "folder": "web",
         "install": ["git", "-c", install, "install"],
         "installWhenChanged": ["package.json"],
-        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"],
-        "environment": {},
+        "start": [env::current_exe().unwrap(), "serve", "--exact", "--ignored"],
+        "environment": { PORT: "{port}" },
         "address": "http://localhost:5173",
         "pages": ["/", "/settings"],
     })
@@ -187,12 +414,7 @@ fn app_in(root: &Path) -> Value {
 
 fn settings_with(app: &Value) -> Settings {
     let data = TempDir::new().unwrap();
-    let look = "alias.look=!f() { echo \"$2 $3\" > \"$1\"; }; f";
-    let own = json!({ "rendering": { "web": {
-        "browsers": ["git"],
-        "pictureArguments": ["-c", look, "look", "{picture}", "{address}", "{server}"],
-        "apps": [app],
-    } } });
+    let own = json!({ "rendering": { "web": { "apps": [app] } } });
     fs::write(data.path().join("settings.json"), own.to_string()).unwrap();
     SettingsFile::in_folder(data.path()).read().unwrap()
 }
@@ -202,15 +424,40 @@ fn render(
     root: &Path,
     settings: &Settings,
     allowed: Option<Trust>,
-) -> Result<PagesAnswer, RenderingError> {
-    let version = Version::Worktree;
-    let code = Compared {
-        root,
-        version: &version,
-        base: "main",
-    };
-    let app = &settings.rendering.web.apps[0];
-    apps.render(code, app, &settings.rendering, allowed)
+) -> Result<PagesAnswer, RunningError> {
+    render_for(UsedBy(1), apps, root, settings, allowed)
+}
+
+fn render_for(
+    used_by: UsedBy,
+    apps: &mut WebApps,
+    root: &Path,
+    settings: &Settings,
+    allowed: Option<Trust>,
+) -> Result<PagesAnswer, RunningError> {
+    // Another test can have failed.
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    apps.render(app_in_review(used_by, root, settings, allowed))
+}
+
+fn app_in_review<'a>(
+    used_by: UsedBy,
+    root: &'a Path,
+    settings: &'a Settings,
+    allowed: Option<Trust>,
+) -> AppInReview<'a> {
+    AppInReview {
+        code: Compared {
+            root,
+            version: &Version::Worktree,
+            base: "main",
+        },
+        app: &settings.rendering.web.apps[0],
+        used_by,
+        settings: &settings.rendering.web,
+        limits: settings.rendering.limits(),
+        allowed,
+    }
 }
 
 /// Of the version before and the one now, in the order of the alphabet.

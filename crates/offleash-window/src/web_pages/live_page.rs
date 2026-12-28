@@ -5,29 +5,42 @@ mod typing;
 
 use std::mem::take;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EventEmitter, FocusHandle, Focusable,
-    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels,
-    Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _,
-    SvgRenderer, Window, canvas, div, img, px, rems,
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EventEmitter,
+    FocusHandle, Focusable, Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, NoAction,
+    ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString,
+    Styled as _, StyledImage as _, SvgRenderer, Task, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
-use offleash_core::rendering::web::elements::{Choices, Pointed, Target};
-use offleash_core::rendering::web::live::{
-    Answerer, Input, Listener, LiveEvent, LivePage, Question, Spot,
+use offleash_core::web_apps::elements::{Pointed, Target};
+use offleash_core::web_apps::live::{
+    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
 };
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
+use crate::web_pages::live_page::asking::OpenList;
 
 const KEY_CONTEXT: &str = "LivePage";
-/// For the bars above the page and the space below it.
-const REST_OF_WINDOW_REMS: f32 = 9.;
+/// While the user drags the edge of the window, the page would only fall behind.
+const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
-const KEYS_FOR_THE_PAGE: [&str; 4] = ["escape", "tab", "shift-tab", "ctrl-f"];
+const KEYS_FOR_THE_PAGE: [&str; 9] = [
+    "escape",
+    "tab",
+    "shift-tab",
+    "ctrl-f",
+    "alt-left",
+    "alt-right",
+    "f5",
+    "ctrl-r",
+    "ctrl-z",
+];
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(KEYS_FOR_THE_PAGE.map(|key| KeyBinding::new(key, NoAction {}, Some(KEY_CONTEXT))));
@@ -37,13 +50,18 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
+    Loading(bool),
+    Failed(String),
+    CanGoBack(bool),
     Question(Question),
     Answered,
     Ended,
     /// What the page did with what the user did, in the same order.
     Did(Did),
     Pointed(Pointed),
+    Picked(String),
     Copied(String),
+    Resized(PageSize),
     /// Whether what the user clicked in the other version is here too.
     Followed(bool),
 }
@@ -55,29 +73,59 @@ pub(super) enum Did {
     Choose(Target, String),
     /// Anything but a click, because that depends on where things are.
     Send(Input),
+    /// Whether it was a yes.
+    Answer(bool),
+    GoBack,
+    Reload,
 }
 
 impl EventEmitter<Did> for ShownPage {}
+
+/// The user wants to load the page again.
+pub(super) struct NewCodeWanted;
+
+impl EventEmitter<NewCodeWanted> for ShownPage {}
+
+/// The user goes on in this version.
+pub(super) struct Used;
+
+impl EventEmitter<Used> for ShownPage {}
+
+/// What the user clicked on to write about it. Null when they changed their mind.
+pub(super) struct Picked(pub(super) Option<String>);
+
+impl EventEmitter<Picked> for ShownPage {}
 
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
     answerer: BackgroundStore<Answerer>,
     /// For what happens on the thread of the page.
     news: Sender<News>,
-    /// The list that is open, and how to find it again.
-    choosing: Option<(Target, Choices)>,
+    choosing: Option<OpenList>,
     question: Option<Question>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
-    /// The user clicked on something in the other version that is not here. What they type is not for this one then.
+    /// The last click in the other version was not done here. What the user types is not for this one then.
     pub(super) is_lost: bool,
     focus: FocusHandle,
     /// Null until the first one.
     picture: Option<Arc<RenderImage>>,
     pub(super) address: SharedString,
+    pub(super) can_go_back: bool,
+    /// The bar above the pages is about this version.
+    pub(super) is_marked: bool,
+    /// The next click is to write about something, so the page doesn't get it.
+    pub(super) picks: bool,
     has_ended: bool,
-    /// Width and height, in its own pixels.
-    size: (usize, usize),
+    is_loading: bool,
+    /// The last error on the page.
+    error: Option<SharedString>,
+    size: PageSize,
+    /// What the page was asked to be. The same as `size` soon after.
+    wanted: PageSize,
+    /// In pixels of the page. Null when it is as wide as the room there is for it.
+    width: Option<usize>,
+    resizing: Option<Task<()>>,
     /// Where it was drawn last.
     bounds: Bounds<Pixels>,
 }
@@ -102,6 +150,8 @@ pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Channel) {
                 News::Picture(picture)
             }
             LiveEvent::Address(address) => News::Address(address),
+            LiveEvent::Loading(is_loading) => News::Loading(is_loading),
+            LiveEvent::Failed(error) => News::Failed(error),
             LiveEvent::Question(question) => News::Question(question),
             LiveEvent::Answered => News::Answered,
             LiveEvent::Ended => News::Ended,
@@ -122,7 +172,7 @@ impl ShownPage {
     pub(super) fn new(
         page: LivePage,
         channel: Channel,
-        size: (usize, usize),
+        size: PageSize,
         cx: &mut Context<Self>,
     ) -> Self {
         let Channel { sender, news } = channel;
@@ -147,8 +197,16 @@ impl ShownPage {
             focus: cx.focus_handle(),
             picture: None,
             address: SharedString::default(),
+            can_go_back: false,
+            is_marked: false,
+            picks: false,
             has_ended: false,
+            is_loading: false,
+            error: None,
             size,
+            wanted: size,
+            width: None,
+            resizing: None,
             bounds: Bounds::default(),
         }
     }
@@ -159,17 +217,30 @@ impl ShownPage {
                 self.forget_picture(cx);
                 self.picture = Some(picture);
             }
-            News::Address(address) => self.address = address.into(),
+            News::Address(address) => {
+                self.address = address.into();
+                self.do_next(|page| Some(News::CanGoBack(page.can_go_back())));
+            }
+            News::Loading(is_loading) => {
+                self.is_loading = is_loading;
+                if is_loading {
+                    self.error = None;
+                }
+            }
+            News::Failed(error) => self.error = Some(error.into()),
+            News::CanGoBack(can_go_back) => self.can_go_back = can_go_back,
             News::Question(question) => self.question = Some(question),
             News::Answered => self.question = None,
             News::Ended => self.has_ended = true,
             News::Did(did) => cx.emit(did),
             News::Pointed(pointed) => match pointed.choices {
-                Some(choices) => self.choosing = Some((pointed.target, choices)),
+                Some(choices) => self.choosing = Some(OpenList::new(pointed.target, choices)),
                 None => cx.emit(Did::Click(pointed.target)),
             },
+            News::Picked(element) => cx.emit(Picked(Some(element))),
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            News::Resized(size) => self.size = size,
             News::Followed(is_here) => self.is_lost = !is_here,
         }
         cx.notify();
@@ -182,12 +253,32 @@ impl ShownPage {
         }
     }
 
-    pub(super) fn go_back(&self) {
-        // It can be the first page, or closed.
-        drop(self.page.run(|page| page.go_back()));
+    /// To another page, in this version only.
+    pub(super) fn go_to(&self, address: String) {
+        if self.question.is_none() {
+            // The page tells what went wrong.
+            drop(self.page.run(move |page| page.go_to(&address)));
+        }
+    }
+
+    /// Does it here, and tells the other version.
+    pub(super) fn do_as_user(&mut self, did: Did, cx: &mut Context<Self>) {
+        if self.question.is_some() {
+            return;
+        }
+        // First the page needs the code as it is now.
+        if matches!(did, Did::Reload) {
+            cx.emit(NewCodeWanted);
+            return;
+        }
+        self.follow(did.clone(), cx);
+        cx.emit(did);
     }
 
     fn send(&self, input: Input) {
+        if self.question.is_some() {
+            return;
+        }
         self.do_next(move |page| {
             page.send(&input);
             // Moving would send the other pointer to places that are something else there.
@@ -212,14 +303,23 @@ impl ShownPage {
     }
 
     /// Does what the user did in the other version.
-    pub(super) fn follow(&self, did: Did) {
+    pub(super) fn follow(&mut self, did: Did, cx: &mut Context<Self>) {
         match did {
+            Did::Answer(is_yes) => self.answer(is_yes, cx),
+            // The page would do it later, after the answer.
+            did if self.question.is_some() => {
+                self.is_lost |= !matches!(did, Did::Send(_));
+                cx.notify();
+            }
             Did::Click(target) => {
                 self.do_next(move |page| Some(News::Followed(page.click_on(&target))));
             }
             Did::Choose(target, text) => {
                 self.do_next(move |page| Some(News::Followed(page.choose(&target, &text))));
             }
+            // It can be the first page, or closed.
+            Did::GoBack => drop(self.page.run(|page| page.go_back())),
+            Did::Reload => drop(self.page.run(|page| page.reload())),
             Did::Send(input) => {
                 let is_typing = matches!(input, Input::Text(_) | Input::Key(_));
                 if !(self.is_lost && is_typing) {
@@ -229,10 +329,39 @@ impl ShownPage {
         }
     }
 
-    /// The page is drawn smaller or larger than it is.
+    pub(super) fn set_width(&mut self, width: Option<usize>, cx: &mut Context<Self>) {
+        self.width = width;
+        cx.notify();
+    }
+
+    /// The page always fills the place it is drawn in.
+    fn fill(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.bounds = bounds;
+        let wanted = size_for(bounds, self.width);
+        if wanted == self.wanted {
+            return;
+        }
+        self.wanted = wanted;
+        self.resizing = Some(cx.spawn(async move |shown, cx| {
+            cx.background_executor().timer(TIME_UNTIL_RESIZE).await;
+            // The page can be closed by now.
+            let _ = shown.update(cx, |shown, _| {
+                shown.do_next(move |page| {
+                    let resized = page.resize(wanted);
+                    resized.is_ok().then_some(News::Resized(wanted))
+                });
+            });
+        }));
+    }
+
+    pub(super) fn page_width(&self) -> usize {
+        self.size.width.round() as usize
+    }
+
+    /// The page is drawn smaller than it is when it is wider than its place.
     fn scale(&self) -> f32 {
         let width = f32::from(self.bounds.size.width).max(1.);
-        self.size.0 as f32 / width
+        self.size.width / width
     }
 
     fn spot(&self, position: Point<Pixels>) -> Spot {
@@ -246,14 +375,19 @@ impl ShownPage {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        cx.emit(Used);
         cx.stop_propagation();
         if self.question.is_some() {
             return;
         }
         self.choosing = None;
+        let (spot, clicks) = (self.spot(event.position), event.click_count);
+        if self.picks {
+            self.do_next(move |page| Some(News::Picked(page.describe(spot))));
+            return;
+        }
         self.is_lost = false;
         self.is_pressed = true;
-        let (spot, clicks) = (self.spot(event.position), event.click_count);
         self.do_next(move |page| page.press(spot, clicks).map(News::Pointed));
     }
 
@@ -276,6 +410,38 @@ impl ShownPage {
     }
 }
 
+fn size_for(bounds: Bounds<Pixels>, width: Option<usize>) -> PageSize {
+    // Zero until it was drawn.
+    let shown = bounds.size.map(|length| f32::from(length).max(1.));
+    let width = width.map_or(shown.width, |width| width as f32);
+    PageSize {
+        width,
+        height: shown.height * width / shown.width,
+    }
+}
+
+impl ShownPage {
+    /// What an empty page doesn't tell. An error matters more than waiting.
+    fn show_state(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let (text, color) = match &self.error {
+            Some(error) => (t!("pages.went_wrong", reason = error), cx.theme().warning),
+            None if self.is_loading => (t!("pages.loading"), cx.theme().muted_foreground),
+            None => return None,
+        };
+        let state = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .px_2()
+            .py_1()
+            .bg(cx.theme().background)
+            .text_color(color)
+            .child(text.to_string());
+        Some(state)
+    }
+}
+
 impl Focusable for ShownPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -283,16 +449,12 @@ impl Focusable for ShownPage {
 }
 
 impl Render for ShownPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ratio = self.size.0 as f32 / self.size.1 as f32;
-        let rest = rems(REST_OF_WINDOW_REMS).to_pixels(window.rem_size());
-        // Scrolling is for the page, so all of it has to be in the window.
-        let highest = window.viewport_size().height - rest;
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = cx.entity();
         let place = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
-                shown.update(cx, |shown, _| shown.bounds = bounds);
+                shown.update(cx, |shown, cx| shown.fill(bounds, cx));
                 let focus = shown.read(cx).focus.clone();
                 let input = ElementInputHandler::new(bounds, shown);
                 window.handle_input(&focus, input, cx);
@@ -313,22 +475,54 @@ impl Render for ShownPage {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .relative()
-            .w_full()
-            .max_w(highest * ratio)
-            .aspect_ratio(ratio)
+            .size_full()
+            .when_some(self.width, |page, width| page.max_w(px(width as f32)))
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(if self.is_marked {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
             .overflow_hidden()
+            .when(self.picks, |page| page.cursor(CursorStyle::Crosshair))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|shown, _, _, cx| {
+                    shown.do_as_user(Did::GoBack, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_move(cx.listener(Self::move_to))
             .on_scroll(cx.listener(Self::scroll))
             .on_key_down(cx.listener(Self::press_key))
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
             .children(self.show_choices(cx))
+            .children(self.show_state(cx))
             .children(self.show_question(cx))
             .children(ended)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::size;
+
+    use super::*;
+
+    #[test]
+    fn a_page_fills_its_place_at_every_width() {
+        let place = Bounds::new(Point::default(), size(px(640.), px(500.)));
+        let size_at = |width| {
+            let PageSize { width, height } = size_for(place, width);
+            (width, height)
+        };
+
+        assert_eq!(size_at(None), (640., 500.));
+        // It is drawn half as large, so there is more to see of it.
+        assert_eq!(size_at(Some(1280)), (1280., 1000.));
     }
 }

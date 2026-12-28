@@ -29,7 +29,9 @@ type Written = (Vec<ArrangedGroup>, Option<Summary>);
 
 impl FromAgent {
     fn read(&self) -> Result<Written, DatabaseError> {
-        let arranged = self.arrangements.read(&self.worktree)?;
+        let arranged = self
+            .arrangements
+            .read(&self.worktree, self.branch.as_deref())?;
         let summary = self
             .summaries
             .read(&self.worktree, self.branch.as_deref())?;
@@ -130,8 +132,11 @@ impl LoadedReview {
         let live = &mut self.live;
         if summary != live.summary {
             live.summary = summary;
+            live.link_summary();
+            self.close_request_for_summary(cx);
             cx.notify();
         }
+        let live = &mut self.live;
         if arranged != live.arranged {
             live.arranged = arranged;
             live.shows_own_groups = false;

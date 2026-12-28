@@ -3,6 +3,109 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-28 · A branch below that goes on is still the one below
+
+A branch stays compared with the one it was made on, when that one gets newer commits. The changes start at the commit where
+they split. Git does not write down which branch a branch was made on, so this counts only when that commit was once the
+last one of the branch below, in git's own history of it on this PC.
+**Why:** the review went on to the branch below that one, and showed its work a second time without a word.
+
+## 2026-12-28 · The groups of an agent belong to a branch
+
+Groups are saved for a worktree and its branch, as the summary and the comments are. After an update, groups that were
+there go to the branch that was on screen last.
+**Why:** an agent that starts the next branch in the same worktree left the old titles and notes on files they are not about.
+
+## 2026-12-28 · Search all files is a list, not a page
+
+Ctrl+Shift+F shows every line with the text in a list below the changes, up to `mostLinesFound`. A click shows the code there.
+Ctrl+F stays about the changes.
+**Why:** "does this exist already?" is a question reviewers of agent code ask all day, and the answer is never in the
+changes. A list keeps their place in the review.
+
+## 2026-12-28 · A merge that stopped halfway is told
+
+A file with a conflict puts the review under "Needs you" when the agent is not working, and the review names the files.
+**Why:** a tester saw `<<<<<<<` as ordinary new code, and the inbox said that all was well.
+
+## 2026-12-27 · The names in a note are links
+
+A note or summary of an agent links to the files, methods and types it names. A word without backticks is only a link when
+it looks like code, and a name that fits more than one place is no link. `set_groups` tells the agent which names it could
+not find.
+**Why:** testers read "look at `find_type_at`" and then had to search for it.
+
+## 2026-12-27 · Files are only read inside the worktree
+
+`disk.rs` in the core reads the files of a worktree. For a link it gives the path the link leads to, as git does, and never
+the file there.
+**Why:** a branch of somebody else can have a link to a private file. Offleash showed what was in it, and an agent could
+be sent there.
+
+## 2026-12-27 · F8 goes through everything before it starts again
+
+F8 goes to every question and answer in the open review first, then to the other reviews that wait, and then to each one
+that is ready. A comment that waits for an agent no longer hides a review with files left to read. When the agent
+stopped before it saw a comment, the review is under "Needs you".
+**Why:** F8 went back and forth between two reviews and never reached a third. Two testers thought they were done.
+
+## 2026-12-27 · Marking as reviewed can be undone
+
+Shift+Alt+Enter marks one file, and Ctrl+Z takes back the last mark. The bar above the code shows how many files it was.
+**Why:** a tester pressed Alt+Enter after a search and marked five files they had never read, without a word about it.
+
+## 2026-12-27 · New code is read with the keys too
+
+F7 also stops at each new method and type when it is at least `linesBetweenStops` lines further. Alt+C always has a line to
+comment on: the change, the search result, or else the first line on screen.
+**Why:** a new file was one change, so F7 skipped all of it. Agents write a lot of new files.
+
+## 2026-12-27 · Types are links too, and a guess says that it is one
+
+A click on a type shows its declaration, and a click on a declaration shows where the type is used. Each language says in
+`symbols.scm` where a type can be mentioned (`@mention`). When only the name of a method fits, Offleash shows the places
+and says it isn't sure, also when there is one.
+**Why:** a tester clicked `problems.is_empty()` and got `Inbox::is_empty`, without a word that it was a guess. Reading new
+code also starts with its types, and those could not be clicked.
+
+## 2026-12-27 · F8 goes to what comes next, also when nobody asks for the user
+
+F8 goes to a question, then to an answer, and then to the next review that is ready. It opens at the comment itself.
+A review that is finished has a button for it.
+**Why:** F8 only knew comments. A tester who had finished one review had to look for the next one in the inbox.
+
+## 2026-12-27 · The agent groups, names and explains its own changes
+
+When an agent opens a review of five files or more, the answer of `open_review` asks it for groups, names and a summary.
+It stops asking when every file has a group. Offleash's own groups are what the user sees until then, or without an agent.
+The user can turn it off, because it costs the agent some work. There is still no AI in the program.
+**Why:** Jan says that ideally an agent groups and names the changes. It could do that already, but only did when Jan
+asked for it. File names say little to someone who doesn't know the code.
+
+## 2026-12-27 · The inbox is in the order of what comes next
+
+Its sections are "Needs you", "Ready to review", "With an agent" and "Nothing to do". `next_step.rs` in the core decides
+which one, and each row says how big the change is before it is opened.
+**Why:** two reviewers could not tell where to start. A finished review nobody had opened was in fourth place.
+
+## 2026-12-27 · A review starts with the code, not with the settings
+
+Changed settings come after the code in the order to read, as on the start page. Tests in a `tests.rs` beside Rust code
+count as tests. The button that asked an agent for a summary now asks for clear groups too.
+**Why:** reviewers of 190 files clicked "Start reviewing" and got an issue template, and then 860 lines of tests. Naming
+groups after their methods instead of their files was tried on two real changes, and gave names such as `render`, `text`
+and `new`.
+
+## 2026-12-27 · Pictures and web pages are parts of their own
+
+Pictures by other programs, such as Godot and Blender, and the pages of web apps each have their own module in the core and
+in the window. They share only how a program is started on a copy (`running.rs`) and the question whether that may
+(`other_programs.rs`). The review gives them what they need and hears back what happened. A test keeps them apart, and no new
+file may add to the type of the review.
+**Why:** Both had grown into the review, so a change to web pages could break pictures, or the review itself. The test for
+circles only looked at modules at the top of a crate, and missed it. They stay in the same program, because plug-ins would need
+a fixed way to talk to each other, and nobody asks for them yet.
+
 ## 2026-12-27 · Pages are used inside Offleash, with the browser of the user
 
 The browser of the user runs without a window. Offleash shows its pictures and passes on clicks and keys. "Do the same in both"

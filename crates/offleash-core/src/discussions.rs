@@ -193,7 +193,8 @@ impl Discussions {
         )?;
         for discussion in discussions {
             let (path, place) = match &discussion.about {
-                About::Everything => (None, None),
+                // Nobody can write one on a page there.
+                About::Everything | About::Page(_) => (None, None),
                 About::File(path) => (Some(path), None),
                 About::Lines(place) => (Some(&place.path), Some(place)),
             };

@@ -1,6 +1,7 @@
 mod repository;
 
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -43,6 +44,23 @@ fn every_piece_of_changed_code_has_one_start() {
         new_line,
     };
     assert_eq!(starts, [start(Side::Old, 1, 1), start(Side::New, 5, 5)]);
+}
+
+#[test]
+fn a_long_piece_of_new_code_also_stops_at_what_it_declares() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    fs::write(folder.join("new.txt"), "line\n".repeat(20)).unwrap();
+    let change = &read(folder, "HEAD").unwrap()[0];
+
+    assert_eq!(change.added_lines(), [Range { start: 1, end: 21 }]);
+    let stops = |declared: &[usize]| -> Vec<usize> {
+        let stops = change.places_to_stop(declared, 5).into_iter();
+        stops.map(|stop| stop.new_line).collect()
+    };
+    assert_eq!(stops(&[]), [1]);
+    // Too close to the start, and too close to the one before it.
+    assert_eq!(stops(&[3, 6, 8, 11, 40]), [1, 6, 11]);
 }
 
 #[test]
@@ -232,6 +250,21 @@ fn read_changes_has_new_files_that_were_never_added() {
         [".gitignore", "a new file.txt", "empty.txt", "logo.png"]
     );
     assert_eq!(changed_lines(&changes), ["+*.log", "+one", "+two"]);
+}
+
+/// Making a link to a file needs extra rights on Windows.
+#[cfg(unix)]
+#[test]
+fn a_new_link_shows_where_it_leads_and_not_the_file_there() {
+    let (worktree, elsewhere) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let secret = elsewhere.path().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    std::os::unix::fs::symlink(&secret, worktree.path().join("link.txt")).unwrap();
+
+    let changes = read(worktree.path(), "HEAD").unwrap();
+
+    let target = secret.to_str().unwrap();
+    assert_eq!(changed_lines(&changes), [format!("+{target}")]);
 }
 
 #[test]

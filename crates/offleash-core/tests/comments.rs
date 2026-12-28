@@ -5,7 +5,7 @@ use std::fs;
 use offleash_core::agent::describe;
 use offleash_core::comments::{
     About, Comment, CommentCounts, CommentError, CommentPlace, CommentStore, Exchange, NewAnswer,
-    NewComment, Side, WorktreeKey,
+    NewComment, PagePlace, Side, WorktreeKey,
 };
 use offleash_core::database::DatabaseError;
 use rusqlite::Connection;
@@ -308,6 +308,39 @@ fn a_comment_can_be_about_a_whole_file_or_everything() {
     );
 }
 
+#[test]
+fn a_comment_can_be_about_a_page_of_the_web_app() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let store = open(&data);
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let button = PagePlace {
+        page: "/cart".to_owned(),
+        side: Side::New,
+        width: 390,
+        element: "<button id=\"buy\">Buy\nnow".to_owned(),
+    };
+    let whole_page = PagePlace {
+        side: Side::Old,
+        element: String::new(),
+        ..button.clone()
+    };
+    let about = [button, whole_page].map(About::Page);
+    for about in &about {
+        store.add(&key, &comment("Too small", about)).unwrap();
+    }
+
+    let comments = store.read(&key).unwrap();
+
+    assert_eq!([0, 1].map(|index| comments[index].about.clone()), about);
+    assert_eq!(
+        describe(&comments, None, None),
+        "Comment 1 on the page /cart of the web app, as it is now, 390 pixels wide\n\
+         Element: <button id=\"buy\">Buy\\nnow\nThe user says: Too small\n\n\
+         Comment 2 on the page /cart of the web app, as it was before the changes, 390 pixels wide\n\
+         The user says: Too small\n\n"
+    );
+}
+
 /// Someone else chose the name of a file, and wrote its code.
 #[test]
 fn a_file_name_or_code_can_not_pose_as_the_user() {
@@ -371,52 +404,6 @@ fn a_closed_comment_keeps_its_answer_in_the_history_but_no_longer_counts() {
     assert!(history[0].is_closed && history[0].handled_at.is_some());
     let counts = store.count_by_worktree().unwrap()[&key];
     assert_eq!((counts.waiting, counts.answered), (1, 1));
-}
-
-#[test]
-fn the_next_review_for_the_user_starts_with_decisions_and_goes_round() {
-    let data = TempDir::new().unwrap();
-    let mut store = open(&data);
-    let worktrees: Vec<TempDir> = (0..4).map(|_| worktree_with_one_commit()).collect();
-    let keys: Vec<WorktreeKey> = worktrees
-        .iter()
-        .map(|worktree| WorktreeKey::find(worktree.path()).unwrap())
-        .collect();
-    for (key, needs_user) in keys.iter().zip([Some(false), None, Some(true), Some(true)]) {
-        add(&store, key, "Why?");
-        if let Some(needs_user) = needs_user {
-            let id = store.read(key).unwrap()[0].id;
-            store
-                .resolve(key, id, &NewAnswer::new("Because", needs_user))
-                .unwrap();
-        }
-    }
-    let next = |current: Option<&WorktreeKey>| store.next_for_user(current).unwrap();
-
-    let first = next(None).unwrap();
-    let second = next(Some(&first)).unwrap();
-    assert!(first != second && keys[2..].contains(&first) && keys[2..].contains(&second));
-    assert_eq!(next(Some(&second)).as_ref(), Some(&keys[0]));
-    assert_eq!(next(Some(&keys[0])).as_ref(), Some(&first));
-    assert_eq!(next(Some(&keys[1])).as_ref(), Some(&first));
-
-    drop(worktrees);
-    assert_eq!(next(None), None);
-}
-
-#[test]
-fn a_review_is_never_the_next_after_itself() {
-    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
-    let key = WorktreeKey::find(worktree.path()).unwrap();
-    let mut store = open(&data);
-    add(&store, &key, "Why?");
-    let id = store.read(&key).unwrap()[0].id;
-    store
-        .resolve(&key, id, &NewAnswer::new("Because", false))
-        .unwrap();
-
-    assert_eq!(store.next_for_user(Some(&key)).unwrap(), None);
-    assert_eq!(store.next_for_user(None).unwrap(), Some(key));
 }
 
 #[test]

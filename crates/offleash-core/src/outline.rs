@@ -9,6 +9,7 @@ use crate::changes::FileChange;
 use crate::comments::Side;
 use crate::index::Index;
 use crate::language::Language;
+use crate::moved::MovedCode;
 use crate::patch::{LineKind, Patch, PatchLine, leave_out_spaces};
 use crate::settings::Settings;
 use crate::symbols::{Method, Type, read_symbols};
@@ -26,18 +27,20 @@ pub struct Declaration {
     pub is_type: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fate {
     New,
     Changed,
     Gone,
+    /// From this file.
+    Moved(String),
 }
 
 impl Declaration {
     pub fn side(&self) -> Side {
         match self.fate {
             Fate::Gone => Side::Old,
-            Fate::New | Fate::Changed => Side::New,
+            Fate::New | Fate::Changed | Fate::Moved(_) => Side::New,
         }
     }
 }
@@ -57,6 +60,36 @@ pub fn outline_changes(
     to_read.collect()
 }
 
+/// Code that went to another place is told once, instead of as gone there and new here.
+pub fn join_moved(outline: &mut HashMap<String, Vec<Declaration>>, moved: &[MovedCode]) {
+    for code in moved {
+        for piece in &code.pieces {
+            let find = |path: &String, fate: Fate, first: usize| -> Vec<Declaration> {
+                let declared = outline.get(path).into_iter().flatten();
+                let lines = first..first + piece.count;
+                let here = declared.filter(|one| one.fate == fate && lines.contains(&one.line));
+                here.cloned().collect()
+            };
+            let gone = find(&code.from_path, Fate::Gone, piece.old_line);
+            let new = find(&code.to_path, Fate::New, piece.new_line);
+            for old in gone {
+                let place = old.line - piece.old_line;
+                let is_same = |one: &&Declaration| one.line - piece.new_line == place;
+                let Some(now) = new.iter().find(is_same) else {
+                    continue;
+                };
+                if let Some(from) = outline.get_mut(&code.from_path) {
+                    from.retain(|one| *one != old);
+                }
+                let to = outline.get_mut(&code.to_path).into_iter().flatten();
+                for one in to.filter(|one| *one == now) {
+                    one.fate = Fate::Moved(code.from_path.clone());
+                }
+            }
+        }
+    }
+}
+
 /// The ones that say most, in the order they were in: types that came or went, then the methods in
 /// which most changed.
 pub fn pick_telling<T>(
@@ -67,7 +100,9 @@ pub fn pick_telling<T>(
     let mut order: Vec<usize> = (0..declarations.len()).collect();
     order.sort_by_key(|&number| {
         let declaration = as_declaration(&declarations[number]);
-        let rank = match (declaration.is_type, declaration.fate) {
+        let rank = match (declaration.is_type, &declaration.fate) {
+            // Nothing new to read.
+            (_, Fate::Moved(_)) => 3,
             (true, Fate::New | Fate::Gone) => 0,
             (false, _) => 1,
             // Only something small, such as a field.

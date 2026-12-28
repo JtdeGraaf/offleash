@@ -28,6 +28,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
+| Pictures by other programs and pages of web apps don't know each other, in the core and in the window | `tests/architecture.rs` |
+| No new file adds to the review itself; something new is a part of its own | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
 | A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
@@ -94,15 +96,18 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page with `summary.rs` and `outline.rs`, `previews.rs`, `parts.rs` and `rendering.rs` what a file shows besides its lines, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `previews.rs` and `parts.rs` what a file shows besides its lines, `enlarging.rs` a picture on the whole page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
+- **Something new in a review is a part of its own**, outside `review/`. It gets what it needs when it is made, tells what
+  happened with an event, and never knows the review. `rendering.rs` (pictures by other programs), `web_pages.rs` and
+  `comments.rs` work this way. `other_programs.rs` asks once whether other programs may open the code, for all parts.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
   of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
 - "Since your comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
   was when the user sent a comment. Another comment replaces that only when the agent has none left to do, or the first
-  fix would disappear from the page.
+  fix would disappear from the page. A reply never replaces it, and neither does asking for a summary.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
   there is no such line, such as for a file from the explorer. Comments and AI tools go to the group of the file.
 - A picture, or what changed in a scene, is shown under the header of its file. See [File types](#file-types).
@@ -135,33 +140,53 @@ the compiler tells where the window has to draw it.
 ## Pictures made by other programs
 
 Blender, Godot and a browser can show how a file looks, before and now. `rendering.rs` in the core runs them, and
-`review/rendering.rs` shows the pictures.
+`rendering.rs` in the window shows the pictures.
 
+- `running.rs` starts programs and servers on a copy of the code, and has the errors of that. It doesn't know what they are for.
 - **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
   ask. The user can add one without code. A program that needs to be told how to make a picture gets a script from
   `renderers/`.
-- **A program only gets a copy.** `rendering/copies.rs` makes one of the old version from git and one of the files on disk,
+- **A program only gets a copy.** `running/copies.rs` makes one of the old version from git and one of the files on disk,
   outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
   left out. The copies go away when the review closes. After a crash, they go away with the first
   picture after a week.
 - **Nothing is opened without a yes of the user.** `trust.rs` is asked before every picture, in the core, so the window can't
   forget it. Trust is for a repository, and is saved in the settings of the user, never in the repository. Work of others, so
-  someone else's pull request or a commit with another email, needs a yes in each review.
+  someone else's pull request or a commit with another email that is not in the main branch yet, needs a yes in each review. That
+  commit can also be in a branch below the one you look at.
 - Trust is what protects the user. Godot runs the scripts of a scene, because without them many scenes are empty. Blender
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
   version don't see each other's saves, and those of the user stay as they are.
-- **A web app runs in two versions at once.** `rendering/web.rs` starts both from a copy, each on its own port. The browser is
+- One picture is made at a time, only for what is on screen. What came from git is made once.
+
+## Pages of web apps
+
+This is apart from the pictures above: neither knows the other, and both use `running.rs`. A test keeps it so. `web_pages.rs`
+in the window shows them: `pictures.rs` on the start page, and `using.rs` and `live_page.rs` a page that the user uses.
+
+- **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
   the same backend.
-- **A page the user can use** runs in a browser without a window. `rendering/web/live.rs` gets its pictures and passes on what
+- **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
-- `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
+- The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
+  to start sending pictures again.
+- **Pictures of pages** come from such a browser too, one for each version (`web_apps/pictures.rs`). The page gets a clock of
+  the browser and its animations are stopped, because two pictures of the same page have to be exactly the same.
+  Two pictures of a sign-in page or of an error are the same too, so each page also tells how it ended (`PageProblem`).
+  `compare.rs` finds the first row that differs, and only the part around it goes to the window.
+- A page can also open in a window of the browser. That is another browser with a copy of the profile, for one version, and it
+  stops with the server of that version.
+- A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
+  in one line, and never tells what was typed in a field.
+- `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
+- An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
+  that asks for it stops the servers and pages of the one before.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
-- One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Comments and AI tools
 

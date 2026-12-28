@@ -208,7 +208,7 @@ fn an_ai_tool_arranges_the_groups() {
         ),
         "Groups saved: 1. Changed files that are not in them: 1."
     );
-    let arranged = "1. (settings)\n   notes.txt\n2. Pages first (arranged by an AI tool)\n   Look at the name\n   src/Store.java\n   src/Page.java\n";
+    let arranged = "1. Pages first (arranged by an AI tool)\n   Look at the name\n   src/Store.java\n   src/Page.java\n2. (settings)\n   notes.txt\n";
     let shown = tool.call("get_groups", &place);
     assert_eq!(shown, arranged);
 
@@ -265,6 +265,31 @@ fn a_mistake_in_the_settings_does_not_stop_comments() {
     let (code, answer) = run_hook(data.path(), &stop(worktree.path()));
 
     assert!(code == 0 && answer.contains("Keep this"), "{answer}");
+}
+
+#[test]
+fn an_ai_tool_is_asked_to_explain_a_large_change_until_it_has_done_so() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let shown = json!({ "folder": folder, "session_name": "Notes" });
+    let names: Vec<String> = (1..=5).map(|number| format!("{number}.txt")).collect();
+    for name in &names[..4] {
+        fs::write(folder.join(name), "new").unwrap();
+    }
+    let answer = tool.call("open_review", &shown);
+    assert_eq!(answer.lines().count(), 1, "{answer}");
+    fs::write(folder.join(&names[4]), "new").unwrap();
+
+    let answer = tool.call("open_review", &shown);
+
+    assert!(answer.contains("5 changed files"), "{answer}");
+    assert!(answer.contains("`set_groups`"), "{answer}");
+    let groups = json!([{ "title": "Take notes", "files": names }]);
+    tool.call("set_groups", &json!({ "folder": folder, "groups": groups }));
+    let answer = tool.call("open_review", &shown);
+    assert_eq!(answer.lines().count(), 1, "{answer}");
 }
 
 #[test]

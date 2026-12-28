@@ -7,8 +7,9 @@ use std::{fs, io};
 use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
-use crate::rendering::programs::find_first;
-use crate::rendering::running::{failed, make_command, run};
+use crate::running::RunningError;
+use crate::running::programs::find_first;
+use crate::running::{failed, make_command, run};
 use crate::settings::{CopiedPart, RendererSettings, RenderingSettings};
 use crate::version::Version;
 
@@ -33,11 +34,11 @@ impl<'a> Renderer<'a> {
         name: &'a str,
         settings: &'a RendererSettings,
         all: &'a RenderingSettings,
-    ) -> Result<Self, RenderingError> {
+    ) -> Result<Self, RunningError> {
         let program = find_first(&settings.programs);
         Ok(Self {
             name,
-            program: program.ok_or_else(|| RenderingError::NotInstalled(name.to_owned()))?,
+            program: program.ok_or_else(|| RunningError::NotInstalled(name.to_owned()))?,
             settings,
             all,
         })
@@ -71,7 +72,7 @@ impl<'a> Renderer<'a> {
         Ok(Folders { copied, project })
     }
 
-    pub fn make_picture(&self, job: &Job) -> Result<Picture, RenderingError> {
+    pub fn make_picture(&self, job: &Job) -> Result<Picture, RunningError> {
         // The one before it.
         let _ = fs::remove_file(&job.picture);
         let said = self.run(&self.settings.arguments, job)?;
@@ -84,7 +85,7 @@ impl<'a> Renderer<'a> {
     }
 
     /// Such as reading a whole project once.
-    pub fn prepare(&self, job: &Job) -> Result<(), RenderingError> {
+    pub fn prepare(&self, job: &Job) -> Result<(), RunningError> {
         if !self.settings.prepare.is_empty() {
             self.run(&self.settings.prepare, job)?;
         }
@@ -92,9 +93,9 @@ impl<'a> Renderer<'a> {
     }
 
     /// What the program says.
-    fn run(&self, arguments: &[String], job: &Job) -> Result<String, RenderingError> {
+    fn run(&self, arguments: &[String], job: &Job) -> Result<String, RunningError> {
         // What an earlier version saved would show up in the picture of the next.
-        make_empty(&job.empty_folder).map_err(RenderingError::Folder)?;
+        make_empty(&job.empty_folder).map_err(RunningError::Folder)?;
         let environment = &self.settings.environment;
         let mut command = make_command(&self.program, arguments, environment, &job.values);
         command.current_dir(&job.project);

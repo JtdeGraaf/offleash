@@ -8,6 +8,7 @@ use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::{AppContext as _, Context, Styled as _};
 use offleash_core::changes::FileChange;
 use offleash_core::commented::CommentedChanges;
+use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -54,6 +55,16 @@ impl LiveChanges {
         Some(&new.change)
     }
 
+    /// Whether the page shows only a part of a file that was never reviewed.
+    pub(super) fn hides_unseen_code(&self, path: &str) -> bool {
+        let is_here = matches!(self.page, Page::SinceComments(_));
+        let shown = self.change_since_comments(path).filter(|_| is_here);
+        let (Some(shown), Some(change)) = (shown, self.find_change(path)) else {
+            return false;
+        };
+        shown.patch != change.patch && self.reviewed.state_of(change) == ReviewState::ToReview
+    }
+
     /// In the order of the changes.
     pub(super) fn files_since_comments(&self) -> Vec<DiffFile> {
         let changes = self.changes.files().iter();
@@ -68,7 +79,16 @@ impl LoadedReview {
     /// The changes are what the comments are about, so what comes after them is new.
     pub(super) fn remember_commented(&mut self, cx: &mut Context<Self>) {
         let live = &mut self.live;
-        let commented = CommentedChanges::new(live.changes.files());
+        let mut commented = CommentedChanges::new(live.changes.files());
+        if let Some(earlier) = &live.since_comments.commented {
+            let unread = live.since_comments.files.keys().filter(|path| {
+                let change = live.find_change(path);
+                change.is_some_and(|change| live.reviewed.state_of(change) != ReviewState::Reviewed)
+            });
+            for path in unread {
+                commented.keep(earlier, path);
+            }
+        }
         if matches!(live.page, Page::SinceComments(_)) {
             live.since_comments.later = Some(commented.clone());
         } else {
@@ -109,7 +129,6 @@ impl LoadedReview {
         self.show_page(Page::SinceComments(diff.clone()), cx);
         self.live.count_change();
         scroll_to_top(&diff, cx);
-        self.wants_focus_on_code = true;
     }
 
     /// Null when nothing is new, unless it is what the page shows.

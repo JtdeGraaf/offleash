@@ -12,12 +12,14 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme}
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative, rems, uniform_list,
+    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div, relative,
+    rems, transparent_black, uniform_list,
 };
 use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::{TreeRow, search_files, show_tree};
 use offleash_core::groups::GroupKind;
+use offleash_core::named_places::LinkedText;
 use offleash_core::reviewed::ReviewState;
 use offleash_core::sessions::SessionStatus;
 use offleash_core::version::Version;
@@ -26,7 +28,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::comments::{
     CommentChange, ShownDiscussion, show_author, show_comment_status, show_conversation,
-    show_messages,
+    show_messages, text_for_page,
 };
 
 const INDENT_REMS: f32 = 0.75;
@@ -47,6 +49,7 @@ pub struct SidePanel {
     /// In the order to review them.
     groups: Rc<[ListedGroup]>,
     page: ListedPage,
+    group_scroll: UniformListScrollHandle,
     changes: Vec<ListedChange>,
     comments: Vec<Comment>,
     /// What others said on the pull request before.
@@ -88,7 +91,7 @@ pub struct ListedGroup {
     pub title: SharedString,
     pub folder: SharedString,
     /// What an AI tool wrote about it.
-    pub note: Option<SharedString>,
+    pub note: Option<LinkedText>,
     pub files: Vec<ListedChange>,
 }
 
@@ -182,6 +185,7 @@ impl SidePanel {
             view: View::Review,
             groups: Rc::new([]),
             page: ListedPage::Overview,
+            group_scroll: UniformListScrollHandle::new(),
             changes: Vec::new(),
             comments: Vec::new(),
             discussions: Vec::new(),
@@ -207,8 +211,26 @@ impl SidePanel {
         cx: &mut Context<Self>,
     ) {
         self.groups = groups;
+        let is_other_page = self.page != page;
         self.page = page;
+        if is_other_page {
+            self.scroll_to_shown_group(cx);
+        }
         cx.notify();
+    }
+
+    fn scroll_to_shown_group(&self, cx: &Context<Self>) {
+        let ListedPage::Group(shown) = self.page else {
+            return;
+        };
+        let search = self.search.as_ref();
+        let search = search.map_or(String::new(), |search| search.read(cx).value().to_string());
+        let rows = group_rows(&self.groups, self.page, search.trim());
+        let row = rows.iter().position(|row| *row == GroupRow::Group(shown));
+        if let Some(row) = row {
+            self.group_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        }
     }
 
     pub fn show_comments(
@@ -306,6 +328,7 @@ impl SidePanel {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.group_scroll)
         .size_full()
         .into_any_element()
     }
@@ -542,13 +565,24 @@ fn show_overview_row(is_shown: bool, cx: &Context<SidePanel>) -> AnyElement {
         .accessibility_label(t!("panel.overview").to_string())
         .child(div().w_full().child(t!("panel.overview").to_string()))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::OverviewChosen)));
+    show_marked(is_shown, cx).child(row).into_any_element()
+}
+
+/// A row that stands out when its page is on screen.
+fn show_marked(is_shown: bool, cx: &Context<SidePanel>) -> Div {
+    let theme = cx.theme();
+    let (background, edge) = if is_shown {
+        (theme.accent, theme.list_active_border)
+    } else {
+        (transparent_black(), transparent_black())
+    };
     div()
         .flex()
         .w_full()
-        .rounded(cx.theme().radius)
-        .when(is_shown, |row| row.bg(cx.theme().list_active))
-        .child(row)
-        .into_any_element()
+        .rounded(theme.radius)
+        .border_l_2()
+        .border_color(edge)
+        .bg(background)
 }
 
 fn show_group(
@@ -574,11 +608,19 @@ fn show_group(
         .children(group.number.map(|number| small(number.to_string())))
         .child(
             div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_color(title_color)
                 .child(group.title.clone()),
+        )
+        // Names such as `bar` or `loaded` say little without it.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(quiet)
+                .child(last_folder_of(&group.folder)),
         )
         .children(changed_again)
         .child(small(match group.count() {
@@ -602,16 +644,16 @@ fn show_group(
         .tooltip(group.title.clone())
         .child(text)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::GroupChosen(number))));
-    div()
-        .flex()
-        .w_full()
+    show_marked(is_shown, cx)
         .items_center()
         .pl_1()
-        .rounded(cx.theme().radius)
-        .when(is_shown, |row| row.bg(cx.theme().list_active))
         .child(checkbox)
         .child(row)
         .into_any_element()
+}
+
+fn last_folder_of(path: &str) -> SharedString {
+    path.rsplit('/').next().unwrap_or(path).to_owned().into()
 }
 
 fn show_changed_again(cx: &Context<SidePanel>) -> impl IntoElement {
@@ -651,7 +693,10 @@ fn show_comment(
     let path = comment.about.path();
     let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
     let label = match (file, comment.about.lines()) {
-        (None, _) => t!("comment.on_everything").to_string(),
+        (None, _) => {
+            let page = comment.about.page().map(text_for_page);
+            page.unwrap_or_else(|| t!("comment.on_everything").to_string())
+        }
         (Some(file), None) => file.to_owned(),
         (Some(file), Some(place)) => place.text_with(file),
     };

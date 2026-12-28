@@ -9,8 +9,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, IntoElement, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Image, ImageFormat, IntoElement,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
 use offleash_core::git::GitError;
@@ -22,11 +22,11 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::comments::BetweenCode;
 use crate::error_text::ErrorText as _;
+use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
 use crate::review::parts::show_parts;
+use crate::side_by_side::{show_box, show_clickable};
 
-/// How strong the background of a picture is. Both dark and light pictures stand out on it.
-const BACKGROUND_STRENGTH: f32 = 0.35;
 /// Width and height.
 const THUMBNAIL_REMS: (f32, f32) = (9., 6.);
 const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
@@ -66,6 +66,22 @@ impl Previews {
             ShownPreview::Files(files) => Some(files),
             ShownPreview::Tree(_) => None,
         }
+    }
+
+    /// Before and now, with a title. Empty for anything but a picture.
+    pub(super) fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
+        let Some(files) = self.find_files(path) else {
+            return Vec::new();
+        };
+        let sides = [
+            (t!("preview.before"), &files.before),
+            (t!("preview.now"), &files.now),
+        ];
+        let sides = sides.into_iter().filter_map(|(title, file)| {
+            let file = file.as_ref()?;
+            Some((heading_of(&title, file), file.image.clone()?))
+        });
+        sides.collect()
     }
 
     /// Pictures stay in memory until they are let go of.
@@ -161,8 +177,14 @@ impl LoadedReview {
         state: &Entity<DiffState>,
         cx: &Context<Self>,
     ) -> Vec<BetweenCode> {
-        let paths = state.read(cx).files().iter().map(|file| file.path());
-        let previewed = paths.filter(|path| self.live.previewed_paths.contains(path.as_str()));
+        let pages = self.pages.read(cx);
+        let state = state.read(cx);
+        let paths = state.files().iter().map(|file| file.path());
+        // A picture under a file that was reviewed only hides the next one.
+        let unfolded = paths.filter(|path| !state.is_file_collapsed(path));
+        let previewed = unfolded.filter(|path| {
+            self.live.previewed_paths.contains(path.as_str()) || pages.has_code(path, cx)
+        });
         // The parts tell about the whole change, so they don't fit with only the new lines.
         let previewed = previewed.filter(|path| {
             let has_tree = has_tree(path, &self.live.settings.previews);
@@ -183,8 +205,18 @@ impl LoadedReview {
     }
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
-        let rendering = self.show_rendering(path, cx);
+        let pages = self.pages.read(cx).has_code(path, cx).then(|| {
+            Button::new(SharedString::from(format!("pages of {path}")))
+                .link()
+                .xsmall()
+                .label(t!("pages.from_code").to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.show_web_pages(cx)))
+        });
         let change = self.live.find_change(path);
+        let rendering = change.and_then(|change| {
+            self.rendered
+                .update(cx, |rendered, cx| rendered.show(change, cx))
+        });
         let has_more = change.is_some_and(|one| has_preview(one, &self.live.settings.previews));
         let content = has_more.then(|| self.show_content(path, cx));
         div()
@@ -194,6 +226,8 @@ impl LoadedReview {
             .px_4()
             .py_2()
             .font_family(cx.theme().font_family.clone())
+            // Else it is as wide as the code.
+            .children(pages.map(|link| div().flex().child(link)))
             .children(rendering)
             .children(content)
             .into_any_element()
@@ -227,12 +261,22 @@ impl LoadedReview {
         let files = self.previews.find_files(path);
         let is_on_disk = self.is_live() && files.is_some_and(|files| files.now.is_some());
         let file = self.live.source.root.join(path.as_str());
+        let content = content.w_full();
+        let content = if files.is_some_and(ShownFiles::has_picture) {
+            let large = LargePicture::File(path.clone());
+            let enlarge = cx.listener(move |review, _: &ClickEvent, _, cx| {
+                review.enlarge(large.clone(), cx);
+            });
+            show_clickable(path, content, enlarge).into_any_element()
+        } else {
+            content.into_any_element()
+        };
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap_1()
-            .child(content.w_full())
+            .child(content)
             .children(is_on_disk.then(|| show_in_folder(path, file)))
     }
 
@@ -298,7 +342,7 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
     let quiet = cx.theme().muted_foreground;
     let picture = file.image.clone();
     let picture = picture.map(|image| show_box(Some(image), cx).flex_1().min_h_0());
-    let heading = format!("{title} · {}", text_for_size(file.size));
+    let heading = heading_of(title, file);
     div()
         .flex()
         .flex_col()
@@ -309,35 +353,8 @@ fn show_file(title: &str, file: &ShownFile, cx: &App) -> Div {
         .children(picture)
 }
 
-/// Null while the picture is being read.
-pub(super) fn show_box(image: Option<Arc<Image>>, cx: &App) -> Div {
-    let background = cx.theme().muted_foreground.opacity(BACKGROUND_STRENGTH);
-    div()
-        .relative()
-        .rounded(cx.theme().radius)
-        .bg(background)
-        // On its own layer the picture can't make its box larger.
-        .child(
-            div()
-                .absolute()
-                .inset_2()
-                .flex()
-                .items_center()
-                .justify_center()
-                .children(image.map(show_picture)),
-        )
-}
-
-/// As large as fits, and never larger than it is.
-fn show_picture(image: Arc<Image>) -> impl IntoElement {
-    img(image)
-        .max_w_full()
-        .max_h_full()
-        .object_fit(ObjectFit::Contain)
-        .with_fallback(|| {
-            let text = t!("preview.not_a_picture").to_string();
-            div().child(text).into_any_element()
-        })
+fn heading_of(title: &str, file: &ShownFile) -> String {
+    format!("{title} · {}", text_for_size(file.size))
 }
 
 fn show_in_folder(path: &str, file: PathBuf) -> Button {

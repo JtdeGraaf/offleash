@@ -58,3 +58,9 @@
 (enum_declaration name: (identifier) @type.name) @type
 (export_statement
   (lexical_declaration (variable_declarator name: (identifier) @constant.name)))
+
+(type_identifier) @mention
+(class_heritage (extends_clause value: (identifier) @mention))
+(member_expression object: (identifier) @mention)
+(new_expression constructor: (identifier) @mention)
+(binary_expression operator: "instanceof" right: (identifier) @mention)

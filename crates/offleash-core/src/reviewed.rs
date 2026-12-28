@@ -2,12 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::changes::FileChange;
 use crate::comments::{WorktreeKey, as_time, seconds_now};
 use crate::database::{Database, DatabaseError, check_version, open_database};
 use crate::patch::{Between, patch_between};
+
+const DELETE_MARK: &str =
+    "DELETE FROM reviewed_files WHERE worktree = ?1 AND comparison = ?2 AND path = ?3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewState {
@@ -42,9 +45,17 @@ impl From<&FileChange> for ReviewedChange {
     }
 }
 
-/// What was known about some files before they were marked, for when that can't be saved.
+/// What was known about some files before their marks changed, to go back to that.
+#[derive(Clone)]
 pub struct EarlierMarks(Vec<EarlierMark>);
 
+impl EarlierMarks {
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|mark| mark.path.as_str())
+    }
+}
+
+#[derive(Clone)]
 struct EarlierMark {
     path: String,
     reviewed: Option<ReviewedChange>,
@@ -105,14 +116,21 @@ impl ReviewedFiles {
         earlier
     }
 
-    pub fn put_back(&mut self, earlier: EarlierMarks) {
-        for mark in earlier.0 {
-            match mark.reviewed {
-                Some(reviewed) => self.changes.insert(mark.path, reviewed),
+    /// Returns what was there until now.
+    pub fn put_back(&mut self, earlier: EarlierMarks) -> EarlierMarks {
+        let marks = earlier.0.into_iter().map(|mark| {
+            let replaced = match mark.reviewed {
+                Some(reviewed) => self.changes.insert(mark.path.clone(), reviewed),
                 None => self.changes.remove(&mark.path),
             };
             self.with_other_bases.extend(mark.with_other_base);
-        }
+            EarlierMark {
+                path: mark.path,
+                reviewed: replaced,
+                with_other_base: None,
+            }
+        });
+        EarlierMarks(marks.collect())
     }
 
     fn marks_of(&self, changes: &[FileChange]) -> EarlierMarks {
@@ -192,17 +210,40 @@ impl ReviewedStore {
         check_version(&self.database)?;
         let transaction = self.database.transaction()?;
         for change in changes {
-            transaction.execute(
-                "INSERT OR REPLACE INTO reviewed_files (worktree, comparison, path, fingerprint, patch)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    self.worktree.as_str(),
-                    self.comparison,
-                    change.path,
-                    change.fingerprint(),
-                    change.patch
-                ],
+            save_mark(
+                &transaction,
+                &self.worktree,
+                &self.comparison,
+                &change.path,
+                &change.into(),
             )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// What was known before `mark`. All of it, or nothing when it fails.
+    pub fn put_back(&mut self, earlier: &EarlierMarks) -> Result<(), DatabaseError> {
+        check_version(&self.database)?;
+        let transaction = self.database.transaction()?;
+        for mark in &earlier.0 {
+            match &mark.reviewed {
+                Some(reviewed) => {
+                    save_mark(
+                        &transaction,
+                        &self.worktree,
+                        &self.comparison,
+                        &mark.path,
+                        reviewed,
+                    )?;
+                }
+                None => {
+                    transaction.execute(
+                        DELETE_MARK,
+                        params![self.worktree.as_str(), self.comparison, mark.path],
+                    )?;
+                }
+            }
         }
         transaction.commit()?;
         Ok(())
@@ -214,7 +255,7 @@ impl ReviewedStore {
         let transaction = self.database.transaction()?;
         for change in changes {
             transaction.execute(
-                "DELETE FROM reviewed_files WHERE worktree = ?1 AND comparison = ?2 AND path = ?3",
+                DELETE_MARK,
                 params![self.worktree.as_str(), self.comparison, change.path],
             )?;
             // The same change would count as reviewed because of its other marks.
@@ -232,6 +273,26 @@ impl ReviewedStore {
         transaction.commit()?;
         Ok(())
     }
+}
+
+fn save_mark(
+    database: &Connection,
+    worktree: &WorktreeKey,
+    comparison: &str,
+    path: &str,
+    reviewed: &ReviewedChange,
+) -> rusqlite::Result<usize> {
+    database.execute(
+        "INSERT OR REPLACE INTO reviewed_files (worktree, comparison, path, fingerprint, patch)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            worktree.as_str(),
+            comparison,
+            path,
+            reviewed.fingerprint,
+            reviewed.patch
+        ],
+    )
 }
 
 /// How far the review of a branch was when it was last on screen.

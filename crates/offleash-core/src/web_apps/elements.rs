@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::rendering::web::live::{Input, LivePage, Spot};
+use crate::web_apps::live::{Input, LivePage, Spot};
 
 const FUNCTIONS: &str = include_str!("page.js");
 
@@ -38,6 +38,12 @@ pub struct Choice {
     pub can_be_chosen: bool,
 }
 
+/// Calls a function of `page.js`.
+pub(super) fn script_for(function: &str, arguments: &[Value]) -> String {
+    let arguments: Vec<String> = arguments.iter().map(Value::to_string).collect();
+    format!("{}.{function}({})", FUNCTIONS.trim(), arguments.join(", "))
+}
+
 impl LivePage {
     /// Tells what is there. A list to choose from is not pressed, because the user chooses from `choices`.
     pub fn press(&self, spot: Spot, clicks: usize) -> Option<Pointed> {
@@ -59,6 +65,12 @@ impl LivePage {
         true
     }
 
+    /// What is there, to read, such as `<button id="buy">Buy`. Empty for the page itself.
+    pub fn describe(&self, spot: Spot) -> String {
+        self.call("describeAt", &[json!(spot.x), json!(spot.y)])
+            .unwrap_or_default()
+    }
+
     /// False when there is no such choice here.
     pub fn choose(&self, target: &Target, text: &str) -> bool {
         self.call("choose", &[json!(target), json!(text)])
@@ -72,9 +84,7 @@ impl LivePage {
 
     /// Null when the page has no answer, such as while it is loading.
     fn call<T: DeserializeOwned>(&self, function: &str, arguments: &[Value]) -> Option<T> {
-        let arguments: Vec<String> = arguments.iter().map(Value::to_string).collect();
-        let script = format!("{}.{function}({})", FUNCTIONS.trim(), arguments.join(", "));
-        let asked = json!({ "expression": script, "returnByValue": true });
+        let asked = json!({ "expression": script_for(function, arguments), "returnByValue": true });
         let mut answer = self.ask("Runtime.evaluate", asked).ok()?;
         serde_json::from_value(answer["result"]["value"].take()).ok()
     }

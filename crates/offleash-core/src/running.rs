@@ -1,13 +1,47 @@
-//! Runs one of the programs in the settings, and tells why it failed.
+//! Runs programs from the settings on the code of the user, and tells why that failed. They only get a copy of the code.
+
+pub mod copies;
+pub mod programs;
+pub mod server;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
+use thiserror::Error;
+
+use crate::git::GitError;
 use crate::platform::Family;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
-use crate::rendering::RenderingError;
+use crate::running::copies::CopyError;
+use crate::trust::TrustError;
+
+const LONGEST_STOP: Duration = Duration::from_secs(10);
+const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Error)]
+pub enum RunningError {
+    #[error(transparent)]
+    Trust(#[from] TrustError),
+    #[error("{0} was not found on this PC")]
+    NotInstalled(String),
+    #[error(transparent)]
+    Copy(#[from] CopyError),
+    #[error("the folder for it could not be made: {0}")]
+    Folder(#[source] io::Error),
+    #[error("{0} failed: {1}")]
+    Failed(String, String),
+    #[error("{0} was not ready after {1} seconds")]
+    TooSlow(String, u64),
+}
+
+impl From<GitError> for RunningError {
+    fn from(error: GitError) -> Self {
+        Self::Copy(error.into())
+    }
+}
 
 /// What is filled in for a program, such as `{picture}`.
 pub type Values = Vec<(&'static str, String)>;
@@ -36,25 +70,36 @@ pub fn make_command(
 }
 
 /// What the program says. `name` is what the user calls it.
-pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String, RenderingError> {
+pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String, RunningError> {
     // Godot and many others only start another program, which has to stop too when it takes too long.
     let (running, _family) = Family::start(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|error| failed(name, &error.to_string()))?;
     match take_answer_within(running, longest) {
         Ok(said) => Ok(String::from_utf8_lossy(&said).into_owned()),
         Err(ProgramError::NoAnswer(seconds)) => {
-            Err(RenderingError::TooSlow(name.to_owned(), seconds))
+            Err(RunningError::TooSlow(name.to_owned(), seconds))
         }
         Err(ProgramError::NotStarted(error)) => Err(failed(name, &error.to_string())),
         Err(ProgramError::Failed(reason)) => Err(failed(name, &reason)),
     }
 }
 
+/// For deleting what a program used. After it was stopped, it can hold on to its files for a moment.
+pub fn delete_after_stop(mut delete: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match delete() {
+            Err(_) if started.elapsed() < LONGEST_STOP => thread::sleep(TIME_BETWEEN_TRIES),
+            deleted => return deleted,
+        }
+    }
+}
+
 /// Programs say a lot. The last error tells why they stopped, and otherwise the last line.
-pub fn failed(name: &str, said: &str) -> RenderingError {
+pub fn failed(name: &str, said: &str) -> RunningError {
     let mut lines = said.lines().rev().filter(|line| !line.trim().is_empty());
     let last = lines.clone().next();
     let error = lines.find(|line| line.to_lowercase().contains("error"));
     let reason = error.or(last).unwrap_or_default().trim().to_owned();
-    RenderingError::Failed(name.to_owned(), reason)
+    RunningError::Failed(name.to_owned(), reason)
 }

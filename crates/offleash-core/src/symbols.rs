@@ -15,12 +15,26 @@ pub struct Symbols {
     pub variables: Vec<Variable>,
     pub methods: Vec<Method>,
     pub calls: Vec<Call>,
+    /// Every name that can be one of a type. Whether it is, depends on what the repository declares.
+    pub mentions: Vec<Mention>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Type {
     pub name: String,
     pub line: usize,
+    /// In bytes, from 0.
+    pub column: usize,
+    /// Code that adds to a type from somewhere else, such as an `impl` in Rust.
+    pub is_addition: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mention {
+    pub name: String,
+    pub line: usize,
+    /// In bytes, from 0.
+    pub column: usize,
 }
 
 /// A type that extends or implements another one.
@@ -146,6 +160,7 @@ struct FoundSymbols {
     variables: Vec<(Range<usize>, Variable)>,
     methods: Vec<(Range<usize>, Method)>,
     calls: Vec<(Range<usize>, Call)>,
+    mentions: Vec<Mention>,
 }
 
 impl FoundSymbols {
@@ -154,8 +169,17 @@ impl FoundSymbols {
             let declared = Type {
                 name: found.text(name).to_owned(),
                 line: line_of(name),
+                column: name.start_position().column,
+                is_addition: found.node("type.addition").is_some(),
             };
             self.types.push((node.byte_range(), declared));
+        }
+        if let Some(name) = found.node("mention") {
+            self.mentions.push(Mention {
+                name: found.text(name).to_owned(),
+                line: line_of(name),
+                column: name.start_position().column,
+            });
         }
         if let Some(name) = found.node("constant.name") {
             self.constants.push(found.text(name).to_owned());
@@ -227,6 +251,7 @@ impl FoundSymbols {
             variables: without_ranges(self.variables),
             methods: without_ranges(self.methods),
             calls: without_ranges(self.calls),
+            mentions: self.mentions,
         }
     }
 }

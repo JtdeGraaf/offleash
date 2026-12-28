@@ -10,9 +10,10 @@ use offleash_core::commits::CommitTitles;
 use offleash_core::summary::Summary;
 use rust_i18n::t;
 
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::overview::show_section;
+use crate::sections::show_section;
 use crate::time::text_for_age;
 
 /// Null when there is nothing to tell.
@@ -33,12 +34,11 @@ fn show_summary(summary: &Summary, live: &LiveChanges, cx: &Context<LoadedReview
             .child(t!("summary.outdated", count = newer).to_string())
     });
     show_section(t!("summary.title").to_string(), cx)
-        .child(
-            div()
-                .w_full()
-                .whitespace_normal()
-                .child(summary.text.clone()),
-        )
+        .child(div().w_full().whitespace_normal().child(show_linked_text(
+            "summary".into(),
+            &live.summary_text,
+            cx,
+        )))
         .child(
             div()
                 .flex()
@@ -66,6 +66,15 @@ fn show_commits(commits: &CommitTitles, cx: &Context<LoadedReview>) -> Option<Di
 }
 
 impl LoadedReview {
+    /// It is of no use to the user once there is a summary.
+    pub(super) fn close_request_for_summary(&self, cx: &mut Context<Self>) {
+        if self.live.summary.is_some() {
+            let request = t!("summary.request").to_string();
+            self.comments
+                .update(cx, |comments, cx| comments.close_done(&request, cx));
+        }
+    }
+
     /// Null when no agent would write one, or when there is a good one.
     pub(super) fn show_ask_for_summary(
         &self,

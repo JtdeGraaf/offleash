@@ -8,15 +8,17 @@ use std::time::Duration;
 use async_channel::Receiver;
 use gpui_kit::component::diff::{DiffEvent, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
+    Window,
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
-use offleash_core::comments::CommentStore;
+use offleash_core::comments::{AnswerOrder, CommentStore, PagePlace};
+use offleash_core::database::DatabaseError;
 use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
-use offleash_core::reviewed::{ReviewState, ReviewedStore, save_progress};
+use offleash_core::reviewed::{EarlierMarks, ReviewState, ReviewedStore, save_progress};
 use offleash_core::settings::{SettingsError, SettingsFile};
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
@@ -28,24 +30,26 @@ use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
+use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
+use crate::rendering::{Enlarged, RenderedFiles};
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
+use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
-use crate::review::pages::ShownPages;
 use crate::review::previews::Previews;
-use crate::review::rendering::RenderedFiles;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
+use crate::web_pages::{NotOpened, WebPages};
 
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
     pub(super) commented: BackgroundStore<CommentedStore>,
-    pub(super) settings: BackgroundStore<SettingsFile>,
+    settings: BackgroundStore<SettingsFile>,
     /// The branch that is built right on top of this one.
     pub(super) next_in_stack: Option<String>,
     pub(super) peek: Option<Peek>,
@@ -56,8 +60,10 @@ pub struct LoadedReview {
     pub(super) current_change: Option<CurrentChange>,
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
-    pub(super) rendered: RenderedFiles,
-    pub(super) pages: ShownPages,
+    pub(super) rendered: Entity<RenderedFiles>,
+    pub(super) pages: Entity<WebPages>,
+    /// The picture that covers the page.
+    pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
     pub(super) is_following: bool,
     pub(super) notice: Option<SharedString>,
@@ -76,6 +82,14 @@ pub struct LoadedReview {
     /// So Page Down works right after opening a group.
     pub(super) wants_focus_on_code: bool,
     pub(super) wants_focus_on_draft: bool,
+    /// What a chosen comment is about.
+    pub(super) wants_web_page: Option<PagePlace>,
+    /// What was known about the files the reader marked as reviewed last, to undo it.
+    pub(super) finished: Option<EarlierMarks>,
+    /// A comment to go to as soon as it is read.
+    pub(super) wants_comment: Option<i64>,
+    /// The last one the reader went to, also when it is closed by now.
+    pub(super) seen_answer: Option<AnswerOrder>,
     had_draft: bool,
     pub(super) regrouping: Option<Task<()>>,
     /// Something changed while the groups were being worked out.
@@ -95,6 +109,7 @@ pub enum LoadedEvent {
     Moved(Worktree),
     /// Without a name it is the code in the worktree itself.
     BranchChosen(Option<String>, Option<ShownPlace>),
+    NextReviewWanted,
 }
 
 impl EventEmitter<LoadedEvent> for LoadedReview {}
@@ -127,8 +142,7 @@ impl LoadedReview {
         Self::listen_to(&diff, cx);
         let side_panel = Self::make_side_panel(source, cx);
 
-        let mut notice = None;
-        let mut updates = Vec::new();
+        let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
         if let Some(watch) = watch {
             let from_agent = FromAgent {
@@ -141,8 +155,7 @@ impl LoadedReview {
             match watch {
                 Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
                 Err(reason) => {
-                    let text = t!("review.not_watched", reason = reason).to_string();
-                    notice = Some(text.into());
+                    notice = Some(t!("review.not_watched", reason = reason).to_string().into());
                 }
             }
         }
@@ -150,8 +163,8 @@ impl LoadedReview {
         let mut live = LiveChanges::new(read, files, diff, side_panel);
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
-        let pages = ShownPages::new(&live.source, cx);
-        Self::find_pages(&live, cx);
+        let (programs, rendered) = Self::connect_programs(&live, cx);
+        let pages = Self::connect_pages(&live, programs, comments.clone(), cx);
         Self {
             live,
             comments,
@@ -165,8 +178,9 @@ impl LoadedReview {
             current_change: None,
             search: None,
             previews: Previews::default(),
-            rendered: RenderedFiles::new(cx),
+            rendered,
             pages,
+            large: None,
             is_following: false,
             notice,
             not_refreshed: None,
@@ -178,6 +192,10 @@ impl LoadedReview {
             focus,
             wants_focus_on_code: false,
             wants_focus_on_draft: false,
+            wants_web_page: None,
+            finished: None,
+            wants_comment: None,
+            seen_answer: None,
             had_draft: false,
             regrouping: None,
             is_regrouping_late: false,
@@ -189,18 +207,53 @@ impl LoadedReview {
         }
     }
 
-    /// Pictures stay in memory, and what other programs use stays on the PC, until they are let go of.
+    /// Pictures stay in memory until they are let go of.
     fn clean_up_at_the_end(cx: &mut Context<Self>) {
-        cx.on_release(|review, cx| {
-            review.previews.forget_all(cx);
-            review.rendered.forget_all(cx);
-            review.pages.forget(cx);
-            drop(review.pages.stop());
+        cx.on_release(|review, cx| review.previews.forget_all(cx))
+            .detach();
+    }
+
+    fn connect_programs(
+        live: &LiveChanges,
+        cx: &mut Context<Self>,
+    ) -> (Entity<OtherPrograms>, Entity<RenderedFiles>) {
+        let settings = live.settings.rendering.clone();
+        let programs = cx.new(|cx| OtherPrograms::new(&live.source, settings, cx));
+        cx.subscribe(&programs, |review, _, event, cx| {
+            if let OtherProgramsEvent::NotRemembered(reason) = event {
+                let text = t!("review.not_remembered", reason = reason).to_string();
+                review.notify_about(text, cx);
+            }
         })
         .detach();
-        cx.on_app_quit(|review, _| review.rendered.delete_copies())
-            .detach();
-        cx.on_app_quit(|review, _| review.pages.stop()).detach();
+
+        let source = live.source.clone();
+        let rendered = cx.new(|cx| RenderedFiles::new(source, programs.clone(), cx));
+        cx.observe(&rendered, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&rendered, |review, _, Enlarged(path), cx| {
+            review.enlarge(LargePicture::Rendering(path.clone()), cx);
+        })
+        .detach();
+        (programs, rendered)
+    }
+
+    fn connect_pages(
+        live: &LiveChanges,
+        programs: Entity<OtherPrograms>,
+        comments: Entity<Comments>,
+        cx: &mut Context<Self>,
+    ) -> Entity<WebPages> {
+        let (source, changes) = (live.source.clone(), &live.changes);
+        let comment = move |place, window: &mut Window, cx: &mut App| {
+            comments.update(cx, |comments, cx| comments.start_on_page(place, window, cx));
+        };
+        let pages = cx.new(|cx| WebPages::new(source, changes, programs, comment, cx));
+        cx.observe(&pages, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pages, |review, _, NotOpened(reason), cx| {
+            review.notify_about(reason.clone(), cx);
+        })
+        .detach();
+        pages
     }
 
     fn connect_comments(
@@ -220,9 +273,11 @@ impl LoadedReview {
                 panel.show_discussions(discussions, cx);
             });
             let has_draft = comments.read(cx).draft_about().is_some();
+            review.close_request_for_summary(cx);
             // The keys do nothing while the closed text field has the focus.
             review.wants_focus_on_code |= review.had_draft && !has_draft;
             review.had_draft = has_draft;
+            review.go_to_wanted_comment(cx);
             if let Some(worktree) = review.moved_to.take() {
                 review.move_along(worktree, cx);
             }
@@ -394,6 +449,8 @@ impl LoadedReview {
         let edits = self.live.take_over(latest)?;
         self.not_refreshed = None;
         self.moved_to = None;
+        self.pages
+            .update(cx, |pages, cx| pages.follow_code(&self.live.changes, cx));
         self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
@@ -506,6 +563,20 @@ impl LoadedReview {
         cx.notify();
     }
 
+    /// For the mark above the code. A mark is for the whole file, so the reader first gets to see all of it.
+    pub(super) fn toggle_seen(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.live.hides_unseen_code(path) {
+            self.show_unseen_code(path, cx);
+        } else {
+            self.toggle_reviewed(path, cx);
+        }
+    }
+
+    pub(super) fn show_unseen_code(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.show_file_in_group(path, cx);
+        self.notify_about(t!("review.not_seen_yet", path = path).to_string(), cx);
+    }
+
     pub(super) fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
         let live = &self.live;
         let Some(change) = live.find_change(path) else {
@@ -515,7 +586,6 @@ impl LoadedReview {
         self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
     }
 
-    /// Shows at once, and takes it back when it can't be saved.
     pub(super) fn set_reviewed(
         &mut self,
         paths: &[String],
@@ -530,13 +600,26 @@ impl LoadedReview {
         } else {
             live.reviewed.unmark(&changes)
         };
-        let saving = self.reviewed.run(move |reviewed| {
+        self.finished = (is_reviewed && !changes.is_empty()).then(|| earlier.clone());
+        let save = move |reviewed: &mut ReviewedStore| {
             if is_reviewed {
                 reviewed.mark(&changes)
             } else {
                 reviewed.unmark(&changes)
             }
-        });
+        };
+        self.save_marks(paths, earlier, save, cx);
+    }
+
+    /// What is known now shows at once. When it can't be saved, `earlier` comes back.
+    pub(super) fn save_marks(
+        &mut self,
+        paths: &[String],
+        earlier: EarlierMarks,
+        save: impl FnOnce(&mut ReviewedStore) -> Result<(), DatabaseError> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let saving = self.reviewed.run(save);
         self.show_marks(paths, cx);
         self.pause_following(cx);
 
@@ -547,6 +630,7 @@ impl LoadedReview {
             };
             let _ = review.update(cx, |review, cx| {
                 review.live.reviewed.put_back(earlier);
+                review.finished = None;
                 review.show_marks(&paths, cx);
                 let text = t!("review.not_marked", reason = error.text());
                 review.notify_about(text.to_string(), cx);

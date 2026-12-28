@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use std::{io, thread};
 
 use crate::platform::Family;
-use crate::rendering::RenderingError;
-use crate::rendering::running::failed;
+use crate::running::RunningError;
+use crate::running::failed;
 
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(100);
 const LONGEST_TRY: Duration = Duration::from_millis(500);
@@ -28,7 +28,7 @@ impl Server {
         port: u16,
         log: &Path,
         longest: Duration,
-    ) -> Result<Self, RenderingError> {
+    ) -> Result<Self, RunningError> {
         let mut start = || {
             let said = File::create(log)?;
             Family::start(command.stdout(said.try_clone()?).stderr(said))
@@ -57,7 +57,7 @@ impl Server {
             }
             thread::sleep(TIME_BETWEEN_TRIES);
         }
-        Err(RenderingError::TooSlow(name.to_owned(), longest.as_secs()))
+        Err(RunningError::TooSlow(name.to_owned(), longest.as_secs()))
     }
 
     pub fn is_running(&mut self) -> bool {

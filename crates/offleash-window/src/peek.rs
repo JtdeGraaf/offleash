@@ -1,15 +1,17 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Entity, SharedString};
-use offleash_core::index::Place;
+use offleash_core::index::{Place, Target};
 use offleash_core::look::Source;
 use offleash_core::origin::LineHistory;
+use offleash_core::search::{FoundLine, SearchedText, search_all_files};
 use rust_i18n::t;
 
 use crate::comments::follow_line;
+use crate::error_text::ErrorText as _;
 use crate::jump::jump_to_line;
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
@@ -21,12 +23,20 @@ pub struct Peek {
 
 pub enum PeekContent {
     Message(SharedString),
-    /// Several places, and what happens with the one the reader picks.
-    Choice(Rc<[FoundPlace]>, WayToOpen),
+    Choice(PlaceChoice),
     /// Where the line above it comes from.
     Commits(ShownCommits),
     /// A whole file.
     File(Entity<DiffState>),
+}
+
+/// Places the reader picks from.
+#[derive(Clone)]
+pub struct PlaceChoice {
+    pub places: Arc<[FoundPlace]>,
+    pub title: SharedString,
+    /// What happens with the one they pick.
+    pub way: WayToOpen,
 }
 
 pub struct FoundPlace {
@@ -54,7 +64,7 @@ impl PeekContent {
     pub fn show(read: ReadCode, lines_above: usize, cx: &mut App) -> Self {
         match read {
             ReadCode::Nothing(text) => Self::Message(text),
-            ReadCode::Choice(places, way) => Self::Choice(places.into(), way),
+            ReadCode::Choice(choice) => Self::Choice(choice),
             ReadCode::File(files, position) => Self::File(cx.new(|cx| {
                 let mut state = DiffState::new(files, cx);
                 jump_to_line(&mut state, &position, lines_above, cx);
@@ -90,13 +100,14 @@ impl PeekContent {
 pub enum ReadCode {
     /// With the reason.
     Nothing(SharedString),
-    Choice(Vec<FoundPlace>, WayToOpen),
+    Choice(PlaceChoice),
     /// A whole file, and the line it is about.
     File(Vec<DiffFile>, DiffLinePosition),
 }
 
 impl ReadCode {
-    pub fn choice(source: &Source, places: Vec<Place>, way: WayToOpen) -> Self {
+    pub fn choice(source: &Source, target: Target, way: WayToOpen) -> Self {
+        let Target { places, is_guess } = target;
         let paths: BTreeSet<String> = places.iter().map(|place| place.path.clone()).collect();
         // The places say enough without their code.
         let files: HashMap<String, Vec<u8>> = source
@@ -113,7 +124,52 @@ impl ReadCode {
             code: code_at(&place).unwrap_or_default().into(),
             place,
         });
-        Self::Choice(found.collect(), way)
+        let places: Arc<[FoundPlace]> = found.collect();
+        let count = places.len();
+        // Only their name fits when it is a guess.
+        let title = if is_guess {
+            t!("review.guessed_places", count = count)
+        } else {
+            t!("review.places", count = count)
+        };
+        Self::Choice(PlaceChoice {
+            places,
+            title: title.to_string().into(),
+            way,
+        })
+    }
+
+    pub fn search(source: &Source, text: &str, most: usize) -> Self {
+        let Some(searched) = SearchedText::new(text) else {
+            return Self::Nothing(t!("search.nothing").to_string().into());
+        };
+        let found = search_all_files(&source.root, &source.version, &searched, most + 1);
+        let mut found = match found {
+            Ok(found) => found,
+            Err(error) => return Self::Nothing(error.text().into()),
+        };
+        if found.is_empty() {
+            return Self::Nothing(t!("search.nowhere", text = text).to_string().into());
+        }
+        let has_more = found.len() > most;
+        found.truncate(most);
+        let count = found.len();
+        let title = if has_more {
+            t!("search.found_many_in_all_files", text = text, count = count)
+        } else {
+            t!("search.found_in_all_files", text = text, count = count)
+        };
+        let places = found
+            .into_iter()
+            .map(|FoundLine { place, code }| FoundPlace {
+                place,
+                code: code.into(),
+            });
+        Self::Choice(PlaceChoice {
+            places: places.collect(),
+            title: title.to_string().into(),
+            way: WayToOpen::Inline,
+        })
     }
 
     pub fn at(source: &Source, place: &Place) -> Self {

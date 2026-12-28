@@ -2,15 +2,18 @@ mod repository;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
+use offleash_core::changes::read_changes;
 use offleash_core::inbox::{
-    Entry, Ticket, Worktree, add_to_inbox, group_by_ticket, read_worktrees,
+    Entry, Ticket, Worktree, add_to_inbox, find_worktree, group_by_ticket, read_worktrees,
 };
 use offleash_core::settings::{Settings, SettingsFile};
+use offleash_core::version::Version;
 use tempfile::TempDir;
 
-use repository::{run_git, worktree_with_one_commit};
+use repository::{commit, run_git, worktree_with_one_commit};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -82,6 +85,8 @@ fn finds_every_worktree_wherever_it_is() {
     );
     assert!(worktrees.iter().all(|worktree| worktree.repository == name));
     assert!(worktrees.iter().all(|worktree| worktree.base == "main"));
+    let title = Some("change".to_owned());
+    assert!(worktrees.iter().all(|one| one.last_commit == title));
 }
 
 #[test]
@@ -170,6 +175,8 @@ fn worktree(name: &str, ticket: Option<Ticket>, days_ago: u32) -> Worktree {
         ticket,
         base: "main".to_owned(),
         last_change: Some(SystemTime::UNIX_EPOCH + (100 - days_ago) * DAY),
+        last_commit: None,
+        uncommitted: Vec::new(),
     }
 }
 
@@ -184,4 +191,33 @@ fn names(entries: &[Entry]) -> Vec<Vec<&str>> {
                 .collect()
         })
         .collect()
+}
+
+#[test]
+fn a_rebase_that_stopped_halfway_has_a_conflict() {
+    let worktree = worktree_with_one_commit();
+    let folder = worktree.path();
+    let settings = SettingsFile::in_folder(folder).read_or_defaults();
+    let version = |text| {
+        fs::write(folder.join("notes.txt"), text).unwrap();
+        commit(folder);
+    };
+    run_git(folder, &["switch", "--quiet", "--create", "more"]);
+    version("mine");
+    run_git(folder, &["switch", "--quiet", "main"]);
+    version("theirs");
+    run_git(folder, &["switch", "--quiet", "more"]);
+    assert_eq!(find_worktree(folder, &settings).unwrap().conflicts(), 0);
+
+    let mut rebase = Command::new("git");
+    let who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    let rebase = rebase.args(who).arg("-C").arg(folder);
+    let rebase = rebase.args(["rebase", "main"]);
+    assert!(!rebase.output().unwrap().status.success());
+
+    let stopped = find_worktree(folder, &settings).unwrap();
+    assert_eq!(stopped.branch.as_deref(), Some("more"));
+    assert_eq!(stopped.conflicts(), 1);
+    let changes = read_changes(folder, &Version::Worktree, "main", &settings).unwrap();
+    assert!(changes[0].has_conflict());
 }

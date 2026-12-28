@@ -94,6 +94,25 @@ fn open() { Repo::new(); }",
 }
 
 #[test]
+fn a_variable_of_another_function_tells_nothing_about_a_call() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("review.rs", "impl Review {\n fn undo(&self) {}\n}");
+    index.update_file(
+        "view.rs",
+        "fn keys() {
+ on_key(|review| review.undo());
+}
+fn show(review: &Entity<Review>) {
+ review.undo();
+}",
+    );
+
+    assert_eq!(definitions_in(&index, "view.rs", 2), ["review.rs:2"]);
+    // An entity is from a library.
+    assert_eq!(definitions_in(&index, "view.rs", 5), [""; 0]);
+}
+
+#[test]
 fn a_call_stays_within_its_language_family() {
     let mut index = viewer_index();
     index.update_file("save.ts", "function save() {}");
@@ -195,12 +214,12 @@ fn a_call_links_to_its_method_and_a_method_to_its_callers() {
     // `    viewers.save();` and `  void save();`
     assert_eq!(links(&index, "ViewerService.java", 5), [(12, 16)]);
     assert_eq!(
-        shown(index.follow_link("ViewerService.java", 5, 15)),
+        shown(index.follow_link("ViewerService.java", 5, 15).places),
         ["ViewerRepository.java:2"]
     );
     assert_eq!(links(&index, "ViewerRepository.java", 2), [(7, 11)]);
     assert_eq!(
-        shown(index.follow_link("ViewerRepository.java", 2, 7)),
+        shown(index.follow_link("ViewerRepository.java", 2, 7).places),
         ["ViewerService.java:5", "ViewerService.java:9"]
     );
 }
@@ -211,15 +230,95 @@ fn there_is_no_link_beside_a_name_or_on_a_call_into_a_library() {
 
     for beside in [11, 16] {
         assert_eq!(
-            shown(index.follow_link("ViewerService.java", 5, beside)),
+            shown(index.follow_link("ViewerService.java", 5, beside).places),
             [""; 0]
         );
     }
     assert_eq!(links(&index, "ViewerService.java", 6), []);
     assert_eq!(
-        shown(index.follow_link("ViewerService.java", 6, 11)),
+        shown(index.follow_link("ViewerService.java", 6, 11).places),
         [""; 0]
     );
+}
+
+#[test]
+fn a_type_leads_to_its_declaration_and_that_to_where_it_is_used() {
+    let cases = [
+        (
+            "rs",
+            "struct Plan;\nimpl Plan {}",
+            "fn show(plan: &Plan) {}\nfn load() -> Vec<Plan> {}",
+        ),
+        (
+            "java",
+            "class Plan {}\n",
+            "class Page {\n void show(Plan plan) {} }",
+        ),
+        (
+            "cs",
+            "class Plan {}\n",
+            "class Page {\n void Show(Plan plan) {} }",
+        ),
+        (
+            "ts",
+            "type Plan = { id: string }\n",
+            "\nfunction show(plan: Plan) {}",
+        ),
+    ];
+    for (ending, declaring, using) in cases {
+        let (plan, page) = (format!("plan.{ending}"), format!("page.{ending}"));
+        let mut index = Index::new(Languages::load().unwrap());
+        index.update_file(&plan, declaring);
+        index.update_file(&page, using);
+        let line = if ending == "rs" { 1 } else { 2 };
+        let code = using.lines().nth(line - 1).unwrap();
+        let used_at = code.find("Plan").unwrap();
+
+        let declared = index.follow_link(&page, line, used_at);
+        assert_eq!(shown(declared.places), [format!("{plan}:1")]);
+        assert!(!declared.is_guess);
+
+        let declared_at = declaring.find("Plan").unwrap();
+        let used = shown(index.follow_link(&plan, 1, declared_at).places);
+        if ending == "rs" {
+            assert_eq!(used, ["page.rs:1", "page.rs:2", "plan.rs:2"]);
+        } else {
+            assert_eq!(used, [format!("{page}:2")]);
+        }
+    }
+}
+
+#[test]
+fn a_type_from_a_library_is_no_link() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("page.rs", "impl String {}\nfn show(name: String) {}");
+
+    assert_eq!(links(&index, "page.rs", 2), [(3, 7)]);
+}
+
+#[test]
+fn a_type_in_the_same_file_comes_before_others_with_its_name() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("other.rs", "struct Row;");
+    index.update_file("page.rs", "struct Row;\nfn show(row: Row) {}");
+
+    let target = index.follow_link("page.rs", 2, 13);
+    assert_eq!(shown(target.places), ["page.rs:1"]);
+    let used = index.follow_link("other.rs", 1, 7);
+    assert_eq!(shown(used.places), [""; 0]);
+}
+
+#[test]
+fn a_method_found_by_its_name_only_is_a_guess() {
+    let mut index = viewer_index();
+    index.update_file(
+        "Page.java",
+        "class Page { void show() { first().check(); } }",
+    );
+
+    let target = index.follow_link("Page.java", 1, 35);
+    assert!(target.is_guess);
+    assert_eq!(shown(target.places), ["ViewerService.java:11"]);
 }
 
 #[test]

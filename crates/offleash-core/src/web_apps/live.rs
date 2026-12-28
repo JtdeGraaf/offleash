@@ -9,13 +9,15 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rendering::RenderingError;
-use crate::rendering::running::failed;
-use crate::rendering::web::connection::{Connection, Event, Running};
-use crate::rendering::web::keys::Key;
+use crate::running::RunningError;
+use crate::running::failed;
+use crate::web_apps::connection::{Connection, Event, Running};
+use crate::web_apps::keys::Key;
+use crate::web_apps::pictures::read_error;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
-const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
+pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
+pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
 
 /// In pixels of the page, from its top left.
@@ -23,6 +25,13 @@ const PICTURE_QUALITY: u8 = 85;
 pub struct Spot {
     pub x: f32,
     pub y: f32,
+}
+
+/// Of the part of a page that is on screen, in pixels of the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSize {
+    pub width: f32,
+    pub height: f32,
 }
 
 /// What the user does with a page.
@@ -44,6 +53,10 @@ pub enum LiveEvent {
     Picture(Vec<u8>),
     /// Where the page is now, such as `http://localhost:5173/cart`.
     Address(String),
+    /// Whether the user has to wait for the page.
+    Loading(bool),
+    /// An error that the page did not handle.
+    Failed(String),
     /// The page waits for an answer.
     Question(Question),
     Answered,
@@ -65,7 +78,7 @@ pub struct LivePage {
     browser: Connection,
     /// How the browser calls the page.
     session: String,
-    _running: Running,
+    running: Running,
 }
 
 /// Answers the questions of a page. It stands apart, because until then the page does nothing else that it is asked.
@@ -80,10 +93,11 @@ impl LivePage {
         name: &str,
         command: Command,
         address: &str,
-        size: (usize, usize),
+        size: PageSize,
+        longest_answer: Duration,
         listen: Listener,
-    ) -> Result<Self, RenderingError> {
-        let started = Connection::start(command, follow(listen));
+    ) -> Result<Self, RunningError> {
+        let started = Connection::start(command, longest_answer, follow(listen));
         let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
         // The first one is the page itself, see `follow`.
         let pages = browser.ask(
@@ -96,26 +110,41 @@ impl LivePage {
         let page = Self {
             browser,
             session,
-            _running: running,
+            running,
         };
         page.show(address, size)
             .map_err(|reason| failed(name, &reason))?;
         Ok(page)
     }
 
-    fn show(&self, address: &str, (width, height): (usize, usize)) -> Result<(), String> {
-        let size =
-            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
-        self.ask("Emulation.setDeviceMetricsOverride", size)?;
+    fn show(&self, address: &str, size: PageSize) -> Result<(), String> {
         // Without it the page thinks that the user is somewhere else.
         self.ask(
             "Emulation.setFocusEmulationEnabled",
             json!({ "enabled": true }),
         )?;
         self.ask("Page.enable", json!({}))?;
-        let pictures = json!({ "format": "jpeg", "quality": PICTURE_QUALITY, "maxWidth": width, "maxHeight": height });
-        self.ask("Page.startScreencast", pictures)?;
+        self.ask("Runtime.enable", json!({}))?;
+        self.resize(size)?;
         self.go_to(address)
+    }
+
+    /// The page moves its content to fit, as in a window of this size.
+    pub fn resize(&self, size: PageSize) -> Result<(), String> {
+        let (width, height) = (size.width.round(), size.height.round());
+        // Zero leaves the sharpness as it was when the browser started.
+        let metrics = json!({ "width": width as u32, "height": height as u32, "deviceScaleFactor": 0, "mobile": false });
+        self.ask("Emulation.setDeviceMetricsOverride", metrics)?;
+        // Without a new start, a page that is loading can keep its last picture.
+        self.ask("Page.stopScreencast", json!({}))?;
+        let pictures = json!({ "format": "jpeg", "quality": PICTURE_QUALITY });
+        self.ask("Page.startScreencast", pictures)?;
+        Ok(())
+    }
+
+    /// Stops the page when this is gone.
+    pub(super) fn running(&self) -> Running {
+        self.running.clone()
     }
 
     pub fn go_to(&self, address: &str) -> Result<(), String> {
@@ -128,15 +157,36 @@ impl LivePage {
 
     /// Stays where it is on the first page.
     pub fn go_back(&self) -> Result<(), String> {
-        let history = self.ask("Page.getNavigationHistory", json!({}))?;
+        if let Some(earlier) = self.find_earlier()? {
+            self.ask("Page.navigateToHistoryEntry", json!({ "entryId": earlier }))?;
+        }
+        Ok(())
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        // It can be closed by now.
+        self.find_earlier().is_ok_and(|earlier| earlier.is_some())
+    }
+
+    pub fn reload(&self) -> Result<(), String> {
+        self.ask("Page.reload", json!({}))?;
+        Ok(())
+    }
+
+    /// How the browser calls the page before this one.
+    fn find_earlier(&self) -> Result<Option<Value>, String> {
+        let started = Instant::now();
+        let history = loop {
+            match self.ask("Page.getNavigationHistory", json!({})) {
+                // For a moment there is no page, while it goes to another one.
+                Err(_) if started.elapsed() < LONGEST_SWITCH => thread::sleep(TIME_BETWEEN_TRIES),
+                answer => break answer?,
+            }
+        };
         let current = history["currentIndex"].as_u64().unwrap_or_default() as usize;
         // The browser starts with an empty page.
         let earlier = current.checked_sub(1).filter(|earlier| *earlier > 0);
-        if let Some(earlier) = earlier {
-            let entry = &history["entries"][earlier]["id"];
-            self.ask("Page.navigateToHistoryEntry", json!({ "entryId": entry }))?;
-        }
-        Ok(())
+        Ok(earlier.map(|earlier| history["entries"][earlier]["id"].clone()))
     }
 
     pub fn send(&self, input: &Input) {
@@ -221,7 +271,7 @@ impl Answerer {
 }
 
 /// The browser needs a moment before it has a page.
-fn find_page(browser: &Connection) -> Result<String, String> {
+pub(super) fn find_page(browser: &Connection) -> Result<String, String> {
     let started = Instant::now();
     loop {
         let found = browser.ask(None, "Target.getTargets", json!({}))?;
@@ -267,6 +317,15 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
                     listen(LiveEvent::Address(address.to_owned()));
                 }
             }
+            // Another page inside of the page can load for as long as it wants.
+            "Page.frameStartedLoading" | "Page.frameStoppedLoading"
+                if own_page.as_ref() == Some(&params["frameId"]) =>
+            {
+                listen(LiveEvent::Loading(method == "Page.frameStartedLoading"));
+            }
+            "Runtime.exceptionThrown" => {
+                listen(LiveEvent::Failed(read_error(&params["exceptionDetails"])));
+            }
             "Page.navigatedWithinDocument" => {
                 if let Some(address) = params["url"].as_str() {
                     listen(LiveEvent::Address(address.to_owned()));
@@ -301,13 +360,15 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
 mod tests {
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::net::TcpListener;
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use tempfile::TempDir;
 
     use super::*;
     use crate::program::hidden_command;
-    use crate::rendering::programs::find_first;
+    use crate::running::programs::find_first;
     use crate::settings::SettingsFile;
 
     const PAGE: &str = "<title>none</title><style>body { margin: 0 } button, input { position: absolute; left: 0; width: 200px; height: 50px }</style>\
@@ -323,10 +384,49 @@ mod tests {
         page: LivePage,
         events: Receiver<LiveEvent>,
         _profile: TempDir,
+        /// The last to go, so the next test starts its browser when this one is gone.
+        _turn: Turn,
+    }
+
+    /// A small PC is too busy to answer in time when every test has a browser at once.
+    static ONE_TEST: Mutex<()> = Mutex::new(());
+
+    /// A test can have more than one browser.
+    type Turn = Rc<MutexGuard<'static, ()>>;
+
+    fn wait_for_turn() -> Turn {
+        let turn = ONE_TEST.lock();
+        // Another test can have failed.
+        Rc::new(turn.unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn size(width: f32, height: f32) -> PageSize {
+        PageSize { width, height }
+    }
+
+    /// Of a JPEG.
+    fn size_of(picture: &[u8]) -> (u16, u16) {
+        let mut place = 2;
+        loop {
+            let number = |from: usize| u16::from_be_bytes([picture[from], picture[from + 1]]);
+            if (0xffc0..=0xffc2).contains(&number(place)) {
+                return (number(place + 7), number(place + 5));
+            }
+            place += 2 + usize::from(number(place + 2));
+        }
     }
 
     impl Opened {
         fn new() -> Self {
+            Self::open(wait_for_turn())
+        }
+
+        fn two() -> (Self, Self) {
+            let turn = wait_for_turn();
+            (Self::open(turn.clone()), Self::open(turn))
+        }
+
+        fn open(turn: Turn) -> Self {
             let server = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = format!("http://{}/", server.local_addr().unwrap());
             thread::spawn(move || {
@@ -354,6 +454,7 @@ mod tests {
             );
             command.args([
                 "--headless=new",
+                "--force-device-scale-factor=1.5",
                 "--disable-gpu",
                 "--no-first-run",
                 &folder,
@@ -362,11 +463,20 @@ mod tests {
             let (sender, events) = mpsc::channel();
             // The test can be over.
             let listen = Box::new(move |event| sender.send(event).unwrap_or_default());
-            let page = LivePage::open("browser", command, &address, (800, 600), listen).unwrap();
+            let page = LivePage::open(
+                "browser",
+                command,
+                &address,
+                size(800., 600.),
+                LONGEST_START,
+                listen,
+            )
+            .unwrap();
             let opened = Self {
                 page,
                 events,
                 _profile: profile,
+                _turn: turn,
             };
             opened.wait_for("document.readyState", "complete");
             opened
@@ -430,6 +540,75 @@ mod tests {
     }
 
     #[test]
+    fn a_page_gets_another_size_with_sharp_pictures() {
+        let opened = Opened::new();
+
+        opened.page.resize(size(390., 700.)).unwrap();
+
+        opened.wait_for("[innerWidth, innerHeight].join()", "390,700");
+        let mut sizes = Vec::new();
+        while sizes.last() != Some(&(390 * 3 / 2, 700 * 3 / 2)) {
+            match opened.events.recv_timeout(LONGEST_START) {
+                Ok(LiveEvent::Picture(picture)) => sizes.push(size_of(&picture)),
+                Ok(_) => {}
+                Err(_) => panic!("the pictures were {sizes:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_user_clicks_on_can_be_read_without_what_was_typed() {
+        let opened = Opened::new();
+        opened.find("document.querySelector('input').value = 'secret'");
+
+        let at = |y| opened.page.describe(Spot { x: 20., y });
+
+        assert_eq!(at(20.), "<button>Click");
+        assert_eq!(at(120.), "<input>");
+        assert_eq!(at(210.), "<a href=\"/second\">Second page");
+    }
+
+    #[test]
+    fn a_page_can_go_back_right_after_it_went_somewhere() {
+        let opened = Opened::new();
+        let first = opened.find("location.href");
+
+        for name in ["second", "third"] {
+            let address = format!("{}{name}", first.as_str().unwrap());
+            opened.page.go_to(&address).unwrap();
+            assert!(opened.page.can_go_back());
+        }
+    }
+
+    #[test]
+    fn a_page_forgets_what_the_user_did_when_it_loads_again() {
+        let opened = Opened::new();
+        opened.find("document.title = 'changed'");
+
+        opened.page.reload().unwrap();
+
+        opened.wait_for("document.title", "none");
+    }
+
+    #[test]
+    fn a_page_tells_that_it_loads_and_what_went_wrong() {
+        let opened = Opened::new();
+        opened.page.reload().unwrap();
+        opened.find("setTimeout(() => { throw new Error('No price') })");
+
+        let mut loading = Vec::new();
+        let error = loop {
+            match opened.events.recv_timeout(LONGEST_START).unwrap() {
+                LiveEvent::Loading(is_loading) => loading.push(is_loading),
+                LiveEvent::Failed(error) => break error,
+                _ => {}
+            }
+        };
+        assert_eq!(error, "Error: No price");
+        assert!(loading.contains(&true), "{loading:?}");
+    }
+
+    #[test]
     fn what_a_browser_shows_outside_of_the_page_is_told() {
         let opened = Opened::new();
 
@@ -481,7 +660,7 @@ mod tests {
 
     #[test]
     fn the_same_thing_is_found_in_another_version() {
-        let (old, new) = (Opened::new(), Opened::new());
+        let (old, new) = Opened::two();
         // As if a new version has more above it, and another text.
         new.find("ask = document.querySelector('[name=ask]'); ask.style.top = '900px'; ask.innerText = 'Really?'; ask.onclick = null; onclick = (event) => document.title = event.target.name");
         let ask = old.page.press(Spot { x: 20., y: 520. }, 1).unwrap().target;
@@ -491,6 +670,36 @@ mod tests {
         new.wait_for("document.title", "ask");
         new.find("document.querySelectorAll('a').forEach((link) => link.remove())");
         assert!(!new.page.click_on(&link));
+    }
+
+    #[test]
+    fn a_button_is_never_pressed_when_another_one_could_be_meant() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, buttons: &str| {
+            opened.find(&format!(
+                "document.body.innerHTML = `{buttons}`; onclick = (event) => document.title = event.target.closest('p').innerText"
+            ));
+        };
+        let row = |top: usize, name: &str, button: &str| {
+            format!(
+                "<p style='position: absolute; margin: 0; top: {top}px'>{name}<button>{button}</button></p>"
+            )
+        };
+        let press = |y| old.page.press(Spot { x: 20., y }, 1).unwrap().target;
+
+        show(&old, &row(0, "", "Export"));
+        show(&new, &row(0, "", "Delete"));
+        assert!(!new.page.click_on(&press(20.)));
+
+        let rows = |names: [&str; 2]| {
+            let [first, second] = names;
+            row(0, first, "Delete") + &row(100, second, "Delete")
+        };
+        show(&old, &rows(["Ann", "Bob"]));
+        show(&new, &rows(["Bob", "Cas"]));
+        assert!(!new.page.click_on(&press(20.)));
+        assert!(new.page.click_on(&press(120.)));
+        new.wait_for("document.title.includes('Bob')", true);
     }
 
     #[test]
@@ -508,10 +717,12 @@ mod tests {
     fn the_user_can_go_to_another_page_and_back() {
         let opened = Opened::new();
 
+        assert!(!opened.page.can_go_back());
         opened.page.go_back().unwrap();
         opened.wait_for("location.pathname", "/");
         opened.click(205.);
         opened.wait_for("location.pathname", "/second");
+        assert!(opened.page.can_go_back());
         opened.page.go_back().unwrap();
         opened.wait_for("location.pathname", "/");
 

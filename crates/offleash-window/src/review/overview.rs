@@ -12,11 +12,13 @@ use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
 use crate::review::groups::EasyToMiss;
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
+use crate::sections::show_section;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
 /// Longer lines are hard to follow from the name to the counts.
@@ -24,8 +26,9 @@ const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
-        if let Some(pages) = self.show_used_pages(cx) {
-            return pages;
+        let pages = self.pages.read(cx);
+        if pages.is_used() {
+            return self.pages.clone().into_any_element();
         }
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
@@ -79,7 +82,7 @@ impl LoadedReview {
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
-                    .children(self.show_pages(cx))
+                    .children(pages.has_app().then(|| self.pages.clone()))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
                     .children(easy_to_miss)
@@ -166,7 +169,7 @@ impl LoadedReview {
             } else {
                 t!("overview.continue").to_string()
             })
-            .on_click(cx.listener(|review, _, _, cx| review.show_next_to_review(0, cx)));
+            .on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
         let is_finished = count > 0 && reviewed == count;
         let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
         let next = next.map(|name| {
@@ -178,6 +181,13 @@ impl LoadedReview {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
+        });
+        let next_review = is_finished.then(|| {
+            Button::new("next-review")
+                .outline()
+                .small()
+                .label(t!("overview.next_review").to_string())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(LoadedEvent::NextReviewWanted)))
         });
         let (mut progress, color) = if is_finished {
             (t!("overview.finished").to_string(), cx.theme().success)
@@ -210,6 +220,7 @@ impl LoadedReview {
             .children((reviewed < count).then_some(start))
             .child(div().text_color(color).child(progress))
             .children(next)
+            .children(next_review)
             .children(choice)
             .children(self.show_ways_to_talk(live, cx));
         div()
@@ -239,8 +250,27 @@ impl LoadedReview {
                 review.comment_on_everything(window, cx);
             }));
         let ask = self.show_ask_for_summary(live, cx);
+        let groups = || live.listed_groups.iter();
+        let is_finished = groups().all(|group| group.reviewed() == group.count());
+        let can_tell = is_finished && groups().next().is_some() && self.is_live();
+        let comments = self.comments.read(cx);
+        let has_question = comments.counts().needs_user > 0;
+        let can_tell = can_tell && !has_question && comments.pull_request().is_none();
+        let tell = can_tell.then(|| {
+            Button::new("tell-agent-finished")
+                .link()
+                .small()
+                .label(t!("overview.tell_agent").to_string())
+                .on_click(cx.listener(|review, _, window, cx| {
+                    review.comments.update(cx, |comments, cx| {
+                        let text = t!("overview.reviewed_everything").to_string();
+                        comments.start_with_text(text, window, cx);
+                    });
+                }))
+        });
         discussions
             .into_iter()
+            .chain(tell)
             .chain([comment])
             .chain(ask)
             .collect()
@@ -287,27 +317,19 @@ impl LoadedReview {
     }
 }
 
-pub(super) fn show_section(title: String, cx: &Context<LoadedReview>) -> Div {
-    div().flex().flex_col().w_full().child(
-        div()
-            .pb_1()
-            .mb_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .text_color(cx.theme().muted_foreground)
-            .child(title),
-    )
-}
-
 fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
     let is_reviewed = group.is_reviewed();
-    let note = group.note.clone().map(|note| {
+    // Beside the button of the group and not in it, because the names in the note are links.
+    let note = group.note.as_ref().map(|note| {
+        let id = format!("note on overview {number}");
         div()
             .w_full()
-            .whitespace_normal()
+            .px_2()
+            .pb_1()
+            .line_height(relative(LINE_HEIGHT))
             .text_color(quiet)
-            .child(note)
+            .child(show_linked_text(id.into(), note, cx))
     });
     let checkbox = Checkbox::new(("group reviewed", number))
         .small()
@@ -318,28 +340,20 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
         }));
     let row = Button::new(("group", number))
         .ghost()
-        .flex_1()
-        .min_w_0()
+        .w_full()
         .h_auto()
         .py_1()
         .overflow_hidden()
         .accessibility_label(group.title.clone())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .line_height(relative(LINE_HEIGHT))
-                .child(show_group_title(group, cx))
-                .children(note),
-        )
+        .child(show_group_title(group, cx))
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
+    let texts = div().flex_1().min_w_0().child(row).children(note);
     div()
         .flex()
         .w_full()
-        .items_center()
-        .child(checkbox)
-        .child(row)
+        .items_start()
+        .child(div().pt_1p5().child(checkbox))
+        .child(texts)
         .into_any_element()
 }
 

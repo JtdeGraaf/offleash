@@ -13,7 +13,7 @@ use crate::review::loaded::LoadedReview;
 pub(super) struct CurrentChange {
     pub(super) line: DiffLinePosition,
     /// What was at the top of the screen then, to notice that the reader moved on. Null until it is drawn.
-    top: Option<DiffLinePosition>,
+    top: Option<TopOfScreen>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ enum Start {
 
 /// The file and the line of the first new and the first old code on screen. Inside a long piece of removed code, only
 /// the old line tells how far the reader is.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct TopOfScreen {
     pub(super) new: (usize, usize),
     pub(super) old: (usize, usize),
@@ -91,7 +91,15 @@ impl LiveChanges {
             .enumerate()
             .filter(|(_, path)| !diff.is_file_collapsed(path))
             .filter_map(|(number, path)| Some((number, self.change_on_page(path)?)))
-            .flat_map(|(number, change)| stops_in(number, change))
+            .flat_map(|(number, change)| {
+                let declared = self.index.declared_lines(&change.path);
+                let stops = stops_in(number, change, &declared, self.settings.lines_between_stops);
+                let has_preview = self.previewed_paths.contains(&change.path);
+                if stops.is_empty() && has_preview {
+                    return vec![at_whole_file(number, &change.path)];
+                }
+                stops
+            })
             .collect()
     }
 
@@ -108,7 +116,10 @@ impl LiveChanges {
                 let change = self.find_shown_change(&file.path);
                 !file.is_reviewed()
                     && !file.is_generated
-                    && change.is_some_and(|change| !change.change_starts().is_empty())
+                    && change.is_some_and(|change| {
+                        let has_preview = self.previewed_paths.contains(&change.path);
+                        has_preview || !change.change_starts().is_empty()
+                    })
             })
         };
         let count = self.listed_groups.len();
@@ -166,13 +177,34 @@ impl LoadedReview {
     /// The change the reader stepped to. Null after moving on from it.
     pub(super) fn shown_change(&self, diff: &DiffState) -> Option<&DiffLinePosition> {
         let current = self.current_change.as_ref()?;
-        let has_moved =
-            current.top.is_some() && current.top != diff.top_visible_line(DiffSide::Modified);
+        let has_moved = current
+            .top
+            .is_some_and(|top| top != TopOfScreen::find(diff));
         (!has_moved).then_some(&current.line)
+    }
+
+    /// The change the reader stepped to, or else the first line on screen.
+    pub(super) fn shown_line(&self, diff: &DiffState) -> Option<DiffLinePosition> {
+        let change = self.shown_change(diff).cloned();
+        change.or_else(|| self.find_first_line_on_screen(diff))
+    }
+
+    fn find_first_line_on_screen(&self, diff: &DiffState) -> Option<DiffLinePosition> {
+        let old = diff.top_visible_line(DiffSide::Original);
+        let Some(new) = diff.top_visible_line(DiffSide::Modified) else {
+            return old;
+        };
+        let top = TopOfScreen::find(diff);
+        let change = self.live.change_on_page(new.path());
+        let last = change.and_then(FileChange::last_new_line);
+        // Without new code on screen, such as in a deleted file, it is the last new line above it.
+        let is_above = top.old.0 > top.new.0 && last.is_some_and(|last| new.line() >= last);
+        if is_above { old } else { Some(new) }
     }
 
     fn stop_at(&mut self, line: DiffLinePosition, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_following(cx);
+        self.large = None;
         let live = &self.live;
         let Some(diff) = live.shown_diff() else {
             return;
@@ -182,7 +214,23 @@ impl LoadedReview {
             .settings
             .lines_above_edit
             .min(live.settings.lines_around_change);
-        diff.update(cx, |diff, cx| jump_to_line(diff, &line, lines_above, cx));
+        diff.update(cx, |diff, cx| {
+            if diff.has_line(&line) {
+                jump_to_line(diff, &line, lines_above, cx);
+            } else {
+                diff.scroll_to_file(line.path(), cx);
+            }
+        });
+        self.stand_at(line, window, cx);
+    }
+
+    /// Alt+C and F4 are about this line until the reader scrolls.
+    pub(super) fn stand_at(
+        &mut self,
+        line: DiffLinePosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.current_change = Some(CurrentChange { line, top: None });
         // The next frame starts before the code is drawn at its new place, the one after that has it.
         cx.on_next_frame(window, |_, window, cx| {
@@ -212,7 +260,8 @@ impl LoadedReview {
         });
     }
 
-    /// Starts a comment on the change the reader stepped to, and on the start page on everything.
+    /// Starts a comment on the change the reader stepped to, or else on the first line on screen. On the start page it is
+    /// about everything.
     pub(super) fn comment_on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let live = &self.live;
         let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
@@ -221,13 +270,26 @@ impl LoadedReview {
             }
             return;
         };
-        let Some(line) = self.shown_change(diff).cloned() else {
+        let files = diff.files().to_vec();
+        let selected = diff.selected_lines().map(|lines| {
+            let position = |side, line| DiffLinePosition::new(lines.path().clone(), side, line);
+            let first = position(lines.side(), lines.start());
+            (first, position(lines.end_side(), lines.end()))
+        });
+        let shown = || self.shown_line(diff).map(|line| (line.clone(), line));
+        let Some((first, last)) = selected.or_else(shown) else {
             return;
         };
-        let line = self.as_new_line(line);
-        let files = diff.files().to_vec();
+        if !diff.has_line(&last) {
+            let path = last.path().clone();
+            self.comments.update(cx, |comments, cx| {
+                comments.start_on_file(path, window, cx);
+            });
+            return;
+        }
+        let (first, last) = (self.as_new_line(first), self.as_new_line(last));
         self.comments.update(cx, |comments, cx| {
-            comments.start_at(line, &files, window, cx);
+            comments.start_on_lines(&first, last, &files, window, cx);
         });
     }
 
@@ -235,21 +297,36 @@ impl LoadedReview {
         let live = &self.live;
         let top = live
             .shown_diff()
-            .and_then(|diff| diff.read(cx).top_visible_line(DiffSide::Modified));
+            .map(|diff| TopOfScreen::find(diff.read(cx)));
         if let Some(current) = &mut self.current_change {
             current.top = top;
         }
     }
 }
 
-fn stops_in(file: usize, change: &FileChange) -> impl Iterator<Item = Stop> + '_ {
-    change.change_starts().into_iter().map(move |start| {
+fn stops_in(
+    file: usize,
+    change: &FileChange,
+    declared: &[usize],
+    lines_between: usize,
+) -> Vec<Stop> {
+    let starts = change.places_to_stop(declared, lines_between).into_iter();
+    let stops = starts.map(|start| {
         let side = diff_side(start.side);
         Stop {
             line: DiffLinePosition::new(change.path.clone(), side, start.line),
             order: (file, start.new_line),
         }
-    })
+    });
+    stops.collect()
+}
+
+/// For a file without lines, such as a picture.
+fn at_whole_file(file: usize, path: &str) -> Stop {
+    Stop {
+        line: DiffLinePosition::new(path.to_owned(), DiffSide::Modified, 1),
+        order: (file, 0),
+    }
 }
 
 fn find_next(stops: &[Stop], start: Start, step: Step) -> Option<&Stop> {
@@ -273,7 +350,7 @@ mod tests {
             .iter()
             .chain([&change("b", "@@ -1 +1 @@\n-one\n+1\n")])
             .enumerate()
-            .flat_map(|(number, change)| stops_in(number, change))
+            .flat_map(|(number, change)| stops_in(number, change, &[], 1))
             .collect();
         let step = |start, step| {
             let stop = find_next(&stops, start, step)?;

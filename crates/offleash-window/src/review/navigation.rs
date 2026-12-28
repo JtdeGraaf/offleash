@@ -1,8 +1,8 @@
 use std::ops::Range;
-use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState, DiffTextPosition};
 use gpui_kit::{App, Context, Entity};
+use offleash_core::comments::AnswerOrder;
 use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
 use offleash_core::look::Source;
@@ -12,7 +12,7 @@ use crate::background::run_in_background;
 use crate::comments::ShownAbout;
 use crate::error_text::ErrorText as _;
 use crate::jump::jump_to_line;
-use crate::peek::{FoundPlace, Peek, PeekContent, ReadCode, WayToOpen, position_of};
+use crate::peek::{Peek, PeekContent, PlaceChoice, ReadCode, WayToOpen, position_of};
 use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::scroll_to_top;
@@ -27,7 +27,7 @@ pub(super) struct Spot {
 
 enum OpenedSpot {
     Code(Place),
-    Choice(Rc<[FoundPlace]>, WayToOpen),
+    Choice(PlaceChoice),
 }
 
 /// The page moved up to show what opened under a line.
@@ -103,7 +103,7 @@ impl LoadedReview {
     }
 
     /// What is open now stays until the code is read.
-    fn read_and_open(
+    pub(super) fn read_and_open(
         &mut self,
         read: impl FnOnce(&Source) -> ReadCode + Send + 'static,
         lines_above: usize,
@@ -237,20 +237,20 @@ impl LoadedReview {
     ) {
         let live = &self.live;
         let line = position.position();
-        let places = live
+        let target = live
             .index
             .follow_link(line.path(), line.line(), position.offset());
-        match places.as_slice() {
+        match target.places.as_slice() {
             [] => {
                 let content = PeekContent::Message(t!("review.no_usages").to_string().into());
                 self.open_peek(Peek { content, under });
             }
-            [place] => {
+            [place] if !target.is_guess => {
                 self.open_place(place, way, under, cx);
                 return;
             }
             _ => {
-                let read = move |source: &Source| ReadCode::choice(source, places, way);
+                let read = move |source: &Source| ReadCode::choice(source, target, way);
                 self.read_and_open(read, 0, under, cx);
             }
         }
@@ -293,9 +293,22 @@ impl LoadedReview {
     /// Goes to a line between all changes when they are on screen, or else in its group. Code that is not among the
     /// changes opens below them.
     pub(super) fn show_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
+        self.large = None;
         self.remember_spot(cx);
         let live = &self.live;
         let position = live.as_shown_line(&position);
+        if let Page::SinceComments(diff) = &live.page
+            && diff.read(cx).has_line(&position)
+        {
+            let lines_above = live.settings.lines_above_edit;
+            diff.clone().update(cx, |diff, cx| {
+                diff.set_file_collapsed(position.path(), false, cx);
+                jump_to_line(diff, &position, lines_above, cx);
+            });
+            self.close_peek();
+            cx.notify();
+            return;
+        }
         let group = live.group_of(position.path());
         let shows_all = matches!(live.page, Page::AllChanges);
         if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {
@@ -359,9 +372,14 @@ impl LoadedReview {
         let Some(comment) = comments.find(id) else {
             return;
         };
+        self.seen_answer = Some(AnswerOrder::of(comment));
         if comments.is_about_shown_code(comment) {
             match comments.find_about(id) {
                 Some(ShownAbout::Everything) => self.show_overview(cx),
+                Some(ShownAbout::Page(place)) => {
+                    self.wants_web_page = Some(place.clone());
+                    self.show_web_pages(cx);
+                }
                 Some(ShownAbout::File(path)) => {
                     let path = path.to_string();
                     self.show_place(ShownPlace { path, line: None }, cx);
@@ -382,6 +400,34 @@ impl LoadedReview {
                 .update(cx, |comments, cx| comments.ask_to_save(cx));
         } else {
             cx.emit(LoadedEvent::BranchChosen(branch, place));
+        }
+    }
+
+    /// False when there is none after the last one the reader went to.
+    pub(super) fn go_to_next_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let next = self.comments.read(cx).find_next_answer(self.seen_answer);
+        if let Some(id) = next {
+            self.show_comment(id, cx);
+        }
+        next.is_some()
+    }
+
+    /// False when there is no other one than the last the reader went to.
+    pub(super) fn go_to_first_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let last = self.seen_answer.take();
+        let is_other = self.go_to_next_answer(cx) && self.seen_answer != last;
+        self.seen_answer = self.seen_answer.or(last);
+        is_other
+    }
+
+    /// The comments of a review that was just opened are read a moment later than its code.
+    pub(super) fn go_to_wanted_comment(&mut self, cx: &mut Context<Self>) {
+        let comments = self.comments.read(cx);
+        let read = self
+            .wants_comment
+            .take_if(|id| comments.find(*id).is_some());
+        if let Some(id) = read {
+            self.show_comment(id, cx);
         }
     }
 
@@ -428,7 +474,7 @@ impl LoadedReview {
                     path: file.read(cx).files().first()?.path().to_string(),
                     line: top(file).map_or(1, |top| top.line()),
                 }),
-                PeekContent::Choice(places, way) => OpenedSpot::Choice(places.clone(), *way),
+                PeekContent::Choice(choice) => OpenedSpot::Choice(choice.clone()),
                 PeekContent::Message(_) | PeekContent::Commits(_) => return None,
             };
             Some((opened, peek.under.clone()))
@@ -490,8 +536,8 @@ impl LoadedReview {
             Some((OpenedSpot::Code(place), under)) => {
                 self.read_and_open(move |source| ReadCode::at(source, &place), 0, under, cx);
             }
-            Some((OpenedSpot::Choice(places, way), under)) => self.open_peek(Peek {
-                content: PeekContent::Choice(places, way),
+            Some((OpenedSpot::Choice(choice), under)) => self.open_peek(Peek {
+                content: PeekContent::Choice(choice),
                 under,
             }),
             None => {}

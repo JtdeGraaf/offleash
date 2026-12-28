@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::git::{GitError, read_git};
+use crate::git::{GitError, read_git_with_names};
 use crate::version::Version;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub fn read_commit_titles(
         return Ok(CommitTitles::default());
     };
     let range = format!("{start}..{}", version.tip());
-    let titles = read_git(
+    let titles = read_git_with_names(
         root,
         &[
             "log",

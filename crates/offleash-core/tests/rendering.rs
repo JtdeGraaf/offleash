@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use offleash_core::changes::read_changes;
-use offleash_core::previews::Picture;
-use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings};
+use offleash_core::previews::{Picture, Rendered};
+use offleash_core::rendering::{Answer, RenderingError, Renderings};
+use offleash_core::running::RunningError;
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
@@ -64,7 +65,9 @@ fn the_reader_is_told_why_there_is_no_picture() {
     };
 
     let missing = render(with("programs", json!(["not-on-this-pc"])));
-    assert!(matches!(missing, RenderingError::NotInstalled(name) if name == "test"));
+    assert!(
+        matches!(missing, RenderingError::Running(RunningError::NotInstalled(name)) if name == "test")
+    );
     let homeless = render(with(
         "copies",
         json!({ "repositoryWithProject": "none.txt" }),
@@ -73,12 +76,20 @@ fn the_reader_is_told_why_there_is_no_picture() {
     // Also the second time, because it was never prepared.
     for _ in 0..2 {
         let not_prepared = render(with("prepare", json!(["not-a-command"])));
-        assert!(matches!(not_prepared, RenderingError::Failed(..)));
+        assert!(matches!(
+            not_prepared,
+            RenderingError::Running(RunningError::Failed(..))
+        ));
     }
     let failed = render(with("arguments", json!(["not-a-command"])));
-    assert!(matches!(failed, RenderingError::Failed(..)));
+    assert!(matches!(
+        failed,
+        RenderingError::Running(RunningError::Failed(..))
+    ));
     let empty = render(with("arguments", json!(["--version"])));
-    assert!(matches!(empty, RenderingError::Failed(_, said) if said.starts_with("git version")));
+    assert!(
+        matches!(empty, RenderingError::Running(RunningError::Failed(_, said)) if said.starts_with("git version"))
+    );
 }
 
 #[test]

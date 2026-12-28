@@ -3,9 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use crate::git::{GitError, find_commit, read_git};
+use crate::git::{GitError, find_commit, read_git, read_git_with_names, read_time};
 use crate::settings::Settings;
 
 pub(crate) struct Branch {
@@ -14,6 +14,8 @@ pub(crate) struct Branch {
     name_on_server: Option<String>,
     commit: String,
     changed_at: SystemTime,
+    /// The title of its last commit.
+    title: String,
 }
 
 /// All branches, and the commits in them that are not in the main branch yet.
@@ -36,9 +38,8 @@ impl Stacks {
     pub fn read(root: &Path, tips: &[&str], settings: &Settings) -> Result<Self, GitError> {
         let main = find_main_branch(root, &settings.base_branches);
         let branches = list_branches(root)?;
-        // Without a main branch, or without any commit yet, nothing is stacked.
-        let main_commit = find_commit(root, &main).ok().filter(|_| main != "HEAD");
-        let commits = match main_commit {
+        // Without a main branch nothing is stacked.
+        let commits = match find_main_commit(root, settings) {
             Some(main_commit) => read_unmerged(root, tips, &main_commit)?,
             None => HashMap::new(),
         };
@@ -64,6 +65,12 @@ impl Stacks {
         Some(branches.find(|branch| branch.name == name)?.changed_at)
     }
 
+    pub fn last_commit_of(&self, name: &str) -> Option<String> {
+        let mut branches = self.branches.iter();
+        let branch = branches.find(|branch| branch.name == name)?;
+        Some(branch.title.clone())
+    }
+
     /// Branches this one is built on, the closest first.
     pub fn find_below(&self, root: &Path, tip: &str, own: Option<&str>) -> Vec<String> {
         let inside = self.commits_in(tip);
@@ -81,12 +88,30 @@ impl Stacks {
                     .written_on(&branch.commit)
                     .any(|commit| written_here.contains(commit))
         };
-        let mut below: Vec<&Branch> = self.branches.iter().filter(is_below).collect();
-        below.sort_by_key(|branch| self.commits[&branch.commit].position);
-        below
-            .into_iter()
-            .map(|branch| branch.name.clone())
-            .collect()
+        let mut below: Vec<(usize, &Branch)> = self
+            .branches
+            .iter()
+            .filter(is_below)
+            .map(|branch| (self.commits[&branch.commit].position, branch))
+            .collect();
+        below.sort_by_key(|(position, _)| *position);
+        let closest = below.first().map(|(position, _)| *position);
+        let went_on = self.branches.iter().filter_map(|branch| {
+            let is_own = own.is_some_and(|own| self.is_same_branch(branch, own));
+            if is_own || inside.contains(branch.commit.as_str()) {
+                return None;
+            }
+            let split = self
+                .written_on(&branch.commit)
+                .find(|commit| written_here.contains(commit))?;
+            let position = self.commits[split].position;
+            // Reading what happened to a branch takes a while.
+            let is_closer = split != tip && closest.is_none_or(|closest| position < closest);
+            (is_closer && had_as_own_work(root, &branch.name, split)).then_some((position, branch))
+        });
+        let went_on = went_on.min_by_key(|(position, _)| *position);
+        let all = went_on.into_iter().chain(below);
+        all.map(|(_, branch)| branch.name.clone()).collect()
     }
 
     /// Branches with all work of this one and more. Everything would be, for one without work of its own.
@@ -151,6 +176,19 @@ impl Stacks {
 
 /// Whether a branch was made on this commit, and has none of its own yet.
 fn is_new_at(root: &Path, name: &str, commit: &str) -> bool {
+    read_tips(root, name).last().map(String::as_str) == Some(commit)
+}
+
+/// Whether this was once the last commit of a branch, and not what the branch was made on. Another branch that was made on
+/// it is built on this one, also when this one has newer commits by now.
+fn had_as_own_work(root: &Path, name: &str, commit: &str) -> bool {
+    let tips = read_tips(root, name);
+    let own = tips.split_last().map_or(&[][..], |(_, own)| own);
+    own.iter().any(|tip| tip == commit)
+}
+
+/// Every commit a branch was at, the latest first. Empty without a history.
+fn read_tips(root: &Path, name: &str) -> Vec<String> {
     let branch = format!("refs/heads/{name}");
     let history = read_git(
         root,
@@ -163,8 +201,8 @@ fn is_new_at(root: &Path, name: &str, commit: &str) -> bool {
             "--",
         ],
     );
-    // Without a history there is nothing that says so.
-    history.is_ok_and(|history| history.lines().last() == Some(commit))
+    let history = history.unwrap_or_default();
+    history.lines().map(str::to_owned).collect()
 }
 
 fn read_unmerged(
@@ -193,52 +231,61 @@ fn read_unmerged(
 
 /// The last changed branch first.
 fn list_branches(root: &Path) -> Result<Vec<Branch>, GitError> {
-    let listing = read_git(
+    let listing = read_git_with_names(
         root,
         &[
             "for-each-ref",
             "--sort=refname",
             "--sort=-committerdate",
-            "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)",
+            "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)%09%(contents:subject)",
             "refs/heads",
             "refs/remotes",
         ],
     )?;
-    let refs: Vec<(&str, &str, SystemTime)> = listing
+    let refs: Vec<(&str, &str, SystemTime, &str)> = listing
         .lines()
         .filter_map(|line| {
-            let mut parts = line.split('\t');
+            let mut parts = line.splitn(5, '\t');
             let (name, commit) = (parts.next()?, parts.next()?);
-            let seconds = parts.next()?.parse().ok()?;
+            let changed_at = read_time(parts.next()?)?;
             let is_other_name = !parts.next()?.is_empty();
-            let changed_at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-            (!is_other_name).then_some((name, commit, changed_at))
+            let title = parts.next()?;
+            (!is_other_name).then_some((name, commit, changed_at, title))
         })
         .collect();
     let local: HashSet<(&str, &str)> = refs
         .iter()
-        .filter_map(|&(name, commit, _)| Some((name.strip_prefix("refs/heads/")?, commit)))
+        .filter_map(|&(name, commit, ..)| Some((name.strip_prefix("refs/heads/")?, commit)))
         .collect();
-    let branches = refs.iter().filter_map(|&(name, commit, changed_at)| {
-        let (name, name_on_server) = match name.strip_prefix("refs/remotes/") {
-            None => (name.strip_prefix("refs/heads/")?, None),
-            Some(name) => (name, Some(name.split_once('/')?.1)),
-        };
-        // Pushed and nothing new since: one of the two is enough.
-        if name_on_server.is_some_and(|name| local.contains(&(name, commit))) {
-            return None;
-        }
-        Some(Branch {
-            name: name.to_owned(),
-            name_on_server: name_on_server.map(str::to_owned),
-            commit: commit.to_owned(),
-            changed_at,
-        })
-    });
+    let branches = refs
+        .iter()
+        .filter_map(|&(name, commit, changed_at, title)| {
+            let (name, name_on_server) = match name.strip_prefix("refs/remotes/") {
+                None => (name.strip_prefix("refs/heads/")?, None),
+                Some(name) => (name, Some(name.split_once('/')?.1)),
+            };
+            // Pushed and nothing new since: one of the two is enough.
+            if name_on_server.is_some_and(|name| local.contains(&(name, commit))) {
+                return None;
+            }
+            Some(Branch {
+                name: name.to_owned(),
+                name_on_server: name_on_server.map(str::to_owned),
+                commit: commit.to_owned(),
+                changed_at,
+                title: title.to_owned(),
+            })
+        });
     Ok(branches.collect())
 }
 
 /// What work starts from and ends in.
+/// Null without a main branch, or without any commit yet.
+pub(crate) fn find_main_commit(root: &Path, settings: &Settings) -> Option<String> {
+    let main = find_main_branch(root, &settings.base_branches);
+    find_commit(root, &main).ok().filter(|_| main != "HEAD")
+}
+
 fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
     let remote_head = [
         "symbolic-ref",
@@ -246,8 +293,16 @@ fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
         "--short",
         "refs/remotes/origin/HEAD",
     ];
+    let exists = |branch: &str| {
+        let commit = format!("{branch}^{{commit}}");
+        read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
+    };
     if let Ok(name) = read_git(repository, &remote_head) {
-        return name.trim_end().to_owned();
+        // It can still name a branch that got another name on the server.
+        let name = name.trim_end();
+        if exists(name) {
+            return name.to_owned();
+        }
     }
     // The version on the server first: compared with itself, work on the main branch would not show.
     let candidates = base_branches
@@ -256,10 +311,7 @@ fn find_main_branch(repository: &Path, base_branches: &[String]) -> String {
         .chain(base_branches.iter().cloned());
     candidates
         .into_iter()
-        .find(|branch| {
-            let commit = format!("{branch}^{{commit}}");
-            read_git(repository, &["rev-parse", "--verify", "--quiet", &commit]).is_ok()
-        })
+        .find(|branch| exists(branch))
         // Without a main branch there is still the work that isn't committed.
         .unwrap_or_else(|| "HEAD".to_owned())
 }

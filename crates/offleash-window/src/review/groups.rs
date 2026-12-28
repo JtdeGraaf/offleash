@@ -2,16 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use offleash_core::changes::FileChange;
 use offleash_core::groups::{Group, GroupKind, find_next_to_review, number_groups};
 use offleash_core::look::GroupedChanges;
+use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
+use crate::review::stepping::Step;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
+use crate::web_pages::WebPages;
 
 /// What the main part of the review shows.
 pub(super) enum Page {
@@ -97,7 +100,10 @@ impl LiveChanges {
                 number: *number,
                 title: title_of(group).into(),
                 folder: group.folder.clone().into(),
-                note: group.note.clone().map(SharedString::from),
+                note: group
+                    .note
+                    .as_ref()
+                    .map(|note| self.link_names(note, &group.paths)),
                 files: group
                     .paths
                     .iter()
@@ -253,6 +259,14 @@ impl LoadedReview {
 
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
+        // It would take the place of the start page.
+        self.pages.update(cx, WebPages::stop_using);
+        self.show_page(Page::Overview, cx);
+    }
+
+    /// The start page, or the page of the web app that the user left open on it.
+    pub(super) fn show_web_pages(&mut self, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
         self.show_page(Page::Overview, cx);
     }
 
@@ -269,6 +283,7 @@ impl LoadedReview {
     pub(super) fn open_group(&mut self, number: usize, cx: &mut Context<Self>) {
         let live = &self.live;
         if matches!(&live.page, Page::Group(shown) if shown.number == number) {
+            self.large = None;
             self.close_peek();
             cx.notify();
             return;
@@ -292,10 +307,10 @@ impl LoadedReview {
         live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         // Folding moves the view.
         scroll_to_top(&diff, cx);
-        self.wants_focus_on_code = true;
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.large = None;
         self.leave_since_comments();
         let live = &mut self.live;
         live.page = page;
@@ -306,6 +321,8 @@ impl LoadedReview {
         self.current_change = None;
         self.made_room = None;
         self.pause_following(cx);
+        // The code that had the keys can be gone.
+        self.wants_focus_on_code = true;
         cx.notify();
     }
 
@@ -356,18 +373,91 @@ impl LoadedReview {
     }
 
     /// Marks the group on screen and goes to the next one that still needs a look, or else to the overview.
-    pub(super) fn finish_group(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let live = &self.live;
+        // That page has no groups, so it goes by file.
+        if matches!(live.page, Page::SinceComments(_)) {
+            self.finish_file(window, cx);
+            return;
+        }
         let Page::Group(shown) = &live.page else {
             return;
         };
         let number = shown.number;
         let paths = live.groups[number].paths.clone();
-        self.set_reviewed(&paths, true, cx);
+        self.finish(&paths, cx);
         self.show_next_to_review(number, cx);
     }
 
-    pub(super) fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
+    /// Goes on with the next change, and after the last file of a group with the next group.
+    pub(super) fn finish_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live = &self.live;
+        let Some(diff) = live.shown_diff().map(|diff| diff.read(cx)) else {
+            return;
+        };
+        let Some(line) = self.shown_line(diff) else {
+            return;
+        };
+        let path = line.path().to_string();
+        if live.find_change(&path).is_none() {
+            return;
+        }
+        if live.hides_unseen_code(&path) {
+            self.show_unseen_code(&path, cx);
+            return;
+        }
+        self.finish(&[path], cx);
+        let live = &self.live;
+        let finished = match &live.page {
+            Page::Group(shown) if live.listed_groups[shown.number].is_reviewed() => {
+                Some(shown.number)
+            }
+            _ => None,
+        };
+        match finished {
+            Some(number) => self.show_next_to_review(number, cx),
+            None => self.step(Step::Next, window, cx),
+        }
+    }
+
+    fn finish(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let live = &self.live;
+        let is_new = |path: &&String| {
+            let change = live.find_change(path);
+            change.is_some_and(|change| live.reviewed.state_of(change) != ReviewState::Reviewed)
+        };
+        let new: Vec<String> = paths.iter().filter(is_new).cloned().collect();
+        if !new.is_empty() {
+            self.set_reviewed(&new, true, cx);
+        }
+    }
+
+    /// Goes back to the files that were marked last, without their marks.
+    pub(super) fn undo_finish(&mut self, cx: &mut Context<Self>) {
+        let Some(earlier) = self.finished.take() else {
+            return;
+        };
+        let paths: Vec<String> = earlier.paths().map(str::to_owned).collect();
+        let before_undo = self.live.reviewed.put_back(earlier.clone());
+        self.save_marks(
+            &paths,
+            before_undo,
+            move |store| store.put_back(&earlier),
+            cx,
+        );
+        if let Some(first) = paths.first() {
+            self.show_file_in_group(first, cx);
+        }
+    }
+
+    /// Goes on after the last group that is reviewed, so not back to one that was left for later.
+    pub(super) fn continue_reviewing(&mut self, cx: &mut Context<Self>) {
+        let groups = &self.live.listed_groups;
+        let last = groups.iter().rposition(ListedGroup::is_reviewed);
+        self.show_next_to_review(last.map_or(0, |last| last + 1), cx);
+    }
+
+    fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
         let live = &self.live;
         let is_reviewed = |number: usize| live.listed_groups[number].is_reviewed();
         match find_next_to_review(&live.groups, start, is_reviewed) {

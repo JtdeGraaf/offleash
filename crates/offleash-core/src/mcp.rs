@@ -1,9 +1,10 @@
 //! The MCP server. An AI tool starts it as its own process, so it also works while the window is closed.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
-use std::{error, io};
+use std::time::{Duration, Instant, SystemTime};
+use std::{error, io, thread};
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
@@ -13,7 +14,7 @@ use serde::Deserialize;
 
 use crate::agent::{self, describe, describe_groups, describe_worktrees, read_comments};
 use crate::answers::find_place;
-use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement};
+use crate::arrangement::{ArrangedGroup, Arrangements, check_arrangement, count_without_group};
 use crate::changes::{FileChange, read_changes};
 use crate::comments::{CommentPlace, CommentStore, NewAnswer, WorktreeKey};
 use crate::discussions::{Discussions, read_discussions};
@@ -22,6 +23,7 @@ use crate::groups::group_changes;
 use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
+use crate::named_places::link_names;
 use crate::open_tabs::OpenTabs;
 use crate::platform::with_slashes;
 use crate::sessions::{Sessions, current_session};
@@ -31,6 +33,12 @@ use crate::version::Version;
 use crate::window::{WindowRequest, WindowRequests, claim_window};
 
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
+/// With `{count}` for the number of files.
+const EXPLAIN_CHANGES: &str = include_str!("../agent-texts/explain-changes.md");
+
+/// A review of a big repository can take longer. The agent goes on then.
+const LONGEST_WAIT_FOR_REVIEW: Duration = Duration::from_secs(5);
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
 
 /// Starts the program that shows the window.
 pub type StartWindow = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
@@ -181,8 +189,17 @@ struct ChangedWorktree {
     root: PathBuf,
     base: String,
     key: WorktreeKey,
+    /// Null when a commit is checked out.
+    branch: Option<String>,
     settings: Settings,
     changes: Vec<FileChange>,
+}
+
+impl ChangedWorktree {
+    fn read_index(&self) -> Result<Index, String> {
+        let languages = Languages::load().expect("the built-in language files are valid");
+        Index::of_repository(&self.root, &Version::Worktree, languages).map_err(as_text)
+    }
 }
 
 #[tool_router]
@@ -276,6 +293,7 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
+        let explain = self.ask_to_explain(&asked);
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
             self.start_pull_request_review(&worktree.path, link)?;
@@ -292,12 +310,19 @@ impl OffleashTools {
             .map_err(as_text)?;
         let request = WindowRequest {
             worktree: Some(worktree.path),
-            base: asked.base,
+            base: asked.base.clone(),
             path: asked.file.map(|file| with_slashes(&file)),
             line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, &self.start_window).map_err(as_text)?;
-        Ok(format!("Offleash shows {shown}."))
+        if let Some(base) = &asked.base {
+            self.wait_until_compared_with(base, &key, &asked.folder);
+        }
+        let shows = format!("Offleash shows {shown}.");
+        Ok(match explain {
+            Some(request) => format!("{shows}\n\n{request}"),
+            None => shows,
+        })
     }
 
     #[tool(
@@ -307,16 +332,14 @@ impl OffleashTools {
         &self,
         Parameters(GetGroups { folder }): Parameters<GetGroups>,
     ) -> Result<String, String> {
-        let worktree = self.read_changed_worktree(&folder)?;
+        let worktree = self.read_changed_worktree(&folder, None)?;
         if worktree.changes.is_empty() {
             return Ok(format!("There are no changes since {}.", worktree.base));
         }
         let arranged = Arrangements::open(&self.data_folder)
-            .and_then(|arrangements| arrangements.read(&worktree.key))
+            .and_then(|arrangements| arrangements.read(&worktree.key, worktree.branch.as_deref()))
             .map_err(as_text)?;
-        let languages = Languages::load().expect("the built-in language files are valid");
-        let index =
-            Index::of_repository(&worktree.root, &Version::Worktree, languages).map_err(as_text)?;
+        let index = worktree.read_index()?;
         let grouping = group_changes(&index, &worktree.changes, &worktree.settings, &arranged);
         Ok(describe_groups(&grouping.groups))
     }
@@ -328,21 +351,39 @@ impl OffleashTools {
         &self,
         Parameters(SetGroups { folder, groups }): Parameters<SetGroups>,
     ) -> Result<String, String> {
-        let worktree = self.read_changed_worktree(&folder)?;
+        let worktree = self.read_changed_worktree(&folder, None)?;
         let groups: Vec<ArrangedGroup> = groups.into_iter().map(ArrangedGroup::from).collect();
         check_arrangement(&groups, &worktree.changes).map_err(as_text)?;
         Arrangements::open(&self.data_folder)
-            .and_then(|mut arrangements| arrangements.save(&worktree.key, &groups))
+            .and_then(|mut arrangements| {
+                arrangements.save(&worktree.key, worktree.branch.as_deref(), &groups)
+            })
             .map_err(as_text)?;
         if groups.is_empty() {
             return Ok("Offleash uses its own groups again.".to_owned());
         }
         let grouped: usize = groups.iter().map(|group| group.paths.len()).sum();
-        Ok(format!(
+        let changed = worktree.changes.iter().map(|change| change.path.clone());
+        let changed: BTreeSet<String> = changed.collect();
+        let index = worktree.read_index()?;
+        let unknown = groups.iter().filter_map(|group| {
+            let linked = link_names(group.note.as_ref()?, &index, &group.paths, &changed);
+            Some(linked.unknown)
+        });
+        let unknown: BTreeSet<String> = unknown.flatten().collect();
+        let mut answer = format!(
             "Groups saved: {}. Changed files that are not in them: {}.",
             groups.len(),
             worktree.changes.len() - grouped
-        ))
+        );
+        if !unknown.is_empty() {
+            let unknown: Vec<String> = unknown.into_iter().collect();
+            answer += &format!(
+                " These names in your notes are not links, because the changes have none or more than one of them: {}. Check them.",
+                unknown.join(", ")
+            );
+        }
+        Ok(answer)
     }
 
     #[tool(
@@ -403,7 +444,48 @@ impl OffleashTools {
             .map_err(as_text)
     }
 
-    fn read_changed_worktree(&self, folder: &Path) -> Result<ChangedWorktree, String> {
+    /// The groups an agent asks for next are those of the review on screen. It opens just as well without this.
+    fn wait_until_compared_with(&self, base: &str, worktree: &WorktreeKey, folder: &Path) {
+        let Ok(tabs) = OpenTabs::open(&self.data_folder) else {
+            return;
+        };
+        let branch = read_branch(folder);
+        let end = Instant::now() + LONGEST_WAIT_FOR_REVIEW;
+        while Instant::now() < end {
+            let shown = tabs.read().unwrap_or_default();
+            if shown.find_base(worktree, branch.as_deref()).as_deref() == Some(base) {
+                return;
+            }
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
+    }
+
+    /// Null for a small change, and for one the agent explained already. The review opens just as well without it, so a
+    /// problem is not told.
+    fn ask_to_explain(&self, asked: &OpenReview) -> Option<String> {
+        // The work of someone else is not this agent's to explain.
+        if asked.pull_request.is_some() {
+            return None;
+        }
+        let worktree = self
+            .read_changed_worktree(&asked.folder, asked.base.clone())
+            .ok()?;
+        let wanted = &worktree.settings.explanations;
+        let arrangements = Arrangements::open(&self.data_folder).ok()?;
+        let arranged = arrangements
+            .read(&worktree.key, worktree.branch.as_deref())
+            .ok()?;
+        let count = count_without_group(&worktree.changes, &arranged);
+        let is_wanted = wanted.ask && count >= wanted.fewest_files;
+        is_wanted.then(|| EXPLAIN_CHANGES.replace("{count}", &count.to_string()))
+    }
+
+    /// `base` is null to compare with what the review on screen does.
+    fn read_changed_worktree(
+        &self,
+        folder: &Path,
+        base: Option<String>,
+    ) -> Result<ChangedWorktree, String> {
         let settings = SettingsFile::in_folder(&self.data_folder)
             .read()
             .map_err(as_text)?;
@@ -414,11 +496,12 @@ impl OffleashTools {
             .and_then(|tabs| tabs.read())
             .map_err(as_text)?
             .find_base(&key, worktree.branch.as_deref());
-        let base = shown_base.unwrap_or(worktree.base);
+        let base = base.or(shown_base).unwrap_or(worktree.base);
         let changes =
             read_changes(&worktree.path, &Version::Worktree, &base, &settings).map_err(as_text)?;
         Ok(ChangedWorktree {
             key,
+            branch: worktree.branch,
             root: worktree.path,
             base,
             settings,

@@ -1,11 +1,11 @@
 //! Finds the commits that made a line what it is.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::changes::FileChange;
 use crate::comments::Side;
-use crate::git::{GitError, read_git, run_git};
+use crate::git::{GitError, read_git, read_git_with_names, read_time, run_git};
 use crate::version::Version;
 
 /// What git calls code that is not committed yet.
@@ -115,7 +115,7 @@ fn read_origin(
         .lines()
         .find_map(|line| line.strip_prefix("filename "))
         .unwrap_or(path);
-    let latest = read_git(
+    let latest = read_git_with_names(
         root,
         &[
             "show",
@@ -128,7 +128,7 @@ fn read_origin(
     let mut latest = read_commit(latest.trim_start_matches(COMMIT_START))?;
     latest.other_path = (path_then != path).then(|| path_then.to_owned());
 
-    let older = read_git(
+    let older = read_git_with_names(
         root,
         &[
             "log",
@@ -159,11 +159,11 @@ fn read_commit(commit: &str) -> Result<Commit, GitError> {
     let &[id, author, seconds, title, explanation] = parts.as_slice() else {
         return Err(not_understood());
     };
-    let seconds = seconds.parse().map_err(|_| not_understood())?;
+    let written_at = read_time(seconds).ok_or_else(not_understood)?;
     Ok(Commit {
         id: id.to_owned(),
         author: author.to_owned(),
-        written_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        written_at,
         title: title.to_owned(),
         explanation: explanation.trim().to_owned(),
         other_path: None,

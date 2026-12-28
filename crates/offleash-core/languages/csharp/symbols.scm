@@ -49,3 +49,11 @@
 (record_declaration
   name: (identifier) @child.name
   (base_list (primary_constructor_base_type type: (_) @child.parent)))
+
+(_ type: (identifier) @mention)
+(_ returns: (identifier) @mention)
+(generic_name (identifier) @mention)
+(type_argument_list (identifier) @mention)
+(nullable_type (identifier) @mention)
+(base_list (identifier) @mention)
+(member_access_expression expression: (identifier) @mention)

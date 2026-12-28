@@ -10,11 +10,12 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EntityId, Focusable as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, Subscription, Window, div, rems,
 };
+use offleash_core::look::Source;
 use offleash_core::search::SearchedText;
 use rust_i18n::t;
 
 use crate::jump::jump_to_line;
-use crate::peek::PeekContent;
+use crate::peek::{PeekContent, ReadCode};
 use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::{Step, TopOfScreen};
@@ -25,6 +26,8 @@ pub(super) struct Search {
     input: Entity<InputState>,
     /// In the code a link opened, for as long as that is there. Otherwise in all changes.
     is_in_opened_code: bool,
+    /// Enter shows a list of all files, instead of going to the next place in the changes.
+    is_in_all_files: bool,
     hits: Vec<Hit>,
     /// There are more hits than the settings allow.
     has_more: bool,
@@ -57,7 +60,7 @@ enum CodeToSearch {
     /// What a link opened.
     Opened(EntityId),
     /// In the order they are listed.
-    ShownPage,
+    ShownPage(EntityId),
     /// In the order to review them.
     Groups,
 }
@@ -69,7 +72,12 @@ struct SearchedFile {
 
 impl LoadedReview {
     /// Opens the search, or goes back to it.
-    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_search(
+        &mut self,
+        is_in_all_files: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let opened_code = self.opened_code().cloned();
         let is_in_opened_code = opened_code
             .as_ref()
@@ -84,12 +92,18 @@ impl LoadedReview {
         let input = match &mut self.search {
             Some(search) => {
                 search.is_in_opened_code = is_in_opened_code;
+                search.is_in_all_files = is_in_all_files;
                 search.input.clone()
             }
             None => {
                 let input = cx.new(|cx| InputState::new(window, cx));
                 let typing = cx.subscribe_in(&input, window, |review, _, event, window, cx| {
                     if let InputEvent::PressEnter { shift, .. } = event {
+                        let mut search = review.search.iter();
+                        if search.any(|search| search.is_in_all_files) {
+                            review.search_all_files(cx);
+                            return;
+                        }
                         let step = if *shift { Step::Previous } else { Step::Next };
                         review.go_to_hit(step, window, cx);
                     }
@@ -98,6 +112,7 @@ impl LoadedReview {
                 self.search = Some(Search {
                     input: input.clone(),
                     is_in_opened_code,
+                    is_in_all_files,
                     hits: Vec::new(),
                     has_more: false,
                     current: None,
@@ -107,7 +122,9 @@ impl LoadedReview {
                 input
             }
         };
-        let placeholder = if is_in_opened_code {
+        let placeholder = if is_in_all_files {
+            t!("search.placeholder_all_files")
+        } else if is_in_opened_code {
             t!("search.in_opened_code")
         } else {
             t!("search.placeholder")
@@ -121,6 +138,20 @@ impl LoadedReview {
             input.select_all(window, cx);
         });
         cx.notify();
+    }
+
+    /// Shows a list of the lines below the changes.
+    pub(super) fn search_all_files(&mut self, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let text = search.input.read(cx).value();
+        if text.is_empty() {
+            return;
+        }
+        let most = self.live.settings.most_lines_found;
+        let read = move |source: &Source| ReadCode::search(source, &text, most);
+        self.read_and_open(read, 0, None, cx);
     }
 
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
@@ -142,11 +173,12 @@ impl LoadedReview {
     }
 
     fn code_to_search(&self, is_in_opened_code: bool) -> CodeToSearch {
-        match self.opened_code().filter(|_| is_in_opened_code) {
-            Some(opened) => CodeToSearch::Opened(opened.entity_id()),
-            None if matches!(self.live.page, Page::AllChanges | Page::SinceComments(_)) => {
-                CodeToSearch::ShownPage
-            }
+        if let Some(opened) = self.opened_code().filter(|_| is_in_opened_code) {
+            return CodeToSearch::Opened(opened.entity_id());
+        }
+        let is_one_page = matches!(self.live.page, Page::AllChanges | Page::SinceComments(_));
+        match self.live.shown_diff().filter(|_| is_one_page) {
+            Some(diff) => CodeToSearch::ShownPage(diff.entity_id()),
             None => CodeToSearch::Groups,
         }
     }
@@ -155,7 +187,7 @@ impl LoadedReview {
     fn searched_diff(&self, code: CodeToSearch) -> Option<&Entity<DiffState>> {
         match code {
             CodeToSearch::Opened(_) => self.opened_code(),
-            CodeToSearch::ShownPage | CodeToSearch::Groups => self.live.shown_diff(),
+            CodeToSearch::ShownPage(_) | CodeToSearch::Groups => self.live.shown_diff(),
         }
     }
 
@@ -217,7 +249,7 @@ impl LoadedReview {
 
     pub(super) fn go_to_hit(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
-            self.open_search(window, cx);
+            self.open_search(false, window, cx);
             return;
         }
         self.update_search(cx);
@@ -244,10 +276,14 @@ impl LoadedReview {
         }
         let lines_above = self.live.settings.lines_above_edit;
         if let Some(diff) = self.searched_diff(code) {
+            let diff = diff.clone();
             diff.update(cx, |diff, cx| {
                 diff.set_file_collapsed(line.path(), false, cx);
                 jump_to_line(diff, &line, lines_above, cx);
             });
+        }
+        if !matches!(code, CodeToSearch::Opened(_)) {
+            self.stand_at(line, window, cx);
         }
         if let Some(search) = &mut self.search {
             search.current = Some(next);
@@ -335,6 +371,13 @@ impl LoadedReview {
             t!("search.close").to_string(),
         )
         .on_click(cx.listener(|review, _, _, cx| review.close_search(cx)));
+        let all_files = Button::new("search-all-files")
+            .outline()
+            .small()
+            .label(t!("search.all_files").to_string())
+            .tooltip(t!("search.all_files_hint").to_string())
+            .disabled(search.input.read(cx).value().is_empty())
+            .on_click(cx.listener(|review, _, _, cx| review.search_all_files(cx)));
         let row = div()
             .flex()
             .flex_none()
@@ -350,6 +393,7 @@ impl LoadedReview {
                     .child(Input::new(&search.input).small()),
             )
             .child(div().flex().flex_none().child(previous).child(next))
+            .child(all_files)
             .child(
                 div()
                     .flex_1()

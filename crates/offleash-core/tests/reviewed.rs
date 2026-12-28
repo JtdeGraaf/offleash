@@ -71,6 +71,29 @@ fn what_is_on_screen_is_the_same_as_what_is_saved() {
 }
 
 #[test]
+fn undoing_a_mark_brings_back_what_was_reviewed_before() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let mut store = ReviewedStore::open(data.path(), key, None, "main").unwrap();
+    store.mark(&[change(PATCH)]).unwrap();
+    let edited = change(&PATCH.replace("+three", "+four"));
+    let mut on_screen = store.read().unwrap();
+    let at_first = on_screen.clone();
+
+    let before = on_screen.mark(std::slice::from_ref(&edited));
+    store.mark(std::slice::from_ref(&edited)).unwrap();
+    let marked = on_screen.clone();
+    store.put_back(&before).unwrap();
+    let before_undo = on_screen.put_back(before);
+
+    assert_eq!(on_screen, at_first);
+    assert_eq!(store.read().unwrap(), at_first);
+    assert_eq!(at_first.state_of(&edited), ReviewState::ChangedSince);
+    on_screen.put_back(before_undo);
+    assert_eq!(on_screen, marked);
+}
+
+#[test]
 fn the_last_progress_of_each_branch_is_remembered() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let key = WorktreeKey::find(worktree.path()).unwrap();

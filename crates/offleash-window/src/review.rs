@@ -1,26 +1,24 @@
 mod arranging;
 mod bar;
 mod comparing;
+mod enlarging;
 mod groups;
+mod linked_text;
 mod links;
 mod live;
-mod live_page;
 mod loaded;
 mod marks;
 mod moved;
 mod navigation;
 mod outline;
 mod overview;
-mod pages;
 mod parts;
 mod past;
 mod previews;
-mod rendering;
 mod searching;
 mod since_comments;
 mod stepping;
 mod summary;
-mod using_pages;
 mod view;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +29,8 @@ use gpui_kit::{
     SharedString, Task,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
+#[cfg(test)]
+use offleash_core::comments::AnswerOrder;
 use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
@@ -70,6 +70,8 @@ pub struct Review {
     links: Links,
     notice: Option<SharedString>,
     is_on_screen: bool,
+    /// The comment to go to when the changes are read.
+    wants_comment: Option<i64>,
     /// So the keys work in a tab that has nothing to show yet.
     wants_focus: bool,
     focus: FocusHandle,
@@ -85,6 +87,10 @@ enum Content {
 
 impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
+impl EventEmitter<NextReviewWanted> for Review {}
+
+/// The user is done here.
+pub struct NextReviewWanted;
 
 /// Another branch is checked out than the review is about, or its base is gone. This is what the worktree is now.
 pub struct WorktreeMoved(pub Opened);
@@ -228,6 +234,7 @@ impl Review {
             choosing: None,
             notice: None,
             is_on_screen: false,
+            wants_comment: None,
             wants_focus: false,
             focus: cx.focus_handle(),
             _reading: reading,
@@ -239,10 +246,11 @@ impl Review {
     fn start(&mut self, read: Result<Opening, ReviewError>, cx: &mut Context<Self>) {
         cx.notify();
         let place = self.about.place.take();
+        let wanted = self.wants_comment.take();
         let (read, files, events) = match read {
             Ok(Opening::Read(read, files, events)) => (*read, files, events),
             Ok(Opening::Moved(worktree)) => {
-                let opened = Opened::from(&worktree);
+                let opened = Opened::from(worktree.as_ref());
                 cx.emit(WorktreeMoved(Opened { place, ..opened }));
                 return;
             }
@@ -260,6 +268,7 @@ impl Review {
             LoadedEvent::BranchChosen(name, place) => {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
+            LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
         })
         .detach();
         loaded.update(cx, |loaded, cx| {
@@ -268,6 +277,7 @@ impl Review {
             if let Some(place) = place {
                 loaded.show_place(place, cx);
             }
+            loaded.wants_comment = wanted;
         });
         self.content = Content::Changes(loaded);
         self.tell_comments_about_session(cx);
@@ -278,6 +288,18 @@ impl Review {
             Content::Loading | Content::Failed(_) => None,
             Content::Changes(loaded) => Some(loaded),
         }
+    }
+
+    /// False when there is none after the last one the reader went to.
+    pub fn go_to_next_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let loaded = self.loaded().cloned();
+        loaded.is_some_and(|loaded| loaded.update(cx, |loaded, cx| loaded.go_to_next_answer(cx)))
+    }
+
+    /// False when there is no other one than the last the reader went to.
+    pub fn go_to_first_answer(&mut self, cx: &mut Context<Self>) -> bool {
+        let loaded = self.loaded().cloned();
+        loaded.is_some_and(|loaded| loaded.update(cx, |loaded, cx| loaded.go_to_first_answer(cx)))
     }
 
     pub fn comments<'a>(&self, cx: &'a App) -> Option<&'a Comments> {
@@ -293,6 +315,28 @@ impl Review {
                 loaded.update(cx, |loaded, cx| loaded.show_place(place, cx));
             }
         }
+    }
+
+    pub fn go_to_comment(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(loaded) = self.loaded() else {
+            self.wants_comment = Some(id);
+            return;
+        };
+        loaded.update(cx, |loaded, cx| {
+            loaded.wants_comment = Some(id);
+            loaded.go_to_wanted_comment(cx);
+        });
+    }
+
+    /// Whether it is the last one the reader went to.
+    #[cfg(test)]
+    pub fn has_seen_answer(&self, id: i64, cx: &App) -> bool {
+        let Some(loaded) = self.loaded() else {
+            return false;
+        };
+        let loaded = loaded.read(cx);
+        let comment = loaded.comments().read(cx).find(id);
+        comment.is_some_and(|comment| loaded.seen_answer == Some(AnswerOrder::of(comment)))
     }
 
     #[cfg(test)]
@@ -329,6 +373,16 @@ impl Review {
     #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         matches!(self.content, Content::Failed(_))
+    }
+
+    #[cfg(test)]
+    pub fn select_lines(&self, path: &'static str, first: usize, last: usize, cx: &mut App) {
+        use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+
+        let live = &self.loaded().unwrap().read(cx).live;
+        let diff = live.shown_diff().unwrap().clone();
+        let lines = DiffLineRange::new(path, DiffSide::Modified, first, last);
+        diff.update(cx, |diff, cx| diff.set_selected_lines(Some(lines), cx));
     }
 
     #[cfg(test)]

@@ -31,6 +31,18 @@ inbox:
     en: "answers for you: %{count}"
   needs_user:
     en: "needs you: %{count}"
+  step_needs_you:
+    en: Needs you
+  step_ready:
+    en: Ready to review
+  step_with_agent:
+    en: With an agent
+  step_nothing:
+    en: Nothing to do
+  one_file:
+    en: 1 file
+  files:
+    en: "%{count} files"
   held:
     en: "comments to send: %{count}"
   progress:
@@ -47,6 +59,10 @@ inbox:
     en: "Reading %{path}…"
   waiting:
     en: "waiting for an agent: %{count}"
+  conflicts:
+    en: "files with a conflict: %{count}"
+  wake_agent:
+    en: "tell the agent to go on, comments: %{count}"
   show_older:
     en: "Show %{count} without recent changes"
   hide_older:
@@ -120,6 +136,37 @@ setup:
     en: "Your choice could not be saved: %{reason}"
   close:
     en: Close
+keys:
+  title:
+    en: Keys
+  changes:
+    en: Next and previous change
+  finish_group:
+    en: Mark the group as reviewed, go to the next
+  finish_file:
+    en: Mark only this file as reviewed
+  undo:
+    en: Take back the last mark
+  comment:
+    en: Comment on this change or the selected lines
+  next_for_you:
+    en: The next thing that waits for you, in any review
+  groups:
+    en: Previous and next group
+  history:
+    en: Back and forward
+  search:
+    en: Search the changes
+  search_all:
+    en: Search all files
+  editor:
+    en: Open the line in your editor
+  tabs:
+    en: Next tab, close the tab
+  close:
+    en: Close what is open
+  clicks:
+    en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
   title:
     en: Settings
@@ -131,6 +178,16 @@ settings:
     en: Show notifications
   show_notifications_hint:
     en: When an agent answers you, needs you or stops, while you are in another program.
+  ask_for_explanations:
+    en: Let agents explain their changes
+  ask_for_explanations_hint:
+    en: An agent that opens a review groups the files, names the groups and writes a summary. This costs it some extra work.
+  trusted:
+    en: Trusted repositories
+  trusted_hint:
+    en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
+  take_back:
+    en: Take back
   open_file:
     en: All settings
   open_file_hint:
@@ -210,6 +267,8 @@ time:
   days:
     en: "%{count} d ago"
 comment:
+  page_width:
+    en: "%{width} wide"
   on_everything:
     en: All changes
   placeholder:
@@ -240,6 +299,12 @@ comment:
     en: Cancel
   not_seen:
     en: Not seen by an agent yet
+  ask_agent:
+    en: "Not seen yet. When your agent doesn't start by itself, ask it."
+  request:
+    en: Handle my Offleash comments.
+  copy_request:
+    en: Copy the question
   seen:
     en: "Seen %{age}, no answer yet"
   handled:
@@ -247,7 +312,7 @@ comment:
   needs_user:
     en: "Needs you, answered %{age}"
   agent_stopped:
-    en: Not seen yet. The agent stopped, so tell it to go on.
+    en: Not seen yet. The agent stopped, so ask it to go on.
   session_closed:
     en: Not seen yet. The session is closed, so open it again.
   close:
@@ -302,6 +367,8 @@ preview:
     en: Before
   now:
     en: Now
+  close:
+    en: "Back to the review (Escape)"
   show_in_folder:
     en: Show in folder
   not_a_picture:
@@ -322,13 +389,15 @@ rendering:
   ask:
     en: Show how it looks
   not_trusted:
-    en: "%{program} on this PC can make a picture of this file. This can run code from the repository, and bad code can harm your PC. So only do this with code you trust."
+    en: "%{program} opens this file on your PC to make a picture, and that can run code from the repository. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this code. %{program} can run it to make a picture, and bad code can harm your PC. So read the code first. This counts for this review only, also in a repository you trust."
+    en: "Others worked on this code. %{program} opens this file on your PC to make a picture, and that can run their code. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   only_now:
-    en: Only in this review
+    en: "Yes, in this review"
   always:
-    en: Always in this repository
+    en: "Yes, always in this repository"
+  no:
+    en: "No"
   busy:
     en: "%{program} is making a picture…"
   again:
@@ -341,35 +410,75 @@ pages:
   show:
     en: "Show how they look: %{pages}"
   not_trusted:
-    en: "This starts the app of this repository on your PC, as it was and as it is now. Bad code can harm your PC, so only do this with code you trust."
+    en: "This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this app, and this starts it on your PC. Bad code can harm your PC, so read the code first. This counts for this review only, also in a repository you trust."
+    en: "Others worked on this app. This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   busy:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
     en: "The code changed. Make them again"
+  went_to:
+    en: "the app went to %{address}"
+  status:
+    en: "the server answered with error %{status}"
+  never_ready:
+    en: "no picture, because the page was still loading after %{seconds} seconds"
+  error:
+    en: "the page has an error: %{error}"
+  problem_in_both:
+    en: "Before and now, %{problem}"
+  problem_before:
+    en: "Before, %{problem}"
+  problem_now:
+    en: "Now, %{problem}"
+  further_down:
+    en: "Shown from %{pixels} pixels down, at the first change"
   use:
-    en: "Use this page"
+    en: "Open"
   opening:
     en: "Opening the page before and now…"
   close:
-    en: "Back to the review"
+    en: "Review"
   back:
-    en: "Previous page"
-  only_this:
-    en: "Only this one"
+    en: "Previous page (Alt+Left)"
+  reload:
+    en: "Load the page again, with the code as it is now (F5)"
+  load_new_code:
+    en: "The code changed. Load it (F5)"
+  loading_new_code:
+    en: "Loading the new code…"
+  address:
+    en: "Page to open in both versions"
+  comment:
+    en: "Comment"
+  pick:
+    en: "Click on what it is about"
+  in_browser:
+    en: "Open this page in your browser, such as for its developer tools"
+  from_code:
+    en: "See the pages before and now"
+  known:
+    en: "Pages from the settings"
+  width:
+    en: "Width"
+  fit:
+    en: "Fit"
   both:
-    en: "Show both"
+    en: "Both"
   same:
-    en: "Do the same in both"
+    en: "Same in both"
   not_here:
-    en: "What you clicked is not in this version"
+    en: "Your last click was not done here"
+  loading:
+    en: "Loading…"
+  went_wrong:
+    en: "Error on this page: %{reason}"
   ok:
     en: "OK"
   cancel:
     en: "Cancel"
   stopped:
-    en: "The browser stopped. Go back to the review, and open the page again."
+    en: "This page stopped, such as because another review of this repository opened its pages. Go back to the review, and open the page again."
   sign_in:
     en: "Sign in to the app…"
   signing_in:
@@ -428,6 +537,12 @@ overview:
     en: "%{count} files"
   finished:
     en: Everything is reviewed
+  tell_agent:
+    en: Tell the agent
+  reviewed_everything:
+    en: I reviewed everything, and it is fine. You can go on.
+  next_review:
+    en: To the next review (F8)
   answers:
     en: "Answers to read: %{count}"
   held:
@@ -472,11 +587,11 @@ summary:
   outdated:
     en: "Files changed after it: %{count}"
   ask:
-    en: Ask for a summary
+    en: Let the agent explain it
   ask_again:
-    en: Ask for a new summary
+    en: Let the agent explain it again
   request:
-    en: Write a short summary of these changes with set_summary.
+    en: Write a short summary of these changes with set_summary. When their groups are hard to follow, give them clear names and a better order with set_groups.
 outline:
   new:
     en: New
@@ -524,14 +639,26 @@ search:
     en: Search all changes
   in_opened_code:
     en: Search this code
+  placeholder_all_files:
+    en: Search all files
   previous:
     en: Previous (Shift+Enter)
   next:
     en: Next (Enter)
   close:
     en: Close the search (Escape)
+  all_files:
+    en: All files
+  all_files_hint:
+    en: Search all files, also the ones without changes (Ctrl+Shift+F)
+  nowhere:
+    en: "\"%{text}\" is in none of the files"
+  found_in_all_files:
+    en: "\"%{text}\" in all files: %{count}"
+  found_many_in_all_files:
+    en: "\"%{text}\" in all files: more than %{count}, these are the first"
   nothing:
-    en: Nothing found
+    en: Not in the changes
   found:
     en: "%{count} found"
   found_many:
@@ -548,7 +675,7 @@ window:
   not_shown:
     en: "The worktree could not be opened: %{reason}"
   nobody_waits:
-    en: No other review waits for you.
+    en: Nothing else is waiting for you.
   asked_to_show:
     en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:
@@ -566,12 +693,16 @@ window:
   close_tab:
     en: "Close %{title}"
 review:
+  conflicts:
+    en: "A merge or a rebase is not finished. Git could not merge: %{paths}"
   since_comments:
     en: "Since your comments: %{count}"
   since_comments_hint:
     en: Shows only what changed after you sent them
   nothing_since_comments:
     en: Nothing changed since your comments.
+  not_seen_yet:
+    en: "You have not reviewed %{path} before, so here is the whole change. Mark it as reviewed here."
   comment:
     en: Comment
   comment_reason:
@@ -628,6 +759,10 @@ review:
     en: Forward (Alt+Right)
   previous_change:
     en: Previous change (Shift+F7)
+  undo_reviewed:
+    en: "Reviewed: %{count}. Undo"
+  undo_reviewed_hint:
+    en: Takes back the last files you marked as reviewed, and goes back to them (Ctrl+Z)
   next_change:
     en: Next change (F7)
   no_text:
@@ -652,6 +787,8 @@ review:
     en: Go to this change
   places:
     en: "%{count} places"
+  guessed_places:
+    en: "Not sure, only the name is the same: %{count}"
   close:
     en: Close
   file_not_read:

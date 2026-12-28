@@ -46,13 +46,15 @@ pub enum About {
     /// The path.
     File(String),
     Lines(CommentPlace),
+    /// A page of the web app, before or now.
+    Page(PagePlace),
 }
 
 impl About {
-    /// Null when it is about everything.
+    /// Null when it is not about a file.
     pub fn path(&self) -> Option<&str> {
         match self {
-            Self::Everything => None,
+            Self::Everything | Self::Page(_) => None,
             Self::File(path) => Some(path),
             Self::Lines(place) => Some(&place.path),
         }
@@ -61,10 +63,31 @@ impl About {
     /// Null when it is not about a line.
     pub fn lines(&self) -> Option<&CommentPlace> {
         match self {
-            Self::Everything | Self::File(_) => None,
+            Self::Everything | Self::File(_) | Self::Page(_) => None,
             Self::Lines(place) => Some(place),
         }
     }
+
+    /// Null when it is not about a page.
+    pub fn page(&self) -> Option<&PagePlace> {
+        match self {
+            Self::Everything | Self::File(_) | Self::Lines(_) => None,
+            Self::Page(place) => Some(place),
+        }
+    }
+}
+
+/// What a comment on a running web app is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PagePlace {
+    /// Such as `/account`.
+    pub page: String,
+    /// Before or after the changes.
+    pub side: Side,
+    /// How wide the page was, because it can look different at another width.
+    pub width: usize,
+    /// What the user clicked on, such as `<button id="buy">Buy`. Empty for the page itself.
+    pub element: String,
 }
 
 /// Exactly which line a comment is about.
@@ -169,6 +192,33 @@ impl Comment {
     }
 }
 
+/// Where an answer is among those of its review: the ones that ask for a decision come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AnswerOrder(WaitsForUser, i64);
+
+impl AnswerOrder {
+    pub fn of(comment: &Comment) -> Self {
+        let waits = if comment.needs_user {
+            WaitsForUser::ForDecision
+        } else {
+            WaitsForUser::ForReading
+        };
+        Self(waits, comment.id)
+    }
+}
+
+/// The next question or answer the user is not finished with. `after` is null to begin with the first.
+pub fn find_next_answer(comments: &[Comment], after: Option<AnswerOrder>) -> Option<i64> {
+    let answered = comments
+        .iter()
+        .filter(|comment| !comment.is_closed && comment.handled_at.is_some())
+        .map(AnswerOrder::of);
+    let next = answered
+        .filter(|order| after.is_none_or(|after| *order > after))
+        .min()?;
+    Some(next.1)
+}
+
 /// The comments on one worktree the user is not finished with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommentCounts {
@@ -197,6 +247,11 @@ impl CommentCounts {
             return WaitsForUser::ForReading;
         }
         WaitsForUser::No
+    }
+
+    /// Also for the comments that are not sent yet.
+    pub fn needs_user_now(&self) -> bool {
+        self.waits_for_user() != WaitsForUser::No || self.held > 0
     }
 
     pub fn of<'a>(comments: impl IntoIterator<Item = &'a Comment>) -> Self {
@@ -313,25 +368,32 @@ impl CommentStore {
     pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
         let about = comment.about;
         let lines = about.lines();
+        let page = about.page();
+        let side = lines.map(|place| place.side);
+        let side = side.or(page.map(|place| place.side));
+        let code = lines.map(|place| &place.code);
+        let code = code.or(page.map(|place| &place.element));
         self.to_change()?.execute(
             &format!(
                 "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at,
-                                       branch, is_held, lines_above, about)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11, ?12)"
+                                       branch, is_held, lines_above, about, page, page_width)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11, ?12, ?13, ?14)"
             ),
             params![
                 worktree.0,
                 comment.commit,
                 about.path().unwrap_or_default(),
-                side_name(lines.map_or(Side::New, |place| place.side)),
+                side_name(side.unwrap_or(Side::New)),
                 lines.map_or(0, |place| place.line as i64),
-                lines.map_or("", |place| &place.code),
+                code.map_or("", String::as_str),
                 comment.text,
                 seconds_now(),
                 comment.branch,
                 comment.is_held,
                 lines.map_or(0, |place| place.lines_above as i64),
-                about_name(about)
+                about_name(about),
+                page.map(|place| &place.page),
+                page.map(|place| place.width as i64),
             ],
         )?;
         Ok(())
@@ -367,30 +429,6 @@ impl CommentStore {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(counts)
-    }
-
-    /// The review after `current` that waits for the user, and after the last one the first again. Null when there is no
-    /// other one.
-    pub fn next_for_user(
-        &self,
-        current: Option<&WorktreeKey>,
-    ) -> Result<Option<WorktreeKey>, CommentError> {
-        let counts = self.count_by_worktree()?.into_iter();
-        let mut waiting: Vec<(WaitsForUser, WorktreeKey)> = counts
-            .map(|(worktree, counts)| (counts.waits_for_user(), worktree))
-            .filter(|(waits, _)| *waits != WaitsForUser::No)
-            // The comments stay when a worktree is deleted.
-            .filter(|(_, worktree)| worktree.folder().is_dir())
-            .collect();
-        waiting.sort_by(|(waits, worktree), (others, other)| {
-            (waits, worktree.as_str()).cmp(&(others, other.as_str()))
-        });
-        let is_current = |(_, worktree): &(WaitsForUser, WorktreeKey)| Some(worktree) == current;
-        if let Some(here) = waiting.iter().position(is_current) {
-            waiting.rotate_left(here + 1);
-            waiting.pop();
-        }
-        Ok(waiting.into_iter().next().map(|(_, worktree)| worktree))
     }
 
     /// What an agent still has to do.
@@ -582,7 +620,7 @@ fn select(
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
                     answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above,
-                    needs_user, about
+                    needs_user, about, page, page_width
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -627,25 +665,35 @@ fn read_answer_place(row: &Row) -> rusqlite::Result<CommentPlace> {
 
 fn about_name(about: &About) -> &'static str {
     match about {
-        About::Everything => "everything",
+        // The table has no other names. Its page tells the difference.
+        About::Everything | About::Page(_) => "everything",
         About::File(_) => "file",
         About::Lines(_) => "lines",
     }
 }
 
 fn read_about(row: &Row) -> rusqlite::Result<About> {
+    let side = side_from(&row.get::<_, String>(2)?);
+    if let Some(page) = row.get(17)? {
+        let width: i64 = row.get(18)?;
+        return Ok(About::Page(PagePlace {
+            page,
+            side,
+            width: width as usize,
+            element: row.get(4)?,
+        }));
+    }
     let name: String = row.get(16)?;
     match name.as_str() {
         "everything" => return Ok(About::Everything),
         "file" => return Ok(About::File(row.get(1)?)),
         _ => {}
     }
-    let side: String = row.get(2)?;
     let line: i64 = row.get(3)?;
     let lines_above: i64 = row.get(14)?;
     Ok(About::Lines(CommentPlace {
         path: row.get(1)?,
-        side: side_from(&side),
+        side,
         line: line as usize,
         lines_above: lines_above as usize,
         code: row.get(4)?,

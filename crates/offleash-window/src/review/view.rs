@@ -4,12 +4,14 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffDecoration, DiffHunkSeparator, DiffLinePosition, DiffLineRange,
-    DiffSide, DiffSpanHighlight, DiffState,
+    Diff, DiffAnnotation, DiffDecoration, DiffFileStatus, DiffHunkSeparator, DiffLinePosition,
+    DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
@@ -24,8 +26,9 @@ use rust_i18n::t;
 use crate::comments::{BetweenCode, Comments};
 use crate::jump::jump_to_line;
 use crate::notice::{show_closable_notice, show_notice};
-use crate::peek::{FoundPlace, Peek, PeekContent, WayToOpen, position_of};
+use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
 use crate::review::groups::Page;
+use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::marks::{mark_discussions, show_marks};
@@ -44,10 +47,13 @@ actions!(
         NextChange,
         PreviousChange,
         FindInCode,
+        FindInAllFiles,
         NextHit,
         PreviousHit,
         CloseOpened,
         FinishGroup,
+        FinishFile,
+        UndoFinish,
         CommentOnChange,
         OpenInEditor
     ]
@@ -65,7 +71,7 @@ enum LinkIn {
 }
 
 pub fn bind_keys(cx: &mut App) {
-    crate::review::live_page::bind_keys(cx);
+    crate::web_pages::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
@@ -74,10 +80,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-f", FindInCode, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-f", FindInAllFiles, Some(KEY_CONTEXT)),
         KeyBinding::new("f3", NextHit, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-enter", FinishGroup, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-alt-enter", FinishFile, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-z", UndoFinish, Some(KEY_CONTEXT)),
         KeyBinding::new("f4", OpenInEditor, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
     ]);
@@ -90,6 +99,12 @@ impl Render for LoadedReview {
             cx.defer_in(window, Self::leave_hidden_draft);
         }
         self.update_search(cx);
+        if let Some(place) = self.wants_web_page.take() {
+            cx.defer_in(window, move |review, window, cx| {
+                let pages = review.pages.clone();
+                pages.update(cx, |pages, cx| pages.show_place(&place, window, cx));
+            });
+        }
         if std::mem::take(&mut self.wants_focus_on_draft) {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));
@@ -108,8 +123,12 @@ impl Render for LoadedReview {
         let unsaved = comments
             .has_tried_to_leave()
             .then(|| SharedString::from(t!("review.not_saved_yet").to_string()));
+        let conflicts = self.live.tell_conflicts();
         let passing = self.not_refreshed.iter().chain(comments.problem());
-        let passing = passing.chain(&unsaved).map(|text| show_notice(text, cx));
+        let passing = passing
+            .chain(&conflicts)
+            .chain(&unsaved)
+            .map(|text| show_notice(text, cx));
         let close = cx.listener(|review, _, _, cx| {
             review.notice = None;
             cx.notify();
@@ -141,8 +160,12 @@ impl LoadedReview {
 
     /// What the keys do.
     pub(super) fn with_keys(page: Div, cx: &Context<Self>) -> Div {
-        page.on_action(cx.listener(|review, _: &FindInCode, window, cx| {
-            review.open_search(window, cx);
+        page.on_action(cx.listener(|review, _: &FindInAllFiles, window, cx| {
+            review.open_search(true, window, cx);
+            review.search_all_files(cx);
+        }))
+        .on_action(cx.listener(|review, _: &FindInCode, window, cx| {
+            review.open_search(false, window, cx);
         }))
         .on_action(cx.listener(|review, _: &NextHit, window, cx| {
             review.go_to_hit(Step::Next, window, cx);
@@ -155,18 +178,36 @@ impl LoadedReview {
                 review.close_search(cx);
                 return;
             }
+            if review.close_large(cx) {
+                return;
+            }
             // Escape is for the comment first.
-            if review.comments.read(cx).draft_about().is_some() || review.peek.is_none() {
+            if review.comments.read(cx).is_typing(window, cx) {
                 cx.propagate();
-            } else {
+            } else if review.peek.is_some() {
                 review.close_opened(cx);
+            } else if review.search.is_some() {
+                review.close_search(cx);
+            } else {
+                cx.propagate();
             }
         }))
         .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))
         .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
         .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
         .on_action(cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)))
-        .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
+        .on_action(cx.listener(|review, _: &FinishGroup, window, cx| {
+            review.finish_group(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &FinishFile, window, cx| {
+            review.finish_file(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &UndoFinish, window, cx| {
+            // A text field without anything left to undo passes the key on.
+            if !window.has_focused_input(cx) {
+                review.undo_finish(cx);
+            }
+        }))
         .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
             review.comment_on_change(window, cx);
         }))
@@ -200,8 +241,10 @@ impl LoadedReview {
             return false;
         };
         let Some(path) = about.path() else {
-            // Without changes there is no start page.
-            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
+            // Without changes there is no start page, and a page that is used takes its place.
+            return !matches!(live.page, Page::Overview)
+                || live.changes.files().is_empty()
+                || self.pages.read(cx).is_used();
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
@@ -346,22 +389,21 @@ impl LoadedReview {
                     .into_any_element(),
                 div().into_any_element(),
             ),
-            PeekContent::Choice(places, way) => (
-                div()
-                    .child(t!("review.places", count = places.len()).to_string())
-                    .into_any_element(),
-                show_choice(places, *way, peek.under.clone(), height, cx).into_any_element(),
+            PeekContent::Choice(choice) => (
+                div().child(choice.title.clone()).into_any_element(),
+                show_choice(choice, peek.under.clone(), height, cx).into_any_element(),
             ),
             PeekContent::File(state) => {
                 let path = state.read(cx).files()[0].path().clone();
                 let is_changed = live.files.contains_key(path.as_str());
                 let title = if is_changed {
-                    self.show_way_to_change(state, path, cx)
+                    self.show_way_to_change(state, path.clone(), cx)
                 } else {
-                    div().child(path).into_any_element()
+                    div().child(path.clone()).into_any_element()
                 };
                 let code = self
                     .show_code(state, LinkIn::Peek, cx)
+                    .decorations(live.mark_new_lines(&path, cx))
                     .header_visible(false);
                 (title, code.into_any_element())
             }
@@ -498,7 +540,7 @@ impl LoadedReview {
             .small()
             .label(t!("group.finish").to_string())
             .tooltip(t!("group.finish_key").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.finish_group(cx)));
+            .on_click(cx.listener(|review, _, window, cx| review.finish_group(window, cx)));
         Some(
             div()
                 .flex()
@@ -546,7 +588,14 @@ impl LoadedReview {
             .children(show_group_note(live, cx))
             .children(show_missing(live, cx))
             .children(self.show_search(cx))
-            .child(div().flex_1().min_h_0().child(page));
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(page)
+                    .children(self.show_large(cx)),
+            );
         let panels = v_resizable("review").child(resizable_panel().child(page));
         let below = self
             .peek
@@ -638,14 +687,15 @@ impl LoadedReview {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let buttons = show_file_buttons(&path, is_live, &review);
+                let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
+                let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
                 let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
                     .small()
                     .label(t!("review.reviewed").to_string())
                     .checked(reviewed.contains(path.as_str()))
                     .on_change(move |_, _, cx| {
-                        review.update(cx, |review, cx| review.toggle_reviewed(&path, cx));
+                        review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });
                 div()
                     .flex()
@@ -689,11 +739,12 @@ impl LoadedReview {
 }
 
 /// What an AI tool wrote about the group on screen.
-fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
+fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<impl IntoElement> {
     let Page::Group(shown) = &live.page else {
         return None;
     };
-    let note = live.listed_groups.get(shown.number)?.note.clone()?;
+    let note = live.listed_groups.get(shown.number)?.note.as_ref()?;
+    let id = format!("note of {}", shown.number);
     Some(
         div()
             .flex_none()
@@ -704,12 +755,12 @@ fn show_group_note(live: &LiveChanges, cx: &App) -> Option<impl IntoElement> {
             .border_color(cx.theme().border)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(note),
+            .child(show_linked_text(id.into(), note, cx)),
     )
 }
 
-fn show_file_buttons(path: &SharedString, is_live: bool, review: &Entity<LoadedReview>) -> Div {
-    let edit = is_live.then(|| show_edit_button(path.clone(), review));
+fn show_file_buttons(path: &SharedString, can_edit: bool, review: &Entity<LoadedReview>) -> Div {
+    let edit = can_edit.then(|| show_edit_button(path.clone(), review));
     div()
         .flex()
         .gap_2()
@@ -776,14 +827,14 @@ pub(super) fn show_message(text: SharedString) -> AnyElement {
 }
 
 fn show_choice(
-    places: &[FoundPlace],
-    way: WayToOpen,
+    choice: &PlaceChoice,
     under: Option<DiffLinePosition>,
     height: Pixels,
     cx: &Context<LoadedReview>,
 ) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
-    let buttons = places.iter().enumerate().map(|(number, found)| {
+    let way = choice.way;
+    let buttons = choice.places.iter().enumerate().map(|(number, found)| {
         let (chosen, under) = (found.place.clone(), under.clone());
         let name = found.place.path.rsplit('/').next().unwrap_or_default();
         let place = format!("{name}:{}", found.place.line);

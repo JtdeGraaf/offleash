@@ -24,6 +24,7 @@ use offleash_core::look::{
     look_first,
 };
 use offleash_core::moved::MovedCode;
+use offleash_core::named_places::LinkedText;
 use offleash_core::outline::Declaration;
 use offleash_core::previews::{has_picture, has_preview};
 use offleash_core::rendering::find_renderer;
@@ -59,6 +60,7 @@ pub(super) struct LiveChanges {
     pub(super) shows_own_groups: bool,
     /// Null when no AI tool wrote one.
     pub(super) summary: Option<Summary>,
+    pub(super) summary_text: LinkedText,
     pub(super) commits: CommitTitles,
     pub(super) easy_to_miss_paths: Vec<String>,
     /// Files that usually change along with one that did.
@@ -67,6 +69,8 @@ pub(super) struct LiveChanges {
     /// The types and methods that are new, changed or gone, by path.
     pub(super) outline: HashMap<String, Vec<Declaration>>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
+    /// The files that git could not merge by itself.
+    pub(super) conflicts: Vec<String>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
@@ -119,7 +123,7 @@ pub(super) enum Opening {
         Receiver<WatchEvent>,
     ),
     /// Another branch is checked out by now. This is what the worktree is.
-    Moved(Worktree),
+    Moved(Box<Worktree>),
 }
 
 #[derive(Debug, Error)]
@@ -163,12 +167,14 @@ impl LiveChanges {
             arranged: read.arranged,
             shows_own_groups: false,
             summary: read.summary,
+            summary_text: LinkedText::default(),
             commits: read.commits,
             easy_to_miss_paths: read.grouped.grouping.easy_to_miss,
             missing: read.grouped.missing,
             moved: read.grouped.moved,
             outline: read.grouped.outline,
             easy_to_miss: Vec::new(),
+            conflicts: Vec::new(),
             page: Page::Overview,
             side_panel,
             reviewed: read.reviewed,
@@ -426,11 +432,27 @@ impl LiveChanges {
         self.previewed_paths = previewed.map(|change| change.path.clone()).collect();
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();
+        self.link_summary();
+        let files = self.changes.files().iter();
+        let conflicts = files.filter(|change| change.has_conflict());
+        self.conflicts = conflicts.map(|change| change.path.clone()).collect();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
             panel.show_groups(groups, page, cx);
         });
+    }
+
+    /// Null when git is not halfway a merge or a rebase.
+    pub(super) fn tell_conflicts(&self) -> Option<SharedString> {
+        let paths: Vec<&str> = self.conflicts.iter().map(String::as_str).collect();
+        let text = t!("review.conflicts", paths = paths.join(", "));
+        (!paths.is_empty()).then(|| text.to_string().into())
+    }
+
+    pub(super) fn link_summary(&mut self) {
+        let text = self.summary.as_ref().map(|summary| summary.text.as_str());
+        self.summary_text = self.link_names(text.unwrap_or_default(), &[]);
     }
 
     pub(super) fn progress(&self) -> Progress {

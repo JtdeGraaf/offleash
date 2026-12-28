@@ -5,10 +5,10 @@ use std::ops::Range;
 use gpui_kit::{
     Bounds, Context, EntityInputHandler, KeyDownEvent, Pixels, Point, UTF16Selection, Window,
 };
-use offleash_core::rendering::web::keys::Key;
-use offleash_core::rendering::web::live::Input;
+use offleash_core::web_apps::keys::Key;
+use offleash_core::web_apps::live::Input;
 
-use crate::review::live_page::{News, ShownPage};
+use crate::web_pages::live_page::{Did, News, Picked, ShownPage};
 
 impl ShownPage {
     /// Letters come as text, also those that need more than one key.
@@ -27,8 +27,12 @@ impl ShownPage {
         };
         let is_shortcut = key.ctrl && !key.alt && !key.shift;
         match key.name.as_str() {
-            _ if self.question.is_some() => return,
-            "escape" if self.choosing.take().is_some() => cx.notify(),
+            // The page gets nothing while something of it is open.
+            name if self.press_key_in_question(name, cx) || self.press_key_in_list(name, cx) => {}
+            "escape" if self.picks => cx.emit(Picked(None)),
+            "f5" => self.do_as_user(Did::Reload, cx),
+            "r" if is_shortcut => self.do_as_user(Did::Reload, cx),
+            "left" if key.alt => self.do_as_user(Did::GoBack, cx),
             "c" if is_shortcut => self.copy(),
             "x" if is_shortcut => {
                 self.copy();
@@ -60,7 +64,7 @@ impl EntityInputHandler for ShownPage {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        if !text.is_empty() {
+        if !text.is_empty() && self.choosing.is_none() {
             self.send(Input::Text(text.to_owned()));
         }
     }

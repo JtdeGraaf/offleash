@@ -1,6 +1,6 @@
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::{ElementId, SharedString};
-use offleash_core::comments::{About, CommentPlace, Side};
+use offleash_core::comments::{About, CommentPlace, PagePlace, Side};
 use similar::{Algorithm, capture_diff_slices};
 
 use crate::jump::diff_side;
@@ -12,6 +12,7 @@ pub enum ShownAbout {
     /// The path.
     File(SharedString),
     Line(CommentedLine),
+    Page(PagePlace),
 }
 
 impl From<&About> for ShownAbout {
@@ -20,6 +21,7 @@ impl From<&About> for ShownAbout {
             About::Everything => Self::Everything,
             About::File(path) => Self::File(path.clone().into()),
             About::Lines(place) => Self::Line(place.into()),
+            About::Page(place) => Self::Page(place.clone()),
         }
     }
 }
@@ -30,13 +32,14 @@ impl ShownAbout {
             Self::Everything => About::Everything,
             Self::File(path) => About::File(path.to_string()),
             Self::Line(line) => About::Lines(line.place()),
+            Self::Page(place) => About::Page(place.clone()),
         }
     }
 
-    /// Null when it is about everything.
+    /// Null when it is not about a file.
     pub fn path(&self) -> Option<&SharedString> {
         match self {
-            Self::Everything => None,
+            Self::Everything | Self::Page(_) => None,
             Self::File(path) => Some(path),
             Self::Line(line) => Some(line.position.path()),
         }
@@ -45,7 +48,7 @@ impl ShownAbout {
     /// Null when it is not about a line.
     pub fn line(&self) -> Option<&CommentedLine> {
         match self {
-            Self::Everything | Self::File(_) => None,
+            Self::Everything | Self::File(_) | Self::Page(_) => None,
             Self::Line(line) => Some(line),
         }
     }
@@ -63,14 +66,14 @@ impl ShownAbout {
         }
     }
 
-    /// Where it is between the code. Null when it is about everything.
+    /// Where it is between the code. Null when it is about everything or a page.
     pub(super) fn annotation(
         &self,
         id: ElementId,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
     ) -> Option<DiffAnnotation> {
         match self {
-            Self::Everything => None,
+            Self::Everything | Self::Page(_) => None,
             Self::File(path) => Some(DiffAnnotation::file(id, path.clone())),
             Self::Line(line) => Some(line.annotation(id, place_on_page)),
         }
@@ -165,6 +168,11 @@ impl CommentedLine {
             })
             .min(new_lines.len().saturating_sub(1));
         self.move_to(new_lines.get(new_index).map(|(line, _)| *line));
+    }
+
+    pub(super) fn has_its_code(&self, files: &[DiffFile]) -> bool {
+        let mut lines = self.lines_in(files).into_iter();
+        lines.any(|(line, code)| line == self.position.line() && code == self.code)
     }
 
     pub(super) fn find_again(&mut self, files: &[DiffFile]) {

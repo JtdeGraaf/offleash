@@ -6,19 +6,22 @@ The basics are in the [README](../README.md). This is the rest.
 
 | Key | What it does |
 | --- | --- |
-| F7, Shift+F7 | Next and previous change |
+| F7, Shift+F7 | Next and previous change. In long new code also the next method or type |
 | Alt+Enter | Mark the group as reviewed, go to the next |
+| Shift+Alt+Enter | Mark only this file as reviewed, go to the next change |
+| Ctrl+Z | Take back the last mark |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
-| Alt+C | Comment on this change. On the start page: on all changes |
+| Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |
 | F4 | Open the line in your editor |
-| Ctrl+F, then Enter or F3 | Search |
-| Click on a name | Show its code under the line |
-| Ctrl+click on a name | Go to its code |
+| Ctrl+F, then Enter or F3 | Search the changes |
+| Ctrl+Shift+F | Search all files, also the ones without changes |
+| Click on a method or a type | Show its code under the line. On the line that declares it: show where it is used |
+| Ctrl+click on a method or a type | Go to its code |
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select lines to comment on |
 | Escape | Close what is open |
-| F8 | Next review that waits for you |
+| F8 | Next question, answer or review that waits for you |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
@@ -26,8 +29,9 @@ The basics are in the [README](../README.md). This is the rest.
 
 A review opens with what to read first:
 
-- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Ask for a
-  summary" to get one. It says so when files changed after it.
+- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Let the
+  agent explain it" to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
+  The names of files and code in it, and in the notes of the groups, are links.
 - **Needs your answer:** questions from your agent. Click one to go to its line.
 - **The code:** each group, with the types and methods that are new, changed or gone. Click one to go there.
 - **Easy to miss:** settings and database changes, with the changed lines.
@@ -41,7 +45,7 @@ were and as they are now. Click "Show how it looks" under the name of the file.
   `rendering.renderers.Godot.programs` in the settings file.
 - Offleash asks first, because this can run code from the repository. You can say yes for one review, or for the whole repository.
   Work of others is asked for in every review.
-- To take it back, remove the repository from `rendering.trustedRepositories` in the settings file.
+- To take it back, click the gear at the top right.
 - A Godot scene is shown with its scripts and autoloads, after a few frames. C# is built first, so the first picture takes
   longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
   scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.
@@ -71,18 +75,34 @@ next to each other. Tell it once how your app starts, in the settings file:
 - `address` is where you normally open the app. Both versions have that address in the browser, so a sign-in and a backend for
   development keep working. Your own app can run at the same time.
 - The start page of a review then has "Pages". Click the link, and say yes to running the code.
-- Click "Use this page" to click, type and scroll in the old and the new version, next to each other. Copy, paste and
-  dropdowns work too. "Only this one" makes one of them larger.
-- With "Do the same in both", what you do in one version also happens in the other. Offleash looks for the same button or
-  field there, and tells when it is not there. Both use the same backend, so something you save is saved twice.
+- The whole page is compared, up to 12000 pixels down (`rendering.web.comparedHeight`). When the first change is further down,
+  the pictures start there. What changed in a small box that scrolls is not seen.
+- A page that looks the same as before is one line. When the app went to another page, such as to sign in, or the page has an error,
+  you see that with the pictures. Above web code, such as `App.jsx`, is a link to the pages. Which files
+  that are is in `rendering.web.pageCode`.
+- Click the pictures, or "Open", to click, type and scroll in the old and the new version, next to each other. Copy, paste,
+  the arrow keys and dropdowns work too.
+- The bar above them is about the version with the coloured border, where you clicked last. You can go back (Alt+Left),
+  load the page again with the newest code (F5), and type which page to open in both.
+- An error on the page, and a page that is still loading, is told below it.
+- "Before", "Both" and "Now" choose what you see. "Width" makes the page as wide as on a phone, a tablet or a desktop. You can
+  add your own in `rendering.web.liveWidths`.
+- To comment on a page, click "Comment", and then on what it is about. The agent gets the page, which version it was, how
+  wide it was, and what you clicked on. What was typed in a field is left out. Escape stops it.
+- The last button opens the page in a window of your browser, such as for its developer tools. It is about the same version as
+  the bar. Close the review, and the window closes too.
+- With "Same in both", what you do in one version also happens in the other. Offleash looks for the same button or
+  field there by its name or text, and tells when it is not sure which one it is. Both use the same backend, so something you save is saved twice.
 - File uploads, date and colour pickers, and the right mouse button don't work in these pages.
-- For pages behind a sign-in, click "Sign in to the app". A browser window opens. Sign in, and close it. The browser remembers
-  you, and Offleash never sees your password. Don't sign in on a page under "Use this page": what you type there goes through
+- For pages behind a sign-in, click "Sign in to the app" beside the title "Pages". A browser window opens. Sign in, and close it. The browser remembers
+  you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through
   Offleash, and the browser forgets it afterwards. An app that forgets you when the browser closes can't be shown signed in.
 - Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
 - Both versions use the same backend. When the API changed, the old page can show an error.
 - The first time takes longer, because packages are installed for both versions. They stay in the folder `web` beside the
   settings file, and you can delete that folder when Offleash is closed.
+
+Click any picture above a file to see it large. Escape closes it.
 
 A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
 
@@ -90,19 +110,30 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 
 - **On a line:** click the plus next to it.
 - **On a whole file:** click "Comment" above the file.
+- **On a page of a web app:** open the page, and click "Comment" above it.
 - **On all changes:** click "Comment on all changes" on the start page.
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
 When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
-It starts again when you send a comment and the agent has none left to do.
+When you send a new comment, only the files that you marked as reviewed leave it.
 
-Reviews that need you are at the top of the inbox. F8 goes to the next one.
+When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
+
+## What comes next
+
+The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
+F8 first goes through every question and answer in the review you have open. Then it goes to the other reviews with a
+question, an answer or comments you did not send, and then to each review that is ready. After the last one it starts again.
+
+When an agent stopped before it saw your comments, the inbox says so. Tell the agent to go on.
 
 ## Settings
 
 Click the gear at the top right to turn these on or off:
 
+- **Let agents explain their changes.** An agent that opens a review with five files or more groups them, gives the groups
+  names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
 - **Look for new versions.** Off means Offleash never asks GitHub for one.
 - **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
   agent stopped is only told after a minute of work or more.
@@ -179,8 +210,8 @@ with `gh auth login`. Offleash never sees your password.
 
 ## Branches
 
-At the top you choose the branch, and what to compare it with. A stacked branch is compared with the one below it. A
-branch without a worktree works too, but is not live.
+At the top you choose the branch, and what to compare it with. A stacked branch is compared with the one below it, also
+when that one has newer commits by now. A branch without a worktree works too, but is not live.
 
 ## Your editor
 

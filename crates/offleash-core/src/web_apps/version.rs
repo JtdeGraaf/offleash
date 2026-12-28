@@ -7,20 +7,23 @@ use std::time::Duration;
 
 use globset::GlobSet;
 
-use crate::rendering::RenderingError;
-use crate::rendering::copies::{Copy, CopyError, Part};
-use crate::rendering::programs::find_first;
-use crate::rendering::running::{Values, make_command, run};
-use crate::rendering::server::{Server, find_free_port};
-use crate::settings::{RenderingSettings, WebApp};
+use crate::running::RunningError;
+use crate::running::copies::{Copy, CopyError, Part};
+use crate::running::programs::find_first;
+use crate::running::server::{Server, find_free_port};
+use crate::running::{Values, make_command, run};
+use crate::settings::{Limits, WebApp, WebSettings};
 use crate::version::Version;
+use crate::web_apps::browser::BrowserWindow;
+use crate::web_apps::connection::Running;
 
 /// What stays the same while an app is looked at.
 #[derive(Clone, Copy)]
 pub struct Asked<'a> {
     pub root: &'a Path,
     pub app: &'a WebApp,
-    pub all: &'a RenderingSettings,
+    pub web: &'a WebSettings,
+    pub limits: Limits,
 }
 
 /// Its copy stays in the folder, because installing everything again takes long.
@@ -29,6 +32,10 @@ pub struct RunningVersion {
     /// Null until the first time.
     copy: Option<Copy>,
     pub server: Option<Server>,
+    /// In which the user looks at a page outside of Offleash.
+    pub window: Option<BrowserWindow>,
+    /// The page that the user uses. It can be closed already.
+    pub live: Option<Running>,
 }
 
 impl RunningVersion {
@@ -37,20 +44,18 @@ impl RunningVersion {
             folder,
             copy: None,
             server: None,
+            window: None,
+            live: None,
         }
     }
 
     /// Runs the app as it is in this version. There is no server when this version has no such app, or is null.
-    pub fn follow(
-        &mut self,
-        version: Option<&Version>,
-        asked: Asked,
-    ) -> Result<(), RenderingError> {
+    pub fn follow(&mut self, version: Option<&Version>, asked: Asked) -> Result<(), RunningError> {
         let Some(version) = version else {
             self.server = None;
             return Ok(());
         };
-        let web = &asked.all.web;
+        let web = asked.web;
         let copy = match self.copy.take() {
             Some(copy) => copy,
             None => {
@@ -62,7 +67,7 @@ impl RunningVersion {
         let everything = Part {
             folder: "",
             leave_out: &GlobSet::empty(),
-            largest: asked.all.largest_copy,
+            largest: asked.limits.largest_copy,
         };
         copy.update(asked.root, version, everything)?;
         let app_folder = self.folder.join(&asked.app.folder);
@@ -89,9 +94,9 @@ impl RunningVersion {
                 .is_ok_and(|installed| installed == what_to_install(app_folder, app))
     }
 
-    fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RenderingError> {
+    fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RunningError> {
         let app = asked.app;
-        let longest = Duration::from_secs(asked.all.web.longest_install_seconds);
+        let longest = Duration::from_secs(asked.web.longest_install_seconds);
         run_step(
             &app.install,
             app,
@@ -100,13 +105,13 @@ impl RunningVersion {
             |name, command| run(name, command, longest),
         )?;
         let installed = what_to_install(app_folder, app);
-        fs::write(self.installed_file(), installed).map_err(RenderingError::Folder)
+        fs::write(self.installed_file(), installed).map_err(RunningError::Folder)
     }
 
-    fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RenderingError> {
+    fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RunningError> {
         let app = asked.app;
-        let port = find_free_port().map_err(RenderingError::Folder)?;
-        let longest = Duration::from_secs(asked.all.longest_seconds);
+        let port = find_free_port().map_err(RunningError::Folder)?;
+        let longest = Duration::from_secs(asked.limits.longest_seconds);
         let log = self.folder.with_extension("log");
         let values = vec![("{port}", port.to_string())];
         run_step(&app.start, app, app_folder, &values, |name, command| {
@@ -125,13 +130,13 @@ fn run_step<T>(
     app: &WebApp,
     folder: &Path,
     values: &Values,
-    run: impl FnOnce(&str, Command) -> Result<T, RenderingError>,
-) -> Result<T, RenderingError> {
+    run: impl FnOnce(&str, Command) -> Result<T, RunningError>,
+) -> Result<T, RunningError> {
     let (name, arguments) = step
         .split_first()
-        .ok_or_else(|| RenderingError::NotInstalled(String::new()))?;
+        .ok_or_else(|| RunningError::NotInstalled(String::new()))?;
     let program = find_first(std::slice::from_ref(name));
-    let program = program.ok_or_else(|| RenderingError::NotInstalled(name.clone()))?;
+    let program = program.ok_or_else(|| RunningError::NotInstalled(name.clone()))?;
     let mut command = make_command(&program, arguments, &app.environment, values);
     command.current_dir(folder);
     run(name, command)

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::process::Command;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -14,10 +14,7 @@ use serde_json::{Value, json};
 
 use crate::platform::{Family, start_with_pipes};
 
-/// A page can be busy for a while.
-const LONGEST_ANSWER: Duration = Duration::from_secs(15);
-
-type Answer = Result<Value, String>;
+pub type Answer = Result<Value, String>;
 
 /// Something that happened in the browser.
 pub struct Event {
@@ -34,6 +31,8 @@ pub struct Connection {
 }
 
 struct Shared {
+    /// A server can take a while to make a page, and the browser only answers after that.
+    longest_answer: Duration,
     writer: Mutex<Box<dyn Write + Send>>,
     waiting: Mutex<Waiting>,
 }
@@ -46,30 +45,42 @@ struct Waiting {
     answers: HashMap<u64, Sender<Answer>>,
 }
 
-/// The browser stops when this is gone.
+/// The browser stops when one of these is gone, so both the page and the app it shows can stop it.
+#[derive(Clone)]
 pub struct Running {
-    _family: Family,
+    family: Arc<Mutex<Option<Family>>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        lock(&self.family).take();
+    }
 }
 
 impl Connection {
     /// Starts a browser without a window. `listen` is as in `new`.
     pub fn start(
         command: Command,
+        longest_answer: Duration,
         listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
     ) -> io::Result<(Self, Running)> {
         let (family, reader, writer) = start_with_pipes(command)?;
-        let running = Running { _family: family };
-        Ok((Self::new(reader, writer, listen), running))
+        let running = Running {
+            family: Arc::new(Mutex::new(Some(family))),
+        };
+        Ok((Self::new(reader, writer, longest_answer, listen), running))
     }
 
     /// `listen` is called on a thread of its own, one event at a time. It gets null after the last one.
     fn new(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
+        longest_answer: Duration,
         mut listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
     ) -> Self {
         let connection = Self {
             shared: Arc::new(Shared {
+                longest_answer,
                 writer: Mutex::new(Box::new(writer)),
                 waiting: Mutex::default(),
             }),
@@ -93,12 +104,23 @@ impl Connection {
 
     /// Waits for the answer. `session` is the page it is for, or null for the browser itself.
     pub fn ask(&self, session: Option<&str>, method: &str, params: Value) -> Answer {
+        let answer = self.ask_ahead(session, method, params)?;
+        answer
+            .recv_timeout(self.shared.longest_answer)
+            .unwrap_or_else(|_| Err(format!("no answer to {method}")))
+    }
+
+    /// For when something else has to happen before the answer comes.
+    pub fn ask_ahead(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Receiver<Answer>, String> {
         let (sender, answer) = mpsc::channel();
         self.send(session, method, params, Some(sender))
             .map_err(|error| error.to_string())?;
-        answer
-            .recv_timeout(LONGEST_ANSWER)
-            .unwrap_or_else(|_| Err(format!("no answer to {method}")))
+        Ok(answer)
     }
 
     /// Doesn't wait, so nobody hears when it went wrong.
@@ -164,13 +186,15 @@ fn read_message(reader: &mut impl io::BufRead) -> Option<Value> {
 }
 
 /// What is inside stays right, also when another thread stopped halfway.
-fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LONGEST_ANSWER: Duration = Duration::from_secs(15);
 
     /// Answers every question with its method, after an event that tells for which page it was.
     fn start_browser(listen: impl FnMut(Option<Event>) + Send + 'static) -> Connection {
@@ -191,7 +215,9 @@ mod tests {
             }
         });
         let mut listen = listen;
-        Connection::new(reader, writer, move |_, event| listen(event))
+        Connection::new(reader, writer, LONGEST_ANSWER, move |_, event| {
+            listen(event);
+        })
     }
 
     #[test]

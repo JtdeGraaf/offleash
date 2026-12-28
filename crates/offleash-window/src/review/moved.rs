@@ -1,17 +1,22 @@
 //! Shows which code was only moved, and the way to where it was or went.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::{ActiveTheme as _, IconName};
 use gpui_kit::{App, Entity, SharedString};
+use offleash_core::changes::FileChange;
 use offleash_core::moved::{MovedCode, MovedPiece};
 use rust_i18n::t;
 
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::marks::Mark;
+
+/// As strong as the new lines in the changes.
+const NEW_LINE_STRENGTH: f32 = 0.12;
 
 /// One side of moved code: the lines that were removed, or the ones that were added.
 struct MovedSide<'a> {
@@ -90,6 +95,19 @@ impl LiveChanges {
             .flat_map(|moved| moved.lines().collect::<Vec<_>>())
             .map(|lines| DiffDecoration::new(lines).with_background(background))
             .collect()
+    }
+
+    /// In code that a link opened, so the reader sees what was there already.
+    pub(super) fn mark_new_lines(&self, path: &SharedString, cx: &App) -> Vec<DiffDecoration> {
+        let change = self.find_shown_change(path);
+        let lines = change.map(FileChange::added_lines).unwrap_or_default();
+        let mark = |lines: Range<usize>| {
+            let (first, last) = (lines.start, lines.end - 1);
+            let lines = DiffLineRange::new(path.clone(), DiffSide::Modified, first, last);
+            DiffDecoration::new(lines)
+                .with_background(cx.theme().success.opacity(NEW_LINE_STRENGTH))
+        };
+        lines.into_iter().map(mark).collect()
     }
 
     /// How many removed and added lines of each file only moved.
