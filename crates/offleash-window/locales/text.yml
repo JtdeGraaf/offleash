@@ -469,6 +469,10 @@ pages:
     en: "Same in both"
   not_here:
     en: "Your last click was not done here"
+  loading:
+    en: "Loading…"
+  went_wrong:
+    en: "Error on this page: %{reason}"
   ok:
     en: "OK"
   cancel:

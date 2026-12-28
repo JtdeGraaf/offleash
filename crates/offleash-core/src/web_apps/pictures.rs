@@ -290,7 +290,7 @@ fn find_problem(ended: HowItEnded, error: Option<String>) -> Option<PageProblem>
 }
 
 /// `about` is what the browser tells about an error that the page did not handle.
-fn read_error(about: &Value) -> String {
+pub(super) fn read_error(about: &Value) -> String {
     let said = about["exception"]["description"].as_str();
     let said = said.or_else(|| about["exception"]["value"].as_str());
     let said = said.or_else(|| about["text"].as_str());

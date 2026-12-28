@@ -50,6 +50,8 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
+    Loading(bool),
+    Failed(String),
     CanGoBack(bool),
     Question(Question),
     Answered,
@@ -115,6 +117,9 @@ pub(super) struct ShownPage {
     /// The next click is to write about something, so the page doesn't get it.
     pub(super) picks: bool,
     has_ended: bool,
+    is_loading: bool,
+    /// The last error on the page.
+    error: Option<SharedString>,
     size: PageSize,
     /// What the page was asked to be. The same as `size` soon after.
     wanted: PageSize,
@@ -145,6 +150,8 @@ pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Channel) {
                 News::Picture(picture)
             }
             LiveEvent::Address(address) => News::Address(address),
+            LiveEvent::Loading(is_loading) => News::Loading(is_loading),
+            LiveEvent::Failed(error) => News::Failed(error),
             LiveEvent::Question(question) => News::Question(question),
             LiveEvent::Answered => News::Answered,
             LiveEvent::Ended => News::Ended,
@@ -194,6 +201,8 @@ impl ShownPage {
             is_marked: false,
             picks: false,
             has_ended: false,
+            is_loading: false,
+            error: None,
             size,
             wanted: size,
             width: None,
@@ -212,6 +221,13 @@ impl ShownPage {
                 self.address = address.into();
                 self.do_next(|page| Some(News::CanGoBack(page.can_go_back())));
             }
+            News::Loading(is_loading) => {
+                self.is_loading = is_loading;
+                if is_loading {
+                    self.error = None;
+                }
+            }
+            News::Failed(error) => self.error = Some(error.into()),
             News::CanGoBack(can_go_back) => self.can_go_back = can_go_back,
             News::Question(question) => self.question = Some(question),
             News::Answered => self.question = None,
@@ -404,6 +420,28 @@ fn size_for(bounds: Bounds<Pixels>, width: Option<usize>) -> PageSize {
     }
 }
 
+impl ShownPage {
+    /// What an empty page doesn't tell. An error matters more than waiting.
+    fn show_state(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let (text, color) = match &self.error {
+            Some(error) => (t!("pages.went_wrong", reason = error), cx.theme().warning),
+            None if self.is_loading => (t!("pages.loading"), cx.theme().muted_foreground),
+            None => return None,
+        };
+        let state = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .px_2()
+            .py_1()
+            .bg(cx.theme().background)
+            .text_color(color)
+            .child(text.to_string());
+        Some(state)
+    }
+}
+
 impl Focusable for ShownPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -463,6 +501,7 @@ impl Render for ShownPage {
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
             .children(self.show_choices(cx))
+            .children(self.show_state(cx))
             .children(self.show_question(cx))
             .children(ended)
     }

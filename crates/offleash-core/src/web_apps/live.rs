@@ -13,6 +13,7 @@ use crate::running::RunningError;
 use crate::running::failed;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::keys::Key;
+use crate::web_apps::pictures::read_error;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
@@ -52,6 +53,10 @@ pub enum LiveEvent {
     Picture(Vec<u8>),
     /// Where the page is now, such as `http://localhost:5173/cart`.
     Address(String),
+    /// Whether the user has to wait for the page.
+    Loading(bool),
+    /// An error that the page did not handle.
+    Failed(String),
     /// The page waits for an answer.
     Question(Question),
     Answered,
@@ -119,6 +124,7 @@ impl LivePage {
             json!({ "enabled": true }),
         )?;
         self.ask("Page.enable", json!({}))?;
+        self.ask("Runtime.enable", json!({}))?;
         self.resize(size)?;
         self.go_to(address)
     }
@@ -310,6 +316,15 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
                 if let Some(address) = params["frame"]["url"].as_str() {
                     listen(LiveEvent::Address(address.to_owned()));
                 }
+            }
+            // Another page inside of the page can load for as long as it wants.
+            "Page.frameStartedLoading" | "Page.frameStoppedLoading"
+                if own_page.as_ref() == Some(&params["frameId"]) =>
+            {
+                listen(LiveEvent::Loading(method == "Page.frameStartedLoading"));
+            }
+            "Runtime.exceptionThrown" => {
+                listen(LiveEvent::Failed(read_error(&params["exceptionDetails"])));
             }
             "Page.navigatedWithinDocument" => {
                 if let Some(address) = params["url"].as_str() {
@@ -573,6 +588,24 @@ mod tests {
         opened.page.reload().unwrap();
 
         opened.wait_for("document.title", "none");
+    }
+
+    #[test]
+    fn a_page_tells_that_it_loads_and_what_went_wrong() {
+        let opened = Opened::new();
+        opened.page.reload().unwrap();
+        opened.find("setTimeout(() => { throw new Error('No price') })");
+
+        let mut loading = Vec::new();
+        let error = loop {
+            match opened.events.recv_timeout(LONGEST_START).unwrap() {
+                LiveEvent::Loading(is_loading) => loading.push(is_loading),
+                LiveEvent::Failed(error) => break error,
+                _ => {}
+            }
+        };
+        assert_eq!(error, "Error: No price");
+        assert!(loading.contains(&true), "{loading:?}");
     }
 
     #[test]
