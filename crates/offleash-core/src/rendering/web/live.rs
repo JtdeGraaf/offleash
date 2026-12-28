@@ -9,10 +9,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rendering::RenderingError;
-use crate::rendering::running::failed;
 use crate::rendering::web::connection::{Connection, Event, Running};
 use crate::rendering::web::keys::Key;
+use crate::running::RunningError;
+use crate::running::failed;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
@@ -91,7 +91,7 @@ impl LivePage {
         size: PageSize,
         longest_answer: Duration,
         listen: Listener,
-    ) -> Result<Self, RenderingError> {
+    ) -> Result<Self, RunningError> {
         let started = Connection::start(command, longest_answer, follow(listen));
         let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
         // The first one is the page itself, see `follow`.
@@ -353,7 +353,7 @@ mod tests {
 
     use super::*;
     use crate::program::hidden_command;
-    use crate::rendering::programs::find_first;
+    use crate::running::programs::find_first;
     use crate::settings::SettingsFile;
 
     const PAGE: &str = "<title>none</title><style>body { margin: 0 } button, input { position: absolute; left: 0; width: 200px; height: 50px }</style>\

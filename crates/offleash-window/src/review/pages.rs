@@ -9,10 +9,10 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use offleash_core::look::Source;
-use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::{
     AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides, UsedBy, WebApps, find_web_app,
 };
+use offleash_core::running::RunningError;
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
@@ -293,7 +293,7 @@ impl LoadedReview {
             apps.render(review)
         });
         cx.spawn(async move |review, cx| {
-            let answer: Result<PagesAnswer, RenderingError> = working.await;
+            let answer: Result<PagesAnswer, RunningError> = working.await;
             let _ = review.update(cx, |review, cx| {
                 review.pages.forget(cx);
                 review.pages.busy_with = None;

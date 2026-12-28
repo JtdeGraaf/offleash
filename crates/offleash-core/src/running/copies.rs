@@ -9,7 +9,7 @@ use globset::GlobSet;
 use thiserror::Error;
 
 use crate::git::{GitError, read_git_with_names};
-use crate::rendering::running::delete_after_stop;
+use crate::running::delete_after_stop;
 use crate::version::Version;
 
 /// How git calls a normal file. Links could lead out of the copy.

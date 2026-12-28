@@ -37,6 +37,7 @@ pub mod pull_requests;
 pub mod renamed;
 pub mod rendering;
 pub mod reviewed;
+pub mod running;
 pub mod screen_thread;
 pub mod search;
 pub mod sessions;

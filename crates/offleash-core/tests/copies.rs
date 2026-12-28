@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use offleash_core::rendering::copies::{Copy, CopyError, Part};
+use offleash_core::running::copies::{Copy, CopyError, Part};
 use offleash_core::version::Version;
 use tempfile::TempDir;
 

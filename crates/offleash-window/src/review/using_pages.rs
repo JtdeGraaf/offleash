@@ -9,9 +9,9 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 use offleash_core::comments::{PagePlace, Side};
-use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::PageSize;
 use offleash_core::rendering::web::{AppInReview, AskedPage, LiveAnswer, Sides};
+use offleash_core::running::RunningError;
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
@@ -106,7 +106,7 @@ impl LoadedReview {
             apps.open_live(review, &asked, listeners)
         });
         cx.spawn_in(window, async move |review, cx| {
-            let answer: Result<LiveAnswer, RenderingError> = opening.await;
+            let answer: Result<LiveAnswer, RunningError> = opening.await;
             let _ = review.update_in(cx, |review, window, cx| {
                 // The user can have closed it again.
                 if !matches!(review.pages.used, Some(UsedPages::Opening)) {

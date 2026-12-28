@@ -19,14 +19,14 @@ use sha2::{Digest as _, Sha256};
 use crate::comments::Side;
 use crate::git::GitError;
 use crate::previews::Rendered;
-use crate::rendering::RenderingError;
-use crate::rendering::running::failed;
 use crate::rendering::web::browser::Browser;
 use crate::rendering::web::compare::find_change;
 use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::pictures::PageOnPicture;
 pub use crate::rendering::web::pictures::PageProblem;
 use crate::rendering::web::version::{Asked, RunningVersion};
+use crate::running::RunningError;
+use crate::running::failed;
 use crate::settings::{RenderingSettings, WebApp, WebSettings};
 use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
 use crate::version::Compared;
@@ -149,7 +149,7 @@ type BothVersions = Sides<RunningVersion>;
 
 impl BothVersions {
     /// Runs the app in both, except in one that has no such app.
-    fn follow(&mut self, asked: Asked, code: Compared) -> Result<(), RenderingError> {
+    fn follow(&mut self, asked: Asked, code: Compared) -> Result<(), RunningError> {
         let start = code.find_before()?;
         let (before, now) = rayon::join(
             || self.before.follow(start.as_ref(), asked),
@@ -167,7 +167,7 @@ impl WebApps {
         }
     }
 
-    pub fn render(&mut self, review: AppInReview) -> Result<PagesAnswer, RenderingError> {
+    pub fn render(&mut self, review: AppInReview) -> Result<PagesAnswer, RunningError> {
         if let Some(trust) = find_missing_trust(review.code, &self.data_folder, review.allowed)? {
             return Ok(PagesAnswer::NeedsTrust(trust));
         }
@@ -180,7 +180,7 @@ impl WebApps {
         let pictures_of = |version: &RunningVersion, name| {
             let server = version.server.as_ref();
             let pictures = server.map(|server| browser.make_pictures(server, name));
-            Ok::<_, RenderingError>(pictures.transpose()?.unwrap_or_default().into_iter())
+            Ok::<_, RunningError>(pictures.transpose()?.unwrap_or_default().into_iter())
         };
         let (before, now) = rayon::join(
             || pictures_of(&running.before, "before"),
@@ -215,7 +215,7 @@ impl WebApps {
         review: AppInReview,
         page: &AskedPage,
         listeners: Sides<Listener>,
-    ) -> Result<LiveAnswer, RenderingError> {
+    ) -> Result<LiveAnswer, RunningError> {
         if let Some(trust) = find_missing_trust(review.code, &self.data_folder, review.allowed)? {
             return Ok(LiveAnswer::NeedsTrust(trust));
         }
@@ -232,7 +232,7 @@ impl WebApps {
             };
             let page = browser.open_live(server, page, name, listen)?;
             version.live = Some(page.running());
-            Ok::<_, RenderingError>(Some(page))
+            Ok::<_, RunningError>(Some(page))
         };
         let (before, now) = rayon::join(
             || open(&mut running.before, "before", listeners.before),
@@ -246,7 +246,7 @@ impl WebApps {
 
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
     /// sees a password. Gives back what the user has to say yes to first.
-    pub fn sign_in(&mut self, review: AppInReview) -> Result<Option<Trust>, RenderingError> {
+    pub fn sign_in(&mut self, review: AppInReview) -> Result<Option<Trust>, RunningError> {
         let missing = find_missing_trust(review.code, &self.data_folder, review.allowed)?;
         if missing.is_some() {
             return Ok(missing);
@@ -270,7 +270,7 @@ impl WebApps {
         settings: &RenderingSettings,
         side: Side,
         page: &str,
-    ) -> Result<(), RenderingError> {
+    ) -> Result<(), RunningError> {
         let asked = Asked {
             root: &app.repository,
             app,

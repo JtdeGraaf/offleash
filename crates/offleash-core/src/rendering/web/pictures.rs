@@ -14,11 +14,11 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rendering::RenderingError;
-use crate::rendering::running::failed;
 use crate::rendering::web::connection::{Answer, Connection, Event, Running, lock};
 use crate::rendering::web::elements::script_for;
 use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
+use crate::running::RunningError;
+use crate::running::failed;
 use crate::settings::WebSettings;
 
 /// In milliseconds on the clock of the page.
@@ -95,7 +95,7 @@ impl PictureMaker {
         mut command: Command,
         drawing: Drawing,
         longest: Duration,
-    ) -> Result<Self, RenderingError> {
+    ) -> Result<Self, RunningError> {
         if drawing == Drawing::Everything {
             command.arg(DRAW_EVERYTHING_FIRST);
         }
@@ -128,7 +128,7 @@ impl PictureMaker {
         &self,
         address: &str,
         web: &WebSettings,
-    ) -> Result<Option<PageOnPicture>, RenderingError> {
+    ) -> Result<Option<PageOnPicture>, RunningError> {
         let made = self.open_and_draw(address, web);
         if self.can_stop_drawing() {
             return Ok(None);
@@ -144,7 +144,7 @@ impl PictureMaker {
         &self,
         address: &str,
         web: &WebSettings,
-    ) -> Result<PageOnPicture, RenderingError> {
+    ) -> Result<PageOnPicture, RunningError> {
         self.resize(web.width, web.height)?;
         *lock(&self.page) = OpenPage::default();
         let opened = self.told(self.ask("Page.navigate", json!({ "url": address })))?;
@@ -163,7 +163,7 @@ impl PictureMaker {
     }
 
     /// Some parts only appear after scrolling to them, and some pages scroll inside of a part.
-    fn show_everything(&self, web: &WebSettings) -> Result<(), RenderingError> {
+    fn show_everything(&self, web: &WebSettings) -> Result<(), RunningError> {
         let mut top = 0;
         while top < web.compared_height {
             let height = self.call("showFrom", &[json!(top)])?;
@@ -181,7 +181,7 @@ impl PictureMaker {
         self.run_clock(TIME_TO_APPEAR)
     }
 
-    fn resize(&self, width: usize, height: usize) -> Result<(), RenderingError> {
+    fn resize(&self, width: usize, height: usize) -> Result<(), RunningError> {
         let size =
             json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
         self.told(self.ask("Emulation.setDeviceMetricsOverride", size))?;
@@ -189,7 +189,7 @@ impl PictureMaker {
     }
 
     /// It stops by itself. Until then it skips the time in which the page only waits, except for the network.
-    fn run_clock(&self, milliseconds: u32) -> Result<(), RenderingError> {
+    fn run_clock(&self, milliseconds: u32) -> Result<(), RunningError> {
         let started = Instant::now();
         let time = json!({ "policy": "pauseIfNetworkFetchesPending", "budget": milliseconds });
         loop {
@@ -206,7 +206,7 @@ impl PictureMaker {
         waited.map_err(|_| self.too_slow())
     }
 
-    fn take_picture(&self, web: &WebSettings) -> Result<Vec<u8>, RenderingError> {
+    fn take_picture(&self, web: &WebSettings) -> Result<Vec<u8>, RunningError> {
         let page = self.told(self.ask("Page.getLayoutMetrics", json!({})))?;
         let height = page["cssContentSize"]["height"]
             .as_f64()
@@ -230,7 +230,7 @@ impl PictureMaker {
     }
 
     /// The browser only draws while the clock runs, so the clock gets started until the picture is there.
-    fn capture(&self, how: Value) -> Result<Value, RenderingError> {
+    fn capture(&self, how: Value) -> Result<Value, RunningError> {
         let started = Instant::now();
         let picture = self.ask_ahead("Page.captureScreenshot", how)?;
         loop {
@@ -245,7 +245,7 @@ impl PictureMaker {
     }
 
     /// The page can wait until it is drawn, and it is only drawn for a picture.
-    fn call(&self, function: &str, arguments: &[Value]) -> Result<Value, RenderingError> {
+    fn call(&self, function: &str, arguments: &[Value]) -> Result<Value, RunningError> {
         let started = Instant::now();
         let script = script_for(function, arguments);
         let asked = json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
@@ -259,7 +259,7 @@ impl PictureMaker {
         Err(self.too_slow())
     }
 
-    fn ask_ahead(&self, method: &str, params: Value) -> Result<Receiver<Answer>, RenderingError> {
+    fn ask_ahead(&self, method: &str, params: Value) -> Result<Receiver<Answer>, RunningError> {
         let asked = self.browser.ask_ahead(Some(&self.session), method, params);
         self.told(asked)
     }
@@ -268,11 +268,11 @@ impl PictureMaker {
         self.browser.ask(Some(&self.session), method, params)
     }
 
-    fn too_slow(&self) -> RenderingError {
-        RenderingError::TooSlow(self.name.clone(), self.longest.as_secs())
+    fn too_slow(&self) -> RunningError {
+        RunningError::TooSlow(self.name.clone(), self.longest.as_secs())
     }
 
-    fn told<T>(&self, answer: Result<T, String>) -> Result<T, RenderingError> {
+    fn told<T>(&self, answer: Result<T, String>) -> Result<T, RunningError> {
         answer.map_err(|reason| failed(&self.name, &reason))
     }
 }

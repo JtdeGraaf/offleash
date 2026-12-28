@@ -5,7 +5,8 @@ use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::pull_requests::PullRequestError;
 use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::copies::CopyError;
+use offleash_core::running::RunningError;
+use offleash_core::running::copies::CopyError;
 use offleash_core::settings::SettingsError;
 use offleash_core::trust::TrustError;
 use offleash_core::updates::UpdateError;
@@ -136,10 +137,18 @@ impl ErrorText for CopyError {
 impl ErrorText for RenderingError {
     fn text(&self) -> String {
         match self {
+            Self::Running(error) => error.text(),
+            Self::NoProject(name) => t!("error.no_project", name = name).to_string(),
+        }
+    }
+}
+
+impl ErrorText for RunningError {
+    fn text(&self) -> String {
+        match self {
             Self::Trust(error) => return error.text(),
             Self::Copy(error) => return error.text(),
             Self::NotInstalled(program) => t!("error.no_renderer", program = program),
-            Self::NoProject(name) => t!("error.no_project", name = name),
             Self::Folder(reason) => t!("error.not_copied", reason = reason),
             Self::Failed(program, reason) => {
                 t!("error.failed", program = program, reason = reason)
