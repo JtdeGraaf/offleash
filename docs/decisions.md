@@ -3,6 +3,24 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-28 · The groups of an agent belong to a branch
+
+Groups are saved for a worktree and its branch, as the summary and the comments are. After an update, groups that were
+there go to the branch that was on screen last.
+**Why:** an agent that starts the next branch in the same worktree left the old titles and notes on files they are not about.
+
+## 2026-12-28 · Search all files is a list, not a page
+
+Ctrl+Shift+F shows every line with the text in a list below the changes, up to `mostSearchHits`. A click shows the code there.
+Ctrl+F stays about the changes.
+**Why:** "does this exist already?" is a question reviewers of agent code ask all day, and the answer is never in the
+changes. A list keeps their place in the review.
+
+## 2026-12-28 · A merge that stopped halfway is told
+
+A file with a conflict puts the review under "Needs you" when the agent is not working, and the review names the files.
+**Why:** a tester saw `<<<<<<<` as ordinary new code, and the inbox said that all was well.
+
 ## 2026-12-27 · The names in a note are links
 
 A note or summary of an agent links to the files, methods and types it names. A word without backticks is only a link when
