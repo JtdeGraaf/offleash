@@ -318,7 +318,16 @@ impl OffleashTools {
 fn refuse_hidden_letters(app: &WebApp) -> Result<(), String> {
     let is_hidden = |letter: char| {
         letter.is_control()
-            || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(
+                letter,
+                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180b}'..='\u{180f}'
+            )
+            || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+            || matches!(
+                letter,
+                '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+            )
+            || matches!(letter, '\u{e0000}'..='\u{e0fff}')
     };
     let written = [&app.folder, &app.address].into_iter();
     let written = written
@@ -450,5 +459,6 @@ mod tests {
         assert!(refuse_hidden_letters(&app("npm")).is_ok());
         assert!(refuse_hidden_letters(&app("npm\nrm")).is_err());
         assert!(refuse_hidden_letters(&app("npm\u{202e}mr")).is_err());
+        assert!(refuse_hidden_letters(&app("npm\u{e0072}")).is_err());
     }
 }

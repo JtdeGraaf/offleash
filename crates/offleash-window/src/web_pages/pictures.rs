@@ -288,7 +288,8 @@ impl WebPages {
         }
     }
 
-    /// One line when nothing changed, except when the pictures may show something else than the page. A click on the pictures opens the page too.
+    /// One line when nothing changed, except when the pictures may show something else than the page. A click on the
+    /// pictures opens the page too.
     fn show_pictures_of(&self, shown: &PageInPictures, cx: &Context<Self>) -> Div {
         let PageInPictures {
             page,

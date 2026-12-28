@@ -526,6 +526,41 @@ fn packages_of_the_same_repository_are_built_again_after_a_change_in_them() {
 }
 
 #[test]
+fn a_build_that_failed_is_done_again_with_the_code_from_before() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let library = root.join("web/library.txt");
+    fs::write(&library, "good").unwrap();
+    let changed = fs::metadata(&library).unwrap().modified().unwrap();
+    let mut app = app_in(root);
+    let build = "alias.build=!mkdir -p built && echo built >> built/log.txt && ! grep -q broken library.txt";
+    app["build"] = json!(["git", "-c", build, "build"]);
+    app["buildWhenChanged"] = json!(["library.txt"]);
+    app["builtFolders"] = json!(["built"]);
+    let settings = settings_with(&app).rendering;
+    let app = &settings.web.apps[0];
+    let mut apps = WebApps::new(data.path().to_owned());
+    let mut test = || {
+        let working = Working::default();
+        let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+        apps.test(root, app, &settings.web, settings.limits(), &working)
+    };
+
+    test().unwrap();
+    fs::write(&library, "broken").unwrap();
+    assert!(matches!(test(), Err(RunningError::Failed(..))));
+    fs::write(&library, "good").unwrap();
+    let file = fs::File::options().write(true).open(&library).unwrap();
+    file.set_modified(changed).unwrap();
+    test().unwrap();
+
+    // A test has no version before.
+    let app = fs::read_dir(data.path().join("web")).unwrap().next();
+    let log = app.unwrap().unwrap().path().join("now/web/built/log.txt");
+    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 3);
+}
+
+#[test]
 fn a_setup_is_tested_up_to_the_step_that_fails() {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());

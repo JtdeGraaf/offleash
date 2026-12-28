@@ -356,8 +356,8 @@ impl WebApps {
         Ok(LiveAnswer::Opened(sides))
     }
 
-    /// Tries a setup with the code that is in this folder of the repository now, up to a picture of the first page. The user has seen the
-    /// commands and asked for it, so there is no other question. Nothing goes on after it.
+    /// Tries a setup with the code that is in this folder of the repository now, up to a picture of the first page. The
+    /// user has seen the commands and asked for it, so there is no other question. Nothing goes on after it.
     pub fn test(
         &mut self,
         root: &Path,

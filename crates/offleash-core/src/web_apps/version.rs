@@ -124,6 +124,8 @@ impl RunningVersion {
             self.install(&app_folder, asked)?;
         }
         if !(is_installed && self.is_built(&built, asked.app)) && !asked.app.build.is_empty() {
+            // One that fails halfway leaves something that fits no code.
+            let _ = fs::remove_file(self.built_file());
             self.start_step(Step::Building, asked)?;
             self.build(&app_folder, &built, asked)?;
         }

@@ -143,9 +143,18 @@ pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
         .map_err(|error| SetupProblem::Pattern(error.to_string()))
 }
 
-/// Separated by commas or lines.
+/// Separated by commas or lines. A comma between braces is a part of a pattern, such as `{web,shared}/**`.
 fn read_list(text: &str) -> Vec<String> {
-    let parts = text.split([',', '\n']).map(str::trim);
+    let mut open_braces = 0_usize;
+    let parts = text.split(|letter| {
+        match letter {
+            '{' => open_braces += 1,
+            '}' => open_braces = open_braces.saturating_sub(1),
+            _ => {}
+        }
+        letter == '\n' || (letter == ',' && open_braces == 0)
+    });
+    let parts = parts.map(str::trim);
     let parts = parts.filter(|part| !part.is_empty());
     parts.map(ToOwned::to_owned).collect()
 }
@@ -178,7 +187,8 @@ pub fn write_command(words: &[String]) -> String {
         let needs_quotes = word.is_empty() || word.contains([' ', '\'', '"', '\t']);
         match (needs_quotes, word.contains('"')) {
             (false, _) => word.clone(),
-            (true, true) => format!("'{word}'"),
+            // A single quote can't be between single quotes, so it gets double ones.
+            (true, true) => format!("'{}'", word.replace('\'', r#"'"'"'"#)),
             (true, false) => format!("\"{word}\""),
         }
     };
@@ -261,11 +271,18 @@ mod tests {
     }
 
     #[test]
+    fn a_comma_in_a_pattern_does_not_split_it() {
+        let patterns = read_list("{web,shared}/**, *.lock\nlast/*");
+        assert_eq!(patterns, ["{web,shared}/**", "*.lock", "last/*"]);
+    }
+
+    #[test]
     fn words_with_spaces_and_quotes_stay_one_word() {
         for words in [
             vec!["sh", "-c", "a && b"],
             vec!["say", "it's"],
             vec!["say", "a \"b\" c"],
+            vec!["sh", "-c", "echo 'a b' \"c d\" && it's"],
             vec![r"C:\My Tools\node.exe", ""],
         ] {
             let words: Vec<String> = words.into_iter().map(ToOwned::to_owned).collect();
