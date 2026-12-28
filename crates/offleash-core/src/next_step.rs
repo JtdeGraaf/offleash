@@ -11,7 +11,8 @@ use crate::sessions::SessionStatus;
 /// What needs the user most comes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NextStep {
-    /// A question or an answer, comments that are not sent yet, or an agent that has to be told to go on.
+    /// A question or an answer, comments that are not sent yet, an agent that has to be told to go on, or a
+    /// conflict it left.
     NeedsYou,
     ReadyToReview,
     /// It is still at work, or has comments to do.
@@ -41,6 +42,10 @@ impl Standing {
         }
         if self.session == Some(SessionStatus::Working) {
             return NextStep::WithAgent;
+        }
+        // The agent stopped halfway.
+        if worktree.conflicts() > 0 {
+            return NextStep::NeedsYou;
         }
         // A comment on one file is no reason to leave the others unread.
         if self.has_something_to_read(worktree) {

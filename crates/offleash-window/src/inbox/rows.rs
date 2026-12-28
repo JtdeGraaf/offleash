@@ -112,6 +112,7 @@ fn show_row(row: &Row, has_room: bool, cx: &Context<Inbox>) -> AnyElement {
         .gap_4()
         .child(show_names(row, has_room, cx))
         .children(show_comment_counts(&row.standing, cx))
+        .children(show_conflicts(worktree, cx))
         .child(div().w(relative(0.13)).truncate().children(pull_request))
         .child(show_size(row, cx))
         .children(repository)
@@ -185,6 +186,14 @@ fn show_comment_counts(standing: &Standing, cx: &Context<Inbox>) -> Option<impl 
         return None;
     };
     Some(div().flex_none().text_color(color).child(text.to_string()))
+}
+
+/// Null when git could merge everything.
+fn show_conflicts(worktree: &Worktree, cx: &Context<Inbox>) -> Option<Div> {
+    let count = worktree.conflicts();
+    let text = t!("inbox.conflicts", count = count).to_string();
+    let conflicts = div().flex_none().text_color(cx.theme().warning).child(text);
+    (count > 0).then_some(conflicts)
 }
 
 /// How much there is to read, and how much of it is reviewed.

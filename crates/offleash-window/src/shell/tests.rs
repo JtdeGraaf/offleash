@@ -355,6 +355,41 @@ fn a_comment_is_saved_with_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn f7_stops_at_a_picture_and_alt_c_is_about_that_file(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("logo.png"), [0, 1, 2]).unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    fs::write(worktree.path().join("logo.png"), [0, 1, 2, 3]).unwrap();
+    commit(worktree.path());
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("f7");
+    assert_eq!(program.shown_paths(), ["notes.txt"]);
+    program.press("f7");
+    program.wait_until("the picture", |program| {
+        program.shown_paths() == ["logo.png"]
+    });
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("Too dark", cx));
+    program.press("enter");
+
+    let about = |program: &mut Program| {
+        run_slow_work(|| {
+            let store = CommentStore::open(program.data.path()).unwrap();
+            let comments = store.read(&key_of(&worktree)).unwrap();
+            comments.first().map(|comment| comment.about.clone())
+        })
+    };
+    program.wait_until("the comment", |program| about(program).is_some());
+    assert_eq!(
+        about(&mut program),
+        Some(About::File("logo.png".to_owned()))
+    );
+}
+
+#[gpui_kit::test]
 fn alt_c_is_about_the_selected_lines(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     fs::write(worktree.path().join("cart.txt"), "one\ntwo\nthree\n").unwrap();

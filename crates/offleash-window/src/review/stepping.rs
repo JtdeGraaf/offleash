@@ -93,7 +93,12 @@ impl LiveChanges {
             .filter_map(|(number, path)| Some((number, self.change_on_page(path)?)))
             .flat_map(|(number, change)| {
                 let declared = self.index.declared_lines(&change.path);
-                stops_in(number, change, &declared, self.settings.lines_between_stops)
+                let stops = stops_in(number, change, &declared, self.settings.lines_between_stops);
+                let has_preview = self.previewed_paths.contains(&change.path);
+                if stops.is_empty() && has_preview {
+                    return vec![at_whole_file(number, &change.path)];
+                }
+                stops
             })
             .collect()
     }
@@ -111,7 +116,10 @@ impl LiveChanges {
                 let change = self.find_shown_change(&file.path);
                 !file.is_reviewed()
                     && !file.is_generated
-                    && change.is_some_and(|change| !change.change_starts().is_empty())
+                    && change.is_some_and(|change| {
+                        let has_preview = self.previewed_paths.contains(&change.path);
+                        has_preview || !change.change_starts().is_empty()
+                    })
             })
         };
         let count = self.listed_groups.len();
@@ -206,7 +214,13 @@ impl LoadedReview {
             .settings
             .lines_above_edit
             .min(live.settings.lines_around_change);
-        diff.update(cx, |diff, cx| jump_to_line(diff, &line, lines_above, cx));
+        diff.update(cx, |diff, cx| {
+            if diff.has_line(&line) {
+                jump_to_line(diff, &line, lines_above, cx);
+            } else {
+                diff.scroll_to_file(line.path(), cx);
+            }
+        });
         self.stand_at(line, window, cx);
     }
 
@@ -266,6 +280,13 @@ impl LoadedReview {
         let Some((first, last)) = selected.or_else(shown) else {
             return;
         };
+        if !diff.has_line(&last) {
+            let path = last.path().clone();
+            self.comments.update(cx, |comments, cx| {
+                comments.start_on_file(path, window, cx);
+            });
+            return;
+        }
         let (first, last) = (self.as_new_line(first), self.as_new_line(last));
         self.comments.update(cx, |comments, cx| {
             comments.start_on_lines(&first, last, &files, window, cx);
@@ -298,6 +319,14 @@ fn stops_in(
         }
     });
     stops.collect()
+}
+
+/// For a file without lines, such as a picture.
+fn at_whole_file(file: usize, path: &str) -> Stop {
+    Stop {
+        line: DiffLinePosition::new(path.to_owned(), DiffSide::Modified, 1),
+        order: (file, 0),
+    }
 }
 
 fn find_next(stops: &[Stop], start: Start, step: Step) -> Option<&Stop> {

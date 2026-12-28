@@ -120,6 +120,13 @@ impl FileChange {
             .collect()
     }
 
+    /// Git wrote both versions in it, and somebody still has to choose.
+    pub fn has_conflict(&self) -> bool {
+        let lines = self.changed_lines();
+        let starts = |mark: &str| lines.iter().any(|line| line.starts_with(mark));
+        starts("+<<<<<<< ") && starts("+>>>>>>> ")
+    }
+
     /// The first changed lines that say something: no comments or empty lines, unless there is nothing else.
     pub fn telling_lines(&self, most: usize, comment_starts: &[String]) -> Vec<&str> {
         let lines = self.changed_lines();

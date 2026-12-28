@@ -69,6 +69,8 @@ pub(super) struct LiveChanges {
     /// The types and methods that are new, changed or gone, by path.
     pub(super) outline: HashMap<String, Vec<Declaration>>,
     pub(super) easy_to_miss: Vec<EasyToMiss>,
+    /// The files that git could not merge by itself.
+    pub(super) conflicts: Vec<String>,
     pub(super) page: Page,
     pub(super) side_panel: Entity<SidePanel>,
     pub(super) reviewed: ReviewedFiles,
@@ -172,6 +174,7 @@ impl LiveChanges {
             moved: read.grouped.moved,
             outline: read.grouped.outline,
             easy_to_miss: Vec::new(),
+            conflicts: Vec::new(),
             page: Page::Overview,
             side_panel,
             reviewed: read.reviewed,
@@ -430,11 +433,21 @@ impl LiveChanges {
         self.listed_groups = self.list_groups(&listed);
         self.easy_to_miss = self.list_easy_to_miss();
         self.link_summary();
+        let files = self.changes.files().iter();
+        let conflicts = files.filter(|change| change.has_conflict());
+        self.conflicts = conflicts.map(|change| change.path.clone()).collect();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
         self.side_panel.update(cx, |panel, cx| {
             panel.show_changes(listed, cx);
             panel.show_groups(groups, page, cx);
         });
+    }
+
+    /// Null when git is not halfway a merge or a rebase.
+    pub(super) fn tell_conflicts(&self) -> Option<SharedString> {
+        let paths: Vec<&str> = self.conflicts.iter().map(String::as_str).collect();
+        let text = t!("review.conflicts", paths = paths.join(", "));
+        (!paths.is_empty()).then(|| text.to_string().into())
     }
 
     pub(super) fn link_summary(&mut self) {

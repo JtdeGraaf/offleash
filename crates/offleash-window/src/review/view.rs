@@ -121,8 +121,12 @@ impl Render for LoadedReview {
         let unsaved = comments
             .has_tried_to_leave()
             .then(|| SharedString::from(t!("review.not_saved_yet").to_string()));
+        let conflicts = self.live.tell_conflicts();
         let passing = self.not_refreshed.iter().chain(comments.problem());
-        let passing = passing.chain(&unsaved).map(|text| show_notice(text, cx));
+        let passing = passing
+            .chain(&conflicts)
+            .chain(&unsaved)
+            .map(|text| show_notice(text, cx));
         let close = cx.listener(|review, _, _, cx| {
             review.notice = None;
             cx.notify();

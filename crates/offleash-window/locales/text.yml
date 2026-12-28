@@ -59,6 +59,8 @@ inbox:
     en: "Reading %{path}…"
   waiting:
     en: "waiting for an agent: %{count}"
+  conflicts:
+    en: "files with a conflict: %{count}"
   wake_agent:
     en: "tell the agent to go on, comments: %{count}"
   show_older:
@@ -634,6 +636,8 @@ window:
   close_tab:
     en: "Close %{title}"
 review:
+  conflicts:
+    en: "A merge or a rebase is not finished. Git could not merge: %{paths}"
   since_comments:
     en: "Since your comments: %{count}"
   since_comments_hint:

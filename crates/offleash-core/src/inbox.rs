@@ -307,6 +307,17 @@ fn read_uncommitted(worktree: &Path) -> Result<Vec<String>, GitError> {
     )
 }
 
+impl Worktree {
+    /// How many files git could not merge by itself.
+    pub fn conflicts(&self) -> usize {
+        let files = self.uncommitted.iter();
+        // As `git status` calls them.
+        let files = files.filter_map(|line| line.get(..2));
+        let conflicts = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"];
+        files.filter(|status| conflicts.contains(status)).count()
+    }
+}
+
 /// Null when every file is committed.
 fn find_last_edit(worktree: &Path, uncommitted: &[String]) -> Option<SystemTime> {
     uncommitted
