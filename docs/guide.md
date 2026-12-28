@@ -45,7 +45,7 @@ were and as they are now. Click "Show how it looks" under the name of the file.
   `rendering.renderers.Godot.programs` in the settings file.
 - Offleash asks first, because this can run code from the repository. You can say yes for one review, or for the whole repository.
   Work of others is asked for in every review.
-- To take it back, remove the repository from `rendering.trustedRepositories` in the settings file.
+- To take it back, click the gear at the top right.
 - A Godot scene is shown with its scripts and autoloads, after a few frames. C# is built first, so the first picture takes
   longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
   scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.

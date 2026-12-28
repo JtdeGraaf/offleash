@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
-use std::{error, io};
+use std::time::{Duration, Instant, SystemTime};
+use std::{error, io, thread};
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
@@ -35,6 +35,10 @@ use crate::window::{WindowRequest, WindowRequests, claim_window};
 const INSTRUCTIONS: &str = include_str!("../agent-texts/server.md");
 /// With `{count}` for the number of files.
 const EXPLAIN_CHANGES: &str = include_str!("../agent-texts/explain-changes.md");
+
+/// A review of a big repository can take longer. The agent goes on then.
+const LONGEST_WAIT_FOR_REVIEW: Duration = Duration::from_secs(5);
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
 
 /// Starts the program that shows the window.
 pub type StartWindow = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
@@ -304,11 +308,14 @@ impl OffleashTools {
             .map_err(as_text)?;
         let request = WindowRequest {
             worktree: Some(worktree.path),
-            base: asked.base,
+            base: asked.base.clone(),
             path: asked.file.map(|file| with_slashes(&file)),
             line: asked.line,
         };
         ask_for_window(&self.data_folder, &request, &self.start_window).map_err(as_text)?;
+        if let Some(base) = &asked.base {
+            self.wait_until_compared_with(base, &key, &asked.folder);
+        }
         let shows = format!("Offleash shows {shown}.");
         Ok(match explain {
             Some(request) => format!("{shows}\n\n{request}"),
@@ -431,6 +438,22 @@ impl OffleashTools {
             .map_err(as_text)?
             .start_pull_request_review(&find_key(folder)?, link)
             .map_err(as_text)
+    }
+
+    /// The groups an agent asks for next are those of the review on screen. It opens just as well without this.
+    fn wait_until_compared_with(&self, base: &str, worktree: &WorktreeKey, folder: &Path) {
+        let Ok(tabs) = OpenTabs::open(&self.data_folder) else {
+            return;
+        };
+        let branch = read_branch(folder);
+        let end = Instant::now() + LONGEST_WAIT_FOR_REVIEW;
+        while Instant::now() < end {
+            let shown = tabs.read().unwrap_or_default();
+            if shown.find_base(worktree, branch.as_deref()).as_deref() == Some(base) {
+                return;
+            }
+            thread::sleep(PAUSE_BETWEEN_LOOKS);
+        }
     }
 
     /// Null for a small change, and for one the agent explained already. The review opens just as well without it, so a

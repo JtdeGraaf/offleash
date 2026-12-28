@@ -1,5 +1,7 @@
 //! The gear in the tab bar, with the settings that are only on or off. The others are in the file.
 
+use std::path::PathBuf;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::popover::Popover;
@@ -168,6 +170,9 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
     let choices = settings.map(|settings| {
         Choice::ALL.map(|choice| show_choice(choice, choice.is_on(settings), setup, cx))
     });
+    let trusted = settings.map(|settings| settings.rendering.trusted_repositories.as_slice());
+    let trusted = trusted.filter(|folders| !folders.is_empty());
+    let trusted = trusted.map(|folders| show_trusted(folders, setup, cx));
     let problem = menu.problem.clone();
     let problem = problem.map(|text| Label::new(text).text_color(cx.theme().danger));
     let setup = setup.clone();
@@ -183,7 +188,43 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
         .gap_3()
         .children(problem)
         .children(choices.into_iter().flatten())
+        .children(trusted)
         .child(div().flex().child(all))
+}
+
+/// The repositories whose files other programs may open.
+fn show_trusted(folders: &[PathBuf], setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
+    let rows = folders.iter().enumerate().map(|(number, folder)| {
+        let (setup, repository) = (setup.clone(), folder.clone());
+        let take_back = Button::new(("take-back-trust", number))
+            .outline()
+            .small()
+            .label(t!("settings.take_back").to_string())
+            .on_click(move |_, _, cx| {
+                let repository = repository.clone();
+                setup.update(cx, |setup, cx| {
+                    let change = move |file: &SettingsFile| file.stop_trusting(&repository);
+                    setup.change_settings(change, cx).detach();
+                });
+            });
+        let path = folder.display().to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().flex_1().min_w_0().truncate().child(path))
+            .child(div().flex_none().child(take_back))
+    });
+    let hint = div()
+        .text_color(cx.theme().muted_foreground)
+        .child(t!("settings.trusted_hint").to_string());
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(t!("settings.trusted").to_string())
+        .child(hint)
+        .children(rows)
 }
 
 fn show_choice(

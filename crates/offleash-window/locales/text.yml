@@ -151,6 +151,12 @@ settings:
     en: Let agents explain their changes
   ask_for_explanations_hint:
     en: An agent that opens a review groups the files, names the groups and writes a summary. This costs it some extra work.
+  trusted:
+    en: Trusted repositories
+  trusted_hint:
+    en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
+  take_back:
+    en: Take back
   open_file:
     en: All settings
   open_file_hint:

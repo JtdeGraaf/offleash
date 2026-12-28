@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext, init, point,
-    px, size,
+    ElementId, Modifiers, SystemNotificationResponse, TestAppContext, Tiling, VisualTestContext,
+    init, point, px, size,
 };
 use offleash_core::answers::find_place;
 use offleash_core::arrangement::{ArrangedGroup, Arrangements};
@@ -1500,6 +1500,18 @@ fn a_file_is_only_rendered_after_the_user_says_yes(cx: &mut TestAppContext) {
     let settings = SettingsFile::in_folder(program.data.path());
     let trusted = run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
     assert_eq!(trusted.len(), 1);
+
+    program.click("settings");
+    let first = ("take-back-trust", 0_usize);
+    program.wait_for("the trusted repository", |window, _| {
+        window.try_find(first).is_some()
+    });
+    program.click(first);
+    program.wait_for("the empty list", |window, _| {
+        window.try_find(first).is_none()
+    });
+    let trusted = run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
+    assert!(trusted.is_empty());
 }
 
 #[gpui_kit::test]
@@ -1757,7 +1769,7 @@ impl<'a> Program<'a> {
         assert!(self.is_writing());
     }
 
-    fn click(&mut self, id: &'static str) {
+    fn click(&mut self, id: impl Into<ElementId>) {
         self.cx.update(|window, cx| {
             window.render_frame(cx);
             window.click(id, cx);

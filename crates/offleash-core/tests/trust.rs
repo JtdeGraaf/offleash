@@ -33,6 +33,9 @@ fn trust_counts_for_every_worktree_of_the_repository_and_for_no_other() {
     assert_eq!(read_trust(shop.path(), &data), Trust::Given);
     assert_eq!(read_trust(&beside, &data), Trust::Given);
     assert_eq!(read_trust(other.path(), &data), Trust::NotGiven);
+
+    settings.stop_trusting(&trusted[0]).unwrap();
+    assert_eq!(read_trust(&beside, &data), Trust::NotGiven);
 }
 
 #[test]

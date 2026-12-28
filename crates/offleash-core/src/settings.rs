@@ -440,6 +440,14 @@ impl SettingsFile {
         self.write_in("rendering", "trustedRepositories", json!(trusted))
     }
 
+    /// Its files are only opened again after a new question.
+    pub fn stop_trusting(&self, repository: &Path) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut trusted = self.read()?.rendering.trusted_repositories;
+        trusted.retain(|known| known != repository);
+        self.write_in("rendering", "trustedRepositories", json!(trusted))
+    }
+
     pub fn set_side_by_side(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("sideBySide", Value::Bool(is_on))
     }
