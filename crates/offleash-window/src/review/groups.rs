@@ -11,8 +11,8 @@ use rust_i18n::t;
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
-use crate::review::pages::WebPages;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
+use crate::web_pages::WebPages;
 
 /// What the main part of the review shows.
 pub(super) enum Page {

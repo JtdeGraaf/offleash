@@ -8,7 +8,7 @@ use gpui_kit::{
 use offleash_core::web_apps::keys::Key;
 use offleash_core::web_apps::live::Input;
 
-use crate::review::live_page::{Did, News, Picked, ShownPage};
+use crate::web_pages::live_page::{Did, News, Picked, ShownPage};
 
 impl ShownPage {
     /// Letters come as text, also those that need more than one key.

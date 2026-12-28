@@ -10,9 +10,9 @@ use offleash_core::comments::Side;
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
-use crate::review::live_page::Did;
-use crate::review::pages::WebPages;
-use crate::review::using_pages::{OpenPages, UsedPages};
+use crate::web_pages::WebPages;
+use crate::web_pages::live_page::Did;
+use crate::web_pages::using::{OpenPages, UsedPages};
 
 const ADDRESS_WIDTH_REMS: f32 = 16.;
 

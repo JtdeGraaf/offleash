@@ -37,11 +37,11 @@ use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
-use crate::review::pages::{NotOpened, WebPages};
 use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
+use crate::web_pages::{NotOpened, WebPages};
 
 pub struct LoadedReview {
     pub(super) live: LiveChanges,

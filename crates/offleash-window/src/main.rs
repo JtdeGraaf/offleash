@@ -24,6 +24,7 @@ mod side_by_side;
 mod side_panel;
 mod theme;
 mod time;
+mod web_pages;
 
 use std::env;
 use std::error::Error;
