@@ -12,10 +12,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::running::failed;
-use crate::rendering::web::connection::{Connection, Event, Running};
+use crate::rendering::web::connection::{Answer, Connection, Event, Running};
 use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
 use crate::settings::WebSettings;
 
@@ -62,17 +61,15 @@ impl PictureMaker {
         Ok(maker)
     }
 
-    pub fn make(&self, address: &str, web: &WebSettings) -> Result<Picture, RenderingError> {
+    /// A PNG.
+    pub fn make(&self, address: &str, web: &WebSettings) -> Result<Vec<u8>, RenderingError> {
         self.resize(web.width, web.height)?;
         let opened = self.told(self.ask("Page.navigate", json!({ "url": address })))?;
         if let Some(reason) = opened["errorText"].as_str() {
             return Err(failed(&self.name, reason));
         }
         self.run_clock(TIME_TO_LOAD)?;
-        Ok(Picture {
-            format: "png".to_owned(),
-            content: self.take_picture(web)?,
-        })
+        self.take_picture(web)
     }
 
     fn resize(&self, width: usize, height: usize) -> Result<(), RenderingError> {
@@ -111,10 +108,7 @@ impl PictureMaker {
     /// The browser only draws while the clock runs, so the clock gets started until the picture is there.
     fn capture(&self, how: Value) -> Result<Value, RenderingError> {
         let started = Instant::now();
-        let picture = self
-            .browser
-            .ask_ahead(Some(&self.session), "Page.captureScreenshot", how);
-        let picture = self.told(picture)?;
+        let picture = self.ask_ahead("Page.captureScreenshot", how)?;
         loop {
             self.run_clock(TIME_TO_ACT)?;
             if let Ok(picture) = picture.recv_timeout(LONGEST_DRAWING) {
@@ -124,6 +118,11 @@ impl PictureMaker {
                 return Err(self.too_slow());
             }
         }
+    }
+
+    fn ask_ahead(&self, method: &str, params: Value) -> Result<Receiver<Answer>, RenderingError> {
+        let asked = self.browser.ask_ahead(Some(&self.session), method, params);
+        self.told(asked)
     }
 
     fn ask(&self, method: &str, params: Value) -> Result<Value, String> {

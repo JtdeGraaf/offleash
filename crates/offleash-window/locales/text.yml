@@ -352,6 +352,8 @@ pages:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
     en: "The code changed. Make them again"
+  further_down:
+    en: "Shown from %{pixels} pixels down, at the first change"
   use:
     en: "Open"
   opening:

@@ -7,7 +7,6 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::platform::Family;
-use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::programs::find_first;
 use crate::rendering::running::{failed, make_command, run};
@@ -29,12 +28,12 @@ pub struct Browser<'a> {
 }
 
 impl Browser<'_> {
-    /// One of each page of the app. `version` is as in `open_live`.
+    /// One of each page of the app, as PNGs. `version` is as in `open_live`.
     pub fn make_pictures(
         &self,
         server: &Server,
         version: &str,
-    ) -> Result<Vec<Picture>, RenderingError> {
+    ) -> Result<Vec<Vec<u8>>, RenderingError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-picture-{version}");
         copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
