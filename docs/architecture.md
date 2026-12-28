@@ -28,7 +28,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
-| Pictures by other programs and pages of web apps don't know each other in the core | `tests/architecture.rs` |
+| Pictures by other programs and pages of web apps don't know each other, in the core and in the window | `tests/architecture.rs` |
+| No new file adds to the review itself; something new is a part of its own | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
 | A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
@@ -95,8 +96,11 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page with `summary.rs` and `outline.rs`, `previews.rs`, `parts.rs` and `rendering.rs` what a file shows besides its lines, `enlarging.rs` a picture on the whole page, `pages.rs`, `using_pages.rs` and `live_page.rs` the pages of a web app, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `previews.rs` and `parts.rs` what a file shows besides its lines, `enlarging.rs` a picture on the whole page, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
+- **Something new in a review is a part of its own**, outside `review/`. It gets what it needs when it is made, tells what
+  happened with an event, and never knows the review. `rendering.rs` (pictures by other programs), `web_pages.rs` and
+  `comments.rs` work this way. `other_programs.rs` asks once whether other programs may open the code, for all parts.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
@@ -136,7 +140,7 @@ the compiler tells where the window has to draw it.
 ## Pictures made by other programs
 
 Blender, Godot and a browser can show how a file looks, before and now. `rendering.rs` in the core runs them, and
-`review/rendering.rs` shows the pictures.
+`rendering.rs` in the window shows the pictures.
 
 - `running.rs` starts programs and servers on a copy of the code, and has the errors of that. It doesn't know what they are for.
 - **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
@@ -158,7 +162,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 
 ## Pages of web apps
 
-This is apart from the pictures above: neither knows the other, and both use `running.rs`. A test keeps it so.
+This is apart from the pictures above: neither knows the other, and both use `running.rs`. A test keeps it so. `web_pages.rs`
+in the window shows them: `pictures.rs` on the start page, and `using.rs` and `live_page.rs` a page that the user uses.
 
 - **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use

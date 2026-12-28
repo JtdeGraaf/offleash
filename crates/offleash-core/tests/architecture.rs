@@ -118,15 +118,39 @@ fn only_the_list_of_parsers_names_a_language() {
 /// Both open the code of the user in other programs, but a change to one never has to think of the other.
 #[test]
 fn pictures_and_web_apps_do_not_know_each_other() {
-    let pictures = ["rendering.rs", "rendering/job.rs", "rendering/renderer.rs"];
-    assert_only_in(CORE, r"\brendering::", &pictures);
-    let names_web = |source: &Source| {
-        let is_own = source.path.starts_with("web_apps");
-        !is_own && source.code.contains("web_apps::")
-    };
-    let others = read_sources(CORE).into_iter().filter(names_web);
-    let others: Vec<String> = others.map(|source| source.path).collect();
-    assert_eq!(others, [""; 0]);
+    let mut found = Vec::new();
+    for source in [CORE, WINDOW].into_iter().flat_map(read_sources) {
+        if source.path.starts_with("rendering") {
+            found.extend(find_lines(&source, r"\bweb_(apps|pages)\b"));
+        }
+        if source.path.starts_with("web_") {
+            found.extend(find_lines(&source, r"\brendering::"));
+        }
+    }
+    assert_eq!(found, [""; 0]);
+}
+
+/// Something new in a review gets a type of its own, as the web pages have. The review gives it what it needs, and hears
+/// back what happened. This list only gets shorter.
+#[test]
+fn the_review_does_not_grow() {
+    let files = [
+        "review/arranging.rs",
+        "review/bar.rs",
+        "review/enlarging.rs",
+        "review/groups.rs",
+        "review/loaded.rs",
+        "review/navigation.rs",
+        "review/overview.rs",
+        "review/past.rs",
+        "review/previews.rs",
+        "review/searching.rs",
+        "review/since_comments.rs",
+        "review/stepping.rs",
+        "review/summary.rs",
+        "review/view.rs",
+    ];
+    assert_only_in(WINDOW, r"^impl LoadedReview", &files);
 }
 
 /// A type of file only gets the content. Reading, comparing and showing is the same for all of them.
