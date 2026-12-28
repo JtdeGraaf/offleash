@@ -37,6 +37,17 @@ More to ask:
 - "group this review by feature"
 - "review https://github.com/a/b/pull/7 in Offleash"
 
+## Not only code
+
+- **Pictures, 3D models, Godot scenes and HTML pages:** see how they were and how they are now.
+- **Web apps:** Offleash starts the old and the new version of your app, and shows which pages changed. Click and type in
+  both, next to each other. Click "Comment" to tell your agent what is wrong on a page.
+
+![A page of a webshop before and now, next to each other, with a comment on the button "Place order".](docs/images/pages.png)
+
+Offleash uses the Blender, Godot and browser on your PC. It asks you first, because this can run code from the repository.
+[How to set it up](docs/guide.md#the-start-page).
+
 ## How it works with your AI tool
 
 - **MCP server:** lets it open reviews, and read and answer your comments. You need this.
