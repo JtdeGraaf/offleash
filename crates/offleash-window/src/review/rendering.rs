@@ -11,8 +11,8 @@ use gpui_kit::{
     App, ClickEvent, Context, Div, Image, ImageFormat, ParentElement as _, Pixels, SharedString,
     Styled as _, Window, div, px,
 };
-use offleash_core::previews::Picture;
-use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings, find_renderer};
+use offleash_core::previews::{Picture, Rendered};
+use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
 use offleash_core::trust::{Trust, find_repository};
 use rust_i18n::t;
 

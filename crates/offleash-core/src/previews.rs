@@ -67,6 +67,21 @@ pub struct PreviewedFile {
     pub picture: Option<Picture>,
 }
 
+/// How something looked before, and how it looks now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    /// Null for something new.
+    pub before: Option<Picture>,
+    /// Null for something that is gone.
+    pub now: Option<Picture>,
+}
+
+impl Rendered {
+    pub fn looks_the_same(&self) -> bool {
+        self.before == self.now
+    }
+}
+
 /// Whether a file is looked at instead of read. Every file that git calls binary is.
 pub fn is_looked_at(change: &FileChange, settings: &PreviewSettings) -> bool {
     has_picture(&change.path, settings) || Patch::read(&change.patch).is_binary()

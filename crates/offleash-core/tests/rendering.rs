@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use offleash_core::changes::read_changes;
-use offleash_core::previews::Picture;
-use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings};
+use offleash_core::previews::{Picture, Rendered};
+use offleash_core::rendering::{Answer, RenderingError, Renderings};
 use offleash_core::settings::{Settings, SettingsFile};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};

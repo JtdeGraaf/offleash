@@ -30,6 +30,15 @@ impl Compared<'_> {
     pub(crate) fn find_start(&self) -> Result<Option<String>, GitError> {
         self.version.find_start(self.root, self.base)
     }
+
+    /// The version it is compared with. Null when there is none.
+    pub(crate) fn find_before(&self) -> Result<Option<Version>, GitError> {
+        let start = self.find_start()?;
+        Ok(start.map(|commit| Version::Branch {
+            name: self.base.to_owned(),
+            commit,
+        }))
+    }
 }
 
 impl Version {

@@ -18,6 +18,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::GitError;
+use crate::previews::Rendered;
+use crate::rendering::RenderingError;
 use crate::rendering::running::failed;
 use crate::rendering::web::browser::Browser;
 use crate::rendering::web::compare::find_change;
@@ -25,9 +27,8 @@ use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::pictures::PageOnPicture;
 pub use crate::rendering::web::pictures::PageProblem;
 use crate::rendering::web::version::{Asked, RunningVersion};
-use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
 use crate::settings::{RenderingSettings, WebApp, WebSettings};
-use crate::trust::{Trust, find_repository, is_at};
+use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
 use crate::version::Compared;
 
 const FOLDER: &str = "web";
@@ -149,7 +150,7 @@ type BothVersions = Sides<RunningVersion>;
 impl BothVersions {
     /// Runs the app in both, except in one that has no such app.
     fn follow(&mut self, asked: Asked, code: Compared) -> Result<(), RenderingError> {
-        let start = find_before(code)?;
+        let start = code.find_before()?;
         let (before, now) = rayon::join(
             || self.before.follow(start.as_ref(), asked),
             || self.now.follow(Some(code.version), asked),
