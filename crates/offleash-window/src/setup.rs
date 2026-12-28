@@ -3,6 +3,7 @@
 mod crash;
 mod history;
 mod installing;
+pub mod keys;
 mod menu;
 mod updating;
 

@@ -21,7 +21,7 @@ use crate::inbox::{Worktree, find_worktree, read_branch};
 use crate::index::{Index, IndexUpdate};
 use crate::language::Languages;
 use crate::moved::{MovedCode, find_moved_code};
-use crate::outline::{Declaration, outline_changes};
+use crate::outline::{Declaration, join_moved, outline_changes};
 use crate::renamed::follow_renames;
 use crate::reviewed::{ReviewedFiles, ReviewedStore};
 use crate::settings::{Settings, SettingsError, SettingsFile};
@@ -261,6 +261,9 @@ impl Source {
         changes: &[FileChange],
         arranged: &[ArrangedGroup],
     ) -> GroupedChanges {
+        let moved = find_moved_code(changes, &self.settings.moved_code);
+        let mut outline = outline_changes(index, changes, &self.settings);
+        join_moved(&mut outline, &moved);
         GroupedChanges {
             grouping: group_changes(index, changes, &self.settings, arranged),
             missing: self.past.find_missing(
@@ -269,8 +272,8 @@ impl Source {
                 changes,
                 &self.settings.history,
             ),
-            moved: find_moved_code(changes, &self.settings.moved_code),
-            outline: outline_changes(index, changes, &self.settings),
+            moved,
+            outline,
         }
     }
 }

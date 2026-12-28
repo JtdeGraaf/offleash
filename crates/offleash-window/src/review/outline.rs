@@ -52,14 +52,19 @@ pub(super) fn show_outline(
 
 /// A click goes to the code.
 fn show_declaration(path: &str, declaration: &Declaration, cx: &Context<LoadedReview>) -> Button {
-    let (fate, color) = match declaration.fate {
+    let (fate, color) = match &declaration.fate {
         Fate::New => (t!("outline.new"), cx.theme().success),
         Fate::Changed => (t!("outline.changed"), cx.theme().muted_foreground),
+        Fate::Moved(_) => (t!("preview.moved"), cx.theme().muted_foreground),
         Fate::Gone => (t!("outline.gone"), cx.theme().danger),
     };
     let side = diff_side(declaration.side());
     let position = DiffLinePosition::new(path.to_owned(), side, declaration.line);
-    let file = path.rsplit('/').next().unwrap_or(path);
+    let name_of = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+    let file = match &declaration.fate {
+        Fate::Moved(from) => format!("{} → {}", name_of(from), name_of(path)),
+        Fate::New | Fate::Changed | Fate::Gone => name_of(path),
+    };
     let id = SharedString::from(format!("{fate} {path}:{}", declaration.line));
     let code = SharedString::from(&declaration.code);
     Button::new(id)
@@ -92,7 +97,7 @@ fn show_declaration(path: &str, declaration: &Declaration, cx: &Context<LoadedRe
                     div()
                         .flex_none()
                         .text_color(cx.theme().muted_foreground)
-                        .child(file.to_owned()),
+                        .child(file),
                 ),
         )
         .on_click(cx.listener(move |review, _, _, cx| review.show_line(position.clone(), cx)))

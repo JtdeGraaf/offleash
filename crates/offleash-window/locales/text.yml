@@ -136,6 +136,37 @@ setup:
     en: "Your choice could not be saved: %{reason}"
   close:
     en: Close
+keys:
+  title:
+    en: Keys
+  changes:
+    en: Next and previous change
+  finish_group:
+    en: Mark the group as reviewed, go to the next
+  finish_file:
+    en: Mark only this file as reviewed
+  undo:
+    en: Take back the last mark
+  comment:
+    en: Comment on this change or the selected lines
+  next_for_you:
+    en: The next thing that waits for you, in any review
+  groups:
+    en: Previous and next group
+  history:
+    en: Back and forward
+  search:
+    en: Search the changes
+  search_all:
+    en: Search all files
+  editor:
+    en: Open the line in your editor
+  tabs:
+    en: Next tab, close the tab
+  close:
+    en: Close what is open
+  clicks:
+    en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
   title:
     en: Settings

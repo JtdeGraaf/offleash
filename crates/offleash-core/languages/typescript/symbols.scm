@@ -62,3 +62,5 @@
 (type_identifier) @mention
 (class_heritage (extends_clause value: (identifier) @mention))
 (member_expression object: (identifier) @mention)
+(new_expression constructor: (identifier) @mention)
+(binary_expression operator: "instanceof" right: (identifier) @mention)

@@ -15,6 +15,7 @@ use rust_i18n::t;
 use crate::review::Review;
 use crate::session::{show_status, status_hint};
 use crate::setup::Setup;
+use crate::setup::keys::show_keys;
 use crate::shell::Shell;
 use crate::shell::tabs::OpenReview;
 
@@ -67,6 +68,7 @@ impl Shell {
                 about_offleash
                     .children(setup.read(cx).show_outdated(setup))
                     .child(Setup::show_bell(setup))
+                    .child(show_keys())
                     .child(Setup::show_settings(setup)),
             )
         });

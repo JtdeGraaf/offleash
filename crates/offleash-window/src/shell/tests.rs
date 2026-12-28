@@ -980,10 +980,17 @@ fn a_search_finds_code_that_did_not_change_too(cx: &mut TestAppContext) {
     program.cx.update(|window, cx| window.input("shop", cx));
     program.press("ctrl-shift-f");
 
-    program.wait_for("the place", |window, _| window.try_find("places").is_some());
+    program.wait_for("the place", |window, _| {
+        window.try_find("close-peek").is_some()
+    });
+    // The first one closes the search.
+    program.press("escape");
+    program.wait_for("the closed search", |window, _| {
+        window.try_find("close-search").is_none()
+    });
     program.press("escape");
     program.wait_for("the closed list", |window, _| {
-        window.try_find("places").is_none()
+        window.try_find("close-peek").is_none()
     });
 }
 
@@ -1480,6 +1487,28 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    run_slow_work(|| settings.trust_repository(Path::new("shop")).unwrap());
+    let trusted = || run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
+    assert_eq!(trusted(), [Path::new("shop")]);
+
+    program.click("settings");
+    let first = ("take-back-trust", 0_usize);
+    program.wait_for("the trusted repository", |window, _| {
+        window.try_find(first).is_some()
+    });
+    program.click(first);
+    program.wait_for("the empty list", |window, _| {
+        window.try_find(first).is_none()
+    });
+
+    assert!(trusted().is_empty());
+}
+
+#[gpui_kit::test]
 fn a_file_is_only_rendered_after_the_user_says_yes(cx: &mut TestAppContext) {
     let worktree = worktree_with_a_model();
     let mut program = Program::start_rendering(cx);
@@ -1500,18 +1529,6 @@ fn a_file_is_only_rendered_after_the_user_says_yes(cx: &mut TestAppContext) {
     let settings = SettingsFile::in_folder(program.data.path());
     let trusted = run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
     assert_eq!(trusted.len(), 1);
-
-    program.click("settings");
-    let first = ("take-back-trust", 0_usize);
-    program.wait_for("the trusted repository", |window, _| {
-        window.try_find(first).is_some()
-    });
-    program.click(first);
-    program.wait_for("the empty list", |window, _| {
-        window.try_find(first).is_none()
-    });
-    let trusted = run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
-    assert!(trusted.is_empty());
 }
 
 #[gpui_kit::test]

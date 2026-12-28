@@ -1,7 +1,8 @@
 use offleash_core::changes::FileChange;
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
-use offleash_core::outline::{Declaration, outline_changes, pick_telling};
+use offleash_core::moved::find_moved_code;
+use offleash_core::outline::{Declaration, Fate, join_moved, outline_changes, pick_telling};
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
 
@@ -47,6 +48,38 @@ fn tells_what_is_new_changed_and_gone_in_the_order_of_the_file() {
             "Gone 8 void clear()",
         ]
     );
+}
+
+#[test]
+fn a_method_that_moved_to_another_file_is_told_once() {
+    let method = "void pay() {\n    takeMoneyFromTheCard();\n    sendTheReceiptToTheBuyer();\n    closeTheOrderOfToday();\n}\n";
+    let marked = |mark: char| -> String {
+        let lines = method.lines();
+        lines.map(|line| format!("{mark}    {line}\n")).collect()
+    };
+    let change = |path: &str, header: &str, code: String| FileChange {
+        path: path.to_owned(),
+        patch: format!("{header}\n class A {{\n{code} }}\n"),
+        changed_at: None,
+        is_generated: false,
+    };
+    let changes = [
+        change("Cart.java", "@@ -1,7 +1,2 @@", marked('-')),
+        change("Desk.java", "@@ -1,2 +1,7 @@", marked('+')),
+    ];
+    let data = TempDir::new().unwrap();
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    let index = Index::new(Languages::load().unwrap());
+
+    let mut outline = outline_changes(&index, &changes, &settings);
+    join_moved(
+        &mut outline,
+        &find_moved_code(&changes, &settings.moved_code),
+    );
+
+    assert!(outline["Cart.java"].iter().all(|one| one.is_type));
+    let moved: Vec<&Fate> = outline["Desk.java"].iter().map(|one| &one.fate).collect();
+    assert_eq!(moved, [&Fate::Moved("Cart.java".to_owned())]);
 }
 
 #[test]
