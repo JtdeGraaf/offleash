@@ -76,6 +76,11 @@ impl OpenPages {
         self.all().filter(move |(side, _)| is_shown(*side))
     }
 
+    /// Where the marked version is, such as `/cart`.
+    pub(super) fn page(&self) -> &str {
+        &self.filled_in
+    }
+
     /// Null when no version has this app.
     fn marked_page(&self) -> Option<&Entity<ShownPage>> {
         let mut all = self.all();
@@ -118,7 +123,7 @@ impl WebPages {
             return;
         };
         // It would lie over the page.
-        self.setting_up = None;
+        self.leave_setup(cx);
         // One that still opens isn't wanted any more.
         if let Some(UsedPages::Opening { working, .. }) = &self.used {
             working.cancel();

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::running::RunningError;
+use crate::running::progress::Working;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::live::TIME_BETWEEN_TRIES;
 
@@ -25,10 +26,13 @@ pub struct Start {
     pub longest_start: Duration,
     /// For everything it is asked later.
     pub longest_answer: Duration,
+    /// The user can stop it.
+    pub working: Working,
 }
 
 pub struct Started {
     pub name: String,
+    pub log: PathBuf,
     pub browser: Connection,
     /// How the browser calls its first page.
     pub session: String,
@@ -40,6 +44,12 @@ struct Starting<'a> {
     browser: &'a Connection,
     first: Child,
     until: Instant,
+    working: &'a Working,
+}
+
+/// Another browser is used then.
+pub fn no_browser(name: &str, reason: &dyn Display, log: &Path) -> RunningError {
+    RunningError::NoBrowser(name.to_owned(), format!("{reason} ({})", log.display()))
 }
 
 impl Start {
@@ -48,12 +58,8 @@ impl Start {
         self,
         listen: impl FnMut(&Connection, Option<Event>) + Send + 'static,
     ) -> Result<Started, RunningError> {
-        let not_used = |reason: &dyn Display| {
-            RunningError::NoBrowser(
-                self.name.clone(),
-                format!("{reason} ({})", self.log.display()),
-            )
-        };
+        self.working.check()?;
+        let not_used = |reason: &dyn Display| no_browser(&self.name, reason, &self.log);
         let opened = open_log(&self.log).and_then(|log| {
             let started =
                 Connection::start(self.command, log.try_clone()?, self.longest_answer, listen);
@@ -64,8 +70,11 @@ impl Start {
             browser: &browser,
             until: Instant::now() + self.longest_start,
             first,
+            working: &self.working,
         };
-        let session = starting.find_page().map_err(|reason| {
+        let found = starting.find_page();
+        self.working.check()?;
+        let session = found.map_err(|reason| {
             let reason = format!("{reason}, {}", starting.describe());
             // The reason is told anyway.
             let _ = writeln!(log, "Offleash: {reason}");
@@ -73,6 +82,7 @@ impl Start {
         })?;
         Ok(Started {
             name: self.name,
+            log: self.log,
             browser,
             session,
             running,
@@ -96,7 +106,7 @@ impl Starting<'_> {
                     .map(str::to_owned)
                     .ok_or_else(|| "it has no page".to_owned());
             }
-            if Instant::now() > self.until {
+            if self.is_over() {
                 return Err("it opened no page".to_owned());
             }
             thread::sleep(TIME_BETWEEN_TRIES);
@@ -110,10 +120,14 @@ impl Starting<'_> {
             if let Ok(answer) = answer.recv_timeout(TIME_BETWEEN_TRIES) {
                 return answer;
             }
-            if !matches!(self.first.try_wait(), Ok(None)) || Instant::now() > self.until {
+            if !matches!(self.first.try_wait(), Ok(None)) || self.is_over() {
                 return Err(format!("no answer to {method}"));
             }
         }
+    }
+
+    fn is_over(&self) -> bool {
+        self.working.is_cancelled() || Instant::now() > self.until
     }
 
     fn describe(&mut self) -> String {
@@ -154,6 +168,7 @@ mod tests {
             log: log.clone(),
             longest_start: Duration::from_secs(60),
             longest_answer: Duration::from_secs(60),
+            working: Working::default(),
         };
         let started = Instant::now();
 
@@ -167,5 +182,33 @@ mod tests {
         let said = fs::read_to_string(log).unwrap();
         assert!(said.contains("unknown option"), "{said}");
         assert!(said.contains("Offleash: "), "{said}");
+    }
+
+    #[test]
+    fn a_browser_that_says_nothing_can_be_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        // It waits for more, just as a browser that hangs.
+        let mut command = hidden_command("git");
+        command.args(["-c", "alias.wait=!sleep 60 #", "wait"]);
+        let working = Working::default();
+        let start = Start {
+            name: "git".to_owned(),
+            command,
+            log: folder.path().join("browser.log"),
+            longest_start: Duration::from_secs(60),
+            longest_answer: Duration::from_secs(60),
+            working: working.clone(),
+        };
+        let started = Instant::now();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            working.cancel();
+        });
+
+        assert!(matches!(
+            start.open(|_, _| ()),
+            Err(RunningError::Cancelled)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }

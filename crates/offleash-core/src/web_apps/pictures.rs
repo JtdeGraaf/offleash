@@ -104,6 +104,7 @@ impl PictureMaker {
         let longest = start.longest_answer;
         let Started {
             name,
+            log: _,
             browser,
             session,
             running,

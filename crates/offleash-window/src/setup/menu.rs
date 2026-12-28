@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
     Anchor, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
     div,
@@ -16,6 +16,7 @@ use offleash_core::web_apps::{FoundBrowser, find_browsers};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
+use crate::browser_choice::show_browser_choice;
 use crate::error_text::ErrorText as _;
 use crate::setup::{Setup, WebAppsAsked};
 
@@ -233,32 +234,15 @@ fn show_browsers(
     setup: &Entity<Setup>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let written: Vec<_> = browsers.iter().map(|one| one.written.clone()).collect();
-    let is_known = written.iter().any(|one| one == chosen);
-    let any = Button::new("any browser").label(t!("settings.any_browser").to_string());
-    let buttons = browsers.iter().map(|browser| {
-        let button = Button::new(SharedString::from(format!("browser {}", browser.name)));
-        let button = button.label(browser.name.clone());
-        button.selected(browser.written == chosen)
-    });
     let setup = setup.clone();
-    let choose = ButtonGroup::new("browsers")
-        .outline()
-        .small()
-        .child(any.selected(!is_known))
-        .children(buttons)
-        .on_click(move |clicked: &Vec<usize>, _, cx| {
-            let Some(place) = clicked.first() else {
-                return;
-            };
-            // The first button is for any of them.
-            let browser = place.checked_sub(1).map(|place| written[place].clone());
-            let browser = browser.unwrap_or_default();
-            setup.update(cx, |setup, cx| {
-                let change = move |file: &SettingsFile| file.set_first_browser(&browser);
-                setup.change_settings(change, cx).detach();
-            });
+    let any = t!("settings.any_browser").to_string();
+    let choice = show_browser_choice("", browsers, chosen, any, move |browser, _, cx| {
+        let browser = browser.clone();
+        setup.update(cx, |setup, cx| {
+            let change = move |file: &SettingsFile| file.set_first_browser(&browser);
+            setup.change_settings(change, cx).detach();
         });
+    });
     let hint = div()
         .text_color(cx.theme().muted_foreground)
         .child(t!("settings.browser_hint").to_string());
@@ -268,7 +252,7 @@ fn show_browsers(
         .gap_1()
         .child(t!("settings.browser").to_string())
         .child(hint)
-        .child(div().flex().child(choose))
+        .child(choice)
 }
 
 /// The repositories whose files other programs may open.

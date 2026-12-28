@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 
 use crate::running::RunningError;
 use crate::running::failed;
+use crate::running::progress::Working;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::elements::Pressed;
 use crate::web_apps::keys::Key;
 use crate::web_apps::pictures::read_error;
-use crate::web_apps::starting::{Start, Started};
+use crate::web_apps::starting::{Start, Started, no_browser};
 
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
@@ -90,6 +91,14 @@ pub struct Answerer {
     session: String,
 }
 
+/// `answer` is what the browser says after it went to a page.
+fn is_there(answer: &Value) -> Result<(), String> {
+    match answer["errorText"].as_str() {
+        Some(reason) => Err(reason.to_owned()),
+        None => Ok(()),
+    }
+}
+
 impl LivePage {
     /// `listen` is called on another thread, and the next picture waits for it.
     pub fn open(
@@ -98,8 +107,10 @@ impl LivePage {
         size: PageSize,
         listen: Listener,
     ) -> Result<Self, RunningError> {
+        let working = start.working.clone();
         let Started {
             name,
+            log,
             browser,
             session,
             running,
@@ -110,12 +121,17 @@ impl LivePage {
             running,
             pressed: Mutex::default(),
         };
-        page.show(address, size)
-            .map_err(|reason| failed(&name, &reason))?;
-        Ok(page)
+        let Err(reason) = page.show(address, size, &working) else {
+            return Ok(page);
+        };
+        working.check()?;
+        if page.browser.is_silent() {
+            return Err(no_browser(&name, &reason, &log));
+        }
+        Err(failed(&name, &reason))
     }
 
-    fn show(&self, address: &str, size: PageSize) -> Result<(), String> {
+    fn show(&self, address: &str, size: PageSize, working: &Working) -> Result<(), String> {
         // Without it the page thinks that the user is somewhere else.
         self.ask(
             "Emulation.setFocusEmulationEnabled",
@@ -124,7 +140,9 @@ impl LivePage {
         self.ask("Page.enable", json!({}))?;
         self.ask("Runtime.enable", json!({}))?;
         self.resize(size)?;
-        self.go_to(address)
+        let (session, to) = (&self.session, json!({ "url": address }));
+        let browser = &self.browser;
+        is_there(&browser.ask_while_wanted(session, "Page.navigate", to, working)?)
     }
 
     /// The page moves its content to fit, as in a window of this size.
@@ -146,11 +164,7 @@ impl LivePage {
     }
 
     pub fn go_to(&self, address: &str) -> Result<(), String> {
-        let answer = self.ask("Page.navigate", json!({ "url": address }))?;
-        match answer["errorText"].as_str() {
-            Some(reason) => Err(reason.to_owned()),
-            None => Ok(()),
-        }
+        is_there(&self.ask("Page.navigate", json!({ "url": address }))?)
     }
 
     /// Stays where it is on the first page.
@@ -467,6 +481,7 @@ mod tests {
                 log: profile.path().join("browser.log"),
                 longest_start: LONGEST_START,
                 longest_answer: LONGEST_START,
+                working: Working::default(),
             };
             let page = LivePage::open(start, &address, size(800., 600.), listen).unwrap();
             let opened = Self {

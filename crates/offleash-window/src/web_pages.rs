@@ -29,7 +29,7 @@ use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::web_pages::app_list::{SavedApps, SetUp, TestEnded};
 use crate::web_pages::following::Following;
 use crate::web_pages::pictures::{PageWork, Shown};
-use crate::web_pages::using::agents::Asked;
+use crate::web_pages::using::agents::AgentRequests;
 use crate::web_pages::using::{ShowNewCode, UsedPages};
 
 pub use crate::web_pages::app_list::{ListedApps, WebAppList};
@@ -63,6 +63,8 @@ pub struct WebPages {
     paths: Vec<String>,
     /// To set up the app, or to change that.
     setting_up: Option<Entity<WebAppList>>,
+    /// One that the user left with something in it that isn't saved. It comes back like that.
+    left_setup: Option<Entity<WebAppList>>,
     running: Rc<BackgroundStore<WebApps>>,
     /// Null when the first browser works.
     other_browser: Option<OtherBrowser>,
@@ -80,7 +82,7 @@ pub struct WebPages {
     shown: Shown,
     /// Null while the user only looks.
     used: Option<UsedPages>,
-    asked: Asked,
+    agents: AgentRequests,
     on_comment: Box<OnComment>,
 }
 
@@ -123,9 +125,10 @@ impl WebPages {
             app: None,
             paths: paths_of(changes),
             setting_up: None,
+            left_setup: None,
             running,
             other_browser: None,
-            used_by: UsedBy(cx.entity_id().as_u64()),
+            used_by: UsedBy::Review(cx.entity_id().as_u64()),
             code: mark_of(changes),
             busy_with: None,
             following: None,
@@ -133,7 +136,7 @@ impl WebPages {
             wanted_after_yes: None,
             shown: Shown::Nothing,
             used: None,
-            asked: Asked::default(),
+            agents: AgentRequests::default(),
             on_comment: Box::new(on_comment),
         };
         pages.listen_to_agents(cx);
@@ -165,7 +168,9 @@ impl WebPages {
         let chosen = self.app.as_ref();
         let chosen = chosen.and_then(|app| apps.iter().find(|one| one.folder == app.folder));
         let paths: Vec<&str> = self.paths.iter().map(String::as_str).collect();
-        self.app = chosen.cloned().or_else(|| first_to_look_at(&apps, &paths));
+        let chosen = chosen.cloned().or_else(|| first_to_look_at(&apps, &paths));
+        self.take_over_setup(chosen.as_ref());
+        self.app = chosen;
         if apps.is_empty() && self.setting_up.is_none() {
             self.set_up(repository, cx);
         }
@@ -173,15 +178,39 @@ impl WebPages {
         cx.notify();
     }
 
+    /// Pages that are open belong to the setup from before, so they open again.
+    fn take_over_setup(&mut self, app: Option<&WebApp>) {
+        let (Some(last), Some(app), Some(UsedPages::Open(open))) = (&self.app, app, &self.used)
+        else {
+            return;
+        };
+        // Otherwise the user is still at work in the setup.
+        if self.setting_up.is_none() && !app.is_same_except_pages(last) {
+            self.wants_page = Some(open.page().to_owned());
+        }
+    }
+
+    fn leave_setup(&mut self, cx: &App) {
+        if let Some(left) = self.setting_up.take() {
+            self.left_setup = Some(left).filter(|list| list.read(cx).has_unsaved_text(cx));
+        }
+    }
+
     fn set_up(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
+        if let Some(list) = self.left_setup.take() {
+            list.update(cx, |list, cx| list.read_again(cx));
+            self.setting_up = Some(list);
+            return cx.notify();
+        }
         let listed = ListedApps::Of {
             repository,
+            programs: self.programs.clone(),
             root: self.source.root.clone(),
         };
         let data_folder = self.source.data_folder.clone();
         let list = cx.new(|cx| WebAppList::new(&data_folder, listed, cx));
         cx.subscribe(&list, |pages, _, _: &SetUp, cx| {
-            pages.setting_up = None;
+            pages.leave_setup(cx);
             cx.notify();
         })
         .detach();

@@ -176,8 +176,16 @@ that the user uses, and `app_list.rs` how the apps are set up.
   how it stopped. A browser that stopped is noticed right away, not after the longest wait.
 - `web_apps/trying.rs` goes on with the next browser of the settings when one doesn't answer. Both versions always get the
   same one, because two browsers draw a page differently. The window tells which one was skipped and why.
-- `web_apps/setup.rs` reads what the user wrote in the form, and checks it. The form, the settings file and an agent all go
-  through it.
+- `web_apps/setup.rs` reads what the user wrote in the form, and checks it. What an agent fills in is checked there too. The
+  settings file is not: a mistake in that shows when the app starts.
+- **A test of a setup needs the same yes as the pages.** `web_apps.rs` asks `trust.rs` for each of them, and the window only shows
+  the question.
+- A change in the start command, the environment or the built folders starts the app again, and the environment also counts for
+  installing and building. Open pages stop with their server, because their browser only knows that one.
+- Values of the environment are taken out where a log or an error is read (`WebApp::hide_values`), with the app it belongs to, and
+  once more from everything an agent gets (`page_requests/answers.rs`).
+- When a page doesn't open, the browser itself gets an easy question. Without an answer, the next browser is used. With one,
+  the server takes long. The page can't be asked, because it is silent in both cases.
 - `running/progress.rs` has the steps of an app that starts, with a log for each version. The thread that starts the app writes
   it, and `web_pages/following.rs` only looks. Stopping is asked for there too, because that thread is busy.
 - The settings of an app are read again each time its pages are made or opened (`web_pages/asked_app.rs`).

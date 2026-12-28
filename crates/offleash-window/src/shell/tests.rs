@@ -20,7 +20,7 @@ use offleash_core::comments::{
 };
 use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
-use offleash_core::page_requests::{OpenPages, PageRequest, PageRequests};
+use offleash_core::page_requests::{PageRequest, PageRequests, WantedPages};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::summary::Summaries;
@@ -1740,7 +1740,7 @@ fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
     assert!(ask(PageRequest::Look).contains("not open"));
     for request in [
         PageRequest::Test(String::new()),
-        PageRequest::Open(OpenPages::default()),
+        PageRequest::Open(WantedPages::default()),
     ] {
         let answer = ask(request);
         assert!(answer.contains("has to allow"), "{answer}");
@@ -1774,6 +1774,78 @@ fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
     program.click(remove);
 
     program.wait_until("no app", |_| count() == 0);
+}
+
+/// The app can't start, so every test of it ends the same way.
+fn settings_with_an_app(repository: &Path) -> String {
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": repository, "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["not-on-this-pc"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+    }]);
+    settings.to_string()
+}
+
+#[gpui_kit::test]
+fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let settings = settings_with_an_app(worktree.path());
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings, cx);
+    program.open(&worktree);
+    program.open_pages();
+    // The whole form has to be on screen to click on it.
+    program.cx.simulate_resize(size(px(1300.), px(1200.)));
+    program.click("change setup");
+    program.wait_until("the list", |program| program.shows("add app"));
+    program.click("add app");
+    program.click("app install");
+    program.cx.update(|window, cx| window.input("npm ci", cx));
+
+    program.click("close setup");
+    assert!(program.shows("make pages"));
+    program.click("change setup");
+    program.wait_until("the form", |program| program.shows("save app"));
+    // Another form doesn't take its place.
+    program.click(("edit app", 0usize));
+    program.click("close app form");
+    assert!(program.shows("save app"));
+    program.click("close app form");
+
+    assert!(!program.shows("save app"));
+    assert!(program.shows("add app"));
+    // There is nothing to lose now.
+    program.click(("edit app", 0usize));
+    assert!(program.shows("save app"));
+    program.click("close app form");
+    assert!(!program.shows("save app"));
+}
+
+#[gpui_kit::test]
+fn a_test_of_an_app_asks_the_user_first(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let settings = settings_with_an_app(worktree.path());
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings, cx);
+    program.open(&worktree);
+    program.open_pages();
+    let name = worktree.path().file_name().unwrap().to_str().unwrap();
+    let yes = SharedString::from(format!("render once test {name}"));
+    program.click("change setup");
+    program.wait_until("the list", |program| program.shows("add app"));
+
+    program.click(("test app", 0usize));
+    let question = yes.clone();
+    program.wait_for("the question", move |window, _| {
+        window.try_find(question.clone()).is_some()
+    });
+    program.click(yes.clone());
+
+    program.wait_for("the answer", move |window, _| {
+        window.try_find(yes.clone()).is_none()
+    });
+    let started = program.data.path().join("web");
+    program.wait_until("a copy of the code", |_| started.is_dir());
 }
 
 /// Git is on every PC that runs the tests. It is a server that nobody asks anything, because the address is a page itself.

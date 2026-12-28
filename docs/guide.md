@@ -57,9 +57,11 @@ next to each other. A review of web code has "Pages" at the top of the list on t
 starts, or let your agent do that: "Set up this app in Offleash".
 
 - The gear has "Web apps", with all of them: add, change, remove and test one. "Test" installs, builds and starts the app, and
-  opens its first page. When something fails, you see at which step, with what the program said.
+  opens its first page. It asks you first, unless you trust the repository. When something fails, you see at which step,
+  with what the program said.
 - What an agent fills in waits until you read the commands and save it. Nothing runs before. An agent only gets the names in
   "Environment", never the values.
+- A value of several lines in "Environment" goes between double quotes, with `\"` for a quote inside it.
 - "Build" is for an app that needs other packages of the same repository. It runs after installing, and again after a change in
   the files you name.
 - You can choose a browser for each app.

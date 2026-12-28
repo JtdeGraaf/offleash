@@ -25,12 +25,20 @@ const NOT_COPIED: [&str; 4] = ["Cache", "Code Cache", "GPUCache", "lockfile"];
 
 /// The one of the user, with a memory of its own for each app.
 pub struct Browser<'a> {
-    pub program: PathBuf,
-    pub folder: PathBuf,
-    pub asked: Asked<'a>,
+    program: PathBuf,
+    folder: PathBuf,
+    asked: Asked<'a>,
 }
 
-impl Browser<'_> {
+impl<'a> Browser<'a> {
+    pub fn new(program: &Path, folder: &Path, asked: Asked<'a>) -> Self {
+        Self {
+            program: program.to_owned(),
+            folder: folder.to_owned(),
+            asked,
+        }
+    }
+
     /// One of each page of the app. `version` is as in `open_live`.
     pub fn make_pictures(
         &self,
@@ -168,6 +176,7 @@ impl Browser<'_> {
             log: self.folder.join(format!("{profile}.log")),
             longest_start: Duration::from_secs(web.longest_browser_start_seconds),
             longest_answer: Duration::from_secs(self.asked.limits.longest_seconds),
+            working: self.asked.working.clone(),
         }
     }
 

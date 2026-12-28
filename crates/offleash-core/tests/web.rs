@@ -18,8 +18,8 @@ use offleash_core::version::{Compared, Version};
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::live::{Listener, LiveEvent};
 use offleash_core::web_apps::{
-    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
-    find_web_apps, first_to_look_at,
+    AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, TestAnswer, UsedBy,
+    WebApps, find_same_app, find_web_apps, first_to_look_at, look_at,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -31,6 +31,8 @@ const LONGEST_STOP: Duration = Duration::from_secs(5);
 
 /// A small PC is too busy to answer in time when every test has browsers at once.
 static ONE_TEST: Mutex<()> = Mutex::new(());
+
+const ALLOWED: Option<Trust> = Some(Trust::NotGiven);
 
 const PORT: &str = "TEST_PORT";
 
@@ -104,7 +106,7 @@ fn both_versions_run_at_the_same_address() {
     );
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
 
-    apps.stop(UsedBy(1));
+    apps.stop(UsedBy::Review(1));
     let is_stopped = |server: &String| TcpStream::connect(server).is_err();
     wait_until(|| servers.iter().all(is_stopped));
 }
@@ -118,7 +120,7 @@ fn an_app_runs_for_one_review_at_a_time() {
     run_git(root, &[&add[..], &[beside.to_str().unwrap()]].concat());
     fs::write(beside.join("web/page.txt"), "other").unwrap();
     let settings = settings_with(&app_in(root));
-    let (first, second) = (UsedBy(1), UsedBy(2));
+    let (first, second) = (UsedBy::Review(1), UsedBy::Review(2));
     let mut apps = WebApps::new(data.path().to_owned());
     let allowed = Some(Trust::NotGiven);
     let page = AskedPage {
@@ -310,12 +312,12 @@ fn open_pages_get_the_code_as_it_is_now_unless_another_review_runs() {
     let page = root.join("web/page.txt");
 
     fs::write(&page, "newer").unwrap();
-    apps.update_live(app_in_review(UsedBy(1), root, &settings, allowed))
+    apps.update_live(app_in_review(UsedBy::Review(1), root, &settings, allowed))
         .unwrap();
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
 
     fs::write(&page, "of another review").unwrap();
-    apps.update_live(app_in_review(UsedBy(2), root, &settings, allowed))
+    apps.update_live(app_in_review(UsedBy::Review(2), root, &settings, allowed))
         .unwrap();
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
 }
@@ -393,7 +395,7 @@ fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
     };
 
     let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
-    let review = app_in_review(UsedBy(1), root, &settings, allowed);
+    let review = app_in_review(UsedBy::Review(1), root, &settings, allowed);
     let opened = apps.open_live(review, &page, listeners);
     drop(turn);
 
@@ -417,6 +419,31 @@ fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
 }
 
 #[test]
+fn a_page_that_takes_long_is_no_reason_for_another_browser() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut settings = settings_with(&app_in(root));
+    settings.rendering.longest_seconds = 8;
+    let mut apps = WebApps::new(data.path().to_owned());
+    let page = AskedPage {
+        page: "/never".to_owned(),
+        sharpness: 1.,
+    };
+    let listeners: Sides<Listener> = Sides {
+        before: Box::new(|_| {}),
+        now: Box::new(|_| {}),
+    };
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let review = app_in_review(UsedBy::Review(1), root, &settings, ALLOWED);
+    let opened = apps.open_live(review, &page, listeners);
+
+    let problem = opened.err().unwrap().to_string();
+    assert!(problem.contains("no answer to Page.navigate"), "{problem}");
+    assert_eq!(apps.browser_used_instead(), None);
+}
+
+#[test]
 fn an_agent_uses_a_page_by_the_text_on_it() {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
@@ -432,7 +459,7 @@ fn an_agent_uses_a_page_by_the_text_on_it() {
         before: Box::new(|_| {}),
         now: Box::new(|_| {}),
     };
-    let review = app_in_review(UsedBy(1), root, &settings, Some(Trust::NotGiven));
+    let review = app_in_review(UsedBy::Review(1), root, &settings, Some(Trust::NotGiven));
     let asked = AskedPage {
         page: "/".to_owned(),
         sharpness: 1.,
@@ -543,7 +570,14 @@ fn a_build_that_failed_is_done_again_with_the_code_from_before() {
     let mut test = || {
         let working = Working::default();
         let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
-        apps.test(root, app, &settings.web, settings.limits(), &working)
+        apps.test(
+            root,
+            app,
+            &settings.web,
+            settings.limits(),
+            ALLOWED,
+            &working,
+        )
     };
 
     test().unwrap();
@@ -570,14 +604,22 @@ fn a_setup_is_tested_up_to_the_step_that_fails() {
         let app = &settings.web.apps[0];
         let working = Working::default();
         let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
-        let tested = apps.test(root, app, &settings.web, settings.limits(), &working);
+        let tested = apps.test(
+            root,
+            app,
+            &settings.web,
+            settings.limits(),
+            ALLOWED,
+            &working,
+        );
         let step = working.step(Side::New).unwrap();
         let said = apps.read_log(app, Side::New, 20);
+        assert_eq!(look_at(app, &working, 20).now.unwrap().said, said);
         (tested, step.step, step.has_failed, said)
     };
 
     let (tested, step, has_failed, _) = test(&app_in(root));
-    assert!(tested.unwrap().problem.is_none());
+    assert!(matches!(tested, Ok(TestAnswer::Works(None))));
     assert_eq!((step, has_failed), (Step::TakingPictures, false));
 
     let mut broken = app_in(root);
@@ -590,11 +632,97 @@ fn a_setup_is_tested_up_to_the_step_that_fails() {
     // An agent can read it, but not the secrets of the user.
     assert!(said.contains("the token is …"), "{said}");
     assert!(!said.contains("secret-token"), "{said}");
+    // Also not when the program ends with one.
+    let install = "alias.install=!echo error: wrong token $TOKEN && exit 1";
+    broken["install"] = json!(["git", "-c", install, "install"]);
+    let (tested, ..) = test(&broken);
+    let Err(RunningError::Failed(_, reason)) = tested else {
+        panic!("it can't be installed");
+    };
+    assert_eq!(reason, "error: wrong token …");
 
     let mut elsewhere = app_in(root);
     elsewhere["folder"] = json!("app");
     let (tested, ..) = test(&elsewhere);
     assert!(matches!(tested, Err(RunningError::NoFolder(folder)) if folder == "app"));
+}
+
+#[test]
+fn a_test_runs_nothing_before_the_user_says_yes() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let settings = settings_with(&app_in(root)).rendering;
+    let app = &settings.web.apps[0];
+    let mut apps = WebApps::new(data.path().to_owned());
+    let mut test = |allowed| {
+        let working = Working::default();
+        let limits = settings.limits();
+        apps.test(root, app, &settings.web, limits, allowed, &working)
+    };
+
+    let answer = test(None);
+    let is_asked = |trust| matches!(answer, Ok(TestAnswer::NeedsTrust(asked)) if asked == trust);
+    assert!(is_asked(Trust::NotGiven));
+
+    let author = [
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.com",
+    ];
+    let make = ["commit", "--quiet", "--allow-empty", "-m", "theirs"];
+    run_git(root, &[&author[..], &make[..]].concat());
+    let answer = test(ALLOWED);
+    let is_asked = |trust| matches!(answer, Ok(TestAnswer::NeedsTrust(asked)) if asked == trust);
+    assert!(is_asked(Trust::WorkOfOthers));
+    assert!(!data.path().join("web").exists());
+}
+
+#[test]
+fn a_changed_setup_counts_for_an_app_that_runs() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut apps = WebApps::new(data.path().to_owned());
+    let build = "alias.build=!mkdir -p built && echo $NAME > built/name.txt";
+    let mut app = app_in(root);
+    app["build"] = json!(["git", "-c", build, "build"]);
+    app["builtFolders"] = json!(["built"]);
+    app["environment"]["NAME"] = json!("first");
+    let mut look = |app: &Value| {
+        render(&mut apps, root, &settings_with(app), ALLOWED).unwrap();
+        let built = read_copies(data.path(), "web/built/name.txt");
+        (servers_in(data.path()), built)
+    };
+    let (first, built) = look(&app);
+    assert_eq!(built, ["first\n", "first\n"]);
+
+    app["environment"]["NAME"] = json!("second");
+    let (second, built) = look(&app);
+    assert_eq!(built, ["second\n", "second\n"]);
+    assert!(first.iter().all(|server| !second.contains(server)));
+
+    let start = app["start"].as_array_mut().unwrap();
+    start.push(json!("--nocapture"));
+    let (third, _) = look(&app);
+    assert!(second.iter().all(|server| !third.contains(server)));
+
+    app["pages"] = json!(["/"]);
+    assert_eq!(look(&app).0, third);
+}
+
+#[test]
+fn a_repository_can_be_written_in_another_way() {
+    let worktree = worktree_with_an_app();
+    let root = worktree.path();
+    let mut app = app_in(root);
+    app["repository"] = json!(root.join("web").join(".."));
+    let settings = settings_with(&app);
+    let found = find_web_apps(root, &settings.rendering.web).unwrap();
+    let mut wanted = settings_with(&app_in(root)).rendering.web.apps.remove(0);
+
+    assert_eq!(find_same_app(&wanted, &found), Some(&found[0]));
+    wanted.folder = "admin".to_owned();
+    assert_eq!(find_same_app(&wanted, &found), None);
 }
 
 #[test]
@@ -607,7 +735,7 @@ fn the_user_can_stop_an_app_that_takes_long() {
     let working = Working::default();
     let review = AppInReview {
         working: &working,
-        ..app_in_review(UsedBy(1), root, &settings, Some(Trust::NotGiven))
+        ..app_in_review(UsedBy::Review(1), root, &settings, Some(Trust::NotGiven))
     };
     let mut apps = WebApps::new(data.path().to_owned());
 
@@ -682,7 +810,7 @@ fn render(
     settings: &Settings,
     allowed: Option<Trust>,
 ) -> Result<PagesAnswer, RunningError> {
-    render_for(UsedBy(1), apps, root, settings, allowed)
+    render_for(UsedBy::Review(1), apps, root, settings, allowed)
 }
 
 fn render_for(

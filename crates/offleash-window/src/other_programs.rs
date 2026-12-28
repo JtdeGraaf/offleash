@@ -1,6 +1,6 @@
 //! Whether other programs may open the code of a review. The user says it once, for everything that opens it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,7 +8,6 @@ use gpui_kit::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, ParentElement as _, SharedString,
     Styled as _, Window, div,
 };
-use offleash_core::look::Source;
 use offleash_core::settings::{RenderingSettings, SettingsFile};
 use offleash_core::trust::{Trust, find_repository};
 use rust_i18n::t;
@@ -34,12 +33,13 @@ pub enum OtherProgramsEvent {
 impl EventEmitter<OtherProgramsEvent> for OtherPrograms {}
 
 impl OtherPrograms {
-    pub fn new(source: &Source, settings: RenderingSettings, cx: &App) -> Self {
-        let file = SettingsFile::in_folder(&source.data_folder);
+    /// `root` is the folder with the code.
+    pub fn new(data_folder: &Path, root: PathBuf, settings: RenderingSettings, cx: &App) -> Self {
+        let file = SettingsFile::in_folder(data_folder);
         Self {
             settings,
             allowed: None,
-            root: source.root.clone(),
+            root,
             file: BackgroundStore::new(file, cx),
         }
     }

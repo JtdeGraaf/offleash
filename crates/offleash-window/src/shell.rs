@@ -71,6 +71,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// Takes the place of what is on screen until another tab is chosen.
     web_apps: Option<Entity<WebAppList>>,
+    /// One that the user left with something in it that isn't saved. It comes back like that.
+    left_web_apps: Option<Entity<WebAppList>>,
     notice: Option<SharedString>,
     _listening: Task<()>,
     _notifying: Task<()>,
@@ -116,6 +118,7 @@ impl Shell {
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             web_apps: None,
+            left_web_apps: None,
             notice: None,
             lock: Some(lock),
         };
@@ -430,14 +433,17 @@ impl Shell {
 
     fn show_web_apps(&mut self, cx: &mut Context<Self>) {
         let data_folder = self.data_folder.clone();
-        let list = cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
-        self.web_apps = Some(list);
+        let left = self.left_web_apps.take();
+        let open = || cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
+        self.web_apps = Some(left.unwrap_or_else(open));
         cx.notify();
     }
 
     /// Null for the inbox.
     fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
-        self.web_apps = None;
+        if let Some(left) = self.web_apps.take() {
+            self.left_web_apps = Some(left).filter(|list| list.read(cx).has_unsaved_text(cx));
+        }
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {
             Some(_) => inbox.pause(),

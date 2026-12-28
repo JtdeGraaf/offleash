@@ -7,11 +7,9 @@ use gpui_kit::{AsyncApp, Context, Entity, EventEmitter, Window};
 use offleash_core::comments::{Side, WorktreeKey};
 use offleash_core::look::Source;
 use offleash_core::page_requests::{
-    OpenPages as WantedPages, PageAnswer, PageRequest, PageRequests, SeenPage, Versions,
+    PageAnswer, PageRequest, PageRequests, SeenPage, Versions, WantedPages,
 };
-use offleash_core::running::RunningError;
 use offleash_core::settings::{PageWidth, SettingsFile, WebApp};
-use offleash_core::trust::Trust;
 use offleash_core::version::Version;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::shots::ShotPart;
@@ -33,7 +31,7 @@ impl EventEmitter<AgentShows> for WebPages {}
 
 /// What agents asked and still wait for.
 #[derive(Default)]
-pub(in crate::web_pages) struct Asked {
+pub(in crate::web_pages) struct AgentRequests {
     /// Null until the pages can be asked for.
     requests: Option<Rc<BackgroundStore<PageRequests>>>,
     /// How to show the pages as soon as they are open.
@@ -96,7 +94,7 @@ impl WebPages {
             };
             let requests = Rc::new(cx.update(|cx| BackgroundStore::new(requests, cx)));
             let shared = requests.clone();
-            let kept = pages.update(cx, |pages, _| pages.asked.requests = Some(shared));
+            let kept = pages.update(cx, |pages, _| pages.agents.requests = Some(shared));
             if kept.is_err() {
                 return;
             }
@@ -178,12 +176,8 @@ impl WebPages {
     }
 
     fn tell(&self, id: i64, answer: &PageAnswer) {
-        let mut text = answer.describe();
-        // An agent never gets the values of the user, also not in what a program said.
-        if let (Some(app), false) = (&self.app, matches!(answer, PageAnswer::Picture(_))) {
-            text = app.hide_values(&text);
-        }
-        if let Some(requests) = &self.asked.requests {
+        let text = answer.describe(self.apps.iter().flatten().chain(&self.app));
+        if let Some(requests) = &self.agents.requests {
             // The agent stops waiting by itself when this fails.
             drop(requests.run(move |requests| requests.answer(id, &text)));
         }
@@ -281,27 +275,27 @@ impl WebPages {
         let first = app.pages.first().cloned().unwrap_or_default();
         self.show_to_user(window, cx);
         if let Some(UsedPages::Open(_)) = &self.used {
-            self.setting_up = None;
+            self.leave_setup(cx);
             if let Some(page) = &wanted.page {
                 self.go_to_in_both(page, cx);
             }
             self.show_as_wanted(&wanted, cx);
             return self.look_for_agent(id, cx);
         }
-        self.asked.waiting_for_pages.push(id);
+        self.agents.waiting_for_pages.push(id);
         let page = wanted.page.clone().unwrap_or(first);
-        self.asked.wanted = Some(wanted);
+        self.agents.wanted = Some(wanted);
         self.use_page(page, window, cx);
     }
 
     /// After the pages opened, or didn't.
     pub(super) fn tell_opened(&mut self, cx: &mut Context<Self>) {
         let is_open = matches!(self.used, Some(UsedPages::Open(_)));
-        if let Some(wanted) = self.asked.wanted.take_if(|_| is_open) {
+        if let Some(wanted) = self.agents.wanted.take_if(|_| is_open) {
             self.show_as_wanted(&wanted, cx);
         }
         let needs_yes = matches!(self.shown, Shown::Question(_));
-        for id in std::mem::take(&mut self.asked.waiting_for_pages) {
+        for id in std::mem::take(&mut self.agents.waiting_for_pages) {
             match &self.used {
                 Some(_) => self.look_for_agent(id, cx),
                 None if needs_yes => self.tell(id, &PageAnswer::NeedsYes),
@@ -312,8 +306,8 @@ impl WebPages {
 
     /// The user went away from the pages.
     pub(in crate::web_pages) fn tell_stopped(&mut self) {
-        self.asked.wanted = None;
-        for id in std::mem::take(&mut self.asked.waiting_for_pages) {
+        self.agents.wanted = None;
+        for id in std::mem::take(&mut self.agents.waiting_for_pages) {
             self.tell(id, &PageAnswer::Stopped);
         }
     }
@@ -398,62 +392,25 @@ impl WebPages {
         .detach();
     }
 
-    /// Runs nothing that the user has to say yes to first.
+    /// The list asks the user first when that is needed.
     fn test_for_agent(&mut self, id: i64, folder: String, window: &Window, cx: &mut Context<Self>) {
-        let apps = self.apps.iter().flatten();
-        let app = apps.into_iter().find(|app| app.folder == folder).cloned();
-        let Some(app) = app else {
+        let mut apps = self.apps.iter().flatten();
+        let Some(app) = apps.find(|app| app.folder == folder) else {
             return self.tell(id, &PageAnswer::NoSetup);
         };
+        let repository = app.repository.clone();
         self.show_to_user(window, cx);
-        self.app = Some(app);
-        let Some(asked) = self.ask_app(cx) else {
-            return;
-        };
-        self.asked.waiting_for_test.push(id);
-        let asking = self.running.run(move |apps| {
-            let asked = asked.read_settings_again();
-            apps.missing_trust(asked.review())
-        });
-        cx.spawn(async move |pages, cx| {
-            let missing = asking.await;
-            let _ = pages.update(cx, |pages, cx| pages.start_test(folder, missing, cx));
-        })
-        .detach();
-    }
-
-    fn start_test(
-        &mut self,
-        folder: String,
-        missing: Result<Option<Trust>, RunningError>,
-        cx: &mut Context<Self>,
-    ) {
-        let answer = match missing {
-            Err(error) => PageAnswer::Failed(error.to_string(), no_steps()),
-            Ok(Some(trust)) => {
-                self.setting_up = None;
-                self.forget_pictures(cx);
-                self.shown = Shown::Question(trust);
-                PageAnswer::NeedsYes
-            }
-            Ok(None) => {
-                if let (None, Some(app)) = (&self.setting_up, &self.app) {
-                    self.set_up(app.repository.clone(), cx);
-                }
-                if let Some(list) = &self.setting_up {
-                    list.update(cx, |list, cx| list.test_when_read(folder, cx));
-                }
-                return;
-            }
-        };
-        cx.notify();
-        for id in std::mem::take(&mut self.asked.waiting_for_test) {
-            self.tell(id, &answer);
+        self.agents.waiting_for_test.push(id);
+        if self.setting_up.is_none() {
+            self.set_up(repository, cx);
+        }
+        if let Some(list) = &self.setting_up {
+            list.update(cx, |list, cx| list.test_when_read(folder, cx));
         }
     }
 
     pub(in crate::web_pages) fn tell_tested(&mut self, cx: &mut Context<Self>) {
-        for id in std::mem::take(&mut self.asked.waiting_for_test) {
+        for id in std::mem::take(&mut self.agents.waiting_for_test) {
             let list = self.setting_up.as_ref();
             match list.and_then(|list| list.read(cx).last_test()) {
                 Some((following, ended)) => self.tell_test(id, following, ended, cx),
@@ -470,6 +427,7 @@ impl WebPages {
         cx: &mut Context<Self>,
     ) {
         match ended {
+            Some(TestEnd::NeedsYes) => self.tell(id, &PageAnswer::NeedsYes),
             Some(TestEnd::Works(problem)) => self.tell(id, &PageAnswer::Tested(problem)),
             Some(TestEnd::Failed(reason)) => self.tell_steps_of(id, following, Some(reason), cx),
             None => self.tell_steps_of(id, following, None, cx),
@@ -479,6 +437,7 @@ impl WebPages {
 
 /// How the test of a setup ended.
 pub(in crate::web_pages) enum TestEnd {
+    NeedsYes,
     Works(Option<PageProblem>),
     Failed(String),
 }
