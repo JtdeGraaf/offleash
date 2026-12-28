@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::running::RunningError;
 use crate::running::failed;
 use crate::running::progress::Working;
+use crate::spot::Spot;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::elements::Pressed;
 use crate::web_apps::keys::Key;
@@ -21,13 +21,6 @@ use crate::web_apps::starting::{Start, Started, no_browser};
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
-
-/// In pixels of the page, from its top left.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub struct Spot {
-    pub x: f32,
-    pub y: f32,
-}
 
 /// Of the part of a page that is on screen, in pixels of the page.
 #[derive(Debug, Clone, Copy, PartialEq)]

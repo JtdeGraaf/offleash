@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::spot::Spot;
 use crate::web_apps::elements::{Gesture, Pointed, Target};
 use crate::web_apps::keys::Key;
-use crate::web_apps::live::{Input, LivePage, Spot, TIME_BETWEEN_TRIES};
+use crate::web_apps::live::{Input, LivePage, TIME_BETWEEN_TRIES};
 
 /// Such as a list that is still opening.
 const LONGEST_SEARCH: Duration = Duration::from_secs(3);

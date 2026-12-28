@@ -132,6 +132,17 @@ fn pictures_and_web_apps_do_not_know_each_other() {
     assert_eq!(found, [""; 0]);
 }
 
+/// It has to work for every program, so what kind it is stays in its script and in the settings.
+#[test]
+fn live_programs_know_no_kind_of_program() {
+    for source in read_sources(CORE) {
+        if source.path.starts_with("live_programs") {
+            let kinds = r"(?i)godot|blender|\b(rendering|web_apps)::";
+            assert_eq!(find_lines(&source, kinds), [""; 0]);
+        }
+    }
+}
+
 /// Something new in a review gets a type of its own, as the web pages have. The review gives it what it needs, and hears
 /// back what happened. This list only gets shorter.
 #[test]
