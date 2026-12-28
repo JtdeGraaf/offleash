@@ -257,4 +257,7 @@ to `~/.claude/settings.json`.
 1. Set `version` in `Cargo.toml`, commit and push.
 2. When CI is green, push a tag with the same number, such as `0.1.0`.
 
+Push only the tag, and never make the release on the website. Releases are immutable: one made by hand gets no downloads,
+and its version number can't be used again, even after you delete it.
+
 GitHub then makes the release for Windows and Linux. `bash scripts/package.sh` packs the one for your own system.
