@@ -161,11 +161,11 @@ impl LoadedReview {
     /// What the keys do.
     pub(super) fn with_keys(page: Div, cx: &Context<Self>) -> Div {
         page.on_action(cx.listener(|review, _: &FindInAllFiles, window, cx| {
-            review.open_search(window, cx);
+            review.open_search(true, window, cx);
             review.search_all_files(cx);
         }))
         .on_action(cx.listener(|review, _: &FindInCode, window, cx| {
-            review.open_search(window, cx);
+            review.open_search(false, window, cx);
         }))
         .on_action(cx.listener(|review, _: &NextHit, window, cx| {
             review.go_to_hit(Step::Next, window, cx);
@@ -193,7 +193,9 @@ impl LoadedReview {
         .on_action(cx.listener(|review, _: &GoForward, _, cx| review.go_forward(cx)))
         .on_action(cx.listener(|review, _: &NextGroup, _, cx| review.show_next_group(cx)))
         .on_action(cx.listener(|review, _: &PreviousGroup, _, cx| review.show_previous_group(cx)))
-        .on_action(cx.listener(|review, _: &FinishGroup, _, cx| review.finish_group(cx)))
+        .on_action(cx.listener(|review, _: &FinishGroup, window, cx| {
+            review.finish_group(window, cx);
+        }))
         .on_action(cx.listener(|review, _: &FinishFile, window, cx| {
             review.finish_file(window, cx);
         }))
@@ -392,12 +394,13 @@ impl LoadedReview {
                 let path = state.read(cx).files()[0].path().clone();
                 let is_changed = live.files.contains_key(path.as_str());
                 let title = if is_changed {
-                    self.show_way_to_change(state, path, cx)
+                    self.show_way_to_change(state, path.clone(), cx)
                 } else {
-                    div().child(path).into_any_element()
+                    div().child(path.clone()).into_any_element()
                 };
                 let code = self
                     .show_code(state, LinkIn::Peek, cx)
+                    .decorations(live.mark_new_lines(&path, cx))
                     .header_visible(false);
                 (title, code.into_any_element())
             }
@@ -534,7 +537,7 @@ impl LoadedReview {
             .small()
             .label(t!("group.finish").to_string())
             .tooltip(t!("group.finish_key").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.finish_group(cx)));
+            .on_click(cx.listener(|review, _, window, cx| review.finish_group(window, cx)));
         Some(
             div()
                 .flex()

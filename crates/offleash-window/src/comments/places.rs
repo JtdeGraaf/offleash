@@ -47,6 +47,10 @@ pub(super) fn find_places(
 
 pub(super) fn follow_code(places: &mut [AnswerPlace], before: &[DiffFile], now: &[DiffFile]) {
     for place in places {
+        // An agent can name a line of code that the window reads only now.
+        if place.line.has_its_code(now) && !place.line.has_its_code(before) {
+            continue;
+        }
         place.line.follow_code(before, now);
     }
 }
@@ -80,4 +84,40 @@ pub(super) fn show_places(
         .collect();
     let has_any = !buttons.is_empty();
     has_any.then(|| div().flex().flex_wrap().gap_3().pl_2().children(buttons))
+}
+
+#[cfg(test)]
+mod tests {
+    use offleash_core::comments::Side;
+
+    use super::*;
+
+    #[test]
+    fn a_line_named_before_the_window_read_the_edit_stays_where_the_agent_said() {
+        let saved = CommentPlace {
+            path: "a".to_owned(),
+            side: Side::New,
+            line: 3,
+            lines_above: 0,
+            code: "fixed".to_owned(),
+        };
+        let mut places = [AnswerPlace {
+            answer: 0,
+            line: CommentedLine::from(&saved),
+            saved,
+        }];
+        let read = |lines: &str, count: usize| {
+            let patch = format!("--- a/a\n+++ b/a\n@@ -0,0 +1,{count} @@\n{lines}");
+            DiffFile::parse(&patch).unwrap()
+        };
+        let before = read("+one\n+two\n+three\n", 3);
+        let edited = read("+one\n+new\n+fixed\n+three\n", 4);
+
+        follow_code(&mut places, &before, &edited);
+        assert_eq!(places[0].line.position.line(), 3);
+
+        let later = read("+top\n+one\n+new\n+fixed\n+three\n", 5);
+        follow_code(&mut places, &edited, &later);
+        assert_eq!(places[0].line.position.line(), 4);
+    }
 }

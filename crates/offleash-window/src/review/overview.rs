@@ -250,8 +250,25 @@ impl LoadedReview {
                 review.comment_on_everything(window, cx);
             }));
         let ask = self.show_ask_for_summary(live, cx);
+        let groups = || live.listed_groups.iter();
+        let is_finished = groups().all(|group| group.reviewed() == group.count());
+        let can_tell = is_finished && groups().next().is_some() && self.is_live();
+        let can_tell = can_tell && self.comments.read(cx).pull_request().is_none();
+        let tell = can_tell.then(|| {
+            Button::new("tell-agent-finished")
+                .link()
+                .small()
+                .label(t!("overview.tell_agent").to_string())
+                .on_click(cx.listener(|review, _, window, cx| {
+                    review.comments.update(cx, |comments, cx| {
+                        let text = t!("overview.reviewed_everything").to_string();
+                        comments.start_with_text(text, window, cx);
+                    });
+                }))
+        });
         discussions
             .into_iter()
+            .chain(tell)
             .chain([comment])
             .chain(ask)
             .collect()

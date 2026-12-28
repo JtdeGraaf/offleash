@@ -504,6 +504,17 @@ impl Comments {
         self.start(ShownAbout::Everything, Purpose::New, window, cx);
     }
 
+    /// With text that the user can still change.
+    pub fn start_with_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let is_writing = self.is_writing(cx);
+        self.start_on_everything(window, cx);
+        if let Some(draft) = self.draft.as_ref().filter(|_| !is_writing) {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+    }
+
     pub fn start_on_page(&mut self, place: PagePlace, window: &mut Window, cx: &mut Context<Self>) {
         self.start(ShownAbout::Page(place), Purpose::New, window, cx);
     }
@@ -613,6 +624,18 @@ impl Comments {
             |_, _, _| {},
             cx,
         );
+    }
+
+    /// Closes what the user asked with a button, once it is done. Its text is for the agent.
+    pub fn close_done(&self, request: &str, cx: &mut Context<Self>) {
+        let done = |one: &&Comment| {
+            one.text == request && !one.is_closed && one.handled_at.is_some() && !one.needs_user
+        };
+        let mut here = self.history.iter().filter(|one| self.code.has(one));
+        if let Some(id) = here.find(done).map(|one| one.id) {
+            let close = move |saved_in: &mut SavedIn| saved_in.store.close(id);
+            self.change_saved(close, |_, _, _| {}, cx);
+        }
     }
 
     /// Whether an agent still has to do this.

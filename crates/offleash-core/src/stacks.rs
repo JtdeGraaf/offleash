@@ -88,12 +88,30 @@ impl Stacks {
                     .written_on(&branch.commit)
                     .any(|commit| written_here.contains(commit))
         };
-        let mut below: Vec<&Branch> = self.branches.iter().filter(is_below).collect();
-        below.sort_by_key(|branch| self.commits[&branch.commit].position);
-        below
-            .into_iter()
-            .map(|branch| branch.name.clone())
-            .collect()
+        let mut below: Vec<(usize, &Branch)> = self
+            .branches
+            .iter()
+            .filter(is_below)
+            .map(|branch| (self.commits[&branch.commit].position, branch))
+            .collect();
+        below.sort_by_key(|(position, _)| *position);
+        let closest = below.first().map(|(position, _)| *position);
+        let went_on = self.branches.iter().filter_map(|branch| {
+            let is_own = own.is_some_and(|own| self.is_same_branch(branch, own));
+            if is_own || inside.contains(branch.commit.as_str()) {
+                return None;
+            }
+            let split = self
+                .written_on(&branch.commit)
+                .find(|commit| written_here.contains(commit))?;
+            let position = self.commits[split].position;
+            // Reading what happened to a branch takes a while.
+            let is_closer = split != tip && closest.is_none_or(|closest| position < closest);
+            (is_closer && had_as_own_work(root, &branch.name, split)).then_some((position, branch))
+        });
+        let went_on = went_on.min_by_key(|(position, _)| *position);
+        let all = went_on.into_iter().chain(below);
+        all.map(|(_, branch)| branch.name.clone()).collect()
     }
 
     /// Branches with all work of this one and more. Everything would be, for one without work of its own.
@@ -158,6 +176,19 @@ impl Stacks {
 
 /// Whether a branch was made on this commit, and has none of its own yet.
 fn is_new_at(root: &Path, name: &str, commit: &str) -> bool {
+    read_tips(root, name).last().map(String::as_str) == Some(commit)
+}
+
+/// Whether this was once the last commit of a branch, and not what the branch was made on. Another branch that was made on
+/// it is built on this one, also when this one has newer commits by now.
+fn had_as_own_work(root: &Path, name: &str, commit: &str) -> bool {
+    let tips = read_tips(root, name);
+    let own = tips.split_last().map_or(&[][..], |(_, own)| own);
+    own.iter().any(|tip| tip == commit)
+}
+
+/// Every commit a branch was at, the latest first. Empty without a history.
+fn read_tips(root: &Path, name: &str) -> Vec<String> {
     let branch = format!("refs/heads/{name}");
     let history = read_git(
         root,
@@ -170,8 +201,8 @@ fn is_new_at(root: &Path, name: &str, commit: &str) -> bool {
             "--",
         ],
     );
-    // Without a history there is nothing that says so.
-    history.is_ok_and(|history| history.lines().last() == Some(commit))
+    let history = history.unwrap_or_default();
+    history.lines().map(str::to_owned).collect()
 }
 
 fn read_unmerged(

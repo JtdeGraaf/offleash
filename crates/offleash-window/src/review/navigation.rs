@@ -297,6 +297,18 @@ impl LoadedReview {
         self.remember_spot(cx);
         let live = &self.live;
         let position = live.as_shown_line(&position);
+        if let Page::SinceComments(diff) = &live.page
+            && diff.read(cx).has_line(&position)
+        {
+            let lines_above = live.settings.lines_above_edit;
+            diff.clone().update(cx, |diff, cx| {
+                diff.set_file_collapsed(position.path(), false, cx);
+                jump_to_line(diff, &position, lines_above, cx);
+            });
+            self.close_peek();
+            cx.notify();
+            return;
+        }
         let group = live.group_of(position.path());
         let shows_all = matches!(live.page, Page::AllChanges);
         if live.diff.read(cx).has_line(&position) && (shows_all || group.is_some()) {

@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -110,6 +111,19 @@ impl FileChange {
         let mut lines = patch.lines();
         let line = lines.find(|line| line.kind != LineKind::Added && line.old == old_line)?;
         Some(line.new.min(last.new))
+    }
+
+    /// By their numbers in the new code. Lines that touch each other are together.
+    pub fn added_lines(&self) -> Vec<Range<usize>> {
+        let mut added: Vec<Range<usize>> = Vec::new();
+        let patch = Patch::read(&self.patch);
+        for line in patch.lines().filter(|line| line.kind == LineKind::Added) {
+            match added.last_mut() {
+                Some(last) if last.end == line.new => last.end += 1,
+                _ => added.push(line.new..line.new + 1),
+            }
+        }
+        added
     }
 
     /// Added and removed lines, with their sign in front.

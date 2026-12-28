@@ -566,6 +566,11 @@ fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
     program.click(choice);
     assert_eq!(program.shown_paths(), ["fixed.txt"]);
 
+    program.press("alt-enter");
+    program.wait_until("the mark", |program| {
+        program.reviewed_paths() == ["fixed.txt"]
+    });
+
     // Another edit is shown at once, the latest first.
     edit("other.txt", "other");
     program.wait_until("the edit", |program| {
@@ -632,6 +637,36 @@ fn a_reply_keeps_what_the_agent_did_in_sight(cx: &mut TestAppContext) {
     assert!(program.is_writing());
     program.press("enter");
     program.wait_until("the closed field", |program| !program.is_writing());
+
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+}
+
+#[gpui_kit::test]
+fn a_new_comment_keeps_fixes_that_nobody_read_in_sight(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(worktree.path().join("fixed.txt"), "fixed").unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    let store = run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        let answer = NewAnswer::new("Because", false);
+        store.resolve(&key_of(&worktree), 1, &answer).unwrap();
+        store
+    });
+    let reply = ("reply-to-comment", 1usize);
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+
+    program.write_comment("And this?");
+    program.press("enter");
+    program.wait_until("the second comment", |_| {
+        run_slow_work(|| store.read(&key_of(&worktree)).unwrap().len()) == 2
+    });
 
     program.click(choice);
     assert_eq!(program.shown_paths(), ["fixed.txt"]);
@@ -978,9 +1013,9 @@ fn a_search_finds_code_that_did_not_change_too(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
     program.open(&worktree);
 
-    program.press("ctrl-f");
-    program.cx.update(|window, cx| window.input("shop", cx));
     program.press("ctrl-shift-f");
+    program.cx.update(|window, cx| window.input("shop", cx));
+    program.press("enter");
 
     program.wait_for("the place", |window, _| {
         window.try_find("close-peek").is_some()
@@ -1630,9 +1665,20 @@ fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
     program.click("ask-for-summary");
 
     program.wait_for("asking once", |window, _| !can_ask(window));
-    let store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
-    let comments = run_slow_work(|| store.read(&key_of(&worktree)).unwrap());
+    let mut store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
+    let key = key_of(&worktree);
+    let comments = run_slow_work(|| store.read(&key).unwrap());
     assert!(comments[0].text.contains("set_summary"));
+
+    // The request is of no use to the user once there is a summary.
+    save(&program, "Short");
+    run_slow_work(|| {
+        let answer = NewAnswer::new("Done", false);
+        store.resolve(&key, comments[0].id, &answer).unwrap();
+    });
+    program.wait_until("the closed request", |_| {
+        run_slow_work(|| store.read_all(&key).unwrap()[0].is_closed)
+    });
 }
 
 #[gpui_kit::test]

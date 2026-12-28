@@ -170,6 +170,11 @@ impl CommentedLine {
         self.move_to(new_lines.get(new_index).map(|(line, _)| *line));
     }
 
+    pub(super) fn has_its_code(&self, files: &[DiffFile]) -> bool {
+        let mut lines = self.lines_in(files).into_iter();
+        lines.any(|(line, code)| line == self.position.line() && code == self.code)
+    }
+
     pub(super) fn find_again(&mut self, files: &[DiffFile]) {
         let lines = self.lines_in(files);
         let own_line = self.position.line();

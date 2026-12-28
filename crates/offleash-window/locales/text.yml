@@ -537,6 +537,10 @@ overview:
     en: "%{count} files"
   finished:
     en: Everything is reviewed
+  tell_agent:
+    en: Tell the agent
+  reviewed_everything:
+    en: I reviewed everything, and it is fine. You can go on.
   next_review:
     en: To the next review (F8)
   answers:
@@ -635,6 +639,8 @@ search:
     en: Search all changes
   in_opened_code:
     en: Search this code
+  placeholder_all_files:
+    en: Search all files
   previous:
     en: Previous (Shift+Enter)
   next:

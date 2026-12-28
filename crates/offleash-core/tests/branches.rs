@@ -219,6 +219,32 @@ fn a_branch_stays_stacked_after_merging_new_work_from_below() {
 }
 
 #[test]
+fn a_branch_stays_stacked_when_the_one_below_goes_on() {
+    let repository = stack_of_three();
+    let folder = repository.path();
+    run_git(folder, &["switch", "--quiet", "step-2"]);
+    fs::write(folder.join("More.java"), "class More {}").unwrap();
+    commit(folder);
+    assert_eq!(base_of(folder), "step-1");
+    // Made on the same commit, so neither is built on the other.
+    run_git(
+        folder,
+        &["switch", "--quiet", "--create", "side", "step-2~1"],
+    );
+    fs::write(folder.join("Side.java"), "class Side {}").unwrap();
+    commit(folder);
+    assert_eq!(base_of(folder), "step-2");
+
+    run_git(folder, &["switch", "--quiet", "step-3"]);
+
+    assert_eq!(base_of(folder), "step-2");
+    assert_eq!(
+        changed_paths(folder, &Version::Worktree, "step-2"),
+        ["Step3.java"]
+    );
+}
+
+#[test]
 fn a_new_branch_is_stacked_before_its_first_commit() {
     let repository = worktree_with_one_commit();
     let folder = repository.path();

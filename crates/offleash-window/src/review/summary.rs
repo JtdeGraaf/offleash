@@ -66,6 +66,15 @@ fn show_commits(commits: &CommitTitles, cx: &Context<LoadedReview>) -> Option<Di
 }
 
 impl LoadedReview {
+    /// It is of no use to the user once there is a summary.
+    pub(super) fn close_request_for_summary(&self, cx: &mut Context<Self>) {
+        if self.live.summary.is_some() {
+            let request = t!("summary.request").to_string();
+            self.comments
+                .update(cx, |comments, cx| comments.close_done(&request, cx));
+        }
+    }
+
     /// Null when no agent would write one, or when there is a good one.
     pub(super) fn show_ask_for_summary(
         &self,

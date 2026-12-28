@@ -373,8 +373,13 @@ impl LoadedReview {
     }
 
     /// Marks the group on screen and goes to the next one that still needs a look, or else to the overview.
-    pub(super) fn finish_group(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let live = &self.live;
+        // That page has no groups, so it goes by file.
+        if matches!(live.page, Page::SinceComments(_)) {
+            self.finish_file(window, cx);
+            return;
+        }
         let Page::Group(shown) = &live.page else {
             return;
         };

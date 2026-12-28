@@ -25,6 +25,14 @@ impl CommentedChanges {
         )
     }
 
+    /// Remembers this file as it was in `earlier`, because the user did not see what is new in it.
+    pub fn keep(&mut self, earlier: &Self, path: &str) {
+        match earlier.0.get(path) {
+            Some(patch) => self.0.insert(path.to_owned(), patch.clone()),
+            None => self.0.remove(path),
+        };
+    }
+
     /// The same file with only what is new. The whole change when that can't be told apart, and null when nothing is
     /// new.
     pub fn since(&self, change: &FileChange, lines_around_change: usize) -> Option<FileChange> {

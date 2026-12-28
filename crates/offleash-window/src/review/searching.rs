@@ -26,6 +26,8 @@ pub(super) struct Search {
     input: Entity<InputState>,
     /// In the code a link opened, for as long as that is there. Otherwise in all changes.
     is_in_opened_code: bool,
+    /// Enter shows a list of all files, instead of going to the next place in the changes.
+    is_in_all_files: bool,
     hits: Vec<Hit>,
     /// There are more hits than the settings allow.
     has_more: bool,
@@ -70,7 +72,12 @@ struct SearchedFile {
 
 impl LoadedReview {
     /// Opens the search, or goes back to it.
-    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_search(
+        &mut self,
+        is_in_all_files: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let opened_code = self.opened_code().cloned();
         let is_in_opened_code = opened_code
             .as_ref()
@@ -85,12 +92,18 @@ impl LoadedReview {
         let input = match &mut self.search {
             Some(search) => {
                 search.is_in_opened_code = is_in_opened_code;
+                search.is_in_all_files = is_in_all_files;
                 search.input.clone()
             }
             None => {
                 let input = cx.new(|cx| InputState::new(window, cx));
                 let typing = cx.subscribe_in(&input, window, |review, _, event, window, cx| {
                     if let InputEvent::PressEnter { shift, .. } = event {
+                        let mut search = review.search.iter();
+                        if search.any(|search| search.is_in_all_files) {
+                            review.search_all_files(cx);
+                            return;
+                        }
                         let step = if *shift { Step::Previous } else { Step::Next };
                         review.go_to_hit(step, window, cx);
                     }
@@ -99,6 +112,7 @@ impl LoadedReview {
                 self.search = Some(Search {
                     input: input.clone(),
                     is_in_opened_code,
+                    is_in_all_files,
                     hits: Vec::new(),
                     has_more: false,
                     current: None,
@@ -108,7 +122,9 @@ impl LoadedReview {
                 input
             }
         };
-        let placeholder = if is_in_opened_code {
+        let placeholder = if is_in_all_files {
+            t!("search.placeholder_all_files")
+        } else if is_in_opened_code {
             t!("search.in_opened_code")
         } else {
             t!("search.placeholder")
@@ -233,7 +249,7 @@ impl LoadedReview {
 
     pub(super) fn go_to_hit(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
-            self.open_search(window, cx);
+            self.open_search(false, window, cx);
             return;
         }
         self.update_search(cx);

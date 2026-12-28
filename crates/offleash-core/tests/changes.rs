@@ -1,6 +1,7 @@
 mod repository;
 
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -52,6 +53,7 @@ fn a_long_piece_of_new_code_also_stops_at_what_it_declares() {
     fs::write(folder.join("new.txt"), "line\n".repeat(20)).unwrap();
     let change = &read(folder, "HEAD").unwrap()[0];
 
+    assert_eq!(change.added_lines(), [Range { start: 1, end: 21 }]);
     let stops = |declared: &[usize]| -> Vec<usize> {
         let stops = change.places_to_stop(declared, 5).into_iter();
         stops.map(|stop| stop.new_line).collect()

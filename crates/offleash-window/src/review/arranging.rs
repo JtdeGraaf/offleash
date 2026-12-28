@@ -133,8 +133,10 @@ impl LoadedReview {
         if summary != live.summary {
             live.summary = summary;
             live.link_summary();
+            self.close_request_for_summary(cx);
             cx.notify();
         }
+        let live = &mut self.live;
         if arranged != live.arranged {
             live.arranged = arranged;
             live.shows_own_groups = false;
