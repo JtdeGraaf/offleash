@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, PipeReader, PipeWriter, Stdout, Write as _, pipe};
+use std::io::{self, PipeReader, PipeWriter, Seek as _, SeekFrom, Stdout, Write as _, pipe};
 use std::os::windows::io::{AsHandle as _, AsRawHandle};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,19 @@ impl Family {
         }
         Ok((first, Self { _job: job }))
     }
+}
+
+/// To write after what is there. It makes the file when needed. Not with `append`, because Git Bash and other shells from
+/// Linux write nothing in a file that was opened like that.
+pub(crate) fn open_at_end(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    let mut file = options
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(file)
 }
 
 /// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them. `log` gets what

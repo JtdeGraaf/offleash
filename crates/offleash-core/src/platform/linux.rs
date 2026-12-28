@@ -43,6 +43,11 @@ impl Drop for Family {
     }
 }
 
+/// To write after what is there. It makes the file when needed.
+pub(crate) fn open_at_end(path: &Path) -> io::Result<File> {
+    File::options().create(true).append(true).open(path)
+}
+
 /// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them. `log` gets what
 /// it says.
 pub(crate) fn start_with_pipes(

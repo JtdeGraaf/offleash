@@ -1,6 +1,6 @@
 //! What a slow job is doing now, so the user can follow it and stop it.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::comments::Side;
+use crate::platform::open_at_end;
 use crate::running::RunningError;
 
 /// In the order in which they happen.
@@ -120,7 +121,7 @@ impl Log<'_> {
 
     /// Starts with the command. Gives back where its answer starts.
     pub fn start(self, command: &str) -> io::Result<(File, u64)> {
-        let mut file = OpenOptions::new().create(true).append(true).open(self.0)?;
+        let mut file = open_at_end(self.0)?;
         writeln!(file, "> {command}")?;
         let start = file.metadata()?.len();
         Ok((file, start))
