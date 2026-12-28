@@ -12,9 +12,9 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EventEmitter, FocusHandle, Focusable,
     Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, ParentElement as _, Pixels,
-    Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _, StyledImage as _,
-    SvgRenderer, Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, NoAction, ObjectFit,
+    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _,
+    StyledImage as _, SvgRenderer, Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use offleash_core::rendering::web::elements::{Pointed, Target};
 use offleash_core::rendering::web::live::{
@@ -29,7 +29,16 @@ const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.
 const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
-const KEYS_FOR_THE_PAGE: [&str; 4] = ["escape", "tab", "shift-tab", "ctrl-f"];
+const KEYS_FOR_THE_PAGE: [&str; 8] = [
+    "escape",
+    "tab",
+    "shift-tab",
+    "ctrl-f",
+    "alt-left",
+    "alt-right",
+    "f5",
+    "ctrl-r",
+];
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(KEYS_FOR_THE_PAGE.map(|key| KeyBinding::new(key, NoAction {}, Some(KEY_CONTEXT))));
@@ -39,6 +48,7 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
+    CanGoBack(bool),
     Question(Question),
     Answered,
     Ended,
@@ -60,6 +70,8 @@ pub(super) enum Did {
     Send(Input),
     /// Whether it was a yes.
     Answer(bool),
+    GoBack,
+    Reload,
 }
 
 impl EventEmitter<Did> for ShownPage {}
@@ -79,6 +91,7 @@ pub(super) struct ShownPage {
     /// Null until the first one.
     picture: Option<Arc<RenderImage>>,
     pub(super) address: SharedString,
+    pub(super) can_go_back: bool,
     has_ended: bool,
     size: PageSize,
     /// What the page was asked to be. The same as `size` soon after.
@@ -155,6 +168,7 @@ impl ShownPage {
             focus: cx.focus_handle(),
             picture: None,
             address: SharedString::default(),
+            can_go_back: false,
             has_ended: false,
             size,
             wanted: size,
@@ -170,7 +184,11 @@ impl ShownPage {
                 self.forget_picture(cx);
                 self.picture = Some(picture);
             }
-            News::Address(address) => self.address = address.into(),
+            News::Address(address) => {
+                self.address = address.into();
+                self.do_next(|page| Some(News::CanGoBack(page.can_go_back())));
+            }
+            News::CanGoBack(can_go_back) => self.can_go_back = can_go_back,
             News::Question(question) => self.question = Some(question),
             News::Answered => self.question = None,
             News::Ended => self.has_ended = true,
@@ -194,9 +212,12 @@ impl ShownPage {
         }
     }
 
-    pub(super) fn go_back(&self) {
-        // It can be the first page, or closed.
-        drop(self.page.run(|page| page.go_back()));
+    /// Does it here, and tells the other version.
+    pub(super) fn do_as_user(&mut self, did: Did, cx: &mut Context<Self>) {
+        if self.question.is_none() {
+            self.follow(did.clone(), cx);
+            cx.emit(did);
+        }
     }
 
     fn send(&self, input: Input) {
@@ -241,6 +262,9 @@ impl ShownPage {
             Did::Choose(target, text) => {
                 self.do_next(move |page| Some(News::Followed(page.choose(&target, &text))));
             }
+            // It can be the first page, or closed.
+            Did::GoBack => drop(self.page.run(|page| page.go_back())),
+            Did::Reload => drop(self.page.run(|page| page.reload())),
             Did::Send(input) => {
                 let is_typing = matches!(input, Input::Text(_) | Input::Key(_));
                 if !(self.is_lost && is_typing) {
@@ -373,6 +397,13 @@ impl Render for ShownPage {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|shown, _, _, cx| {
+                    shown.do_as_user(Did::GoBack, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_move(cx.listener(Self::move_to))
             .on_scroll(cx.listener(Self::scroll))
             .on_key_down(cx.listener(Self::press_key))

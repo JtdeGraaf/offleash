@@ -3,7 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, Window, div,
@@ -193,9 +193,13 @@ impl LoadedReview {
             ),
             UsedPages::Open(open) => {
                 let back = show_action("page back", t!("pages.back").to_string());
+                let back = back.disabled(!open.all().any(|(_, page)| page.read(cx).can_go_back));
                 let back = back.on_click(cx.listener(|review, _, _, cx| {
                     if let Some(UsedPages::Open(open)) = &review.pages.used {
-                        open.all().for_each(|(_, page)| page.read(cx).go_back());
+                        let pages: Vec<_> = open.all().map(|(_, page)| page.clone()).collect();
+                        for page in pages {
+                            page.update(cx, |page, cx| page.follow(Did::GoBack, cx));
+                        }
                     }
                 }));
                 let has_both = open.all().count() > 1;

@@ -67,7 +67,13 @@ impl Browser<'_> {
             width: web.width as f32,
             height: web.height as f32,
         };
-        LivePage::open(&name, command, &self.address_of(&asked.page), size, listen)
+        LivePage::open(
+            &name,
+            command,
+            &self.asked.app.address_of(&asked.page),
+            size,
+            listen,
+        )
     }
 
     /// The name of the browser, and what it says.
@@ -85,10 +91,6 @@ impl Browser<'_> {
         let (name, command) = self.command(server, &asked, arguments, PROFILE)?;
         let said = run(&name, command, longest)?;
         Ok((name, said))
-    }
-
-    fn address_of(&self, page: &str) -> String {
-        format!("{}{page}", self.asked.app.address.trim_end_matches('/'))
     }
 
     /// With the name of the browser.
@@ -111,7 +113,7 @@ impl Browser<'_> {
         let values = vec![
             ("{picture}", text("picture.png")),
             ("{profile}", text(profile)),
-            ("{address}", self.address_of(&asked.page)),
+            ("{address}", self.asked.app.address_of(&asked.page)),
             ("{site}", site_of(&self.asked.app.address)),
             ("{server}", server.address.to_string()),
             ("{width}", web.width.to_string()),
