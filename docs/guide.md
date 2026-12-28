@@ -14,7 +14,8 @@ The basics are in the [README](../README.md). This is the rest.
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |
 | F4 | Open the line in your editor |
-| Ctrl+F, then Enter or F3 | Search |
+| Ctrl+F, then Enter or F3 | Search the changes |
+| Ctrl+Shift+F | Search all files, also the ones without changes |
 | Click on a method or a type | Show its code under the line. On the line that declares it: show where it is used |
 | Ctrl+click on a method or a type | Go to its code |
 | Click on a line number | Show the commits that changed the line |

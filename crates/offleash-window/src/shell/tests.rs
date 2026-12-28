@@ -968,6 +968,26 @@ fn a_search_goes_through_all_groups(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_search_finds_code_that_did_not_change_too(cx: &mut TestAppContext) {
+    let worktree = worktree_with_one_commit();
+    fs::write(worktree.path().join("Shop.java"), "\nclass Shop {}\n").unwrap();
+    commit(worktree.path());
+    switch_to_new_branch(&worktree, "first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+
+    program.press("ctrl-f");
+    program.cx.update(|window, cx| window.input("shop", cx));
+    program.press("ctrl-shift-f");
+
+    program.wait_for("the place", |window, _| window.try_find("places").is_some());
+    program.press("escape");
+    program.wait_for("the closed list", |window, _| {
+        window.try_find("places").is_none()
+    });
+}
+
+#[gpui_kit::test]
 fn the_keys_work_after_a_click_on_a_tab(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

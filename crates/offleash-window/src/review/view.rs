@@ -47,6 +47,7 @@ actions!(
         NextChange,
         PreviousChange,
         FindInCode,
+        FindInAllFiles,
         NextHit,
         PreviousHit,
         CloseOpened,
@@ -79,6 +80,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f7", NextChange, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f7", PreviousChange, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-f", FindInCode, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-f", FindInAllFiles, Some(KEY_CONTEXT)),
         KeyBinding::new("f3", NextHit, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f3", PreviousHit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseOpened, Some(KEY_CONTEXT)),
@@ -158,7 +160,11 @@ impl LoadedReview {
 
     /// What the keys do.
     pub(super) fn with_keys(page: Div, cx: &Context<Self>) -> Div {
-        page.on_action(cx.listener(|review, _: &FindInCode, window, cx| {
+        page.on_action(cx.listener(|review, _: &FindInAllFiles, window, cx| {
+            review.open_search(window, cx);
+            review.search_all_files(cx);
+        }))
+        .on_action(cx.listener(|review, _: &FindInCode, window, cx| {
             review.open_search(window, cx);
         }))
         .on_action(cx.listener(|review, _: &NextHit, window, cx| {
@@ -379,7 +385,7 @@ impl LoadedReview {
                 div().into_any_element(),
             ),
             PeekContent::Choice(choice) => (
-                div().child(choice.title()).into_any_element(),
+                div().child(choice.title.clone()).into_any_element(),
                 show_choice(choice, peek.under.clone(), height, cx).into_any_element(),
             ),
             PeekContent::File(state) => {

@@ -1,8 +1,18 @@
 //! Finds text in code.
 
 use std::ops::Range;
+use std::path::Path;
 
 use regex::{Regex, RegexBuilder};
+
+use crate::git::GitError;
+use crate::index::Place;
+use crate::version::Version;
+
+/// So a big repository is never in memory at once.
+const FILES_AT_ONCE: usize = 500;
+/// In characters. Generated code can have a whole file on one line.
+const LONGEST_LINE: usize = 300;
 
 /// Text to look for. Capitals don't matter.
 pub struct SearchedText(Regex);
@@ -25,6 +35,49 @@ impl SearchedText {
     pub fn find_in(&self, line: &str) -> impl Iterator<Item = Range<usize>> {
         self.0.find_iter(line).map(|found| found.range())
     }
+}
+
+/// A line with the text in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundLine {
+    pub place: Place,
+    /// Without the spaces around it.
+    pub code: String,
+}
+
+/// Searches every file of a version, also the ones that didn't change. Stops after `most` lines.
+pub fn search_all_files(
+    root: &Path,
+    version: &Version,
+    text: &SearchedText,
+    most: usize,
+) -> Result<Vec<FoundLine>, GitError> {
+    let mut found = Vec::new();
+    for paths in version.list_files(root)?.chunks(FILES_AT_ONCE) {
+        for (path, content) in version.read_files(root, paths.to_vec())? {
+            // A picture, or something else without lines.
+            if content.contains(&0) {
+                continue;
+            }
+            let content = String::from_utf8_lossy(&content);
+            let lines = content.lines().enumerate();
+            let hits = lines.filter(|(_, code)| text.find_in(code).next().is_some());
+            found.extend(
+                hits.take(most - found.len())
+                    .map(|(number, code)| FoundLine {
+                        place: Place {
+                            path: path.clone(),
+                            line: number + 1,
+                        },
+                        code: code.trim().chars().take(LONGEST_LINE).collect(),
+                    }),
+            );
+            if found.len() == most {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

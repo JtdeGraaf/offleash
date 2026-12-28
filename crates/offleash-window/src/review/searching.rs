@@ -10,11 +10,12 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EntityId, Focusable as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, Subscription, Window, div, rems,
 };
+use offleash_core::look::Source;
 use offleash_core::search::SearchedText;
 use rust_i18n::t;
 
 use crate::jump::jump_to_line;
-use crate::peek::PeekContent;
+use crate::peek::{PeekContent, ReadCode};
 use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::{Step, TopOfScreen};
@@ -121,6 +122,20 @@ impl LoadedReview {
             input.select_all(window, cx);
         });
         cx.notify();
+    }
+
+    /// Shows a list of the lines below the changes.
+    pub(super) fn search_all_files(&mut self, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let text = search.input.read(cx).value();
+        if text.is_empty() {
+            return;
+        }
+        let most = self.live.settings.most_search_hits;
+        let read = move |source: &Source| ReadCode::search(source, &text, most);
+        self.read_and_open(read, 0, None, cx);
     }
 
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
@@ -340,6 +355,13 @@ impl LoadedReview {
             t!("search.close").to_string(),
         )
         .on_click(cx.listener(|review, _, _, cx| review.close_search(cx)));
+        let all_files = Button::new("search-all-files")
+            .outline()
+            .small()
+            .label(t!("search.all_files").to_string())
+            .tooltip(t!("search.all_files_hint").to_string())
+            .disabled(search.input.read(cx).value().is_empty())
+            .on_click(cx.listener(|review, _, _, cx| review.search_all_files(cx)));
         let row = div()
             .flex()
             .flex_none()
@@ -355,6 +377,7 @@ impl LoadedReview {
                     .child(Input::new(&search.input).small()),
             )
             .child(div().flex().flex_none().child(previous).child(next))
+            .child(all_files)
             .child(
                 div()
                     .flex_1()

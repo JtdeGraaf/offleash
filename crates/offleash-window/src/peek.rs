@@ -1,15 +1,17 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Entity, SharedString};
 use offleash_core::index::{Place, Target};
 use offleash_core::look::Source;
 use offleash_core::origin::LineHistory;
+use offleash_core::search::{FoundLine, SearchedText, search_all_files};
 use rust_i18n::t;
 
 use crate::comments::follow_line;
+use crate::error_text::ErrorText as _;
 use crate::jump::jump_to_line;
 
 /// What a link leads to, or where a line comes from, shown while the reader keeps their place.
@@ -31,21 +33,10 @@ pub enum PeekContent {
 /// Places the reader picks from.
 #[derive(Clone)]
 pub struct PlaceChoice {
-    pub places: Rc<[FoundPlace]>,
-    /// Only their name fits.
-    pub is_guess: bool,
+    pub places: Arc<[FoundPlace]>,
+    pub title: SharedString,
     /// What happens with the one they pick.
     pub way: WayToOpen,
-}
-
-impl PlaceChoice {
-    pub fn title(&self) -> String {
-        let count = self.places.len();
-        if self.is_guess {
-            return t!("review.guessed_places", count = count).to_string();
-        }
-        t!("review.places", count = count).to_string()
-    }
 }
 
 pub struct FoundPlace {
@@ -73,11 +64,7 @@ impl PeekContent {
     pub fn show(read: ReadCode, lines_above: usize, cx: &mut App) -> Self {
         match read {
             ReadCode::Nothing(text) => Self::Message(text),
-            ReadCode::Choice(places, is_guess, way) => Self::Choice(PlaceChoice {
-                places: places.into(),
-                is_guess,
-                way,
-            }),
+            ReadCode::Choice(choice) => Self::Choice(choice),
             ReadCode::File(files, position) => Self::File(cx.new(|cx| {
                 let mut state = DiffState::new(files, cx);
                 jump_to_line(&mut state, &position, lines_above, cx);
@@ -113,8 +100,7 @@ impl PeekContent {
 pub enum ReadCode {
     /// With the reason.
     Nothing(SharedString),
-    /// With whether it is a guess.
-    Choice(Vec<FoundPlace>, bool, WayToOpen),
+    Choice(PlaceChoice),
     /// A whole file, and the line it is about.
     File(Vec<DiffFile>, DiffLinePosition),
 }
@@ -138,7 +124,52 @@ impl ReadCode {
             code: code_at(&place).unwrap_or_default().into(),
             place,
         });
-        Self::Choice(found.collect(), is_guess, way)
+        let places: Arc<[FoundPlace]> = found.collect();
+        let count = places.len();
+        // Only their name fits when it is a guess.
+        let title = if is_guess {
+            t!("review.guessed_places", count = count)
+        } else {
+            t!("review.places", count = count)
+        };
+        Self::Choice(PlaceChoice {
+            places,
+            title: title.to_string().into(),
+            way,
+        })
+    }
+
+    pub fn search(source: &Source, text: &str, most: usize) -> Self {
+        let Some(searched) = SearchedText::new(text) else {
+            return Self::Nothing(t!("search.nothing").to_string().into());
+        };
+        let found = search_all_files(&source.root, &source.version, &searched, most + 1);
+        let mut found = match found {
+            Ok(found) => found,
+            Err(error) => return Self::Nothing(error.text().into()),
+        };
+        if found.is_empty() {
+            return Self::Nothing(t!("search.nowhere", text = text).to_string().into());
+        }
+        let has_more = found.len() > most;
+        found.truncate(most);
+        let count = found.len();
+        let title = if has_more {
+            t!("search.found_many_in_all_files", text = text, count = count)
+        } else {
+            t!("search.found_in_all_files", text = text, count = count)
+        };
+        let places = found
+            .into_iter()
+            .map(|FoundLine { place, code }| FoundPlace {
+                place,
+                code: code.into(),
+            });
+        Self::Choice(PlaceChoice {
+            places: places.collect(),
+            title: title.to_string().into(),
+            way: WayToOpen::Inline,
+        })
     }
 
     pub fn at(source: &Source, place: &Place) -> Self {

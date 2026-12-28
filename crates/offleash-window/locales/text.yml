@@ -600,6 +600,16 @@ search:
     en: Next (Enter)
   close:
     en: Close the search (Escape)
+  all_files:
+    en: All files
+  all_files_hint:
+    en: Search all files, also the ones without changes (Ctrl+Shift+F)
+  nowhere:
+    en: "\"%{text}\" is in none of the files"
+  found_in_all_files:
+    en: "\"%{text}\" in all files: %{count}"
+  found_many_in_all_files:
+    en: "\"%{text}\" in all files: more than %{count}, these are the first"
   nothing:
     en: Nothing found
   found:

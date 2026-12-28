@@ -103,7 +103,7 @@ impl LoadedReview {
     }
 
     /// What is open now stays until the code is read.
-    fn read_and_open(
+    pub(super) fn read_and_open(
         &mut self,
         read: impl FnOnce(&Source) -> ReadCode + Send + 'static,
         lines_above: usize,
