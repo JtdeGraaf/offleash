@@ -149,6 +149,8 @@ keys:
     en: Take back the last mark
   comment:
     en: Comment on this change or the selected lines
+  picture:
+    en: Take a picture of a page, before and now
   next_for_you:
     en: The next thing that waits for you, in any review
   groups:
@@ -459,6 +461,48 @@ pages:
     en: "Comment"
   pick:
     en: "Click on what it is about"
+  take_picture:
+    en: "Take a picture of both versions as they are now (Ctrl+Shift+S)"
+  taking_picture:
+    en: "Taking the picture…"
+  close_picture:
+    en: "Pages"
+  visible_part:
+    en: "On screen"
+  whole_page:
+    en: "Whole page"
+  pick_element:
+    en: "Click on what to take a picture of"
+  one_element:
+    en: "Choose an element"
+  side_by_side:
+    en: "Side by side"
+  stacked:
+    en: "One above the other"
+  slider:
+    en: "Line"
+  overlay:
+    en: "See-through"
+  difference:
+    en: "Differences"
+  strength:
+    en: "How much you see of each version"
+  copy_picture:
+    en: "Copy"
+  picture_copied:
+    en: "Copied"
+  save_picture:
+    en: "Save…"
+  picture_saved:
+    en: "Saved as %{file}"
+  picture_not_saved:
+    en: "Not saved: %{reason}"
+  picture_file:
+    en: "before-and-now.png"
+  picture_missing:
+    en: "Not in this version"
+  no_picture:
+    en: "The browser gave no picture: %{reason}"
   in_browser:
     en: "Open this page in your browser, such as for its developer tools"
   from_code:

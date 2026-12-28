@@ -19,6 +19,19 @@
     return found?.closest(canBeUsed) ?? found
   }
 
+  // Such as a layer behind an open menu, which only catches clicks.
+  const isEmptyLayer = (element) => {
+    const { backgroundColor, backgroundImage, borderStyle } = getComputedStyle(element)
+    const isSeen = backgroundColor !== 'rgba(0, 0, 0, 0)' || backgroundImage !== 'none' || borderStyle !== 'none'
+    return element.localName === 'div' && !element.shadowRoot && !element.childNodes.length && !isSeen
+  }
+  // What the user sees there, to choose it instead of using it.
+  const seenAt = (x, y) => {
+    const [top, ...below] = document.elementsFromPoint(x, y)
+    const found = top && isEmptyLayer(top) ? below.find((element) => !isEmptyLayer(element)) : topAt(x, y)
+    return found?.closest(canBeUsed) ?? found
+  }
+
   const isShown = (element) => element.checkVisibility({ visibilityProperty: true }) && element.getClientRects().length > 0
   const textOf = (element) => (element.innerText ?? '').trim().slice(0, 200)
 
@@ -171,9 +184,22 @@
       if (mayScroll && !target.isPlain) element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return spotIn(element, target.inside)
     },
+    pickAt(x, y) {
+      const element = seenAt(x, y)
+      if (!element) return null
+      const { left, top, width, height } = element.getBoundingClientRect()
+      return { target: targetAt(element, x, y), place: { x: left, y: top, width, height } }
+    },
+    // Where the same element is, from the top left of the page.
+    partOf(target) {
+      const element = find(target)
+      if (!element) return null
+      const { left, top, width, height } = element.getBoundingClientRect()
+      return width && height ? { x: left + scrollX, y: top + scrollY, width, height } : null
+    },
     // For people and AI tools to read. What is typed in a field is left out.
     describeAt(x, y) {
-      const element = at(x, y)
+      const element = seenAt(x, y)
       if (!element || element === document.body || element === document.documentElement) return ''
       const told = ['id', 'class', 'name', 'type', 'href', 'aria-label', 'placeholder', 'data-testid']
       const attributes = told.filter((name) => element.hasAttribute(name))

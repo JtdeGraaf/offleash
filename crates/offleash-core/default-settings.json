@@ -165,6 +165,8 @@
         "--headless=new", "--disable-gpu", "--no-first-run", "--enable-logging=stderr", "--log-level=1", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--force-device-scale-factor={sharpness}", "about:blank"
       ],
+      "pictureSharpness": 2,
+      "longestPictureSide": 16000,
       "longestBrowserStartSeconds": 30,
       "longestSignInSeconds": 900,
       "longestInstallSeconds": 600,

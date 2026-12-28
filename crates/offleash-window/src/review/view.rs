@@ -55,6 +55,7 @@ actions!(
         FinishFile,
         UndoFinish,
         CommentOnChange,
+        TakePicture,
         OpenInEditor
     ]
 );
@@ -89,6 +90,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", UndoFinish, Some(KEY_CONTEXT)),
         KeyBinding::new("f4", OpenInEditor, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", TakePicture, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -210,6 +212,10 @@ impl LoadedReview {
         }))
         .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
             review.comment_on_change(window, cx);
+        }))
+        .on_action(cx.listener(|review, _: &TakePicture, window, cx| {
+            let pages = review.pages.clone();
+            pages.update(cx, |pages, cx| pages.take_picture(window, cx));
         }))
         .on_action(cx.listener(|review, _: &OpenInEditor, _, cx| {
             // The code of a branch in git is not in a file.

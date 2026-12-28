@@ -1,6 +1,7 @@
 //! Lets the user use a page of a web app, before and now, instead of looking at its picture.
 
 mod bar;
+mod picture;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -12,12 +13,14 @@ use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
 use offleash_core::settings::PageWidth;
 use offleash_core::web_apps::live::PageSize;
+use offleash_core::web_apps::shots::ShotPart;
 use offleash_core::web_apps::{AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::web_pages::live_page::{Did, NewCodeWanted, Picked, ShownPage, Used, listen};
+use crate::web_pages::live_page::{Did, NewCodeWanted, PickFor, Picked, ShownPage, Used, listen};
 use crate::web_pages::pictures::Shown;
+use crate::web_pages::using::picture::TakenPicture;
 use crate::web_pages::{NotOpened, WebPages};
 
 pub(super) enum UsedPages {
@@ -53,6 +56,8 @@ pub(super) struct OpenPages {
     width: Option<PageWidth>,
     /// Which code the pages have. Another one than that of the review after an edit.
     code: u64,
+    /// Null unless the user looks at a picture for others.
+    picture: Option<Box<TakenPicture>>,
     /// Null unless the pages are getting the code as it is now.
     updating: Option<Task<()>>,
 }
@@ -73,6 +78,10 @@ impl OpenPages {
         let mut all = self.all();
         all.find(|(side, _)| *side == self.marked)
             .map(|(_, page)| page)
+    }
+
+    fn picks(&self, cx: &Context<WebPages>) -> Option<PickFor> {
+        self.all().find_map(|(_, page)| page.read(cx).picks)
     }
 
     /// Only what the user can see does the same, or it would be a surprise.
@@ -175,7 +184,7 @@ impl WebPages {
                 pages.load_new_code(cx)
             })
             .detach();
-            cx.subscribe_in(page, window, Self::comment_on_page)
+            cx.subscribe_in(page, window, Self::take_over_picked)
                 .detach();
             cx.subscribe(page, |pages, used, _: &Used, cx| {
                 if let Some(UsedPages::Open(open)) = &mut pages.used {
@@ -210,6 +219,7 @@ impl WebPages {
             does_same: false,
             width: None,
             code,
+            picture: None,
             updating: None,
         };
         open.mark(marked, cx);
@@ -320,16 +330,13 @@ impl WebPages {
         }
     }
 
-    /// The next click on a page is to write about something in it.
-    fn pick(&mut self, picks: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The next click on a page is to choose something in it.
+    fn pick(&mut self, picks: Option<PickFor>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
         for (_, page) in open.all() {
-            page.update(cx, |page, cx| {
-                page.picks = picks;
-                cx.notify();
-            });
+            page.update(cx, |page, cx| page.pick(picks, cx));
         }
         // So Escape stops it.
         if let Some(page) = open.marked_page() {
@@ -337,19 +344,27 @@ impl WebPages {
         }
     }
 
-    fn comment_on_page(
+    fn take_over_picked(
         &mut self,
         page: &Entity<ShownPage>,
         picked: &Picked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pick(false, window, cx);
+        self.pick(None, window, cx);
+        let element = match picked {
+            Picked::Nothing => return,
+            Picked::Picture(target) => {
+                let part = ShotPart::Element(target.clone());
+                return self.take_picture_of(part, window, cx);
+            }
+            Picked::Comment(element) => element,
+        };
         let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
             return;
         };
         let side = open.all().find(|(_, one)| *one == page);
-        let (Some((side, _)), Some(element)) = (side, &picked.0) else {
+        let Some((side, _)) = side else {
             return;
         };
         let shown = page.read(cx);
@@ -415,6 +430,10 @@ impl WebPages {
                     .whitespace_normal()
                     .child(reason.clone()),
             ),
+            UsedPages::Open(OpenPages {
+                picture: Some(taken),
+                ..
+            }) => self.show_picture(taken, cx),
             UsedPages::Open(open) => {
                 let sides = open.shown();
                 let sides = sides.map(|(side, page)| self.show_used_side(side, page, cx));

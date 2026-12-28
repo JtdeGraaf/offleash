@@ -11,7 +11,8 @@ use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
 use crate::web_pages::WebPages;
-use crate::web_pages::live_page::Did;
+use crate::web_pages::live_page::{Did, PickFor};
+use crate::web_pages::using::picture::show_way_to_picture;
 use crate::web_pages::using::{OpenPages, UsedPages};
 
 const ADDRESS_WIDTH_REMS: f32 = 16.;
@@ -49,6 +50,7 @@ impl WebPages {
             .children(same)
             .children(self.show_way_to_new_code(open, cx))
             .child(show_way_to_comment(open, cx))
+            .child(show_way_to_picture(open, cx))
             .child(show_way_to_browser(cx))
     }
 
@@ -157,7 +159,8 @@ impl WebPages {
 }
 
 fn show_way_to_comment(open: &OpenPages, cx: &Context<WebPages>) -> Button {
-    let picks = open.all().any(|(_, page)| page.read(cx).picks);
+    let picks = open.picks(cx) == Some(PickFor::Comment);
+    let next = (!picks).then_some(PickFor::Comment);
     let text = if picks {
         t!("pages.pick")
     } else {
@@ -169,7 +172,7 @@ fn show_way_to_comment(open: &OpenPages, cx: &Context<WebPages>) -> Button {
         .icon(assets::IconName::MessageSquareText)
         .label(text.to_string())
         .selected(picks)
-        .on_click(cx.listener(move |pages, _, window, cx| pages.pick(!picks, window, cx)))
+        .on_click(cx.listener(move |pages, _, window, cx| pages.pick(next, window, cx)))
 }
 
 fn show_way_to_browser(cx: &Context<WebPages>) -> Button {

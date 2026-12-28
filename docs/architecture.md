@@ -192,6 +192,9 @@ in the window shows them: `pictures.rs` on the start page, and `using.rs` and `l
   under the mouse and the place inside of it. The other version finds its own element first, and uses the same place in
   that. A press is only done when it is sure which one it is; then a release always follows, and otherwise never.
   `live_page/pointer.rs` draws the second pointer, which is not a part of the page.
+- Pictures for others (`web_apps/shots.rs`) are made by the browser, not from what is on screen. The page doesn't notice
+  it, because many pages close their lists when their size changes. Only a part that is larger than the screen can't be made
+  without that. `comparison.html` puts both versions in one picture, in a page of its own without cookies.
 - An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
   that asks for it stops the servers and pages of the one before.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers

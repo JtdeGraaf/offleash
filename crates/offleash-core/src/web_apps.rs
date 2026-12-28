@@ -9,6 +9,7 @@ pub mod elements;
 pub mod keys;
 pub mod live;
 mod pictures;
+pub mod shots;
 mod starting;
 mod trying;
 mod version;

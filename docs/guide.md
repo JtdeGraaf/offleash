@@ -94,6 +94,11 @@ next to each other. Tell it once how your app starts, in the settings file:
 - With "Same in both", what you do in one version also happens in the other: pointing, clicking, dragging, scrolling and typing.
   A second pointer shows where. Offleash looks for the same button or field there by its name, label or text, and the pointer
   says "Not surely here" when it is not sure which one it is. Then nothing is clicked. Both use the same backend, so something you save is saved twice.
+- The camera (Ctrl+Shift+S) takes a picture of both versions as they are now, side by side and with open lists and dialogs. Copy it
+  or save it, for a pull request. Choose what is on screen, the whole page or one element. The versions can also be above
+  each other, on both sides of a line, see-through, or with only what differs. How sharp it is, is in
+  `rendering.web.pictureSharpness`. For the whole page, the browser makes the page larger for a moment, and some pages close
+  their lists then.
 - When a browser doesn't answer, the next one is used, and the pages say so. The gear has a choice of browser. What a browser said
   is in `web`, in the data folder, in the files that end in `.log`.
 - File uploads, date and colour pickers, and the right mouse button don't work in these pages.

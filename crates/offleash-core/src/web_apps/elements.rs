@@ -97,6 +97,22 @@ pub(super) fn script_for(function: &str, arguments: &[Value]) -> String {
     format!("{}.{function}({})", FUNCTIONS.trim(), arguments.join(", "))
 }
 
+/// Something on the page, and where it is on screen.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Seen {
+    pub target: Target,
+    pub place: Place,
+}
+
+/// From the top left of the screen, in pixels of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 impl LivePage {
     /// Tells what is there. A list to choose from is not pressed, because the user chooses from `choices`.
     pub fn press(&self, spot: Spot, clicks: usize) -> Option<Pointed> {
@@ -112,6 +128,11 @@ impl LivePage {
     pub fn point_at(&self, spot: Spot) -> Option<Target> {
         let pointed: Option<Pointed> = self.call("pointAt", &[json!(spot.x), json!(spot.y)]);
         pointed.map(|pointed| pointed.target)
+    }
+
+    /// What the user sees there, to choose it instead of using it.
+    pub fn pick_at(&self, spot: Spot) -> Option<Seen> {
+        self.call("pickAt", &[json!(spot.x), json!(spot.y)])
     }
 
     /// Does the same on the same thing, and tells where. Null when it is not surely here, and then nothing is done.
@@ -205,7 +226,11 @@ impl LivePage {
     }
 
     /// Null when the page has no answer, such as while it is loading.
-    fn call<T: DeserializeOwned>(&self, function: &str, arguments: &[Value]) -> Option<T> {
+    pub(super) fn call<T: DeserializeOwned>(
+        &self,
+        function: &str,
+        arguments: &[Value],
+    ) -> Option<T> {
         let asked = json!({ "expression": script_for(function, arguments), "returnByValue": true });
         let mut answer = self.ask("Runtime.evaluate", asked).ok()?;
         serde_json::from_value(answer["result"]["value"].take()).ok()

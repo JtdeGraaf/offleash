@@ -267,6 +267,10 @@ pub struct WebSettings {
     /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
+    /// Of a picture for others: how many pixels it has for each of the page. More when the screen has more.
+    pub picture_sharpness: f32,
+    /// In pixels. Browsers can't draw larger pictures, so a longer page is less sharp.
+    pub longest_picture_side: usize,
     /// Until it has a page. Then the next browser is used.
     pub longest_browser_start_seconds: u64,
     pub longest_sign_in_seconds: u64,

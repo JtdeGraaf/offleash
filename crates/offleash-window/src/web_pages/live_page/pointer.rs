@@ -14,6 +14,7 @@ use crate::web_pages::live_page::{Did, News, ShownPage};
 /// Around the tip, in pixels of the screen. It stands out on light and dark pages.
 const RING: f32 = 30.;
 const RING_OPACITY: f32 = 0.25;
+const OUTLINE_OPACITY: f32 = 0.15;
 const PRESSED_OPACITY: f32 = 0.6;
 
 /// Where the mouse of the other version would be in this one.
@@ -55,6 +56,13 @@ impl ShownPage {
             return;
         }
         self.pointer = None;
+        if self.picks.is_some() {
+            // The page stays as it is until something is picked.
+            if matches!(gesture, Gesture::Move(_)) {
+                self.outline_at(spot);
+            }
+            return;
+        }
         let input = input_for(gesture, spot);
         if !self.is_shared {
             drop(self.page.run(move |page| page.send(&input)));
@@ -69,6 +77,32 @@ impl ShownPage {
             page.send(&input);
             Some(News::Did(Did::Mouse(gesture, target?)))
         });
+    }
+
+    fn outline_at(&self, spot: Spot) {
+        let is_last = self.moves.count();
+        self.do_next(move |page| {
+            is_last().then(|| News::Outlined(page.pick_at(spot).map(|seen| seen.place)))
+        });
+    }
+
+    /// Around what a click would pick.
+    pub(super) fn show_outline(&self, cx: &Context<Self>) -> Option<Div> {
+        let place = self.outline?;
+        let scale = self.scale();
+        let color = cx.theme().primary;
+        let outline = div()
+            .absolute()
+            .left(px(place.x / scale))
+            .top(px(place.y / scale))
+            .w(px(place.width / scale))
+            .h(px(place.height / scale));
+        Some(
+            outline
+                .border_2()
+                .border_color(color)
+                .bg(color.opacity(OUTLINE_OPACITY)),
+        )
     }
 
     /// The mouse went away from the other version.

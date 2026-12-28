@@ -4,6 +4,7 @@ mod asking;
 mod pointer;
 mod typing;
 
+use std::future::Future;
 use std::mem::take;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,10 +19,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
     canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use offleash_core::web_apps::elements::{Gesture, Pointed, Target};
+use offleash_core::web_apps::Sides;
+use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
 use offleash_core::web_apps::live::{
     Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
 };
+use offleash_core::web_apps::shots::{Comparison, ComparisonTexts, Sharpness, Shot, ShotPart};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
@@ -62,7 +65,9 @@ pub(super) enum News {
     Did(Did),
     /// After a press of the mouse button, with the number of clicks.
     Pointed(Pointed, usize),
-    Picked(String),
+    Picked(Picked),
+    /// Where the thing is that a click would pick.
+    Outlined(Option<Place>),
     Copied(String),
     Resized(PageSize),
     /// Where the mouse of the other version is here. Null when what it is on is not surely here.
@@ -99,8 +104,21 @@ pub(super) struct Used;
 
 impl EventEmitter<Used> for ShownPage {}
 
-/// What the user clicked on to write about it. Null when they changed their mind.
-pub(super) struct Picked(pub(super) Option<String>);
+/// Why the user picks something on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PickFor {
+    Comment,
+    Picture,
+}
+
+pub(super) enum Picked {
+    /// The user changed their mind.
+    Nothing,
+    /// To write about it.
+    Comment(String),
+    /// To take a picture of it.
+    Picture(Target),
+}
 
 impl EventEmitter<Picked> for ShownPage {}
 
@@ -129,8 +147,9 @@ pub(super) struct ShownPage {
     pub(super) can_go_back: bool,
     /// The bar above the pages is about this version.
     pub(super) is_marked: bool,
-    /// The next click is to write about something, so the page doesn't get it.
-    pub(super) picks: bool,
+    /// Not null when the next click is to pick something, so the page doesn't get it.
+    pub(super) picks: Option<PickFor>,
+    outline: Option<Place>,
     has_ended: bool,
     is_loading: bool,
     /// The last error on the page.
@@ -218,7 +237,8 @@ impl ShownPage {
             address: SharedString::default(),
             can_go_back: false,
             is_marked: false,
-            picks: false,
+            picks: None,
+            outline: None,
             has_ended: false,
             is_loading: false,
             error: None,
@@ -256,7 +276,8 @@ impl ShownPage {
                 Some(choices) => self.choosing = Some(OpenList::new(pointed.target, choices)),
                 None => cx.emit(Did::Mouse(Gesture::Press(clicks), Some(pointed.target))),
             },
-            News::Picked(element) => cx.emit(Picked(Some(element))),
+            News::Picked(picked) => cx.emit(picked),
+            News::Outlined(place) => self.outline = place.filter(|_| self.picks.is_some()),
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             News::Resized(size) => self.size = size,
@@ -346,6 +367,12 @@ impl ShownPage {
         }
     }
 
+    pub(super) fn pick(&mut self, picks: Option<PickFor>, cx: &mut Context<Self>) {
+        self.picks = picks;
+        self.outline = None;
+        cx.notify();
+    }
+
     pub(super) fn set_width(&mut self, width: Option<usize>, cx: &mut Context<Self>) {
         self.width = width;
         cx.notify();
@@ -369,6 +396,31 @@ impl ShownPage {
                 });
             });
         }));
+    }
+
+    /// Not while it waits for an answer, because the browser doesn't draw then.
+    pub(super) fn can_take_shot(&self) -> bool {
+        self.question.is_none() && !self.has_ended
+    }
+
+    pub(super) fn take_shot(
+        &self,
+        part: ShotPart,
+        sharpness: Sharpness,
+    ) -> impl Future<Output = Result<Option<Shot>, String>> + use<> {
+        self.page.run(move |page| page.take_shot(&part, sharpness))
+    }
+
+    pub(super) fn compare_shots(
+        &self,
+        shots: Arc<Sides<Option<Shot>>>,
+        how: Comparison,
+        texts: ComparisonTexts,
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + use<> {
+        self.page.run(move |page| {
+            let (before, now) = (shots.before.as_ref(), shots.now.as_ref());
+            page.compare_shots(before, now, &how, &texts)
+        })
     }
 
     pub(super) fn page_width(&self) -> usize {
@@ -399,8 +451,15 @@ impl ShownPage {
         }
         self.choosing = None;
         let (spot, clicks) = (self.spot(event.position), event.click_count);
-        if self.picks {
-            self.do_next(move |page| Some(News::Picked(page.describe(spot))));
+        if let Some(reason) = self.picks {
+            self.do_next(move |page| {
+                Some(News::Picked(match reason {
+                    PickFor::Comment => Picked::Comment(page.describe(spot)),
+                    PickFor::Picture => page
+                        .pick_at(spot)
+                        .map_or(Picked::Nothing, |seen| Picked::Picture(seen.target)),
+                }))
+            });
             return;
         }
         self.is_lost = false;
@@ -508,7 +567,9 @@ impl Render for ShownPage {
                 cx.theme().border
             })
             .overflow_hidden()
-            .when(self.picks, |page| page.cursor(CursorStyle::Crosshair))
+            .when(self.picks.is_some(), |page| {
+                page.cursor(CursorStyle::Crosshair)
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
@@ -529,6 +590,7 @@ impl Render for ShownPage {
             .on_key_down(cx.listener(Self::press_key))
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
+            .children(self.show_outline(cx))
             .children(self.show_pointer(cx))
             .children(self.show_choices(cx))
             .children(self.show_state(cx))

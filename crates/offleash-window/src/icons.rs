@@ -8,6 +8,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 icon_assets!(
     ExtraIcons,
     [
+        Camera,
         Columns2,
         ExternalLink,
         MessageSquareText,

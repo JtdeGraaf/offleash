@@ -250,6 +250,10 @@ impl LivePage {
         }
     }
 
+    pub(super) fn browser(&self) -> &Connection {
+        &self.browser
+    }
+
     pub(super) fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
         self.browser.ask(Some(&self.session), method, params)
     }
@@ -270,6 +274,7 @@ impl Answerer {
 
 fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
     let mut own_page = None;
+    let mut own_context = Value::Null;
     move |browser, event| {
         let Some(Event {
             session,
@@ -323,7 +328,13 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
             }
             "Target.targetCreated" if params["targetInfo"]["type"] == "page" => {
                 let page = &params["targetInfo"]["targetId"];
-                if own_page.get_or_insert_with(|| page.clone()) != page {
+                let context = &params["targetInfo"]["browserContextId"];
+                if own_page.is_none() {
+                    own_context = context.clone();
+                }
+                // One in another context is ours, to draw something.
+                let is_of_page = own_context == *context;
+                if own_page.get_or_insert_with(|| page.clone()) != page && is_of_page {
                     browser.tell("", "Target.closeTarget", json!({ "targetId": page }));
                 }
             }
@@ -348,6 +359,14 @@ mod tests {
     use crate::running::programs::find_first;
     use crate::settings::SettingsFile;
     use crate::web_apps::elements::{Gesture, Target};
+    use crate::web_apps::shots::{
+        Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart,
+    };
+
+    const SHARP: Sharpness = Sharpness {
+        wanted: 2.,
+        longest_side: 12_000.,
+    };
 
     const PAGE: &str = "<title>none</title><style>body { margin: 0 } button, input { position: absolute; left: 0; width: 200px; height: 50px }</style>\
         <button onclick='document.title += \" clicked\"'>Click</button>\
@@ -581,6 +600,12 @@ mod tests {
         assert_eq!(at(20.), "<button>Click");
         assert_eq!(at(120.), "<input>");
         assert_eq!(at(210.), "<a href=\"/second\">Second page");
+
+        // What only catches clicks is not what the user means.
+        opened.find("document.body.insertAdjacentHTML('beforeend', '<div style=\"position: fixed; inset: 0\"></div>')");
+        assert_eq!(at(20.), "<button>Click");
+        let place = opened.page.pick_at(Spot { x: 20., y: 120. }).unwrap().place;
+        assert_eq!((place.y, place.width, place.height), (100., 200., 50.));
     }
 
     #[test]
@@ -851,6 +876,94 @@ mod tests {
         old.do_in_both(&new, Gesture::Scroll(0., 120.), part)
             .unwrap();
         new.wait_for("part.scrollTop", 120);
+    }
+
+    fn texts() -> ComparisonTexts {
+        ComparisonTexts {
+            before: "Before".to_owned(),
+            now: "Now".to_owned(),
+            missing: "Not here".to_owned(),
+        }
+    }
+
+    /// In pixels of the picture.
+    fn png_size(picture: &[u8]) -> (u32, u32) {
+        let number = |from: usize| u32::from_be_bytes(picture[from..from + 4].try_into().unwrap());
+        (number(16), number(20))
+    }
+
+    #[test]
+    fn a_shot_is_sharp_and_leaves_the_page_as_it_is() {
+        let opened = Opened::new();
+        opened
+            .find("times = 0; onresize = () => times++; onscroll = () => times++; scrollTo(0, 50)");
+        opened.wait_for("times", 1);
+        let size = |part: &ShotPart| {
+            let shot = opened.page.take_shot(part, SHARP).unwrap().unwrap();
+            png_size(&STANDARD.decode(shot.picture()).unwrap())
+        };
+
+        // Without the scroll bar.
+        assert_eq!(size(&ShotPart::Visible), (1568, 1200));
+        let button = opened
+            .page
+            .point_at(opened.spot_of("document.querySelector('input')"));
+        assert_eq!(size(&ShotPart::Element(button.unwrap())), (400, 100));
+
+        thread::sleep(Duration::from_millis(300));
+        opened.wait_for(
+            "[times, scrollY, innerWidth, innerHeight].join()",
+            "1,50,800,600",
+        );
+
+        // Also what is not on screen.
+        let (width, height) = size(&ShotPart::Whole);
+        assert!(width == 1568 && height > 10_000, "{width} x {height}");
+        let small = Sharpness {
+            wanted: 2.,
+            longest_side: 2000.,
+        };
+        let small = opened
+            .page
+            .take_shot(&ShotPart::Whole, small)
+            .unwrap()
+            .unwrap();
+        assert_eq!(png_size(&STANDARD.decode(small.picture()).unwrap()).1, 2000);
+    }
+
+    #[test]
+    fn both_versions_are_drawn_in_one_picture() {
+        let opened = Opened::new();
+        let shot = opened.page.take_shot(&ShotPart::Visible, SHARP).unwrap();
+        let draw = |kind, before: Option<&Shot>| {
+            let how = Comparison {
+                kind,
+                strength: 0.5,
+                sharpness: SHARP,
+            };
+            let picture = opened
+                .page
+                .compare_shots(before, shot.as_ref(), &how, &texts());
+            png_size(&picture.unwrap())
+        };
+
+        // The titles, and room around it.
+        let (wide, low) = draw(ComparisonKind::SideBySide, shot.as_ref());
+        assert!(wide > 3200 && low < 1400, "{wide} x {low}");
+        let (narrow, high) = draw(ComparisonKind::Stacked, shot.as_ref());
+        assert!(narrow < 1800 && high > 2400, "{narrow} x {high}");
+        for kind in [
+            ComparisonKind::Slider,
+            ComparisonKind::Overlay,
+            ComparisonKind::Difference,
+        ] {
+            assert_eq!(draw(kind, shot.as_ref()), (narrow, low));
+        }
+        assert!(draw(ComparisonKind::Slider, None).0 > 1600);
+
+        // What draws it is no page of the app.
+        opened.wait_for("location.pathname", "/");
+        opened.wait_for("document.title", "none");
     }
 
     #[test]
