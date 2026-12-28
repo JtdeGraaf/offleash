@@ -5,6 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _, assets, div, px};
+use offleash_core::page_requests::SeenPage;
+use offleash_core::settings::WebApp;
+use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::elements::{Gesture, Target};
 use offleash_core::web_apps::live::{Input, Spot};
 use rust_i18n::t;
@@ -109,6 +112,43 @@ impl ShownPage {
     pub(in crate::web_pages) fn hide_pointer(&mut self, cx: &mut Context<Self>) {
         if self.pointer.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// What an agent does here. The user sees where.
+    pub(in crate::web_pages) fn act(
+        &self,
+        action: Action,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        let is_waiting = self.question.is_some();
+        let news = self.news.clone();
+        self.page.run(move |page| {
+            if is_waiting {
+                return Err("the page waits until the user answers its question".to_owned());
+            }
+            if let Some((gesture, spot)) = page.act(&action)? {
+                // The page can be closed by now.
+                let _ = news.try_send(News::Followed(gesture, Some(spot)));
+            }
+            Ok(())
+        })
+    }
+
+    /// Null while the page waits for an answer of the user, because nothing can be read then.
+    pub(in crate::web_pages) fn read_text(
+        &self,
+        most_letters: usize,
+    ) -> Option<impl Future<Output = String> + use<>> {
+        let can_read = self.question.is_none() && !self.has_ended;
+        can_read.then(|| self.page.run(move |page| page.read_text(most_letters)))
+    }
+
+    pub(in crate::web_pages) fn describe_for_agent(&self, app: &WebApp, text: String) -> SeenPage {
+        SeenPage {
+            address: app.page_at(&self.address).to_owned(),
+            text,
+            error: self.error.as_ref().map(ToString::to_string),
+            question: self.question.as_ref().map(|one| one.text.clone()),
         }
     }
 

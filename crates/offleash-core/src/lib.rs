@@ -34,6 +34,7 @@ pub mod next_step;
 pub mod open_tabs;
 pub mod origin;
 pub mod outline;
+pub mod page_requests;
 mod patch;
 pub mod platform;
 pub mod previews;

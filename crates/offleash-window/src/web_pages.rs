@@ -26,13 +26,15 @@ use offleash_core::web_apps::{
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
-use crate::web_pages::app_list::{SavedApps, SetUp};
+use crate::web_pages::app_list::{SavedApps, SetUp, TestEnded};
 use crate::web_pages::following::Following;
 use crate::web_pages::pictures::{PageWork, Shown};
+use crate::web_pages::using::agents::Asked;
 use crate::web_pages::using::{ShowNewCode, UsedPages};
 
 pub use crate::web_pages::app_list::{ListedApps, WebAppList};
 pub use crate::web_pages::live_page::bind_keys;
+pub use crate::web_pages::using::agents::AgentShows;
 
 /// All reviews share them, because two of them can't use the same copy at the same time.
 struct SharedWebApps(Rc<BackgroundStore<WebApps>>);
@@ -78,6 +80,7 @@ pub struct WebPages {
     shown: Shown,
     /// Null while the user only looks.
     used: Option<UsedPages>,
+    asked: Asked,
     on_comment: Box<OnComment>,
 }
 
@@ -130,8 +133,10 @@ impl WebPages {
             wanted_after_yes: None,
             shown: Shown::Nothing,
             used: None,
+            asked: Asked::default(),
             on_comment: Box::new(on_comment),
         };
+        pages.listen_to_agents(cx);
         pages.find_apps(cx);
         pages
     }
@@ -180,6 +185,8 @@ impl WebPages {
             cx.notify();
         })
         .detach();
+        cx.subscribe(&list, |pages, _, _: &TestEnded, cx| pages.tell_tested(cx))
+            .detach();
         self.setting_up = Some(list);
         cx.notify();
     }
@@ -227,6 +234,7 @@ impl WebPages {
         }
         self.used = None;
         self.following = None;
+        self.tell_stopped();
         cx.notify();
     }
 }
@@ -251,7 +259,7 @@ impl Render for WebPages {
                 pages.use_page(page, window, cx);
             });
         }
-        if let Some(used) = &self.used {
+        if let (Some(used), None) = (&self.used, &self.setting_up) {
             return self.show_used(used, cx).into_any_element();
         }
         div()

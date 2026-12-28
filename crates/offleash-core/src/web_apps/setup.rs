@@ -104,6 +104,20 @@ impl WrittenApp {
     }
 }
 
+/// An agent doesn't know the values of the user, so those that it left out stay. The browser is up to the user.
+pub fn with_own_values(mut proposed: WebApp, own: Option<&WebApp>) -> WebApp {
+    let Some(own) = own else {
+        proposed.browser.clear();
+        return proposed;
+    };
+    proposed.browser.clone_from(&own.browser);
+    for (name, value) in &own.environment {
+        let kept = proposed.environment.entry(name.clone());
+        kept.or_insert_with(|| value.clone());
+    }
+    proposed
+}
+
 /// Whether the app can be started like this.
 pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
     if !app.repository.is_dir() {
@@ -228,6 +242,22 @@ mod tests {
         assert_eq!(open, SetupProblem::OpenQuote("sh -c 'yarn".to_owned()));
         let no_value = problem_with(|app| app.environment = "KEY".to_owned());
         assert_eq!(no_value, SetupProblem::NoValue("KEY".to_owned()));
+    }
+
+    #[test]
+    fn an_agent_does_not_take_away_the_values_of_the_user() {
+        let repository = TempDir::new().unwrap();
+        let mut own = written(&repository).read().unwrap();
+        own.browser = "chrome".to_owned();
+        let mut proposed = own.clone();
+        proposed.browser = "other".to_owned();
+        proposed.environment = [("API".to_owned(), "http://new".to_owned())].into();
+
+        let merged = with_own_values(proposed.clone(), Some(&own));
+        assert_eq!(merged.browser, "chrome");
+        assert_eq!(merged.environment["API"], "http://new");
+        assert_eq!(merged.environment["KEY"], "secret");
+        assert_eq!(with_own_values(proposed, None).browser, "");
     }
 
     #[test]

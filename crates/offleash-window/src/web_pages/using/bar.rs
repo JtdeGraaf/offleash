@@ -131,7 +131,10 @@ impl WebPages {
         let fit = (t!("pages.fit").to_string(), None);
         let widths: Vec<_> = [fit].into_iter().chain(widths).collect();
         let shown = widths.iter().find(|(_, width)| width.as_ref() == chosen);
-        let shown = shown.map_or_else(String::new, |(text, _)| text.clone());
+        let shown = shown.map(|(text, _)| text.clone());
+        // An agent can ask for any width.
+        let shown = shown.or_else(|| chosen.map(|width| width.width.to_string()));
+        let shown = shown.unwrap_or_default();
         let (chosen, pages) = (chosen.cloned(), cx.weak_entity());
         let button = Button::new("page width").outline().xsmall().label(shown);
         let choose = button

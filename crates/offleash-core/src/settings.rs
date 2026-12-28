@@ -277,6 +277,8 @@ pub struct WebSettings {
     pub longest_install_seconds: u64,
     /// Of what the programs say, while the user waits for the pages.
     pub shown_log_lines: usize,
+    /// In letters, of what an agent gets to read of a page.
+    pub longest_page_text: usize,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,

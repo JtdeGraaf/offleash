@@ -53,7 +53,19 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - With `isOn` you turn one off. You can also add your own program there.
 
 **Pages of a web app:** Offleash can start the old and the new version of a React app, or another web app, and show their pages
-next to each other. Tell it once how your app starts, in the settings file:
+next to each other. A review of web code has "Pages" at the top of the list on the left. There you tell it once how your app
+starts, or let your agent do that: "Set up this app in Offleash".
+
+- The gear has "Web apps", with all of them: add, change, remove and test one. "Test" installs, builds and starts the app, and
+  opens its first page. When something fails, you see at which step, with what the program said.
+- What an agent fills in waits until you read the commands and save it. Nothing runs before. An agent only gets the names in
+  "Environment", never the values.
+- "Build" is for an app that needs other packages of the same repository. It runs after installing, and again after a change in
+  the files you name.
+- You can choose a browser for each app.
+- A change counts right away, without a restart.
+
+All of it is in the settings file too:
 
 ```json
 "rendering": {
@@ -63,6 +75,9 @@ next to each other. Tell it once how your app starts, in the settings file:
       "folder": "frontend",
       "install": ["npm", "install"],
       "installWhenChanged": ["package.json", "package-lock.json"],
+      "build": ["npm", "run", "build:shared"],
+      "buildWhenChanged": ["packages/shared/**"],
+      "builtFolders": ["dist"],
       "start": ["npx", "vite", "--port", "{port}", "--strictPort"],
       "environment": { "VITE_API_URL": "https://dev.example.com" },
       "address": "http://localhost:5173",
@@ -74,7 +89,8 @@ next to each other. Tell it once how your app starts, in the settings file:
 
 - `address` is where you normally open the app. Both versions have that address in the browser, so a sign-in and a backend for
   development keep working. Your own app can run at the same time.
-- The start page of a review then has "Pages". Click the link, and say yes to running the code.
+- Open "Pages" in a review, and say yes to running the code. You see each step for both versions, with its time and what the
+  program says, and you can stop it.
 - The whole page is compared, up to 12000 pixels down (`rendering.web.comparedHeight`). When the first change is further down,
   the pictures start there. What changed in a small box that scrolls is not seen.
 - A page that looks the same as before is one line. When the app went to another page, such as to sign in, or the page has an error,
@@ -102,9 +118,12 @@ next to each other. Tell it once how your app starts, in the settings file:
 - When a browser doesn't answer, the next one is used, and the pages say so. The gear has a choice of browser. What a browser said
   is in `web`, in the data folder, in the files that end in `.log`.
 - File uploads, date and colour pickers, and the right mouse button don't work in these pages.
-- For pages behind a sign-in, click "Sign in to the app" beside the title "Pages". A browser window opens. Sign in, and close it. The browser remembers
+- For pages behind a sign-in, click "Sign in" beside the title "Pages". When a page asks for it, Offleash says so. A browser window opens. Sign in, and close it. The browser remembers
   you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through
   Offleash, and the browser forgets it afterwards. An app that forgets you when the browser closes can't be shown signed in.
+- Ask your agent to show a page, and it opens there, before and now. It can also click, type and scroll in both, take a picture
+  of them, and close them. You see what it does. Before the first time you still have to say yes yourself. Its pictures are in
+  `agent-pictures`, in the data folder, for a day.
 - Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
 - Both versions use the same backend. When the API changed, the old page can show an error.
 - The first time takes longer, because packages are installed for both versions. They stay in the folder `web` beside the
@@ -161,6 +180,10 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
+| `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
+| `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
+| `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |
+| `take_picture_of_pages` | Saves a picture of both versions next to each other |
 
 A hook is a command that Claude Code runs at a fixed moment:
 

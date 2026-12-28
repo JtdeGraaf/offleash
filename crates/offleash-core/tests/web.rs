@@ -15,6 +15,7 @@ use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{Settings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
+use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::live::{Listener, LiveEvent};
 use offleash_core::web_apps::{
     AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
@@ -413,6 +414,54 @@ fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
 
     let pages = render(&mut apps, root, &settings, allowed).unwrap();
     assert!(matches!(pages, PagesAnswer::Rendered(pages) if pages.len() == 2));
+}
+
+#[test]
+fn an_agent_uses_a_page_by_the_text_on_it() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let page = "<button onclick=\"told.textContent = 'Hi ' + who.value + ' from ' + city.value\">Greet</button>\
+        <button onclick=\"confirm('Sure?')\">Delete</button>\
+        <label>Name <input id=who></label><select aria-label=City id=city><option>Oslo<option>Rome</select>\
+        <button>Same</button><button>Same</button><p id=told></p>";
+    fs::write(root.join("web/page.txt"), page).unwrap();
+    let settings = settings_with(&app_in(root));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let listeners: Sides<Listener> = Sides {
+        before: Box::new(|_| {}),
+        now: Box::new(|_| {}),
+    };
+    let review = app_in_review(UsedBy(1), root, &settings, Some(Trust::NotGiven));
+    let asked = AskedPage {
+        page: "/".to_owned(),
+        sharpness: 1.,
+    };
+    let opened = apps.open_live(review, &asked, listeners).unwrap();
+    let LiveAnswer::Opened(Sides { now: Some(now), .. }) = opened else {
+        panic!("it opens");
+    };
+
+    let on = |name: &str| name.to_owned();
+    now.act(&Action::Click { on: on("Name") }).unwrap();
+    now.act(&Action::Type("Ada".to_owned())).unwrap();
+    let choose = |option: &str| Action::Choose {
+        on: on("city"),
+        option: on(option),
+    };
+    now.act(&choose("Rome")).unwrap();
+    assert!(now.act(&choose("Paris")).is_err());
+    let clicked = now.act(&Action::Click { on: on("greet") }).unwrap();
+    assert!(clicked.is_some());
+    assert!(now.read_text(1000).contains("Hi Ada from Rome"));
+    assert_eq!(now.read_text(3).chars().count(), 4);
+
+    let problem = now.act(&Action::Click { on: on("Same") }).unwrap_err();
+    assert!(problem.contains("2 of"), "{problem}");
+    let problem = now.act(&Action::Click { on: on("Nothing") }).unwrap_err();
+    assert!(problem.contains("no \"Nothing\""), "{problem}");
+    now.act(&Action::Click { on: on("#told") }).unwrap();
+    drop(turn);
 }
 
 #[test]

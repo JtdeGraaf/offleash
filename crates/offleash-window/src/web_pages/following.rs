@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
-    Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
+    App, Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
 };
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::WebApp;
@@ -74,6 +74,12 @@ impl Following {
                 cx.background_executor().timer(TIME_BETWEEN_LOOKS).await;
             }
         });
+    }
+
+    /// How far it is right now.
+    pub(super) fn look(&self, cx: &App) -> Task<Sides<Option<Followed>>> {
+        let (working, most_lines) = (self.working.clone(), self.most_lines);
+        run_in_background(cx, move || look_at(&working, most_lines))
     }
 
     /// The step that failed stays, with what was said last.

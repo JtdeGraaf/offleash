@@ -1,5 +1,6 @@
 //! Lets the user use a page of a web app, before and now, instead of looking at its picture.
 
+pub(super) mod agents;
 mod bar;
 mod picture;
 
@@ -116,6 +117,8 @@ impl WebPages {
         let Some(app) = self.ask_app(cx) else {
             return;
         };
+        // It would lie over the page.
+        self.setting_up = None;
         // One that still opens isn't wanted any more.
         if let Some(UsedPages::Opening { working, .. }) = &self.used {
             working.cancel();
@@ -174,6 +177,7 @@ impl WebPages {
                     Err(RunningError::Cancelled) => None,
                     Err(error) => Some(UsedPages::Problem(error.text().into())),
                 };
+                pages.tell_opened(cx);
                 cx.notify();
             });
         });
@@ -275,6 +279,16 @@ impl WebPages {
 
     /// In both versions, to compare them.
     fn go_to_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_in_both(page, cx);
+        if let Some(UsedPages::Open(open)) = &self.used
+            && let Some(shown) = open.marked_page()
+        {
+            shown.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// The keys stay where the user uses them.
+    fn go_to_in_both(&mut self, page: &str, cx: &Context<Self>) {
         let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
             return;
         };
@@ -282,9 +296,6 @@ impl WebPages {
         open.filled_in = SharedString::default();
         for (_, shown) in open.all() {
             shown.read(cx).go_to(app.address_of(page));
-        }
-        if let Some(shown) = open.marked_page() {
-            shown.focus_handle(cx).focus(window, cx);
         }
     }
 

@@ -184,6 +184,46 @@
       if (mayScroll && !target.isPlain) element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return spotIn(element, target.inside)
     },
+    // What an agent calls by the text on it. More than one is no answer, because the wrong button can delete something.
+    findNamed(name) {
+      const wanted = name.trim().toLowerCase()
+      const namesOf = (element) => [
+        textOf(element), labelOf(element), element.getAttribute('aria-label'), element.getAttribute('placeholder'),
+        element.getAttribute('title'), element.getAttribute('name'), ['button', 'submit', 'reset'].includes(element.type) ? element.value : '',
+      ].filter(Boolean).map((one) => one.trim().toLowerCase())
+      const shown = (selector) => [...document.querySelectorAll(selector)].filter(isShown)
+      const isInner = (element, _, all) => !all.some((other) => other !== element && element.contains(other))
+      const bySelector = () => {
+        try {
+          return shown(name)
+        } catch {
+          return []
+        }
+      }
+      const tries = [
+        () => shown(canBeUsed).filter((element) => namesOf(element).includes(wanted)).filter(isInner),
+        () => shown('body *').filter((element) => textOf(element).toLowerCase() === wanted).filter(isInner),
+        () => shown(canBeUsed).filter((element) => namesOf(element).some((one) => one.includes(wanted))).filter(isInner),
+        bySelector,
+      ]
+      let found = []
+      for (const look of tries) {
+        found = look()
+        if (found.length) break
+      }
+      if (found.length !== 1) return { count: found.length, pointed: null }
+      const [element] = found
+      element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      const { left, top, width, height } = element.getBoundingClientRect()
+      return { count: 1, pointed: { target: targetAt(element, left + width / 2, top + height / 2), choices: choicesOf(element) } }
+    },
+    // Null while the page is loading.
+    readText(mostLetters) {
+      if (document.readyState !== 'complete') return null
+      const text = (document.body?.innerText ?? '').trim()
+      return text.length > mostLetters ? `${text.slice(0, mostLetters)}…` : text
+    },
+    middle: () => ({ x: innerWidth / 2, y: innerHeight / 2 }),
     pickAt(x, y) {
       const element = seenAt(x, y)
       if (!element) return null

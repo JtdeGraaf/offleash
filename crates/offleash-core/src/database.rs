@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 22] = [
+const STEPS: [&str; 23] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -34,6 +34,7 @@ const STEPS: [&str; 22] = [
     include_str!("../database/20-summaries.sql"),
     include_str!("../database/21-pages.sql"),
     include_str!("../database/22-groups-of-a-branch.sql"),
+    include_str!("../database/23-page-requests.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -178,6 +179,7 @@ mod tests {
         "06368d293cc8b02a",
         "b3a61a4b42457eef",
         "5b6b7040342a6a70",
+        "0f82faac3695abf3",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.

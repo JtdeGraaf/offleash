@@ -1,5 +1,7 @@
 //! The MCP server. An AI tool starts it as its own process, so it also works while the window is closed.
 
+mod pages;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -510,7 +512,7 @@ impl OffleashTools {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = (Self::tool_router() + Self::pages_router()))]
 impl ServerHandler for OffleashTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

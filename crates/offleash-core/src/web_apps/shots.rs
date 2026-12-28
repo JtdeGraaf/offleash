@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -80,6 +81,9 @@ impl Shot {
     }
 }
 
+/// Of pictures for agents.
+const LONGEST_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// How to show two versions in one picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +132,24 @@ pub fn pictures_folder() -> PathBuf {
 
 pub fn save_picture(file: &Path, picture: &[u8]) -> io::Result<()> {
     fs::write(file, picture)
+}
+
+/// The last ones stay for a day, so the agent can still look at them.
+pub fn save_picture_for_agent(data_folder: &Path, picture: &[u8]) -> io::Result<PathBuf> {
+    let folder = data_folder.join("agent-pictures");
+    fs::create_dir_all(&folder)?;
+    for file in fs::read_dir(&folder)?.flatten() {
+        let changed = file.metadata().and_then(|about| about.modified());
+        let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+        if age.is_some_and(|age| age > LONGEST_KEPT) {
+            // Another program can have it open. It goes the next time.
+            let _ = fs::remove_file(file.path());
+        }
+    }
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    let file = folder.join(format!("{}.png", time.unwrap_or_default().as_millis()));
+    save_picture(&file, picture)?;
+    Ok(file)
 }
 
 impl LivePage {

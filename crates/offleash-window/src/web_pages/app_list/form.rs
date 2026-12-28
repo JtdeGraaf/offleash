@@ -116,6 +116,8 @@ impl Field {
 pub(super) struct AppForm {
     /// The app that this one takes the place of. Null for a new one.
     pub(super) replaced: Option<(PathBuf, String)>,
+    /// What an agent filled in. Null when the user does it.
+    pub(super) proposal: Option<WebApp>,
     fields: Vec<(Field, Entity<InputState>)>,
     environment: Entity<TextareaState>,
     /// As the settings write it. Empty for the same as the others.
@@ -127,6 +129,7 @@ impl AppForm {
     pub(super) fn new(
         mut written: WrittenApp,
         replaced: Option<&WebApp>,
+        proposal: Option<WebApp>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -151,6 +154,7 @@ impl AppForm {
         }
         Self {
             replaced: replaced.map(|app| (app.repository.clone(), app.folder.clone())),
+            proposal,
             fields: fields.into(),
             environment,
             browser: written.browser,
@@ -168,6 +172,12 @@ impl AppForm {
             *field.of(&mut written) = input.read(cx).value().to_string();
         }
         written
+    }
+
+    /// A new one that the user did not start with.
+    pub(super) fn is_untouched(&self, cx: &App) -> bool {
+        let is_new = self.replaced.is_none() && self.proposal.is_none();
+        is_new && self.written(cx).start.is_empty()
     }
 
     pub(super) fn tell(&mut self, problem: SharedString) {

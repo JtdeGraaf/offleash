@@ -42,7 +42,7 @@ use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
-use crate::web_pages::{NotOpened, WebPages};
+use crate::web_pages::{AgentShows, NotOpened, WebPages};
 
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
@@ -110,6 +110,10 @@ pub enum LoadedEvent {
     /// Without a name it is the code in the worktree itself.
     BranchChosen(Option<String>, Option<ShownPlace>),
     NextReviewWanted,
+    /// Whether the user was reading in Offleash.
+    AgentShowsPages {
+        is_reading: bool,
+    },
 }
 
 impl EventEmitter<LoadedEvent> for LoadedReview {}
@@ -257,6 +261,15 @@ impl LoadedReview {
         .detach();
         cx.subscribe(&pages, |review, _, NotOpened(reason), cx| {
             review.notify_about(reason.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&pages, |review, _, shows: &AgentShows, cx| {
+            let is_reading = shows.is_reading;
+            // Another page would take the keys away.
+            if !(is_reading && review.comments.read(cx).is_writing(cx)) {
+                review.show_web_pages(cx);
+            }
+            cx.emit(LoadedEvent::AgentShowsPages { is_reading });
         })
         .detach();
         pages

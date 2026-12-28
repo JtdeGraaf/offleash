@@ -35,7 +35,7 @@ use crate::review::{
 use crate::setup::{RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
-use crate::web_pages::{ListedApps, WebAppList};
+use crate::web_pages::{AgentShows, ListedApps, WebAppList};
 
 actions!(
     shell,
@@ -366,6 +366,23 @@ impl Shell {
         .detach();
         cx.subscribe(&review, |shell, _, _: &NextReviewWanted, cx| {
             shell.show_next_for_user(cx);
+        })
+        .detach();
+        cx.subscribe(&review, |shell, review, shows: &AgentShows, cx| {
+            let shown = shell.tabs.shown();
+            let Some(index) = shell.tabs.find(|open| open.review == review) else {
+                return;
+            };
+            if shown == Some(index) {
+                return;
+            }
+            // What the user reads stays, just as when an agent opens a review.
+            if shows.is_reading && shown.is_some() {
+                shell.tabs.mark_unseen(index);
+                cx.notify();
+            } else {
+                shell.show_review(index, cx);
+            }
         })
         .detach();
         cx.subscribe(&review, |shell, review, moved: &WorktreeMoved, cx| {

@@ -171,6 +171,7 @@
       "longestSignInSeconds": 900,
       "longestInstallSeconds": 600,
       "shownLogLines": 10,
+      "longestPageText": 4000,
       "keptFolders": ["node_modules"],
       "apps": []
     }

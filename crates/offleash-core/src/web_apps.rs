@@ -2,6 +2,7 @@
 //!
 //! The browser finds both at the address the app normally has, because a sign-in and a backend often only accept that one.
 
+pub mod acting;
 mod browser;
 mod compare;
 mod connection;
@@ -83,6 +84,17 @@ impl WebApp {
         self.has_file(path) && settings.page_code.is_match(path)
     }
 
+    /// Values of the environment can be secrets, and agents never see them. Short ones are no secrets, and would make the
+    /// text unreadable.
+    pub fn hide_values(&self, text: &str) -> String {
+        let is_long = |value: &&String| value.len() > SHORTEST_SECRET && !value.contains("{port}");
+        let mut secrets: Vec<&String> = self.environment.values().filter(is_long).collect();
+        // One can be a part of another one.
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        let hide = |text: String, secret: &&String| text.replace(secret.as_str(), "…");
+        secrets.iter().fold(text.to_owned(), hide)
+    }
+
     fn has_file(&self, path: &str) -> bool {
         Path::new(path).starts_with(&self.folder)
     }
@@ -159,6 +171,9 @@ pub struct Followed {
     /// Empty when no program said anything.
     pub said: String,
 }
+
+/// In letters.
+const SHORTEST_SECRET: usize = 3;
 
 /// No review has this number.
 const TESTER: UsedBy = UsedBy(u64::MAX);
@@ -395,12 +410,7 @@ impl WebApps {
             Side::New => "now",
         };
         let version = RunningVersion::new(side, self.folder_of(app).join(name));
-        let mut said = Log(&version.log_file()).read_end(most_lines);
-        // An agent can read it too.
-        for secret in app.environment.values().filter(|value| value.len() > 3) {
-            said = said.replace(secret, "…");
-        }
-        said
+        app.hide_values(&Log(&version.log_file()).read_end(most_lines))
     }
 
     /// Null when the first browser of the settings works.
@@ -423,6 +433,15 @@ impl WebApps {
             Some(app) => app.versions.follow(asked, review.code),
             None => Ok(()),
         }
+    }
+
+    /// What the user has to say yes to, before this can run.
+    pub fn missing_trust(&self, review: AppInReview) -> Result<Option<Trust>, RunningError> {
+        Ok(find_missing_trust(
+            review.code,
+            &self.data_folder,
+            review.allowed,
+        )?)
     }
 
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never

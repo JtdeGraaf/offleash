@@ -20,10 +20,12 @@ use offleash_core::comments::{
 };
 use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::page_requests::{OpenPages, PageRequest, PageRequests};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
+use offleash_core::web_apps::repository_of;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
 use serde_json::json;
@@ -1658,6 +1660,94 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
     program.wait_until("the app", |_| apps().len() == 1);
     assert_eq!(apps()[0].start.last().unwrap(), "{port}");
     program.wait_until("the pages", |program| program.shows("make pages"));
+}
+
+#[gpui_kit::test]
+fn a_setup_of_an_agent_is_only_saved_by_the_user(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let folder = program.data.path().to_owned();
+    let settings = SettingsFile::in_folder(&folder);
+    let apps = || run_slow_work(|| settings.read().unwrap().rendering.web.apps);
+    let proposals = || {
+        run_slow_work(|| {
+            PageRequests::open(&folder)
+                .unwrap()
+                .proposals()
+                .unwrap()
+                .len()
+        })
+    };
+    let propose = |start: &str| {
+        let app = json!({
+            "repository": run_slow_work(|| repository_of(worktree.path()).unwrap()), "folder": "", "install": [],
+            "installWhenChanged": [], "start": [start, "{port}"], "environment": {},
+            "address": "http://localhost:5173", "pages": ["/"],
+        });
+        run_slow_work(|| {
+            let requests = PageRequests::open(&folder).unwrap();
+            requests
+                .propose(&serde_json::from_value(app).unwrap())
+                .unwrap();
+            requests
+                .ask(&key_of(&worktree), &PageRequest::ShowProposal)
+                .unwrap();
+        });
+    };
+    let shows =
+        |id| move |window: &mut Window, _: &mut App| window.try_find((id, 0usize)).is_some();
+
+    propose("bad");
+    program.wait_for("the proposal", shows("decline proposal"));
+    assert!(apps().is_empty());
+    program.click(("decline proposal", 0usize));
+    program.wait_until("no proposal", |_| proposals() == 0);
+    assert!(apps().is_empty());
+
+    propose("npm");
+    program.wait_for("another proposal", shows("save proposal"));
+    assert!(apps().is_empty());
+    program.click(("save proposal", 0usize));
+    program.wait_until("the app", |_| apps().len() == 1);
+    assert_eq!(apps()[0].start, ["npm", "{port}"]);
+    program.wait_until("no proposal any more", |_| proposals() == 0);
+}
+
+#[gpui_kit::test]
+fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"], "environment": {},
+        "address": "data:text/html,shop", "pages": ["/"],
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    let requests = run_slow_work(|| PageRequests::open(program.data.path()).unwrap());
+    let mut ask = |request: PageRequest| {
+        let id = run_slow_work(|| requests.ask(&key_of(&worktree), &request).unwrap());
+        let mut answer = None;
+        program.wait_until("the answer", |_| {
+            answer = run_slow_work(|| requests.take_answer(id).unwrap());
+            answer.is_some()
+        });
+        answer.unwrap()
+    };
+
+    assert!(ask(PageRequest::Look).contains("not open"));
+    for request in [
+        PageRequest::Test(String::new()),
+        PageRequest::Open(OpenPages::default()),
+    ] {
+        let answer = ask(request);
+        assert!(answer.contains("has to allow"), "{answer}");
+    }
+    assert!(ask(PageRequest::Look).contains("has to allow"));
+    // The user sees the question, although the agent asked.
+    assert!(program.shows("render once pages"));
 }
 
 #[gpui_kit::test]

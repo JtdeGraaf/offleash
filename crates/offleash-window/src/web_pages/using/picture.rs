@@ -1,6 +1,7 @@
 //! One picture of both versions as they are now, to show to others.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -16,7 +17,7 @@ use gpui_kit::{
 use offleash_core::web_apps::Sides;
 use offleash_core::web_apps::shots::{
     Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart, pictures_folder,
-    save_picture,
+    save_picture, save_picture_for_agent,
 };
 use rust_i18n::t;
 
@@ -153,6 +154,52 @@ impl WebPages {
         cx: &Context<Self>,
     ) -> impl Future<Output = Result<Option<Shot>, String>> + use<> {
         page.read(cx).take_shot(part.clone(), sharpness)
+    }
+
+    /// Both versions beside each other, in a file for an agent. The user keeps seeing the pages. Null when they can't give
+    /// a picture now.
+    pub(super) fn save_picture_of(
+        &self,
+        part: &ShotPart,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl Future<Output = Result<PathBuf, String>> + use<>> {
+        let sharpness = self.sharpness(window, cx)?;
+        let Some(UsedPages::Open(open)) = &self.used else {
+            return None;
+        };
+        if !open.can_take_picture(cx) {
+            return None;
+        }
+        let take = |page: &Option<Entity<_>>| {
+            let page = page.as_ref()?;
+            Some(Self::take_shot(page, part, sharpness, cx))
+        };
+        let (before, now) = (take(&open.sides.before), take(&open.sides.now));
+        let drawer = open.marked_page()?.clone();
+        let data_folder = self.source.data_folder.clone();
+        let how = Comparison {
+            kind: ComparisonKind::SideBySide,
+            strength: FIRST_STRENGTH,
+            sharpness,
+        };
+        let cx = cx.to_async();
+        Some(async move {
+            let before = match before {
+                Some(before) => before.await?,
+                None => None,
+            };
+            let now = match now {
+                Some(now) => now.await?,
+                None => None,
+            };
+            let shots = Arc::new(Sides { before, now });
+            let drawing = drawer.read_with(&cx, |page, _| page.compare_shots(shots, how, texts()));
+            let picture = drawing.await?;
+            let saving =
+                run_in_background(&cx, move || save_picture_for_agent(&data_folder, &picture));
+            saving.await.map_err(|error| error.to_string())
+        })
     }
 
     /// At least as sharp as the screen. Null when no page is open.

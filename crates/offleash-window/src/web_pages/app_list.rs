@@ -1,6 +1,7 @@
 //! The web apps that the user set up, with the way to add, change and test one.
 
 mod form;
+mod proposals;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, relative,
 };
+use offleash_core::page_requests::PageRequests;
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile, WebApp};
@@ -24,6 +26,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::web_pages::SharedWebApps;
 use crate::web_pages::app_list::form::{AppForm, tell_setup_problem};
+use crate::web_pages::app_list::proposals::forget_proposal;
 use crate::web_pages::following::Following;
 use crate::web_pages::pictures::tell_problem;
 
@@ -50,6 +53,17 @@ fn place_of(app: &WebApp) -> AppPlace {
     (app.repository.clone(), app.folder.clone())
 }
 
+/// Such as `shop/web`.
+fn name_of(app: &WebApp) -> String {
+    let name = app.repository.file_name().unwrap_or_default();
+    let name = name.to_string_lossy();
+    if app.folder.is_empty() {
+        name.into_owned()
+    } else {
+        format!("{name}/{}", app.folder)
+    }
+}
+
 enum Test {
     Busy(Entity<Following>),
     Works(Option<PageProblem>),
@@ -67,13 +81,24 @@ pub(super) struct SetUp;
 
 impl EventEmitter<SetUp> for WebAppList {}
 
+/// Also when the user stopped it.
+pub(super) struct TestEnded;
+
+impl EventEmitter<TestEnded> for WebAppList {}
+
 pub struct WebAppList {
     listed: ListedApps,
+    data_folder: PathBuf,
     settings: SettingsFile,
     running: Rc<BackgroundStore<WebApps>>,
     /// Null until they are read, or when there is a mistake in them.
     read: Option<Settings>,
     browsers: Vec<FoundBrowser>,
+    /// Of agents. The user decides about them.
+    proposals: Vec<WebApp>,
+    /// The folder of the app to test for an agent, as soon as the settings are read.
+    wants_test: Option<String>,
+    last_tested: Option<AppPlace>,
     tests: HashMap<AppPlace, Test>,
     form: Option<AppForm>,
     /// Asks before it goes.
@@ -88,10 +113,14 @@ impl WebAppList {
             .detach();
         let list = Self {
             listed,
+            data_folder: data_folder.to_owned(),
             settings: SettingsFile::in_folder(data_folder),
             running: SharedWebApps::find(data_folder, cx),
             read: None,
             browsers: Vec::new(),
+            proposals: Vec::new(),
+            wants_test: None,
+            last_tested: None,
             tests: HashMap::new(),
             form: None,
             removing: None,
@@ -107,22 +136,26 @@ impl WebAppList {
         change: impl FnOnce(&SettingsFile) -> Result<(), SettingsError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let file = self.settings.clone();
+        let (file, data_folder) = (self.settings.clone(), self.data_folder.clone());
         let changing = run_in_background(cx, move || {
             change(&file)?;
             let settings = file.read()?;
             let browsers = find_browsers(&settings.rendering.web);
-            Ok::<_, SettingsError>((settings, browsers))
+            // The apps can be changed just as well without them.
+            let proposals = PageRequests::open(&data_folder).and_then(|one| one.proposals());
+            Ok::<_, SettingsError>((settings, browsers, proposals.unwrap_or_default()))
         });
         cx.spawn(async move |list, cx| {
             let changed = changing.await;
             // The list can be closed in the meantime.
             let _ = list.update(cx, |list, cx| {
                 match changed {
-                    Ok((settings, browsers)) => {
+                    Ok((settings, browsers, proposals)) => {
                         list.read = Some(settings);
                         list.browsers = browsers;
+                        list.proposals = proposals;
                         list.problem = None;
+                        list.start_wanted_test(cx);
                     }
                     Err(error) => list.problem = Some(error.text().into()),
                 }
@@ -152,7 +185,7 @@ impl WebAppList {
             },
             WrittenApp::from,
         );
-        self.form = Some(AppForm::new(written, app, window, cx));
+        self.form = Some(AppForm::new(written, app, None, window, cx));
         cx.notify();
     }
 
@@ -162,16 +195,32 @@ impl WebAppList {
     }
 
     fn save_form(&mut self, after: AfterSaving, cx: &mut Context<Self>) {
-        let Some(form) = &self.form else {
-            return;
-        };
-        let (written, replaced) = (form.written(cx), form.replaced.clone());
-        let file = self.settings.clone();
+        if let Some(form) = &self.form {
+            let (written, replaced) = (form.written(cx), form.replaced.clone());
+            self.save(written, replaced, form.proposal.clone(), after, cx);
+        }
+    }
+
+    /// `replaced` is null for a new app, and `proposal` when no agent filled it in.
+    fn save(
+        &self,
+        written: WrittenApp,
+        replaced: Option<AppPlace>,
+        proposal: Option<WebApp>,
+        after: AfterSaving,
+        cx: &mut Context<Self>,
+    ) {
+        let saved_proposal = proposal.clone();
+        let (file, data_folder) = (self.settings.clone(), self.data_folder.clone());
         let saving = run_in_background(cx, move || {
             let app = written.read().map_err(|error| tell_setup_problem(&error))?;
             let replaced = replaced.as_ref();
             let replaced = replaced.map(|(repository, folder)| (&**repository, &**folder));
-            file.save_web_app(&app, replaced)
+            let saved = file.save_web_app(&app, replaced);
+            if let (Ok(()), Some(proposal)) = (&saved, &proposal) {
+                forget_proposal(&data_folder, proposal);
+            }
+            saved
                 .and_then(|()| file.read())
                 .map(|settings| (app, settings))
                 .map_err(|error| error.text())
@@ -183,6 +232,8 @@ impl WebAppList {
                     Ok((app, settings)) => {
                         list.read = Some(settings);
                         list.form = None;
+                        list.proposals
+                            .retain(|one| Some(one) != saved_proposal.as_ref());
                         // It was about the app from before.
                         list.tests.remove(&place_of(&app));
                         cx.set_global(SavedApps);
@@ -191,11 +242,10 @@ impl WebAppList {
                             AfterSaving::Test => list.test(app, cx),
                         }
                     }
-                    Err(problem) => {
-                        if let Some(form) = &mut list.form {
-                            form.tell(problem.into());
-                        }
-                    }
+                    Err(problem) => match &mut list.form {
+                        Some(form) => form.tell(problem.into()),
+                        None => list.problem = Some(problem.into()),
+                    },
                 }
                 cx.notify();
             });
@@ -233,6 +283,7 @@ impl WebAppList {
         });
         let busy = Test::Busy(following.clone());
         self.tests.insert(place.clone(), busy);
+        self.last_tested = Some(place.clone());
         let root = match &self.listed {
             ListedApps::All => app.repository.clone(),
             ListedApps::Of { root, .. } => root.clone(),
@@ -265,6 +316,7 @@ impl WebAppList {
                         list.tests.insert(place, failed);
                     }
                 }
+                cx.emit(TestEnded);
                 cx.notify();
             });
         })
@@ -282,11 +334,7 @@ impl WebAppList {
             Some(Test::Works(Some(_))) => (t!("web_apps.works_with_problem"), theme.warning),
             Some(Test::Failed(..)) => (t!("web_apps.failed"), theme.danger),
         };
-        let name = app.repository.file_name().unwrap_or_default();
-        let mut name = name.to_string_lossy().into_owned();
-        if !app.folder.is_empty() {
-            name = format!("{name}/{}", app.folder);
-        }
+        let name = name_of(app);
         let browser = self.browsers.iter().find(|one| one.written == app.browser);
         let browser = browser.map_or_else(
             || match app.browser.as_str() {
@@ -428,8 +476,11 @@ impl Render for WebAppList {
             all.children(rows)
         });
         let form = self.form.as_ref();
+        // The user only has to say yes or no then.
+        let proposals = self.show_proposals(cx);
+        let form = form.filter(|form| proposals.is_empty() || !form.is_untouched(cx));
         let form = form.map(|form| form.show(&self.browsers, cx));
-        let add = self.form.is_none().then(|| {
+        let add = (self.form.is_none() && proposals.is_empty()).then(|| {
             let add = Button::new("add app").outline().small();
             let add = add.label(t!("web_apps.add").to_string());
             let add = add.on_click(cx.listener(|list, _, window, cx| {
@@ -451,6 +502,7 @@ impl Render for WebAppList {
                     .p_4()
                     .child(div().text_base().child(title.to_string()))
                     .children(problem)
+                    .children(proposals)
                     .children(nothing)
                     .children(rows)
                     .children(form)

@@ -968,6 +968,16 @@ progress:
   stopping:
     en: "Stopping…"
 web_apps:
+  proposed:
+    en: "An agent filled in how to run %{name}"
+  proposed_hint:
+    en: "Read this first. After you save it, Offleash runs these commands on your PC to show the pages, and an agent can ask for that. Nothing runs before."
+  proposed_changes:
+    en: "It changes the setup you have. Values that you filled in stay."
+  edit_proposal:
+    en: "Change it first…"
+  decline_proposal:
+    en: "No, forget it"
   title:
     en: "Web apps"
   set_up:

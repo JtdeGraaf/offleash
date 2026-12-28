@@ -1,0 +1,198 @@
+//! Setups that an agent filled in. Nothing of them is saved or runs until the user says so.
+
+use std::path::Path;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{Context, Div, Entity, ParentElement as _, Styled as _, Window, div, rems};
+use offleash_core::page_requests::PageRequests;
+use offleash_core::settings::WebApp;
+use offleash_core::web_apps::setup::{WrittenApp, with_own_values, write_command};
+use rust_i18n::t;
+
+use crate::background::run_in_background;
+use crate::web_pages::app_list::form::AppForm;
+use crate::web_pages::app_list::{
+    AfterSaving, ListedApps, Test, TestEnded, WebAppList, name_of, place_of,
+};
+use crate::web_pages::following::Following;
+use crate::web_pages::using::agents::TestEnd;
+
+const LABEL_WIDTH_REMS: f32 = 13.;
+
+pub(super) fn forget_proposal(data_folder: &Path, proposal: &WebApp) {
+    // The user sees it again then, which does no harm.
+    let _ = PageRequests::open(data_folder).and_then(|one| one.forget_proposal(proposal));
+}
+
+/// Everything that runs or that a command gets, in full. A field shows only a part of a long line.
+fn what_runs(proposal: &WebApp) -> Vec<(String, String)> {
+    let commands = [
+        (t!("web_apps.install"), write_command(&proposal.install)),
+        (t!("web_apps.build"), write_command(&proposal.build)),
+        (t!("web_apps.start"), write_command(&proposal.start)),
+        (t!("web_apps.address"), proposal.address.clone()),
+        (t!("web_apps.folder"), proposal.folder.clone()),
+        (t!("web_apps.pages"), proposal.pages.join(", ")),
+    ];
+    let commands = commands.map(|(name, text)| (name.to_string(), text));
+    let values = proposal.environment.iter().map(|(name, value)| {
+        let text = format!("{name}={value}");
+        (t!("web_apps.environment").to_string(), text)
+    });
+    let all = commands.into_iter().chain(values);
+    all.filter(|(_, text)| !text.is_empty()).collect()
+}
+
+impl WebAppList {
+    /// An agent can have added something.
+    pub(in crate::web_pages) fn read_again(&self, cx: &mut Context<Self>) {
+        self.change_settings(|_| Ok(()), cx);
+    }
+
+    /// Shows the user how it goes, just as when they do it themselves.
+    pub(in crate::web_pages) fn test_when_read(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.wants_test = Some(folder);
+        self.read_again(cx);
+    }
+
+    pub(super) fn start_wanted_test(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.wants_test.take() else {
+            return;
+        };
+        let app = self.apps().find(|app| app.folder == folder).cloned();
+        let Some(app) = app else {
+            cx.emit(TestEnded);
+            return;
+        };
+        let is_busy = matches!(self.tests.get(&place_of(&app)), Some(Test::Busy(_)));
+        if !is_busy {
+            self.test(app, cx);
+        }
+    }
+
+    /// Null when nothing was tested. How it ended is null while it is busy.
+    pub(in crate::web_pages) fn last_test(
+        &self,
+    ) -> Option<(Option<Entity<Following>>, Option<TestEnd>)> {
+        Some(match self.tests.get(self.last_tested.as_ref()?)? {
+            Test::Busy(following) => (Some(following.clone()), None),
+            Test::Works(problem) => (None, Some(TestEnd::Works(problem.clone()))),
+            Test::Failed(reason, following) => {
+                let failed = TestEnd::Failed(reason.to_string());
+                (Some(following.clone()), Some(failed))
+            }
+        })
+    }
+
+    fn own_app_of(&self, proposal: &WebApp) -> Option<&WebApp> {
+        let mut apps = self.apps();
+        apps.find(|app| place_of(app) == place_of(proposal))
+    }
+
+    /// Exactly as the user sees it.
+    fn save_proposal(&self, proposal: WebApp, after: AfterSaving, cx: &mut Context<Self>) {
+        let own = self.own_app_of(&proposal);
+        let written = WrittenApp::from(&with_own_values(proposal.clone(), own));
+        self.save(written, own.map(place_of), Some(proposal), after, cx);
+    }
+
+    fn edit_proposal(&mut self, proposal: WebApp, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.own_app_of(&proposal).cloned();
+        let written = WrittenApp::from(&with_own_values(proposal.clone(), own.as_ref()));
+        let form = AppForm::new(written, own.as_ref(), Some(proposal), window, cx);
+        self.form = Some(form);
+        cx.notify();
+    }
+
+    fn decline(&mut self, proposal: WebApp, cx: &mut Context<Self>) {
+        self.proposals.retain(|one| *one != proposal);
+        let is_open = |form: &AppForm| form.proposal.as_ref() == Some(&proposal);
+        if self.form.as_ref().is_some_and(is_open) {
+            self.form = None;
+        }
+        let data_folder = self.data_folder.clone();
+        run_in_background(cx, move || forget_proposal(&data_folder, &proposal)).detach();
+        cx.notify();
+    }
+
+    pub(super) fn show_proposals(&self, cx: &Context<Self>) -> Vec<Div> {
+        let is_listed = |app: &&WebApp| match &self.listed {
+            ListedApps::All => true,
+            ListedApps::Of { repository, .. } => app.repository == *repository,
+        };
+        // One that the user changes is in the form.
+        let form = self.form.as_ref();
+        let edited = form.and_then(|form| form.proposal.as_ref());
+        let shown = self.proposals.iter().filter(is_listed).enumerate();
+        shown
+            .filter(|(_, proposal)| Some(*proposal) != edited)
+            .map(|(number, proposal)| self.show_proposal(number, proposal, cx))
+            .collect()
+    }
+
+    fn show_proposal(&self, number: usize, proposal: &WebApp, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let quiet = theme.muted_foreground;
+        let rows = what_runs(proposal).into_iter().map(|(name, text)| {
+            let name = div().w(rems(LABEL_WIDTH_REMS)).flex_none().child(name);
+            let text = div().flex_1().min_w_0().whitespace_normal().child(text);
+            let text = text.font_family(theme.mono_font_family.clone());
+            div()
+                .flex()
+                .gap_3()
+                .child(name.text_color(quiet))
+                .child(text)
+        });
+        let changes = self.own_app_of(proposal).map(|_| {
+            let text = div().text_color(theme.warning).whitespace_normal();
+            text.child(t!("web_apps.proposed_changes").to_string())
+        });
+        let save = |after: AfterSaving| {
+            let saved = proposal.clone();
+            cx.listener(move |list: &mut Self, _, _, cx| {
+                list.save_proposal(saved.clone(), after, cx);
+            })
+        };
+        let and_test = Button::new(("save and test proposal", number))
+            .primary()
+            .small()
+            .label(t!("web_apps.save_and_test").to_string())
+            .on_click(save(AfterSaving::Test));
+        let only_save = Button::new(("save proposal", number))
+            .outline()
+            .small()
+            .label(t!("web_apps.save").to_string())
+            .on_click(save(AfterSaving::Nothing));
+        let (edited, declined) = (proposal.clone(), proposal.clone());
+        let edit = Button::new(("edit proposal", number))
+            .outline()
+            .small()
+            .label(t!("web_apps.edit_proposal").to_string())
+            .on_click(cx.listener(move |list, _, window, cx| {
+                list.edit_proposal(edited.clone(), window, cx);
+            }));
+        let decline = Button::new(("decline proposal", number))
+            .ghost()
+            .small()
+            .label(t!("web_apps.decline_proposal").to_string())
+            .on_click(cx.listener(move |list, _, _, cx| list.decline(declined.clone(), cx)));
+        let title = t!("web_apps.proposed", name = name_of(proposal)).to_string();
+        let ways_out = div().flex().gap_2().child(and_test).child(only_save);
+        let ways_out = ways_out.child(edit).child(decline);
+        let hint = div().whitespace_normal().text_color(quiet);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.primary)
+            .child(title)
+            .child(hint.child(t!("web_apps.proposed_hint").to_string()))
+            .children(changes)
+            .children(rows)
+            .child(ways_out)
+    }
+}
