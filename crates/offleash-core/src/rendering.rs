@@ -97,10 +97,9 @@ pub fn find_renderer<'a>(
 fn find_missing_trust(
     code: Compared,
     data_folder: &Path,
-    settings: &RenderingSettings,
     allowed: Option<Trust>,
 ) -> Result<Option<Trust>, TrustError> {
-    let trust = find_trust(code, data_folder, &settings.trusted_repositories)?;
+    let trust = find_trust(code, data_folder)?;
     Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
 }
 
@@ -152,7 +151,7 @@ impl Renderings {
         let Some((name, own_settings)) = find_renderer(&change.path, settings) else {
             return Ok(Answer::NoRenderer);
         };
-        if let Some(trust) = find_missing_trust(code, data_folder, settings, allowed)? {
+        if let Some(trust) = find_missing_trust(code, data_folder, allowed)? {
             return Ok(Answer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;

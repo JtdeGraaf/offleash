@@ -55,6 +55,26 @@ fn work_of_others_is_never_trusted_by_itself() {
     assert_eq!(read_trust(own.path(), &data), Trust::WorkOfOthers);
 }
 
+#[test]
+fn work_of_others_below_a_branch_counts_until_it_is_in_the_main_branch() {
+    let worktree = work_of("me");
+    let (folder, data) = (worktree.path(), TempDir::new().unwrap());
+    let repository = find_repository(folder).unwrap();
+    let settings = SettingsFile::in_folder(data.path());
+    settings.trust_repository(&repository).unwrap();
+    let read = || read_trust_since(folder, "work", &data);
+    run_git(folder, &["switch", "--quiet", "--create", "on-top"]);
+    assert_eq!(read(), Trust::WorkOfOthers);
+
+    run_git(folder, &["config", "user.name", "Me"]);
+    let own = ["commit", "--quiet", "--allow-empty", "--message", "own"];
+    run_git(folder, &own);
+    assert_eq!(read(), Trust::WorkOfOthers);
+
+    run_git(folder, &["branch", "--force", "main", "work"]);
+    assert_eq!(read(), Trust::Given);
+}
+
 /// One commit by the test user on a branch, where the user of the repository is `user`.
 fn work_of(user: &str) -> TempDir {
     let worktree = worktree_with_one_commit();
@@ -68,12 +88,14 @@ fn work_of(user: &str) -> TempDir {
 }
 
 fn read_trust(folder: &Path, data: &TempDir) -> Trust {
-    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    read_trust_since(folder, "main", data)
+}
+
+fn read_trust_since(folder: &Path, base: &str, data: &TempDir) -> Trust {
     let code = Compared {
         root: folder,
         version: &Version::Worktree,
-        base: "main",
+        base,
     };
-    let trusted = &settings.rendering.trusted_repositories;
-    find_trust(code, data.path(), trusted).unwrap()
+    find_trust(code, data.path()).unwrap()
 }

@@ -146,7 +146,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   picture after a week.
 - **Nothing is opened without a yes of the user.** `trust.rs` is asked before every picture, in the core, so the window can't
   forget it. Trust is for a repository, and is saved in the settings of the user, never in the repository. Work of others, so
-  someone else's pull request or a commit with another email, needs a yes in each review.
+  someone else's pull request or a commit with another email that is not in the main branch yet, needs a yes in each review. That
+  commit can also be in a branch below the one you look at.
 - Trust is what protects the user. Godot runs the scripts of a scene, because without them many scenes are empty. Blender
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new

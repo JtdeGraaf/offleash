@@ -10,6 +10,8 @@ use thiserror::Error;
 
 use crate::comments::{CommentError, CommentStore, WorktreeKey};
 use crate::git::{GitError, read_git};
+use crate::settings::{Settings, SettingsFile};
+use crate::stacks::find_main_commit;
 use crate::version::Compared;
 
 #[derive(Debug, Error)]
@@ -29,15 +31,14 @@ pub enum Trust {
     WorkOfOthers,
 }
 
-pub fn find_trust(
-    code: Compared,
-    data_folder: &Path,
-    trusted: &[PathBuf],
-) -> Result<Trust, TrustError> {
-    if is_pull_request_of_others(code.root, data_folder)? || has_work_of_others(code)? {
+pub fn find_trust(code: Compared, data_folder: &Path) -> Result<Trust, TrustError> {
+    // As they are now: the user can have taken trust back while a review is open.
+    let settings = SettingsFile::in_folder(data_folder).read_or_defaults();
+    if is_pull_request_of_others(code.root, data_folder)? || has_work_of_others(code, &settings)? {
         return Ok(Trust::WorkOfOthers);
     }
     let repository = find_repository(code.root)?;
+    let trusted = &settings.rendering.trusted_repositories;
     let is_trusted = trusted.iter().any(|folder| is_at(folder, &repository));
     Ok(if is_trusted {
         Trust::Given
@@ -68,16 +69,18 @@ fn is_pull_request_of_others(root: &Path, data_folder: &Path) -> Result<bool, Tr
     Ok(comments.pull_request_of(&worktree)?.is_some())
 }
 
-/// Also when there is no telling who wrote it.
-fn has_work_of_others(code: Compared) -> Result<bool, GitError> {
+/// Everything counts that is not in the main branch yet, because all of it runs: also the branches below this one, and the
+/// version from before. True when there is no telling who wrote it.
+fn has_work_of_others(code: Compared, settings: &Settings) -> Result<bool, GitError> {
     let Some(start) = code.find_start()? else {
         return Ok(true);
     };
-    let range = format!("{start}..{}", code.version.tip());
-    let authors = read_git(
-        code.root,
-        &["log", "--no-show-signature", "--format=%ae", &range],
-    )?;
+    let main = find_main_commit(code.root, settings);
+    let not_in_main = main.map(|main| format!("^{main}"));
+    let mut arguments = vec!["log", "--no-show-signature", "--format=%ae"];
+    arguments.extend([code.version.tip(), &start]);
+    arguments.extend(not_in_main.as_deref());
+    let authors = read_git(code.root, &arguments)?;
     if authors.is_empty() {
         return Ok(false);
     }

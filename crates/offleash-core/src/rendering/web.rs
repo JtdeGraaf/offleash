@@ -130,7 +130,7 @@ impl WebApps {
         settings: &RenderingSettings,
         allowed: Option<Trust>,
     ) -> Result<PagesAnswer, RenderingError> {
-        if let Some(trust) = find_missing_trust(code, &self.data_folder, settings, allowed)? {
+        if let Some(trust) = find_missing_trust(code, &self.data_folder, allowed)? {
             return Ok(PagesAnswer::NeedsTrust(trust));
         }
         let asked = Asked {
@@ -176,7 +176,7 @@ impl WebApps {
         page: &AskedPage,
         listeners: Sides<Listener>,
     ) -> Result<LiveAnswer, RenderingError> {
-        if let Some(trust) = find_missing_trust(code, &self.data_folder, settings, allowed)? {
+        if let Some(trust) = find_missing_trust(code, &self.data_folder, allowed)? {
             return Ok(LiveAnswer::NeedsTrust(trust));
         }
         let asked = Asked {
@@ -213,7 +213,7 @@ impl WebApps {
         settings: &RenderingSettings,
         allowed: Option<Trust>,
     ) -> Result<Option<Trust>, RenderingError> {
-        let missing = find_missing_trust(code, &self.data_folder, settings, allowed)?;
+        let missing = find_missing_trust(code, &self.data_folder, allowed)?;
         if missing.is_some() {
             return Ok(missing);
         }
