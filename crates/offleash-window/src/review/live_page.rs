@@ -76,6 +76,11 @@ pub(super) enum Did {
 
 impl EventEmitter<Did> for ShownPage {}
 
+/// The user goes on in this version.
+pub(super) struct Used;
+
+impl EventEmitter<Used> for ShownPage {}
+
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
     answerer: BackgroundStore<Answerer>,
@@ -92,6 +97,8 @@ pub(super) struct ShownPage {
     picture: Option<Arc<RenderImage>>,
     pub(super) address: SharedString,
     pub(super) can_go_back: bool,
+    /// The bar above the pages is about this version.
+    pub(super) is_marked: bool,
     has_ended: bool,
     size: PageSize,
     /// What the page was asked to be. The same as `size` soon after.
@@ -169,6 +176,7 @@ impl ShownPage {
             picture: None,
             address: SharedString::default(),
             can_go_back: false,
+            is_marked: false,
             has_ended: false,
             size,
             wanted: size,
@@ -209,6 +217,14 @@ impl ShownPage {
     fn forget_picture(&mut self, cx: &mut App) {
         if let Some(picture) = self.picture.take() {
             cx.drop_image(picture, None);
+        }
+    }
+
+    /// To another page, in this version only.
+    pub(super) fn go_to(&self, address: String) {
+        if self.question.is_none() {
+            // The page tells what went wrong.
+            drop(self.page.run(move |page| page.go_to(&address)));
         }
     }
 
@@ -316,6 +332,7 @@ impl ShownPage {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        cx.emit(Used);
         cx.stop_propagation();
         if self.question.is_some() {
             return;
@@ -392,7 +409,11 @@ impl Render for ShownPage {
             .size_full()
             .when_some(self.width, |page, width| page.max_w(px(width as f32)))
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(if self.is_marked {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))

@@ -2,15 +2,18 @@
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, IconName, Selectable as _, Sizable as _};
-use gpui_kit::{Context, Div, IntoElement, ParentElement as _, Styled as _, assets, div};
+use gpui_kit::{Context, Div, IntoElement, ParentElement as _, Styled as _, assets, div, rems};
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
 use crate::review::live_page::Did;
 use crate::review::loaded::LoadedReview;
 use crate::review::using_pages::{OpenPages, Side, UsedPages};
+
+const ADDRESS_WIDTH_REMS: f32 = 16.;
 
 impl LoadedReview {
     pub(super) fn show_way_back(cx: &Context<Self>) -> Button {
@@ -38,19 +41,21 @@ impl LoadedReview {
         });
         let sides = has_both.then(|| show_sides(open.only, cx));
         bar.flex_wrap()
-            .child(Self::show_moves(open, cx))
+            .child(self.show_address(open, cx))
             .children(sides)
             .child(self.show_widths(open.width.as_ref(), cx))
             .children(same)
     }
 
-    /// In every version on screen.
-    fn show_moves(open: &OpenPages, cx: &Context<Self>) -> Div {
+    /// Where the marked version is, and how to go somewhere else.
+    fn show_address(&self, open: &OpenPages, cx: &Context<Self>) -> Div {
+        let marked = open.marked_page();
+        let can_go_back = marked.is_some_and(|page| page.read(cx).can_go_back);
         let work = |button: Button, did: Did| {
-            let pages: Vec<_> = open.shown().map(|(_, page)| page.clone()).collect();
+            let page = marked.cloned();
             button.ghost().small().on_click(move |_, _, cx| {
-                for page in &pages {
-                    page.update(cx, |page, cx| page.follow(did.clone(), cx));
+                if let Some(page) = &page {
+                    page.update(cx, |page, cx| page.do_as_user(did.clone(), cx));
                 }
             })
         };
@@ -58,14 +63,40 @@ impl LoadedReview {
         let back = back
             .tooltip(t!("pages.back").to_string())
             .accessibility_label(t!("pages.back").to_string())
-            .disabled(!open.shown().any(|(_, page)| page.read(cx).can_go_back));
+            .disabled(!can_go_back);
         let reload = Button::new("reload page").icon(assets::IconName::RotateCw);
         let reload = reload
             .tooltip(t!("pages.reload").to_string())
             .accessibility_label(t!("pages.reload").to_string());
-        let ways = div().flex().items_center().gap_1();
-        ways.child(work(back, Did::GoBack))
+        let field = Input::new(&open.address).small();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(work(back, Did::GoBack))
             .child(work(reload, Did::Reload))
+            .child(div().w(rems(ADDRESS_WIDTH_REMS)).child(field))
+            .child(self.show_known_pages(cx))
+    }
+
+    /// Those in the settings.
+    fn show_known_pages(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pages = self.pages.app.iter().flat_map(|app| app.pages.clone());
+        let (pages, review) = (pages.collect::<Vec<_>>(), cx.weak_entity());
+        let button = Button::new("known pages").ghost().small();
+        let button = button
+            .icon(IconName::ChevronDown)
+            .accessibility_label(t!("pages.known").to_string());
+        button.dropdown_menu(move |menu, _, _| {
+            pages.iter().fold(menu, |menu, page| {
+                let (review, chosen) = (review.clone(), page.clone());
+                let item = PopupMenuItem::new(page.clone());
+                menu.item(item.on_click(move |_, window, cx| {
+                    // The review can be closed by now.
+                    let _ = review.update(cx, |review, cx| review.go_to_page(&chosen, window, cx));
+                }))
+            })
+        })
     }
 
     fn show_widths(&self, chosen: Option<&PageWidth>, cx: &Context<Self>) -> impl IntoElement {
