@@ -149,9 +149,13 @@ impl<'a> Renderer<'a> {
         // The first mistake often causes the others.
         let is_error = |line: &&str| line.to_lowercase().starts_with("error");
         let reason = said.lines().find(is_error).unwrap_or(&said);
-        // Where the copy is tells the user nothing.
-        let copy = format!("{}{MAIN_SEPARATOR}", job.project.display());
-        failed(self.name, &reason.replace(&copy, ""))
+        // Where the copy is tells the user nothing. Programs write it with either kind of slash.
+        let project: PathBuf = job.project.components().collect();
+        let own = format!("{}{MAIN_SEPARATOR}", project.display());
+        let reason = reason
+            .replace(&own, "")
+            .replace(&own.replace(MAIN_SEPARATOR, "/"), "");
+        failed(self.name, &reason)
     }
 
     pub fn make_command(&self, arguments: &[String], job: &Job) -> Result<Command, RunningError> {
