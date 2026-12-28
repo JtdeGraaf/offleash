@@ -40,20 +40,18 @@ On Windows a program can run on a hidden desktop while Offleash takes its pictur
 itself: 14 ms for a picture, and the menu opened after a click. Each version needs its own data folder, or both write to the
 same files. Not tried: typing, dragging, and programs that read the mouse directly. Linux needs another way.
 
-## Backend and data
+## Backend: only OpenAPI
 
-| Idea | What the reviewer sees | Fits |
-| --- | --- | --- |
-| API description | New, changed and removed addresses and fields from an OpenAPI file, with what breaks callers on top | Small |
-| Same request to both versions | Two answers next to each other: status, fields, time. Offleash already starts two versions of a server | Medium |
-| Saved requests | Runs the `.http` files of a repository on both, and shows only the answers that differ | Medium |
-| GraphQL and Protobuf | The same as the API description, for `.graphql` and `.proto` | Small |
-| Database | Tables and columns before and after the migrations, as a list of what changed | Medium |
-| Query plans | How the database runs a changed query, before and now | Large |
-| Messages | The fields of events on a queue, from AsyncAPI or Avro files | Small |
+Nothing for each language or framework. A backend that has an OpenAPI description gets all of this, whatever it is written in:
 
-Both versions use the same database. So only requests that read are sent without a question, and a test database comes first
-for all others.
+1. **What changed for callers.** New, changed and removed addresses and fields, with what breaks callers on top. The
+   description is a file in the repository, or an address that the running server gives it on. Offleash can already start
+   two versions of a server, so it can ask both. The file is small work, the address medium.
+2. **The same request to both versions.** The description says what can be asked, so Offleash can make the form for it. The
+   two answers are next to each other: status, fields and time. Medium work.
+
+Both versions use the same database, so only requests that read are sent without a question. A backend without a
+description gets nothing extra; its code is reviewed as now.
 
 ## Other files and screens
 
@@ -76,5 +74,5 @@ for all others.
 
 1. The shared part for running programs, with Godot on it. The hidden desktop also helps the Godot pictures of today.
 2. 3D models with Blender kept open. A viewer in the browser when someone without Blender needs it.
-3. The API description, then the same request to both versions.
+3. OpenAPI: what changed for callers, then the same request to both versions.
 4. Desktop programs, on Windows first.
