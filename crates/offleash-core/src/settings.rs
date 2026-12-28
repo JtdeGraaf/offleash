@@ -222,6 +222,9 @@ pub struct WebSettings {
     pub height: usize,
     /// Of a picture on the start page of a review.
     pub shown_height: usize,
+    /// Files that change how a page looks. Above them is a link to the pages.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub page_code: GlobSet,
     /// To choose from, for pages that the user can use.
     pub live_widths: Vec<PageWidth>,
     /// For a picture. `{picture}`, `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The browser has to

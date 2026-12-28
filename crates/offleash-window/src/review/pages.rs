@@ -99,6 +99,12 @@ impl LoadedReview {
         .detach();
     }
 
+    pub(super) fn has_page_code(&self, path: &str) -> bool {
+        let settings = &self.live.settings.rendering.web;
+        let app = self.pages.app.as_ref();
+        app.is_some_and(|app| app.has_page_code(path, settings))
+    }
+
     /// Null when there is no app to look at.
     pub(super) fn show_pages(&self, cx: &Context<Self>) -> Option<Div> {
         let app = self.pages.app.as_ref()?;

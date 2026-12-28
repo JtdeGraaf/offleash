@@ -364,6 +364,8 @@ pages:
     en: "Load the page again (F5)"
   address:
     en: "Page to open in both versions"
+  from_code:
+    en: "See the pages before and now"
   known:
     en: "Pages from the settings"
   width:

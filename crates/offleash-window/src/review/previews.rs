@@ -179,7 +179,9 @@ impl LoadedReview {
         cx: &Context<Self>,
     ) -> Vec<BetweenCode> {
         let paths = state.read(cx).files().iter().map(|file| file.path());
-        let previewed = paths.filter(|path| self.live.previewed_paths.contains(path.as_str()));
+        let previewed = paths.filter(|path| {
+            self.live.previewed_paths.contains(path.as_str()) || self.has_page_code(path)
+        });
         // The parts tell about the whole change, so they don't fit with only the new lines.
         let previewed = previewed.filter(|path| {
             let has_tree = has_tree(path, &self.live.settings.previews);
@@ -200,6 +202,13 @@ impl LoadedReview {
     }
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let pages = self.has_page_code(path).then(|| {
+            Button::new(SharedString::from(format!("pages of {path}")))
+                .link()
+                .xsmall()
+                .label(t!("pages.from_code").to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)))
+        });
         let rendering = self.show_rendering(path, cx);
         let change = self.live.find_change(path);
         let has_more = change.is_some_and(|one| has_preview(one, &self.live.settings.previews));
@@ -211,6 +220,8 @@ impl LoadedReview {
             .px_4()
             .py_2()
             .font_family(cx.theme().font_family.clone())
+            // Else it is as wide as the code.
+            .children(pages.map(|link| div().flex().child(link)))
             .children(rendering)
             .children(content)
             .into_any_element()

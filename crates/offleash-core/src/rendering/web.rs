@@ -19,7 +19,7 @@ use crate::rendering::web::browser::Browser;
 use crate::rendering::web::live::{Listener, LivePage};
 use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
-use crate::settings::{RenderingSettings, WebApp};
+use crate::settings::{RenderingSettings, WebApp, WebSettings};
 use crate::trust::{Trust, find_repository, is_at};
 use crate::version::Compared;
 
@@ -59,6 +59,11 @@ pub enum LiveAnswer {
 }
 
 impl WebApp {
+    /// Whether a page can look different because of this file. The folder of the app can be empty.
+    pub fn has_page_code(&self, path: &str, settings: &WebSettings) -> bool {
+        Path::new(path).starts_with(&self.folder) && settings.page_code.is_match(path)
+    }
+
     /// `page` is as in the settings, such as `/settings`.
     pub fn address_of(&self, page: &str) -> String {
         let page = page.trim_start_matches('/');
@@ -244,19 +249,35 @@ impl WebApps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::SettingsFile;
 
-    #[test]
-    fn a_page_is_found_by_its_address() {
-        let app = WebApp {
+    fn app_in(folder: &str) -> WebApp {
+        WebApp {
             repository: PathBuf::new(),
-            folder: String::new(),
+            folder: folder.to_owned(),
             install: Vec::new(),
             install_when_changed: Vec::new(),
             start: Vec::new(),
             environment: Default::default(),
             address: "http://localhost:5173/".to_owned(),
             pages: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn only_page_code_of_the_app_can_change_a_page() {
+        let settings = SettingsFile::in_folder(Path::new("")).read_or_defaults();
+        let settings = settings.rendering.web;
+        let app = app_in("web");
+        assert!(app.has_page_code("web/src/App.jsx", &settings));
+        assert!(!app.has_page_code("web/src/total.js", &settings));
+        assert!(!app.has_page_code("website/App.jsx", &settings));
+        assert!(app_in("").has_page_code("src/App.jsx", &settings));
+    }
+
+    #[test]
+    fn a_page_is_found_by_its_address() {
+        let app = app_in("");
 
         assert_eq!(app.address_of("/cart"), "http://localhost:5173/cart");
         assert_eq!(app.address_of("cart"), "http://localhost:5173/cart");

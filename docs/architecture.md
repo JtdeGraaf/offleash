@@ -94,7 +94,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   has its data, so nothing in it has to ask whether it is there yet, and it takes over new edits. What to read, and when
   to read again, is in `look.rs` in the core.
 - In `review/`, `bar.rs` draws the top bar, `live.rs` has the data, `groups.rs` which page is on screen, `arranging.rs` works out the groups again, `overview.rs` the start
-  page with `summary.rs` and `outline.rs`, `previews.rs`, `parts.rs` and `rendering.rs` what a file shows besides its lines, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
+  page with `summary.rs` and `outline.rs`, `previews.rs`, `parts.rs` and `rendering.rs` what a file shows besides its lines, `enlarging.rs` a picture on the whole page, `pages.rs`, `using_pages.rs` and `live_page.rs` the pages of a web app, `navigation.rs` links and going back, `stepping.rs` the way from change to change, `searching.rs` the search in
   the code, `past.rs` and `moved.rs` what is told about lines, and `view.rs` the drawing.
 - A review opens on the start page. A group is one page with its whole files. The Changes tab and Follow show all
   changes in one page, the latest edit on top.
@@ -157,6 +157,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 - **A page the user can use** runs in a browser without a window. `rendering/web/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
+- The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
+  to start sending pictures again.
 - `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
