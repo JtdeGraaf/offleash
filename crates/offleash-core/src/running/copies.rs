@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use globset::GlobSet;
+use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 use crate::git::{GitError, read_git_with_names};
@@ -71,6 +72,20 @@ impl Copy {
 
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// Is another one when one of these files is. Empty stands for all files.
+    pub fn mark_of(&self, wanted: &GlobSet) -> String {
+        let files = self.files.iter();
+        let is_wanted = |path: &str| wanted.is_empty() || wanted.is_match(path);
+        let mut files: Vec<_> = files.filter(|(path, _)| is_wanted(path)).collect();
+        files.sort_by_key(|(path, _)| *path);
+        let mut hash = Sha256::new();
+        for (path, mark) in files {
+            hash.update(format!("{path}\0{mark:?}\0"));
+        }
+        let hash = hash.finalize();
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// Only touches what changed since the last time. True when something did.

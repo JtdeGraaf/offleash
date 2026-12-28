@@ -8,8 +8,9 @@ use std::{fs, io};
 
 use crate::platform::Family;
 use crate::running::RunningError;
+use crate::running::progress::Log;
 use crate::running::server::Server;
-use crate::running::{delete_after_stop, failed, make_command, run};
+use crate::running::{delete_after_stop, failed, make_command, run, run_and_log};
 use crate::web_apps::AskedPage;
 use crate::web_apps::live::{Listener, LivePage, PageSize};
 use crate::web_apps::pictures::{Drawing, PageOnPicture, PageProblem, PictureMaker};
@@ -52,6 +53,7 @@ impl Browser<'_> {
         let mut running = None;
         let mut pictures = Vec::new();
         for page in &app.pages {
+            self.asked.working.check()?;
             let address = app.address_of(page);
             let maker = match running.take() {
                 Some(maker) => maker,
@@ -83,7 +85,7 @@ impl Browser<'_> {
         Ok(pictures)
     }
 
-    pub fn sign_in(&self, server: &Server) -> Result<(), RunningError> {
+    pub fn sign_in(&self, server: &Server, log: Log) -> Result<(), RunningError> {
         let web = self.asked.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
@@ -92,8 +94,7 @@ impl Browser<'_> {
             sharpness: 1.,
         };
         let (name, command) = self.command(server, &asked, &web.window_arguments, PROFILE);
-        run(&name, command, longest)?;
-        Ok(())
+        run_and_log(&name, command, log, longest, self.asked.working)
     }
 
     /// A page that the user can use. `version` keeps the memories of both versions apart, because they run at the same time.

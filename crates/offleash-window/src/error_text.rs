@@ -169,6 +169,8 @@ impl ErrorText for RunningError {
             Self::TooSlow(program, seconds) => {
                 t!("error.no_answer", program = program, seconds = seconds)
             }
+            Self::NoFolder(folder) => t!("error.no_folder", folder = folder),
+            Self::Cancelled => t!("error.cancelled"),
         }
         .to_string()
     }

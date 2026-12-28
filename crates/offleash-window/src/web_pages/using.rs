@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
+use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::PageWidth;
 use offleash_core::web_apps::live::PageSize;
 use offleash_core::web_apps::shots::ShotPart;
@@ -26,6 +27,7 @@ use crate::web_pages::{NotOpened, WebPages};
 pub(super) enum UsedPages {
     /// Stops when the reader asks for another page.
     Opening {
+        working: Working,
         _task: Task<()>,
     },
     Open(OpenPages),
@@ -114,7 +116,13 @@ impl WebPages {
         let Some(app) = self.ask_app(cx) else {
             return;
         };
-        let code = self.code;
+        // One that still opens isn't wanted any more.
+        if let Some(UsedPages::Opening { working, .. }) = &self.used {
+            working.cancel();
+        }
+        self.follow(&app, &[Step::Opening], cx);
+        let working = app.working.clone();
+        let (code, wanted) = (self.code, page.clone());
         let asked = AskedPage {
             page,
             sharpness: window.scale_factor(),
@@ -140,6 +148,10 @@ impl WebPages {
                     height: web.height as f32,
                 };
                 pages.remember_app(app, other_browser, cx);
+                let has_failed = answer
+                    .as_ref()
+                    .is_err_and(|error| !matches!(error, RunningError::Cancelled));
+                pages.stop_following(has_failed, cx);
                 pages.used = match answer {
                     Ok(LiveAnswer::Opened(sides)) => {
                         let mut show = |page: Option<_>, news| {
@@ -156,14 +168,19 @@ impl WebPages {
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         pages.forget_pictures(cx);
                         pages.shown = Shown::Question(trust);
+                        pages.wanted_after_yes = Some(wanted);
                         None
                     }
+                    Err(RunningError::Cancelled) => None,
                     Err(error) => Some(UsedPages::Problem(error.text().into())),
                 };
                 cx.notify();
             });
         });
-        self.used = Some(UsedPages::Opening { _task: task });
+        self.used = Some(UsedPages::Opening {
+            working,
+            _task: task,
+        });
         cx.notify();
     }
 
@@ -423,13 +440,17 @@ impl WebPages {
         let bar = div().flex().flex_none().items_center().gap_4();
         let bar = bar.child(Self::show_way_back(cx));
         let shown = match used {
-            UsedPages::Opening { .. } => bar.child(t!("pages.opening").to_string()),
-            UsedPages::Problem(reason) => bar.child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .whitespace_normal()
-                    .child(reason.clone()),
-            ),
+            UsedPages::Opening { .. } => {
+                let all = div().flex().flex_col().gap_3();
+                let bar = bar.child(t!("pages.opening").to_string());
+                all.child(bar).children(self.following.clone())
+            }
+            UsedPages::Problem(reason) => {
+                let reason = div().whitespace_normal().child(reason.clone());
+                let all = div().flex().flex_col().gap_3().child(bar);
+                all.child(reason.text_color(cx.theme().danger))
+                    .children(self.following.clone())
+            }
             UsedPages::Open(OpenPages {
                 picture: Some(taken),
                 ..

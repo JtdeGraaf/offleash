@@ -7,7 +7,7 @@ use std::{env, fs, io};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::Regex;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
@@ -275,12 +275,23 @@ pub struct WebSettings {
     pub longest_browser_start_seconds: u64,
     pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
+    /// Of what the programs say, while the user waits for the pages.
+    pub shown_log_lines: usize,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,
 }
 
 impl WebSettings {
+    /// With the browser that this app needs.
+    pub fn for_app(&self, app: &WebApp) -> Self {
+        let mut settings = self.clone();
+        if !app.browser.is_empty() {
+            settings.first_browser = app.browser.clone();
+        }
+        settings
+    }
+
     /// As they are tried.
     pub fn browsers_in_order(&self) -> Vec<String> {
         let first = self
@@ -305,7 +316,7 @@ pub struct PageWidth {
 }
 
 /// How to start the web app of a repository.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebApp {
     pub repository: PathBuf,
@@ -315,6 +326,19 @@ pub struct WebApp {
     pub install: Vec<String>,
     /// Files in the folder of the app. Without a change in them, nothing is installed again.
     pub install_when_changed: Vec<String>,
+    /// After installing, such as packages of the same repository that the app uses. Empty when there is nothing to build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build: Vec<String>,
+    /// Patterns for files of the repository. Without a change in them, nothing is built again. Empty stands for all files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_when_changed: Vec<String>,
+    /// The names of the folders it makes, such as `dist`. They stay when a copy is used again. Without any, it builds each
+    /// time that the app is opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub built_folders: Vec<String>,
+    /// As in `browsers`, when this app needs another one than the others.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub browser: String,
     /// `{port}` is filled in.
     pub start: Vec<String>,
     /// Filled in like `start`. Files that git ignores are not copied, so what is in `.env` goes here.
@@ -499,6 +523,32 @@ impl SettingsFile {
         self.write_in_web("firstBrowser", json!(browser))
     }
 
+    /// Takes the place of the app at `replaced`, or comes after the others. There is one for each folder.
+    pub fn save_web_app(
+        &self,
+        app: &WebApp,
+        replaced: Option<(&Path, &str)>,
+    ) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut apps = self.read()?.rendering.web.apps;
+        let is_at =
+            |one: &WebApp, place: (&Path, &str)| one.repository == place.0 && one.folder == place.1;
+        let own_place = (app.repository.as_path(), app.folder.as_str());
+        let place = replaced.unwrap_or(own_place);
+        let at = apps.iter().position(|one| is_at(one, place));
+        // It can have moved to the place of another one.
+        apps.retain(|one| !is_at(one, place) && !is_at(one, own_place));
+        apps.insert(at.unwrap_or(apps.len()).min(apps.len()), app.clone());
+        self.write_in_web("apps", json!(apps))
+    }
+
+    pub fn remove_web_app(&self, repository: &Path, folder: &str) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut apps = self.read()?.rendering.web.apps;
+        apps.retain(|app| app.repository != repository || app.folder != folder);
+        self.write_in_web("apps", json!(apps))
+    }
+
     /// Makes an empty one when there is none yet, so an editor has something to open.
     pub fn make_file(&self) -> Result<&Path, SettingsError> {
         let _lock = self.lock()?;
@@ -630,17 +680,27 @@ fn read_globs<'de, D: Deserializer<'de>>(
     deserializer: D,
     ignores_case: bool,
 ) -> Result<GlobSet, D::Error> {
-    let mut patterns = GlobSetBuilder::new();
-    for pattern in Vec::<String>::deserialize(deserializer)? {
+    let patterns = Vec::<String>::deserialize(deserializer)?;
+    make_globs(&patterns, ignores_case).map_err(serde::de::Error::custom)
+}
+
+/// The same for patterns that are saved as the user wrote them.
+pub(crate) fn make_file_patterns(patterns: &[String]) -> Result<GlobSet, globset::Error> {
+    make_globs(patterns, true)
+}
+
+fn make_globs(patterns: &[String], ignores_case: bool) -> Result<GlobSet, globset::Error> {
+    let mut all = GlobSetBuilder::new();
+    for pattern in patterns {
         let full_pattern = if pattern.contains('/') {
-            pattern
+            pattern.clone()
         } else {
             format!("**/{pattern}")
         };
         let glob = GlobBuilder::new(&full_pattern)
             .case_insensitive(ignores_case)
-            .build();
-        patterns.add(glob.map_err(serde::de::Error::custom)?);
+            .build()?;
+        all.add(glob);
     }
-    patterns.build().map_err(serde::de::Error::custom)
+    all.build()
 }

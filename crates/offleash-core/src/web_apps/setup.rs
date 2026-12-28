@@ -1,0 +1,245 @@
+//! What the user or an agent fills in to set up a web app, and what is wrong with it.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+use crate::settings::{WebApp, make_file_patterns};
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SetupProblem {
+    #[error("{0} is not a folder on this PC")]
+    NoRepository(String),
+    #[error("the command to start the app is missing")]
+    NoStart,
+    #[error("the start command has no {{port}}, and no environment value has it")]
+    NoPort,
+    #[error("the address has to start with http:// or https://")]
+    NoAddress,
+    #[error("a page has to start with a slash: {0}")]
+    NoPage(String),
+    #[error("a quote is not closed: {0}")]
+    OpenQuote(String),
+    #[error("an environment value is written as NAME=value: {0}")]
+    NoValue(String),
+    #[error("this pattern is not right: {0}")]
+    Pattern(String),
+}
+
+/// Each field as the user types it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenApp {
+    pub repository: String,
+    pub folder: String,
+    pub install: String,
+    pub install_when_changed: String,
+    pub build: String,
+    pub build_when_changed: String,
+    pub built_folders: String,
+    pub start: String,
+    /// `NAME=value` on each line.
+    pub environment: String,
+    pub address: String,
+    pub pages: String,
+    pub browser: String,
+}
+
+impl From<&WebApp> for WrittenApp {
+    fn from(app: &WebApp) -> Self {
+        let environment = app.environment.iter();
+        let environment = environment.map(|(name, value)| format!("{name}={value}"));
+        Self {
+            repository: app.repository.display().to_string(),
+            folder: app.folder.clone(),
+            install: write_command(&app.install),
+            install_when_changed: app.install_when_changed.join(", "),
+            build: write_command(&app.build),
+            build_when_changed: app.build_when_changed.join(", "),
+            built_folders: app.built_folders.join(", "),
+            start: write_command(&app.start),
+            environment: environment.collect::<Vec<_>>().join("\n"),
+            address: app.address.clone(),
+            pages: app.pages.join(", "),
+            browser: app.browser.clone(),
+        }
+    }
+}
+
+impl WrittenApp {
+    /// The first page is `/` when none is given.
+    pub fn read(&self) -> Result<WebApp, SetupProblem> {
+        let mut environment = BTreeMap::new();
+        for line in self.environment.lines().map(str::trim) {
+            if line.is_empty() {
+                continue;
+            }
+            let (name, value) = line
+                .split_once('=')
+                .filter(|(name, _)| !name.trim().is_empty())
+                .ok_or_else(|| SetupProblem::NoValue(line.to_owned()))?;
+            environment.insert(name.trim().to_owned(), value.trim().to_owned());
+        }
+        let mut pages = read_list(&self.pages);
+        if pages.is_empty() {
+            pages.push("/".to_owned());
+        }
+        let folder = self.folder.trim().replace('\\', "/");
+        let app = WebApp {
+            repository: PathBuf::from(self.repository.trim()),
+            folder: folder.trim_matches('/').to_owned(),
+            install: read_command(&self.install)?,
+            install_when_changed: read_list(&self.install_when_changed),
+            build: read_command(&self.build)?,
+            build_when_changed: read_list(&self.build_when_changed),
+            built_folders: read_list(&self.built_folders),
+            start: read_command(&self.start)?,
+            environment,
+            address: self.address.trim().trim_end_matches('/').to_owned(),
+            pages,
+            browser: self.browser.clone(),
+        };
+        check(&app)?;
+        Ok(app)
+    }
+}
+
+/// Whether the app can be started like this.
+pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
+    if !app.repository.is_dir() {
+        let repository = app.repository.display().to_string();
+        return Err(SetupProblem::NoRepository(repository));
+    }
+    if app.start.is_empty() {
+        return Err(SetupProblem::NoStart);
+    }
+    let mut texts = app.start.iter().chain(app.environment.values());
+    if !texts.any(|text| text.contains("{port}")) {
+        return Err(SetupProblem::NoPort);
+    }
+    let is_web = |start: &str| app.address.len() > start.len() && app.address.starts_with(start);
+    if !is_web("http://") && !is_web("https://") {
+        return Err(SetupProblem::NoAddress);
+    }
+    if let Some(page) = app.pages.iter().find(|page| !page.starts_with('/')) {
+        return Err(SetupProblem::NoPage(page.clone()));
+    }
+    make_file_patterns(&app.build_when_changed)
+        .map(drop)
+        .map_err(|error| SetupProblem::Pattern(error.to_string()))
+}
+
+/// Separated by commas or lines.
+fn read_list(text: &str) -> Vec<String> {
+    let parts = text.split([',', '\n']).map(str::trim);
+    let parts = parts.filter(|part| !part.is_empty());
+    parts.map(ToOwned::to_owned).collect()
+}
+
+/// Words with a space in them have quotes around them. A backslash is only a part of a path.
+fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for letter in text.chars() {
+        match (letter, quote) {
+            (_, Some(open)) if letter == open => quote = None,
+            ('"' | '\'', None) => {
+                quote = Some(letter);
+                word.get_or_insert_default();
+            }
+            (_, None) if letter.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(letter),
+        }
+    }
+    if quote.is_some() {
+        return Err(SetupProblem::OpenQuote(text.to_owned()));
+    }
+    words.extend(word);
+    Ok(words)
+}
+
+pub fn write_command(words: &[String]) -> String {
+    let write = |word: &String| {
+        let needs_quotes = word.is_empty() || word.contains([' ', '\'', '"', '\t']);
+        match (needs_quotes, word.contains('"')) {
+            (false, _) => word.clone(),
+            (true, true) => format!("'{word}'"),
+            (true, false) => format!("\"{word}\""),
+        }
+    };
+    words.iter().map(write).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn written(repository: &TempDir) -> WrittenApp {
+        WrittenApp {
+            repository: repository.path().display().to_string(),
+            folder: "/packages/web/".to_owned(),
+            install: "yarn install".to_owned(),
+            build: r#"cmd /c "yarn build-package""#.to_owned(),
+            built_folders: "dist".to_owned(),
+            start: "yarn dev --port {port}".to_owned(),
+            environment: "API=https://test/?a=b\n\nKEY = secret".to_owned(),
+            address: "http://localhost:5173/".to_owned(),
+            pages: "/, /settings".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_the_user_types_becomes_an_app_and_back() {
+        let repository = TempDir::new().unwrap();
+        let app = written(&repository).read().unwrap();
+
+        assert_eq!(app.folder, "packages/web");
+        assert_eq!(app.build, ["cmd", "/c", "yarn build-package"]);
+        assert_eq!(app.environment["API"], "https://test/?a=b");
+        assert_eq!(app.environment["KEY"], "secret");
+        assert_eq!(app.address, "http://localhost:5173");
+        assert_eq!(app.pages, ["/", "/settings"]);
+        assert_eq!(WrittenApp::from(&app).read().unwrap(), app);
+    }
+
+    #[test]
+    fn a_mistake_is_told_before_anything_runs() {
+        let repository = TempDir::new().unwrap();
+        let problem_with = |change: fn(&mut WrittenApp)| {
+            let mut written = written(&repository);
+            change(&mut written);
+            written.read().unwrap_err()
+        };
+
+        let missing = problem_with(|app| app.repository = "/not/here".to_owned());
+        assert_eq!(missing, SetupProblem::NoRepository("/not/here".to_owned()));
+        assert_eq!(problem_with(|app| app.start.clear()), SetupProblem::NoStart);
+        let no_port = problem_with(|app| app.start = "yarn dev".to_owned());
+        assert_eq!(no_port, SetupProblem::NoPort);
+        let no_address = problem_with(|app| app.address = "localhost:5173".to_owned());
+        assert_eq!(no_address, SetupProblem::NoAddress);
+        let no_page = problem_with(|app| app.pages = "settings".to_owned());
+        assert_eq!(no_page, SetupProblem::NoPage("settings".to_owned()));
+        let open = problem_with(|app| app.install = "sh -c 'yarn".to_owned());
+        assert_eq!(open, SetupProblem::OpenQuote("sh -c 'yarn".to_owned()));
+        let no_value = problem_with(|app| app.environment = "KEY".to_owned());
+        assert_eq!(no_value, SetupProblem::NoValue("KEY".to_owned()));
+    }
+
+    #[test]
+    fn words_with_spaces_and_quotes_stay_one_word() {
+        for words in [
+            vec!["sh", "-c", "a && b"],
+            vec!["say", "it's"],
+            vec!["say", "a \"b\" c"],
+            vec![r"C:\My Tools\node.exe", ""],
+        ] {
+            let words: Vec<String> = words.into_iter().map(ToOwned::to_owned).collect();
+            assert_eq!(read_command(&write_command(&words)).unwrap(), words);
+        }
+    }
+}

@@ -1,26 +1,37 @@
 //! The pages of a web app, before and now. The user looks at pictures of them, or uses the pages themselves.
 
+mod app_list;
 mod asked_app;
+mod following;
 mod live_page;
 mod pictures;
 mod using;
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, EventEmitter, Global, IntoElement, Render, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div,
+};
 use offleash_core::changes::Changes;
 use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
-use offleash_core::settings::WebApp;
-use offleash_core::web_apps::{OtherBrowser, UsedBy, WebApps, find_web_app};
+use offleash_core::settings::{SettingsFile, WebApp};
+use offleash_core::web_apps::{
+    OtherBrowser, UsedBy, WebApps, find_web_apps, first_to_look_at, repository_of,
+};
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
+use crate::web_pages::app_list::{SavedApps, SetUp};
+use crate::web_pages::following::Following;
 use crate::web_pages::pictures::{PageWork, Shown};
 use crate::web_pages::using::{ShowNewCode, UsedPages};
 
+pub use crate::web_pages::app_list::{ListedApps, WebAppList};
 pub use crate::web_pages::live_page::bind_keys;
 
 /// All reviews share them, because two of them can't use the same copy at the same time.
@@ -42,8 +53,14 @@ impl SharedWebApps {
 pub struct WebPages {
     source: Source,
     programs: Entity<OtherPrograms>,
-    /// Null when the user set up no app for this repository, or until that is known.
+    /// Those that the user set up for this repository. Null until that is known.
+    apps: Option<Vec<WebApp>>,
+    /// The one to look at. Null when there is none.
     app: Option<WebApp>,
+    /// What changed in the review.
+    paths: Vec<String>,
+    /// To set up the app, or to change that.
+    setting_up: Option<Entity<WebAppList>>,
     running: Rc<BackgroundStore<WebApps>>,
     /// Null when the first browser works.
     other_browser: Option<OtherBrowser>,
@@ -52,6 +69,12 @@ pub struct WebPages {
     /// Is another one when the code is.
     code: u64,
     busy_with: Option<PageWork>,
+    /// How far the app is. It stays after something went wrong.
+    following: Option<Entity<Following>>,
+    /// Opens as soon as the window can.
+    wants_page: Option<String>,
+    /// The page that opens after the user says yes. Null for the pictures.
+    wanted_after_yes: Option<String>,
     shown: Shown,
     /// Null while the user only looks.
     used: Option<UsedPages>,
@@ -87,39 +110,78 @@ impl WebPages {
         })
         .detach();
         cx.on_app_quit(|pages, _| pages.stop()).detach();
+        cx.default_global::<SavedApps>();
+        cx.observe_global::<SavedApps>(Self::find_apps).detach();
         let running = SharedWebApps::find(&source.data_folder, cx);
-        let pages = Self {
+        let mut pages = Self {
             source,
             programs,
+            apps: None,
             app: None,
+            paths: paths_of(changes),
+            setting_up: None,
             running,
             other_browser: None,
             used_by: UsedBy(cx.entity_id().as_u64()),
             code: mark_of(changes),
             busy_with: None,
+            following: None,
+            wants_page: None,
+            wanted_after_yes: None,
             shown: Shown::Nothing,
             used: None,
             on_comment: Box::new(on_comment),
         };
-        pages.find_app(cx);
+        pages.find_apps(cx);
         pages
     }
 
-    fn find_app(&self, cx: &mut Context<Self>) {
-        let root = self.source.root.clone();
-        let settings = self.programs.read(cx).settings.web.clone();
-        let finding = run_in_background(cx, move || find_web_app(&root, &settings));
-        cx.spawn(async move |pages, cx| {
+    /// The settings can have changed since the review opened.
+    fn find_apps(&mut self, cx: &mut Context<Self>) {
+        let source = self.source.clone();
+        let finding = run_in_background(cx, move || {
+            let file = SettingsFile::in_folder(&source.data_folder);
+            // A mistake in them is told elsewhere.
+            let web = file.read().ok()?.rendering.web;
             // Git tells about its problems elsewhere in the review.
-            let Ok(Some(app)) = finding.await else {
+            let apps = find_web_apps(&source.root, &web).ok()?;
+            Some((apps, repository_of(&source.root).ok()?))
+        });
+        cx.spawn(async move |pages, cx| {
+            let Some((apps, repository)) = finding.await else {
                 return;
             };
-            let _ = pages.update(cx, |pages, cx| {
-                pages.app = Some(app);
-                cx.notify();
-            });
+            let _ = pages.update(cx, |pages, cx| pages.take_over_apps(apps, repository, cx));
         })
         .detach();
+    }
+
+    fn take_over_apps(&mut self, apps: Vec<WebApp>, repository: PathBuf, cx: &mut Context<Self>) {
+        let chosen = self.app.as_ref();
+        let chosen = chosen.and_then(|app| apps.iter().find(|one| one.folder == app.folder));
+        let paths: Vec<&str> = self.paths.iter().map(String::as_str).collect();
+        self.app = chosen.cloned().or_else(|| first_to_look_at(&apps, &paths));
+        if apps.is_empty() && self.setting_up.is_none() {
+            self.set_up(repository, cx);
+        }
+        self.apps = Some(apps);
+        cx.notify();
+    }
+
+    fn set_up(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
+        let listed = ListedApps::Of {
+            repository,
+            root: self.source.root.clone(),
+        };
+        let data_folder = self.source.data_folder.clone();
+        let list = cx.new(|cx| WebAppList::new(&data_folder, listed, cx));
+        cx.subscribe(&list, |pages, _, _: &SetUp, cx| {
+            pages.setting_up = None;
+            cx.notify();
+        })
+        .detach();
+        self.setting_up = Some(list);
+        cx.notify();
     }
 
     fn stop(&self) -> impl Future<Output = ()> + use<> {
@@ -127,21 +189,24 @@ impl WebPages {
         self.running.run(move |apps| apps.stop(used_by))
     }
 
-    /// Without one there is nothing to show.
-    pub fn has_app(&self) -> bool {
-        self.app.is_some()
+    /// Also without a setup, because the user can make one then.
+    pub fn is_useful(&self, cx: &App) -> bool {
+        self.app.is_some() || self.paths.iter().any(|path| self.has_code(path, cx))
     }
 
-    /// They need all the room then.
-    pub fn is_used(&self) -> bool {
-        self.used.is_some()
+    pub fn has_app(&self) -> bool {
+        self.app.is_some()
     }
 
     /// Whether the file changes how a page looks.
     pub fn has_code(&self, path: &str, cx: &App) -> bool {
         let settings = &self.programs.read(cx).settings.web;
-        let app = self.app.as_ref();
-        app.is_some_and(|app| app.has_page_code(path, settings))
+        match self.apps.as_deref() {
+            // Not a moment too early, or it would tell to set up an app that is there.
+            None => false,
+            Some([]) => settings.page_code.is_match(path),
+            Some(apps) => apps.iter().any(|app| app.has_page_code(path, settings)),
+        }
     }
 
     /// Pictures of earlier code are then marked as old.
@@ -149,6 +214,7 @@ impl WebPages {
         let code = mark_of(changes);
         if code != self.code {
             self.code = code;
+            self.paths = paths_of(changes);
             self.bring_new_code(ShowNewCode::WhenAsked, cx);
         }
         cx.notify();
@@ -156,9 +222,18 @@ impl WebPages {
 
     /// Back to the pictures.
     pub fn stop_using(&mut self, cx: &mut Context<Self>) {
+        if let Some(UsedPages::Opening { working, .. }) = &self.used {
+            working.cancel();
+        }
         self.used = None;
+        self.following = None;
         cx.notify();
     }
+}
+
+fn paths_of(changes: &Changes) -> Vec<String> {
+    let files = changes.files().iter();
+    files.map(|change| change.path.clone()).collect()
 }
 
 fn mark_of(changes: &Changes) -> u64 {
@@ -170,10 +245,21 @@ fn mark_of(changes: &Changes) -> u64 {
 }
 
 impl Render for WebPages {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.used {
-            Some(used) => self.show_used(used, cx).into_any_element(),
-            None => self.show_pictures(cx).into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(page) = self.wants_page.take() {
+            cx.defer_in(window, move |pages, window, cx| {
+                pages.use_page(page, window, cx);
+            });
         }
+        if let Some(used) = &self.used {
+            return self.show_used(used, cx).into_any_element();
+        }
+        div()
+            .id("pages")
+            .size_full()
+            .overflow_y_scroll()
+            .text_sm()
+            .child(self.show_page_list(cx))
+            .into_any_element()
     }
 }

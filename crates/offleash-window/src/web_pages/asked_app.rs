@@ -4,9 +4,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, div};
 use offleash_core::look::Source;
+use offleash_core::running::progress::Working;
 use offleash_core::settings::{RenderingSettings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{AppInReview, OtherBrowser, UsedBy, WebApps, find_web_app};
+use offleash_core::web_apps::{AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps};
 use rust_i18n::t;
 
 use crate::web_pages::WebPages;
@@ -20,6 +21,7 @@ pub(super) struct AskedApp {
     pub(super) settings: RenderingSettings,
     allowed: Option<Trust>,
     pub(super) used_by: UsedBy,
+    pub(super) working: Working,
 }
 
 impl AskedApp {
@@ -28,7 +30,9 @@ impl AskedApp {
         let file = SettingsFile::in_folder(&self.source.data_folder);
         if let Ok(settings) = file.read() {
             let rendering = settings.rendering;
-            if let Ok(Some(app)) = find_web_app(&self.source.root, &rendering.web) {
+            let apps = find_web_apps(&self.source.root, &rendering.web).unwrap_or_default();
+            let same = apps.into_iter().find(|app| app.folder == self.app.folder);
+            if let Some(app) = same {
                 self.app = app;
                 self.settings = rendering;
             }
@@ -44,6 +48,7 @@ impl AskedApp {
             settings: &self.settings.web,
             limits: self.settings.limits(),
             allowed: self.allowed,
+            working: &self.working,
         }
     }
 }
@@ -58,6 +63,7 @@ impl WebPages {
             settings: programs.settings.clone(),
             allowed: programs.allowed,
             used_by: self.used_by,
+            working: Working::default(),
         })
     }
 

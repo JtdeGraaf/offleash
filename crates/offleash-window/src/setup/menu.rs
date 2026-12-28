@@ -17,7 +17,7 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
-use crate::setup::Setup;
+use crate::setup::{Setup, WebAppsAsked};
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -27,6 +27,7 @@ pub(super) struct Menu {
     browsers: Vec<FoundBrowser>,
     /// Why they can't be read or saved.
     problem: Option<SharedString>,
+    is_open: bool,
 }
 
 /// One that is only on or off.
@@ -86,7 +87,8 @@ impl Choice {
 }
 
 impl Setup {
-    pub fn show_settings(setup: &Entity<Self>) -> impl IntoElement + use<> {
+    pub fn show_settings(setup: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
+        let is_open = setup.read(cx).menu.is_open;
         let (setup, opened) = (setup.clone(), setup.clone());
         let gear = Button::new("settings")
             .ghost()
@@ -96,13 +98,16 @@ impl Setup {
         Popover::new("settings-menu")
             .anchor(Anchor::TopRight)
             .trigger(gear)
+            .open(is_open)
             .on_open_change(move |is_open, _, cx| {
-                if *is_open {
-                    // The user can have changed the file.
-                    opened.update(cx, |setup, cx| {
-                        setup.change_settings(|_| Ok(()), cx).detach()
-                    });
-                }
+                opened.update(cx, |setup, cx| {
+                    setup.menu.is_open = *is_open;
+                    cx.notify();
+                    if *is_open {
+                        // The user can have changed the file.
+                        setup.change_settings(|_| Ok(()), cx).detach();
+                    }
+                });
             })
             .content(move |_, _, cx| show_menu(&setup, cx))
     }
@@ -131,6 +136,7 @@ impl Setup {
                             settings: Some(settings),
                             browsers,
                             problem: None,
+                            is_open: setup.menu.is_open,
                         }
                     }
                     Err(error) => setup.menu.problem = Some(error.text().into()),
@@ -189,6 +195,19 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
     });
     let problem = menu.problem.clone();
     let problem = problem.map(|text| Label::new(text).text_color(cx.theme().danger));
+    let opening = setup.clone();
+    let web_apps = Button::new("open web apps")
+        .small()
+        .label(t!("web_apps.title").to_string())
+        .tooltip(t!("settings.web_apps_hint").to_string())
+        .on_click(move |_, _, cx| {
+            opening.update(cx, |setup, cx| {
+                // It would lie over the list.
+                setup.menu.is_open = false;
+                cx.emit(WebAppsAsked);
+                cx.notify();
+            });
+        });
     let setup = setup.clone();
     let all = Button::new("open-settings-file")
         .small()
@@ -204,7 +223,7 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
         .children(choices.into_iter().flatten())
         .children(browsers)
         .children(trusted)
-        .child(div().flex().child(all))
+        .child(div().flex().gap_2().child(web_apps).child(all))
 }
 
 /// Which one shows the pages of web apps. `chosen` is as in the settings.

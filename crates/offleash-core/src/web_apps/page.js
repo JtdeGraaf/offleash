@@ -247,7 +247,12 @@
       const pathOf = (url) => url.origin + url.pathname.replace(/\/$/, '')
       const isThere = pathOf(here) === pathOf(wanted) && (!wanted.hash || here.hash === wanted.hash)
       const [loaded] = performance.getEntriesByType('navigation')
-      return { elsewhere: isThere ? null : pathOf(here) + here.hash, status: loaded?.responseStatus ?? 0 }
+      const passwords = [...document.querySelectorAll('input[type=password]')]
+      return {
+        elsewhere: isThere ? null : pathOf(here) + here.hash,
+        status: loaded?.responseStatus ?? 0,
+        asksPassword: passwords.some((field) => field.getClientRects().length > 0),
+      }
     },
     selectedText() {
       const field = document.activeElement

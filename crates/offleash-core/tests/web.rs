@@ -9,14 +9,16 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
+use offleash_core::comments::Side;
 use offleash_core::running::RunningError;
-use offleash_core::settings::{Settings, SettingsFile};
+use offleash_core::running::progress::{Step, Working};
+use offleash_core::settings::{Settings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
 use offleash_core::web_apps::live::{Listener, LiveEvent};
 use offleash_core::web_apps::{
     AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, Sides, UsedBy, WebApps,
-    find_web_app,
+    find_web_apps, first_to_look_at,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -165,6 +167,7 @@ fn a_page_tells_why_its_picture_can_be_of_something_else() {
         "cart.txt",
         "<script>location.replace('/login?next=cart')</script>",
     );
+    write("account.txt", "<input type='password'>");
     write("broken.txt", "<script>throw new Error('no cart')</script>");
     write(
         "fine.txt",
@@ -174,7 +177,7 @@ fn a_page_tells_why_its_picture_can_be_of_something_else() {
     run_git(root, &["branch", "--force", "main"]);
     write("fine.txt", "<script>throw 'only now'</script>");
     let mut app = app_in(root);
-    app["pages"] = json!(["/cart", "/gone", "/broken", "/fine"]);
+    app["pages"] = json!(["/cart", "/gone", "/account", "/broken", "/fine"]);
     let mut apps = WebApps::new(data.path().to_owned());
 
     let settings = settings_with(&app);
@@ -192,6 +195,7 @@ fn a_page_tells_why_its_picture_can_be_of_something_else() {
         [
             both(PageProblem::WentTo("/login".to_owned())),
             both(PageProblem::Status(404)),
+            both(PageProblem::AsksToSignIn),
             both(PageProblem::Error("Error: no cart".to_owned())),
             (None, Some(PageProblem::Error("only now".to_owned()))),
         ]
@@ -415,10 +419,130 @@ fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
 fn an_app_belongs_to_its_repository() {
     let (worktree, other) = (worktree_with_an_app(), worktree_with_one_commit());
     let settings = settings_with(&app_in(worktree.path()));
-    let find = |root| find_web_app(root, &settings.rendering.web).unwrap();
+    let find = |root| find_web_apps(root, &settings.rendering.web).unwrap();
 
-    assert_eq!(find(worktree.path()).unwrap().pages, ["/", "/settings"]);
-    assert!(find(other.path()).is_none());
+    assert_eq!(find(worktree.path())[0].pages, ["/", "/settings"]);
+    assert!(find(other.path()).is_empty());
+}
+
+#[test]
+fn the_first_app_with_a_change_is_shown_first() {
+    let settings = settings_with(&app_in(Path::new("/shop")));
+    let app = |folder: &str| WebApp {
+        folder: folder.to_owned(),
+        ..settings.rendering.web.apps[0].clone()
+    };
+    let apps = [app("web"), app("admin")];
+    let folder_for = |changed: &[&str]| first_to_look_at(&apps, changed).unwrap().folder;
+
+    assert_eq!(folder_for(&["server/main.rs", "admin/page.tsx"]), "admin");
+    assert_eq!(folder_for(&["admin/page.tsx", "web/page.tsx"]), "web");
+    assert_eq!(folder_for(&["server/main.rs"]), "web");
+    assert!(first_to_look_at(&[], &["web/page.tsx"]).is_none());
+}
+
+#[test]
+fn packages_of_the_same_repository_are_built_again_after_a_change_in_them() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    fs::write(root.join("web/library.txt"), "1").unwrap();
+    let mut app = app_in(root);
+    let build = "alias.build=!mkdir -p built && echo built >> built/log.txt";
+    app["build"] = json!(["git", "-c", build, "build"]);
+    app["buildWhenChanged"] = json!(["library.txt"]);
+    app["builtFolders"] = json!(["built"]);
+    let settings = settings_with(&app);
+    let allowed = Some(Trust::NotGiven);
+    let count_builds = || {
+        let logs = read_copies(data.path(), "web/built/log.txt").into_iter();
+        let counts = logs.map(|log| log.lines().count());
+        counts.collect::<Vec<_>>()
+    };
+
+    let mut apps = WebApps::new(data.path().to_owned());
+    render(&mut apps, root, &settings, allowed).unwrap();
+    fs::write(root.join("web/page.txt"), "newer").unwrap();
+    render(&mut apps, root, &settings, allowed).unwrap();
+    // Also the next time that Offleash opens.
+    drop(apps);
+    let mut apps = WebApps::new(data.path().to_owned());
+    render(&mut apps, root, &settings, allowed).unwrap();
+    assert_eq!(count_builds(), [1, 1]);
+
+    fs::write(root.join("web/library.txt"), "23").unwrap();
+    render(&mut apps, root, &settings, allowed).unwrap();
+    let mut builds = count_builds();
+    builds.sort_unstable();
+    assert_eq!(builds, [1, 2]);
+}
+
+#[test]
+fn a_setup_is_tested_up_to_the_step_that_fails() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut apps = WebApps::new(data.path().to_owned());
+    let mut test = |app: &Value| {
+        let settings = settings_with(app).rendering;
+        let app = &settings.web.apps[0];
+        let working = Working::default();
+        let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+        let tested = apps.test(root, app, &settings.web, settings.limits(), &working);
+        let step = working.step(Side::New).unwrap();
+        let said = apps.read_log(app, Side::New, 20);
+        (tested, step.step, step.has_failed, said)
+    };
+
+    let (tested, step, has_failed, _) = test(&app_in(root));
+    assert!(tested.unwrap().problem.is_none());
+    assert_eq!((step, has_failed), (Step::TakingPictures, false));
+
+    let mut broken = app_in(root);
+    let install = "alias.install=!echo the token is $TOKEN && exit 1";
+    broken["install"] = json!(["git", "-c", install, "install"]);
+    broken["environment"]["TOKEN"] = json!("secret-token");
+    let (tested, step, has_failed, said) = test(&broken);
+    assert!(matches!(tested, Err(RunningError::Failed(..))));
+    assert_eq!((step, has_failed), (Step::Installing, true));
+    // An agent can read it, but not the secrets of the user.
+    assert!(said.contains("the token is …"), "{said}");
+    assert!(!said.contains("secret-token"), "{said}");
+
+    let mut elsewhere = app_in(root);
+    elsewhere["folder"] = json!("app");
+    let (tested, ..) = test(&elsewhere);
+    assert!(matches!(tested, Err(RunningError::NoFolder(folder)) if folder == "app"));
+}
+
+#[test]
+fn the_user_can_stop_an_app_that_takes_long() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut app = app_in(root);
+    app["install"] = json!(["git", "-c", "alias.install=!sleep 60", "install"]);
+    let settings = settings_with(&app);
+    let working = Working::default();
+    let review = AppInReview {
+        working: &working,
+        ..app_in_review(UsedBy(1), root, &settings, Some(Trust::NotGiven))
+    };
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let started = Instant::now();
+    let stopped = thread::scope(|scope| {
+        scope.spawn(|| {
+            let is_installing = || {
+                working
+                    .step(Side::New)
+                    .is_some_and(|doing| doing.step == Step::Installing)
+            };
+            wait_until(is_installing);
+            working.cancel();
+        });
+        apps.render(review)
+    });
+
+    assert!(matches!(stopped, Err(RunningError::Cancelled)));
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 fn wait_until(mut is_so: impl FnMut() -> bool) {
@@ -506,6 +630,8 @@ fn app_in_review<'a>(
         settings: &settings.rendering.web,
         limits: settings.rendering.limits(),
         allowed,
+        // They all wait for the answer.
+        working: Box::leak(Box::default()),
     }
 }
 

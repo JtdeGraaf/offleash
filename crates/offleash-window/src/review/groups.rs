@@ -14,12 +14,13 @@ use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
 use crate::review::stepping::Step;
 use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
-use crate::web_pages::WebPages;
 
 /// What the main part of the review shows.
 pub(super) enum Page {
     /// Where to start: the settings that changed, and all groups.
     Overview,
+    /// How the web app looks, before and now.
+    WebPages,
     Group(ShownGroup),
     AllChanges,
     /// Only what is new since the user sent comments.
@@ -45,6 +46,7 @@ impl Page {
     pub(super) fn listed(&self) -> ListedPage {
         match self {
             Self::Overview => ListedPage::Overview,
+            Self::WebPages => ListedPage::WebPages,
             Self::Group(shown) => ListedPage::Group(shown.number),
             Self::AllChanges => ListedPage::AllChanges,
             Self::SinceComments(_) => ListedPage::SinceComments,
@@ -56,7 +58,7 @@ impl LiveChanges {
     /// Null on the overview.
     pub(super) fn shown_diff(&self) -> Option<&Entity<DiffState>> {
         match &self.page {
-            Page::Overview => None,
+            Page::Overview | Page::WebPages => None,
             Page::Group(shown) => Some(&shown.diff),
             Page::AllChanges => Some(&self.diff),
             Page::SinceComments(diff) => Some(diff),
@@ -67,7 +69,7 @@ impl LiveChanges {
         let own = match &self.page {
             Page::Group(shown) => Some(&shown.diff),
             Page::SinceComments(diff) => Some(diff),
-            Page::Overview | Page::AllChanges => None,
+            Page::Overview | Page::WebPages | Page::AllChanges => None,
         };
         [&self.diff].into_iter().chain(own)
     }
@@ -204,7 +206,7 @@ impl LiveChanges {
     /// What is new in a file since its review or since the comments, when the page shows only that.
     pub(super) fn only_new_on_page(&self, path: &str) -> Option<&FileChange> {
         match self.page {
-            Page::Overview | Page::AllChanges => None,
+            Page::Overview | Page::WebPages | Page::AllChanges => None,
             Page::Group(_) => self.shown_since_review(path).map(|since| &since.change),
             Page::SinceComments(_) => self.change_since_comments(path),
         }
@@ -259,15 +261,13 @@ impl LoadedReview {
 
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
-        // It would take the place of the start page.
-        self.pages.update(cx, WebPages::stop_using);
         self.show_page(Page::Overview, cx);
     }
 
-    /// The start page, or the page of the web app that the user left open on it.
+    /// As the user left them.
     pub(super) fn show_web_pages(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
-        self.show_page(Page::Overview, cx);
+        self.show_page(Page::WebPages, cx);
     }
 
     pub(super) fn show_all_changes(&mut self, cx: &mut Context<Self>) {
@@ -344,7 +344,7 @@ impl LoadedReview {
         let live = &self.live;
         let next = match &live.page {
             Page::Group(shown) => shown.number + 1,
-            Page::Overview | Page::AllChanges | Page::SinceComments(_) => 0,
+            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => 0,
         };
         if next < live.groups.len() {
             self.show_group(next, cx);
@@ -357,7 +357,9 @@ impl LoadedReview {
         match &live.page {
             Page::Overview => {}
             Page::Group(shown) if shown.number > 0 => self.show_group(shown.number - 1, cx),
-            Page::Group(_) | Page::AllChanges | Page::SinceComments(_) => self.show_overview(cx),
+            Page::Group(_) | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => {
+                self.show_overview(cx);
+            }
         }
     }
 

@@ -32,9 +32,10 @@ use crate::notifying::keep_notifying;
 use crate::review::{
     ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, Step, WorktreeMoved,
 };
-use crate::setup::{RestartAsked, Setup};
+use crate::setup::{RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
+use crate::web_pages::{ListedApps, WebAppList};
 
 actions!(
     shell,
@@ -68,6 +69,8 @@ pub struct Shell {
     remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
     focus: FocusHandle,
+    /// Takes the place of what is on screen until another tab is chosen.
+    web_apps: Option<Entity<WebAppList>>,
     notice: Option<SharedString>,
     _listening: Task<()>,
     _notifying: Task<()>,
@@ -112,6 +115,7 @@ impl Shell {
             remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            web_apps: None,
             notice: None,
             lock: Some(lock),
         };
@@ -137,6 +141,10 @@ impl Shell {
         cx.observe(&setup, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&setup, |shell, _, asked: &RestartAsked, cx| {
             shell.restart(asked.0.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&setup, |shell, _, _: &WebAppsAsked, cx| {
+            shell.show_web_apps(cx)
         })
         .detach();
         setup
@@ -403,8 +411,16 @@ impl Shell {
         self.show(None, cx);
     }
 
+    fn show_web_apps(&mut self, cx: &mut Context<Self>) {
+        let data_folder = self.data_folder.clone();
+        let list = cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
+        self.web_apps = Some(list);
+        cx.notify();
+    }
+
     /// Null for the inbox.
     fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
+        self.web_apps = None;
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {
             Some(_) => inbox.pause(),
@@ -500,6 +516,7 @@ impl Render for Shell {
             notice.map(|text| show_closable_notice("close-window-notice", text, cx, close));
         let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
         let shown = shown.map(|open| open.review.clone());
+        let shown = shown.filter(|_| self.web_apps.is_none());
         // Some Linux desktops, such as GNOME, leave the title bar to the program.
         let has_no_title_bar = matches!(window.window_decorations(), Decorations::Client { .. });
         let title_bar = has_no_title_bar.then(|| {
@@ -521,7 +538,13 @@ impl Render for Shell {
             .child(self.show_tabs(cx));
         let page = page.children(notice).child(match &shown {
             Some(review) => div().flex_1().min_h_0().child(review.clone()),
-            None => div().flex_1().min_h_0().child(self.inbox.clone()),
+            None => {
+                let page = div().flex_1().min_h_0();
+                match &self.web_apps {
+                    Some(list) => page.child(list.clone()),
+                    None => page.child(self.inbox.clone()),
+                }
+            }
         });
         let page = match &shown {
             Some(review) => review.update(cx, |review, cx| review.with_keys(page, cx)),

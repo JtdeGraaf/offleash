@@ -1619,15 +1619,71 @@ fn pages_of_an_app_are_only_shown_after_the_user_says_yes(cx: &mut TestAppContex
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
-    program.wait_until("the pages", |program| program.shows("make pages"));
-    assert!(!program.shows("sign in"));
+    program.open_pages();
 
     program.click("make pages");
     program.wait_until("the question", |program| program.shows("render once pages"));
     program.click("render once pages");
 
-    program.wait_until("the answer", |program| program.shows("sign in"));
+    program.wait_until("the answer", |program| program.shows("make pages"));
     assert!(!program.shows("render once pages"));
+}
+
+#[gpui_kit::test]
+fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("shop.css"), "a {}\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let apps = || run_slow_work(|| settings.read().unwrap().rendering.web.apps);
+    program.wait_until("the way to the pages", |program| program.shows("see pages"));
+
+    program.click("see pages");
+    program.wait_until("the form", |program| program.shows("save app"));
+    program.click("app start");
+    program
+        .cx
+        .update(|window, cx| window.input("npm run dev -- --port {port}", cx));
+    program.click("save app");
+    // The address is missing.
+    program.wait_until("the problem", |program| program.shows("save app"));
+    assert!(apps().is_empty());
+    program.click("app address");
+    program
+        .cx
+        .update(|window, cx| window.input("http://localhost:5173", cx));
+    program.click("save app");
+
+    program.wait_until("the app", |_| apps().len() == 1);
+    assert_eq!(apps()[0].start.last().unwrap(), "{port}");
+    program.wait_until("the pages", |program| program.shows("make pages"));
+}
+
+#[gpui_kit::test]
+fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let own = json!({ "rendering": { "web": { "apps": [{
+        "repository": home.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["npm"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+    }] } } });
+    fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
+    let count = || run_slow_work(|| settings.read().unwrap().rendering.web.apps.len());
+
+    program.click("settings");
+    program.wait_until("the menu", |program| program.shows("open web apps"));
+    program.click("open web apps");
+    let remove = ("remove app", 0usize);
+    program.wait_for("the app", move |window, _| {
+        window.try_find(remove).is_some()
+    });
+    program.click(remove);
+    assert_eq!(count(), 1);
+    program.click(remove);
+
+    program.wait_until("no app", |_| count() == 0);
 }
 
 /// Git is on every PC that runs the tests. It is a server that nobody asks anything, because the address is a page itself.
@@ -1643,7 +1699,7 @@ fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
-    program.wait_until("the pages", |program| program.shows("make pages"));
+    program.open_pages();
     program.click("make pages");
     program.wait_until("the question", |program| program.shows("render once pages"));
     program.click("render once pages");
@@ -1669,7 +1725,7 @@ fn settings_that_change_during_a_review_count_right_away(cx: &mut TestAppContext
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
-    program.wait_until("the pages", |program| program.shows("make pages"));
+    program.open_pages();
     let file = SettingsFile::in_folder(program.data.path());
     let mut browsers = run_slow_work(|| file.read().unwrap().rendering.web.browsers);
     browsers.insert(0, "git".to_owned());
@@ -1904,6 +1960,13 @@ impl<'a> Program<'a> {
         self.press("alt-c");
         self.cx.update(|window, cx| window.input(text, cx));
         assert!(self.is_writing());
+    }
+
+    /// The place of the web app in a review.
+    fn open_pages(&mut self) {
+        self.wait_until("the way to the pages", |program| program.shows("see pages"));
+        self.click("see pages");
+        self.wait_until("the pages", |program| program.shows("make pages"));
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {

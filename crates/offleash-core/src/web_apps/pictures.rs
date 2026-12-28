@@ -54,6 +54,8 @@ struct OpenPage {
 pub enum PageProblem {
     /// The page went to this address by itself, such as to sign in.
     WentTo(String),
+    /// The page shows a field for a password.
+    AsksToSignIn,
     /// What the server answered, such as 404.
     Status(u16),
     /// What went wrong in the code of the page.
@@ -64,12 +66,13 @@ pub enum PageProblem {
 
 /// What `page.js` tells about a page that was opened.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct HowItEnded {
     /// Null when it is still where it was asked for.
     elsewhere: Option<String>,
     /// Zero when the browser doesn't know.
     status: u16,
+    asks_password: bool,
 }
 
 pub struct PageOnPicture {
@@ -285,7 +288,9 @@ impl PictureMaker {
 fn find_problem(ended: HowItEnded, error: Option<String>) -> Option<PageProblem> {
     let went_to = ended.elsewhere.map(PageProblem::WentTo);
     let status = (ended.status >= 400).then_some(PageProblem::Status(ended.status));
-    went_to.or(status).or(error.map(PageProblem::Error))
+    let sign_in = ended.asks_password.then_some(PageProblem::AsksToSignIn);
+    let error = error.map(PageProblem::Error);
+    went_to.or(status).or(sign_in).or(error)
 }
 
 /// `about` is what the browser tells about an error that the page did not handle.

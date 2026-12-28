@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use offleash_core::settings::{SettingsError, SettingsFile};
+use offleash_core::settings::{SettingsError, SettingsFile, WebApp};
 use tempfile::TempDir;
 
 #[test]
@@ -178,6 +178,41 @@ fn the_browser_that_the_user_chose_is_tried_first() {
     file.set_first_browser("").unwrap();
     let web = file.read().unwrap().rendering.web;
     assert_eq!(web.browsers_in_order(), ["a", "b", "c"]);
+}
+
+#[test]
+fn web_apps_are_added_changed_and_removed() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "rendering": { "web": { "width": 900 } } }"#;
+    fs::write(folder.path().join("settings.json"), own).unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+    let app = |folder: &str| {
+        let app = r#"{ "repository": "/shop", "folder": "", "install": [], "installWhenChanged": [], "start": ["npm"],
+            "environment": { "KEY": "secret" }, "address": "http://localhost", "pages": ["/"] }"#;
+        let mut app: WebApp = serde_json::from_str(app).unwrap();
+        app.folder = folder.to_owned();
+        app
+    };
+    let folders = || {
+        let apps = file.read().unwrap().rendering.web.apps.into_iter();
+        apps.map(|app| app.folder).collect::<Vec<_>>()
+    };
+
+    file.save_web_app(&app("a"), None).unwrap();
+    file.save_web_app(&app("b"), None).unwrap();
+    file.save_web_app(&app("a"), None).unwrap();
+    assert_eq!(folders(), ["a", "b"]);
+
+    let shop = Path::new("/shop");
+    file.save_web_app(&app("c"), Some((shop, "a"))).unwrap();
+    assert_eq!(folders(), ["c", "b"]);
+    file.save_web_app(&app("b"), Some((shop, "c"))).unwrap();
+    assert_eq!(folders(), ["b"]);
+    let web = file.read().unwrap().rendering.web;
+    assert_eq!((&web.apps[0], web.width), (&app("b"), 900));
+
+    file.remove_web_app(shop, "b").unwrap();
+    assert!(folders().is_empty());
 }
 
 #[test]
