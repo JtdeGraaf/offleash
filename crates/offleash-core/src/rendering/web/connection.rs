@@ -186,7 +186,7 @@ fn read_message(reader: &mut impl io::BufRead) -> Option<Value> {
 }
 
 /// What is inside stays right, also when another thread stopped halfway.
-fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

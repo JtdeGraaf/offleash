@@ -141,6 +141,14 @@
       }
       await drawn()
     },
+    // An app often goes to another page when nobody is signed in. What it adds behind the path doesn't count.
+    howItEnded(asked) {
+      const [here, wanted] = [new URL(location.href), new URL(asked)]
+      const pathOf = (url) => url.origin + url.pathname.replace(/\/$/, '')
+      const isThere = pathOf(here) === pathOf(wanted) && (!wanted.hash || here.hash === wanted.hash)
+      const [loaded] = performance.getEntriesByType('navigation')
+      return { elsewhere: isThere ? null : pathOf(here) + here.hash, status: loaded?.responseStatus ?? 0 }
+    },
     selectedText() {
       const field = document.activeElement
       if (field?.type === 'password') return ''

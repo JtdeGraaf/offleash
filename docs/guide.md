@@ -73,7 +73,8 @@ next to each other. Tell it once how your app starts, in the settings file:
 - The start page of a review then has "Pages". Click the link, and say yes to running the code.
 - The whole page is compared, up to 12000 pixels down (`rendering.web.comparedHeight`). When the first change is further down,
   the pictures start there. What changed in a small box that scrolls is not seen.
-- A page that looks the same as before is one line. Above web code, such as `App.jsx`, is a link to the pages. Which files
+- A page that looks the same as before is one line. When the app went to another page, such as to sign in, or the page has an error,
+  you see that with the pictures. Above web code, such as `App.jsx`, is a link to the pages. Which files
   that are is in `rendering.web.pageCode`.
 - Click the pictures, or "Open", to click, type and scroll in the old and the new version, next to each other. Copy, paste,
   the arrow keys and dropdowns work too.

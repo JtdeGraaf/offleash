@@ -22,6 +22,8 @@ use crate::rendering::running::failed;
 use crate::rendering::web::browser::Browser;
 use crate::rendering::web::compare::find_change;
 use crate::rendering::web::live::{Listener, LivePage};
+use crate::rendering::web::pictures::PageOnPicture;
+pub use crate::rendering::web::pictures::PageProblem;
 use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::rendering::{Rendered, RenderingError, find_before, find_missing_trust};
 use crate::settings::{RenderingSettings, WebApp, WebSettings};
@@ -43,6 +45,7 @@ pub struct RenderedPage {
     pub rendered: Rendered,
     /// How far down that part starts, in pixels.
     pub top: usize,
+    pub problems: Sides<Option<PageProblem>>,
 }
 
 /// Something for each of the two versions.
@@ -82,6 +85,16 @@ impl WebApp {
     pub fn page_at<'a>(&self, address: &'a str) -> &'a str {
         let page = address.strip_prefix(self.address.trim_end_matches('/'));
         page.filter(|page| page.starts_with('/')).unwrap_or(address)
+    }
+}
+
+impl PageProblem {
+    /// With a page of the app as in the settings.
+    fn with_page_of(self, app: &WebApp) -> Self {
+        match self {
+            Self::WentTo(address) => Self::WentTo(app.page_at(&address).to_owned()),
+            other => other,
+        }
     }
 }
 
@@ -175,12 +188,21 @@ impl WebApps {
         let (mut before, mut now) = (before?, now?);
         let mut pages = Vec::new();
         for page in &review.app.pages {
-            let part = find_change(before.next(), now.next(), review.settings.web.height);
+            let (before, now) = (before.next(), now.next());
+            let problem_of = |made: &Option<PageOnPicture>| made.as_ref()?.problem.clone();
+            let problems = Sides {
+                before: problem_of(&before).map(|one| one.with_page_of(review.app)),
+                now: problem_of(&now).map(|one| one.with_page_of(review.app)),
+            };
+            let picture_of = |made: Option<PageOnPicture>| made.map(|made| made.picture);
+            let height = review.settings.web.height;
+            let part = find_change(picture_of(before), picture_of(now), height);
             let part = part.map_err(|error| failed(page, &error.to_string()))?;
             pages.push(RenderedPage {
                 page: page.clone(),
                 rendered: part.rendered,
                 top: part.top,
+                problems,
             });
         }
         Ok(PagesAnswer::Rendered(pages))

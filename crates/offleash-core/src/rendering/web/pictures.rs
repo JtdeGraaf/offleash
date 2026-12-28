@@ -5,16 +5,18 @@
 
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::rendering::RenderingError;
 use crate::rendering::running::failed;
-use crate::rendering::web::connection::{Answer, Connection, Event, Running};
+use crate::rendering::web::connection::{Answer, Connection, Event, Running, lock};
 use crate::rendering::web::elements::script_for;
 use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
 use crate::settings::WebSettings;
@@ -30,13 +32,59 @@ const LONGEST_DRAWING: Duration = Duration::from_millis(500);
 const MOST_TRIES: usize = 5;
 const DRAW_EVERYTHING_FIRST: &str = "--run-all-compositor-stages-before-draw";
 
+/// How a browser draws the pages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Drawing {
+    /// Never half, but the browser can stop drawing when a page goes to another one by itself.
+    Everything,
+    /// Also works for those pages, but a part can be missing on a busy PC.
+    Anything,
+}
+
+#[derive(Default)]
+struct OpenPage {
+    /// The first one.
+    error: Option<String>,
+    /// More than once when the page went to another one by itself.
+    times_opened: usize,
+}
+
+/// Why a picture may not show what the user expects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageProblem {
+    /// The page went to this address by itself, such as to sign in.
+    WentTo(String),
+    /// What the server answered, such as 404.
+    Status(u16),
+    /// What went wrong in the code of the page.
+    Error(String),
+}
+
+/// What `page.js` tells about a page that was opened.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HowItEnded {
+    /// Null when it is still where it was asked for.
+    elsewhere: Option<String>,
+    /// Zero when the browser doesn't know.
+    status: u16,
+}
+
+pub struct PageOnPicture {
+    /// A PNG.
+    pub picture: Vec<u8>,
+    pub problem: Option<PageProblem>,
+}
+
 /// One browser, for all pages of a version.
 pub struct PictureMaker {
     /// What the user calls the browser.
     name: String,
     browser: Connection,
     session: String,
+    drawing: Drawing,
     time_is_up: Receiver<()>,
+    page: Arc<Mutex<OpenPage>>,
     longest: Duration,
     _running: Running,
 }
@@ -45,22 +93,29 @@ impl PictureMaker {
     pub fn start(
         name: String,
         mut command: Command,
+        drawing: Drawing,
         longest: Duration,
     ) -> Result<Self, RenderingError> {
-        command.arg(DRAW_EVERYTHING_FIRST);
+        if drawing == Drawing::Everything {
+            command.arg(DRAW_EVERYTHING_FIRST);
+        }
         let (sender, time_is_up) = mpsc::channel();
-        let started = Connection::start(command, longest, follow(sender));
+        let page = Arc::default();
+        let started = Connection::start(command, longest, follow(sender, Arc::clone(&page)));
         let (browser, running) = started.map_err(|error| failed(&name, &error.to_string()))?;
         let session = find_page(&browser).map_err(|reason| failed(&name, &reason))?;
         let maker = Self {
             name,
             browser,
             session,
+            drawing,
             time_is_up,
+            page,
             longest,
             _running: running,
         };
         maker.told(maker.ask("Page.enable", json!({})))?;
+        maker.told(maker.ask("Runtime.enable", json!({})))?;
         let hidden = json!({ "hidden": true });
         maker.told(maker.ask("Emulation.setScrollbarsHidden", hidden))?;
         // It stops again right away, so the first page starts without a head start.
@@ -68,9 +123,30 @@ impl PictureMaker {
         Ok(maker)
     }
 
-    /// A PNG.
-    pub fn make(&self, address: &str, web: &WebSettings) -> Result<Vec<u8>, RenderingError> {
+    /// Without a picture when this browser can't be trusted with the page. It is of no use any more then.
+    pub fn make(
+        &self,
+        address: &str,
+        web: &WebSettings,
+    ) -> Result<Option<PageOnPicture>, RenderingError> {
+        let made = self.open_and_draw(address, web);
+        if self.can_stop_drawing() {
+            return Ok(None);
+        }
+        made.map(Some)
+    }
+
+    fn can_stop_drawing(&self) -> bool {
+        self.drawing == Drawing::Everything && lock(&self.page).times_opened > 1
+    }
+
+    fn open_and_draw(
+        &self,
+        address: &str,
+        web: &WebSettings,
+    ) -> Result<PageOnPicture, RenderingError> {
         self.resize(web.width, web.height)?;
+        *lock(&self.page) = OpenPage::default();
         let opened = self.told(self.ask("Page.navigate", json!({ "url": address })))?;
         if let Some(reason) = opened["errorText"].as_str() {
             return Err(failed(&self.name, reason));
@@ -78,7 +154,12 @@ impl PictureMaker {
         self.run_clock(TIME_TO_LOAD)?;
         self.show_everything(web)?;
         self.call("stopMoving", &[])?;
-        self.take_picture(web)
+        let ended = self.call("howItEnded", &[json!(address)])?;
+        let picture = self.take_picture(web)?;
+        let ended = serde_json::from_value(ended);
+        let ended = ended.map_err(|error| failed(&self.name, &error.to_string()))?;
+        let problem = find_problem(ended, lock(&self.page).error.take());
+        Ok(PageOnPicture { picture, problem })
     }
 
     /// Some parts only appear after scrolling to them, and some pages scroll inside of a part.
@@ -157,7 +238,7 @@ impl PictureMaker {
             if let Ok(picture) = picture.recv_timeout(LONGEST_DRAWING) {
                 return self.told(picture);
             }
-            if started.elapsed() > self.longest {
+            if self.can_stop_drawing() || started.elapsed() > self.longest {
                 return Err(self.too_slow());
             }
         }
@@ -196,7 +277,27 @@ impl PictureMaker {
     }
 }
 
-fn follow(time_is_up: Sender<()>) -> impl FnMut(&Connection, Option<Event>) + Send {
+/// The one that explains the others.
+fn find_problem(ended: HowItEnded, error: Option<String>) -> Option<PageProblem> {
+    let went_to = ended.elsewhere.map(PageProblem::WentTo);
+    let status = (ended.status >= 400).then_some(PageProblem::Status(ended.status));
+    went_to.or(status).or(error.map(PageProblem::Error))
+}
+
+/// `about` is what the browser tells about an error that the page did not handle.
+fn read_error(about: &Value) -> String {
+    let said = about["exception"]["description"].as_str();
+    let said = said.or_else(|| about["exception"]["value"].as_str());
+    let said = said.or_else(|| about["text"].as_str());
+    // The lines below it tell where in the code it was.
+    let first = said.and_then(|said| said.lines().next());
+    first.unwrap_or_default().to_owned()
+}
+
+fn follow(
+    time_is_up: Sender<()>,
+    page: Arc<Mutex<OpenPage>>,
+) -> impl FnMut(&Connection, Option<Event>) + Send {
     move |browser, event| {
         let Some(event) = event else {
             return;
@@ -205,6 +306,14 @@ fn follow(time_is_up: Sender<()>) -> impl FnMut(&Connection, Option<Event>) + Se
             "Emulation.virtualTimeBudgetExpired" => {
                 // Nobody waits any more after it took too long.
                 let _ = time_is_up.send(());
+            }
+            "Runtime.exceptionThrown" => {
+                let said = read_error(&event.params["exceptionDetails"]);
+                lock(&page).error.get_or_insert(said);
+            }
+            // A page inside of the page has a parent.
+            "Page.frameNavigated" if event.params["frame"]["parentId"].is_null() => {
+                lock(&page).times_opened += 1;
             }
             // The page waits for an answer, and nobody is there to say yes.
             "Page.javascriptDialogOpening" => {

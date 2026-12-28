@@ -13,7 +13,7 @@ use crate::rendering::running::{delete_after_stop, failed, make_command, run};
 use crate::rendering::server::Server;
 use crate::rendering::web::AskedPage;
 use crate::rendering::web::live::{Listener, LivePage, PageSize};
-use crate::rendering::web::pictures::PictureMaker;
+use crate::rendering::web::pictures::{Drawing, PageOnPicture, PictureMaker};
 use crate::rendering::web::version::Asked;
 
 /// The folder in which the browser remembers the user.
@@ -28,28 +28,44 @@ pub struct Browser<'a> {
 }
 
 impl Browser<'_> {
-    /// One of each page of the app, as PNGs. `version` is as in `open_live`.
+    /// One of each page of the app. `version` is as in `open_live`.
     pub fn make_pictures(
         &self,
         server: &Server,
         version: &str,
-    ) -> Result<Vec<Vec<u8>>, RenderingError> {
+    ) -> Result<Vec<PageOnPicture>, RenderingError> {
         let web = &self.asked.all.web;
         let profile = format!("{PROFILE}-picture-{version}");
-        replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
-            .map_err(RenderingError::Folder)?;
         let asked = AskedPage {
             page: String::new(),
             sharpness: 1.,
         };
-        let (name, command) = self.command(server, &asked, &web.live_arguments, &profile)?;
         let longest = Duration::from_secs(self.asked.all.longest_seconds);
-        let maker = PictureMaker::start(name, command, longest)?;
+        let start = |drawing| {
+            replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+                .map_err(RenderingError::Folder)?;
+            let (name, command) = self.command(server, &asked, &web.live_arguments, &profile)?;
+            PictureMaker::start(name, command, drawing, longest)
+        };
         let app = self.asked.app;
-        let pages = app.pages.iter();
-        pages
-            .map(|page| maker.make(&app.address_of(page), web))
-            .collect()
+        let mut running = None;
+        let mut pictures = Vec::new();
+        for page in &app.pages {
+            let address = app.address_of(page);
+            let maker = match running.take() {
+                Some(maker) => maker,
+                None => start(Drawing::Everything)?,
+            };
+            if let Some(picture) = maker.make(&address, web)? {
+                pictures.push(picture);
+                running = Some(maker);
+                continue;
+            }
+            // Its folder can only be used again after it stopped.
+            drop(maker);
+            pictures.extend(start(Drawing::Anything)?.make(&address, web)?);
+        }
+        Ok(pictures)
     }
 
     pub fn sign_in(&self, server: &Server) -> Result<(), RenderingError> {
