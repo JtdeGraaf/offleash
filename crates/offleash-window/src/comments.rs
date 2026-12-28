@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter,
@@ -36,6 +36,9 @@ use crate::time::text_for_age;
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
 const DISCUSSION_ID: &str = "discussion";
+
+/// The text field grows with its text up to here, and scrolls after that.
+const MOST_LINES_IN_FIELD: usize = 8;
 
 /// The comments on the worktree of a review.
 pub struct Comments {
@@ -72,7 +75,7 @@ struct SavedComment {
 struct Draft {
     about: ShownAbout,
     purpose: Purpose,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     is_saving: bool,
     /// The next cancel throws the text away. Starts again with every change of the text, like the one below.
     has_tried_to_cancel: bool,
@@ -565,8 +568,11 @@ impl Comments {
         }
 
         let input = cx.new(|cx| {
-            let input = InputState::new(window, cx);
-            input.placeholder(t!("comment.placeholder").to_string())
+            let input = TextareaState::new(window, cx);
+            input
+                .auto_grow(1, MOST_LINES_IN_FIELD)
+                .submit_on_enter(true)
+                .placeholder(t!("comment.placeholder").to_string())
         });
         input.update(cx, |input, cx| {
             if let Purpose::Edit { text_before, .. } = &purpose {
@@ -838,7 +844,7 @@ impl Comments {
                     comments.cancel(cx);
                 }
             }))
-            .child(Input::new(&draft.input).disabled(draft.is_saving))
+            .child(Textarea::new(&draft.input).disabled(draft.is_saving))
             .child(
                 div()
                     .flex()

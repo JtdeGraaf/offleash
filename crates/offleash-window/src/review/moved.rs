@@ -15,6 +15,9 @@ use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
 use crate::review::marks::Mark;
 
+/// As strong as the new lines in the changes.
+const NEW_LINE_STRENGTH: f32 = 0.12;
+
 /// One side of moved code: the lines that were removed, or the ones that were added.
 struct MovedSide<'a> {
     code: &'a MovedCode,
@@ -101,7 +104,8 @@ impl LiveChanges {
         let mark = |lines: Range<usize>| {
             let (first, last) = (lines.start, lines.end - 1);
             let lines = DiffLineRange::new(path.clone(), DiffSide::Modified, first, last);
-            DiffDecoration::new(lines).with_background(cx.theme().success)
+            DiffDecoration::new(lines)
+                .with_background(cx.theme().success.opacity(NEW_LINE_STRENGTH))
         };
         lines.into_iter().map(mark).collect()
     }

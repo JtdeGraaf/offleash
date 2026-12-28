@@ -9,7 +9,9 @@ use crate::disk::read_from_disk;
 use crate::files::list_files;
 use crate::git::GitError;
 use crate::language::{Language, Languages};
-use crate::symbols::{Call, Inheritance, Mention, Method, Receiver, Symbols, Type, read_symbols};
+use crate::symbols::{
+    Call, Inheritance, Mention, Method, Receiver, Symbols, Type, Variable, read_symbols,
+};
 use crate::version::Version;
 
 /// Somewhere in the repository. The path is relative to its root, the line counts from 1.
@@ -385,8 +387,9 @@ impl Index {
         let declared = self.declared_types(symbols, receiver);
         let types = self.known_types(&declared, receiver);
         if types.is_empty() {
-            let is_from_library =
-                !declared.is_empty() || self.is_library_type(path, symbols, receiver);
+            let is_from_library = (!declared.is_empty()
+                && !is_only_of_other_methods(symbols, call, receiver))
+                || self.is_library_type(path, symbols, receiver);
             return if is_from_library {
                 Target::sure(Vec::new())
             } else {
@@ -684,6 +687,25 @@ impl IndexUpdate {
             files,
         }
     }
+}
+
+/// Whether every variable with this name is inside a method that the call is not in. Then it tells nothing about the call.
+fn is_only_of_other_methods(symbols: &Symbols, call: &Call, name: &str) -> bool {
+    let mut same_name = symbols
+        .variables
+        .iter()
+        .filter(|variable| variable.name == name)
+        .peekable();
+    let is_elsewhere = |variable: &Variable| {
+        let mut around = symbols
+            .methods
+            .iter()
+            .filter(|method| (method.first_line..=method.last_line).contains(&variable.line))
+            .peekable();
+        around.peek().is_some()
+            && !around.any(|method| (method.first_line..=method.last_line).contains(&call.line))
+    };
+    same_name.peek().is_some() && same_name.all(is_elsewhere)
 }
 
 /// The last name, and what is before it.

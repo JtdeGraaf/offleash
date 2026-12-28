@@ -94,6 +94,25 @@ fn open() { Repo::new(); }",
 }
 
 #[test]
+fn a_variable_of_another_function_tells_nothing_about_a_call() {
+    let mut index = Index::new(Languages::load().unwrap());
+    index.update_file("review.rs", "impl Review {\n fn undo(&self) {}\n}");
+    index.update_file(
+        "view.rs",
+        "fn keys() {
+ on_key(|review| review.undo());
+}
+fn show(review: &Entity<Review>) {
+ review.undo();
+}",
+    );
+
+    assert_eq!(definitions_in(&index, "view.rs", 2), ["review.rs:2"]);
+    // An entity is from a library.
+    assert_eq!(definitions_in(&index, "view.rs", 5), [""; 0]);
+}
+
+#[test]
 fn a_call_stays_within_its_language_family() {
     let mut index = viewer_index();
     index.update_file("save.ts", "function save() {}");
