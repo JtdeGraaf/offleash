@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, Context, Div, Image, ImageFormat, ParentElement as _, Pixels, SharedString, Styled as _,
-    div, px,
+    App, ClickEvent, Context, Div, Image, ImageFormat, ParentElement as _, Pixels, SharedString,
+    Styled as _, Window, div, px,
 };
 use offleash_core::previews::Picture;
 use offleash_core::rendering::{Answer, Rendered, RenderingError, Renderings, find_renderer};
@@ -185,22 +185,28 @@ impl LoadedReview {
                 .link()
                 .xsmall()
                 .label(t!("rendering.ask").to_string())
-                .on_click(cx.listener(move |review, _, _, cx| review.open_question(&path, cx)));
+                .on_click(
+                    cx.listener(move |review, _, _, cx| review.open_question(&path, true, cx)),
+                );
             return div().flex().child(ask);
         }
         let text = match trust {
             Trust::WorkOfOthers => t!("rendering.work_of_others", program = renderer),
             Trust::NotGiven | Trust::Given => t!("rendering.not_trusted", program = renderer),
         };
-        self.show_choices(path, text.to_string(), trust, cx)
+        let shown_path = path.clone();
+        let no = cx.listener(move |review, _, _, cx| review.open_question(&shown_path, false, cx));
+        self.show_choices(path, text.to_string(), trust, no, cx)
     }
 
-    /// What it means to say yes, and to what the user can say it. `id` tells the buttons apart.
+    /// What it means to say yes, and to what the user can say it. `id` tells the buttons apart, and `no` is what happens
+    /// without a yes.
     pub(super) fn show_choices(
         &self,
         id: &str,
         text: String,
         trust: Trust,
+        no: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         cx: &Context<Self>,
     ) -> Div {
         let only_now = Button::new(SharedString::from(format!("render once {id}")))
@@ -215,15 +221,21 @@ impl LoadedReview {
                 .label(t!("rendering.always").to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.trust_repository(cx)))
         });
+        let no = Button::new(SharedString::from(format!("render never {id}")))
+            .ghost()
+            .small()
+            .label(t!("rendering.no").to_string())
+            .on_click(no);
         let choices = div().flex().gap_2().child(only_now).children(always);
+        let choices = choices.child(no);
         let text = div().whitespace_normal().child(text);
         div().flex().flex_col().gap_2().child(text).child(choices)
     }
 
-    fn open_question(&mut self, path: &str, cx: &mut Context<Self>) {
+    fn open_question(&mut self, path: &str, opens: bool, cx: &mut Context<Self>) {
         let file = self.rendered.files.get_mut(path);
         if let Some(Shown::Question(_, is_open)) = file.and_then(|file| file.shown.as_mut()) {
-            *is_open = true;
+            *is_open = opens;
             cx.notify();
         }
     }

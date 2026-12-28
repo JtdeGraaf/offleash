@@ -253,6 +253,8 @@ impl LoadedReview {
 
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
+        // It would take the place of the start page.
+        self.pages.used = None;
         self.show_page(Page::Overview, cx);
     }
 

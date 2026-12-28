@@ -322,13 +322,15 @@ rendering:
   ask:
     en: Show how it looks
   not_trusted:
-    en: "%{program} on this PC can make a picture of this file. This can run code from the repository, and bad code can harm your PC. So only do this with code you trust."
+    en: "%{program} opens this file on your PC to make a picture, and that can run code from the repository. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this code. %{program} can run it to make a picture, and bad code can harm your PC. So read the code first. This counts for this review only, also in a repository you trust."
+    en: "Others worked on this code. %{program} opens this file on your PC to make a picture, and that can run their code. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   only_now:
-    en: Only in this review
+    en: "Yes, in this review"
   always:
-    en: Always in this repository
+    en: "Yes, always in this repository"
+  no:
+    en: "No"
   busy:
     en: "%{program} is making a picture…"
   again:
@@ -341,9 +343,9 @@ pages:
   show:
     en: "Show how they look: %{pages}"
   not_trusted:
-    en: "This starts the app of this repository on your PC, as it was and as it is now. Bad code can harm your PC, so only do this with code you trust."
+    en: "This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this app, and this starts it on your PC. Bad code can harm your PC, so read the code first. This counts for this review only, also in a repository you trust."
+    en: "Others worked on this app. This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   busy:
     en: "Starting the app before and now, and making pictures… The first time takes longer."
   changed:
