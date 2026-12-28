@@ -10,7 +10,8 @@ use crate::rendering::RenderingError;
 use crate::rendering::programs::find_first;
 use crate::rendering::running::{failed, make_command, run};
 use crate::rendering::server::Server;
-use crate::rendering::web::live::{Listener, LivePage};
+use crate::rendering::web::AskedPage;
+use crate::rendering::web::live::{Listener, LivePage, PageSize};
 use crate::rendering::web::version::Asked;
 
 /// The folder in which the browser remembers the user.
@@ -52,7 +53,7 @@ impl Browser<'_> {
     pub fn open_live(
         &self,
         server: &Server,
-        page: &str,
+        asked: &AskedPage,
         version: &str,
         listen: Listener,
     ) -> Result<LivePage, RenderingError> {
@@ -60,9 +61,13 @@ impl Browser<'_> {
         let profile = format!("{PROFILE}-{version}");
         copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RenderingError::Folder)?;
-        let (name, command) = self.command(server, page, &web.live_arguments, &profile)?;
-        let size = (web.width, web.height);
-        LivePage::open(&name, command, &self.address_of(page), size, listen)
+        let (name, command) = self.command(server, asked, &web.live_arguments, &profile)?;
+        // Until it is on screen.
+        let size = PageSize {
+            width: web.width as f32,
+            height: web.height as f32,
+        };
+        LivePage::open(&name, command, &self.address_of(&asked.page), size, listen)
     }
 
     /// The name of the browser, and what it says.
@@ -73,7 +78,11 @@ impl Browser<'_> {
         arguments: &[String],
         longest: Duration,
     ) -> Result<(String, String), RenderingError> {
-        let (name, command) = self.command(server, page, arguments, PROFILE)?;
+        let asked = AskedPage {
+            page: page.to_owned(),
+            sharpness: 1.,
+        };
+        let (name, command) = self.command(server, &asked, arguments, PROFILE)?;
         let said = run(&name, command, longest)?;
         Ok((name, said))
     }
@@ -86,7 +95,7 @@ impl Browser<'_> {
     fn command(
         &self,
         server: &Server,
-        page: &str,
+        asked: &AskedPage,
         arguments: &[String],
         profile: &str,
     ) -> Result<(String, Command), RenderingError> {
@@ -102,11 +111,12 @@ impl Browser<'_> {
         let values = vec![
             ("{picture}", text("picture.png")),
             ("{profile}", text(profile)),
-            ("{address}", self.address_of(page)),
+            ("{address}", self.address_of(&asked.page)),
             ("{site}", site_of(&self.asked.app.address)),
             ("{server}", server.address.to_string()),
             ("{width}", web.width.to_string()),
             ("{height}", web.height.to_string()),
+            ("{sharpness}", asked.sharpness.to_string()),
         ];
         let environment = Default::default();
         let mut command = make_command(&program, arguments, &environment, &values);

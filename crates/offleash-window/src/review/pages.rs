@@ -158,8 +158,8 @@ impl LoadedReview {
                         .link()
                         .xsmall()
                         .label(t!("pages.use").to_string())
-                        .on_click(cx.listener(move |review, _, _, cx| {
-                            review.use_page(used_page.clone(), cx);
+                        .on_click(cx.listener(move |review, _, window, cx| {
+                            review.use_page(used_page.clone(), window, cx);
                         }));
                     let name = div().flex().items_center().gap_2();
                     let name = name.child(page.clone()).child(use_it);
