@@ -594,6 +594,8 @@ review:
     en: Shows only what changed after you sent them
   nothing_since_comments:
     en: Nothing changed since your comments.
+  not_seen_yet:
+    en: "You have not reviewed %{path} before, so here is the whole change. Mark it as reviewed here."
   comment:
     en: Comment
   comment_reason:

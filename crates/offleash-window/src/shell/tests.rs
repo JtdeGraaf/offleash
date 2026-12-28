@@ -439,6 +439,62 @@ fn only_what_is_new_since_the_comments_can_be_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_is_only_marked_after_all_of_it_was_on_screen(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let many: String = (1..60).map(|line| format!("line {line}\n")).collect();
+    let file = worktree.path().join("notes.txt");
+    fs::write(&file, &many).unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(&file, many.replace("line 5\n", "fixed\n")).unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    let reviewed = |program: &Program| program.progress(&worktree, "first").map(|(count, _)| count);
+
+    program.click(choice);
+    program.click("review notes.txt");
+    program.wait_for("the whole file", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    assert_eq!(reviewed(&program), Some(0));
+    program.click("review notes.txt");
+    program.wait_until("the mark", |program| reviewed(program) == Some(1));
+}
+
+#[gpui_kit::test]
+fn a_reply_keeps_what_the_agent_did_in_sight(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Why?");
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    fs::write(worktree.path().join("fixed.txt"), "fixed").unwrap();
+    let choice = "since-comments";
+    program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
+    run_slow_work(|| {
+        let mut store = CommentStore::open(program.data.path()).unwrap();
+        let answer = NewAnswer::new("Which one?", true);
+        store.resolve(&key_of(&worktree), 1, &answer).unwrap();
+    });
+    let reply = ("reply-to-comment", 1usize);
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+    program.cx.update(|window, cx| window.click(reply, cx));
+    program
+        .cx
+        .update(|window, cx| window.input("The first", cx));
+    assert!(program.is_writing());
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+}
+
+#[gpui_kit::test]
 fn a_comment_that_can_not_be_saved_keeps_its_text(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

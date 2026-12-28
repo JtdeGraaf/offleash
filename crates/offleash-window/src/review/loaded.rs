@@ -510,6 +510,16 @@ impl LoadedReview {
         cx.notify();
     }
 
+    /// For the mark above the code. A mark is for the whole file, so the reader first gets to see all of it.
+    pub(super) fn toggle_seen(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.live.hides_unseen_code(path) {
+            self.show_file_in_group(path, cx);
+            self.notify_about(t!("review.not_seen_yet", path = path).to_string(), cx);
+        } else {
+            self.toggle_reviewed(path, cx);
+        }
+    }
+
     pub(super) fn toggle_reviewed(&mut self, path: &str, cx: &mut Context<Self>) {
         let live = &self.live;
         let Some(change) = live.find_change(path) else {

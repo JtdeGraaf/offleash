@@ -8,6 +8,7 @@ use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::{AppContext as _, Context, Styled as _};
 use offleash_core::changes::FileChange;
 use offleash_core::commented::CommentedChanges;
+use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -52,6 +53,16 @@ impl LiveChanges {
     pub(super) fn change_since_comments(&self, path: &str) -> Option<&FileChange> {
         let new = self.since_comments.files.get(path)?;
         Some(&new.change)
+    }
+
+    /// Whether the page shows only a part of a file that was never reviewed.
+    pub(super) fn hides_unseen_code(&self, path: &str) -> bool {
+        let is_here = matches!(self.page, Page::SinceComments(_));
+        let shown = self.change_since_comments(path).filter(|_| is_here);
+        let (Some(shown), Some(change)) = (shown, self.find_change(path)) else {
+            return false;
+        };
+        shown.patch != change.patch && self.reviewed.state_of(change) == ReviewState::ToReview
     }
 
     /// In the order of the changes.

@@ -109,7 +109,8 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
-When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
+When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new, until you send a new comment after the agent is done. A reply
+doesn't count as a new one.
 It starts again when you send a comment and the agent has none left to do.
 
 Reviews that need you are at the top of the inbox. F8 goes to the next one.
