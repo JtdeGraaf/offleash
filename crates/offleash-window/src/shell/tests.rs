@@ -20,10 +20,12 @@ use offleash_core::comments::{
 };
 use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::page_requests::{OpenPages, PageRequest, PageRequests};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
+use offleash_core::web_apps::repository_of;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
 use serde_json::json;
@@ -1619,15 +1621,159 @@ fn pages_of_an_app_are_only_shown_after_the_user_says_yes(cx: &mut TestAppContex
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
-    program.wait_until("the pages", |program| program.shows("make pages"));
-    assert!(!program.shows("sign in"));
+    program.open_pages();
 
     program.click("make pages");
     program.wait_until("the question", |program| program.shows("render once pages"));
     program.click("render once pages");
 
-    program.wait_until("the answer", |program| program.shows("sign in"));
+    program.wait_until("the answer", |program| program.shows("make pages"));
     assert!(!program.shows("render once pages"));
+}
+
+#[gpui_kit::test]
+fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("shop.css"), "a {}\n").unwrap();
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let apps = || run_slow_work(|| settings.read().unwrap().rendering.web.apps);
+    program.wait_until("the way to the pages", |program| program.shows("see pages"));
+
+    program.click("see pages");
+    program.wait_until("the form", |program| program.shows("save app"));
+    program.click("app start");
+    program
+        .cx
+        .update(|window, cx| window.input("npm run dev -- --port {port}", cx));
+    program.click("save app");
+    // The address is missing.
+    program.wait_until("the problem", |program| program.shows("save app"));
+    assert!(apps().is_empty());
+    program.click("app address");
+    program
+        .cx
+        .update(|window, cx| window.input("http://localhost:5173", cx));
+    program.click("save app");
+
+    program.wait_until("the app", |_| apps().len() == 1);
+    assert_eq!(apps()[0].start.last().unwrap(), "{port}");
+    program.wait_until("the pages", |program| program.shows("make pages"));
+}
+
+#[gpui_kit::test]
+fn a_setup_of_an_agent_is_only_saved_by_the_user(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let folder = program.data.path().to_owned();
+    let settings = SettingsFile::in_folder(&folder);
+    let apps = || run_slow_work(|| settings.read().unwrap().rendering.web.apps);
+    let proposals = || {
+        run_slow_work(|| {
+            PageRequests::open(&folder)
+                .unwrap()
+                .proposals()
+                .unwrap()
+                .len()
+        })
+    };
+    let propose = |start: &str| {
+        let app = json!({
+            "repository": run_slow_work(|| repository_of(worktree.path()).unwrap()), "folder": "", "install": [],
+            "installWhenChanged": [], "start": [start, "{port}"], "environment": {},
+            "address": "http://localhost:5173", "pages": ["/"],
+        });
+        run_slow_work(|| {
+            let requests = PageRequests::open(&folder).unwrap();
+            requests
+                .propose(&serde_json::from_value(app).unwrap())
+                .unwrap();
+            requests
+                .ask(&key_of(&worktree), &PageRequest::ShowProposal)
+                .unwrap();
+        });
+    };
+    let shows =
+        |id| move |window: &mut Window, _: &mut App| window.try_find((id, 0usize)).is_some();
+
+    propose("bad");
+    program.wait_for("the proposal", shows("decline proposal"));
+    assert!(apps().is_empty());
+    program.click(("decline proposal", 0usize));
+    program.wait_until("no proposal", |_| proposals() == 0);
+    assert!(apps().is_empty());
+
+    propose("npm");
+    program.wait_for("another proposal", shows("save proposal"));
+    assert!(apps().is_empty());
+    program.click(("save proposal", 0usize));
+    program.wait_until("the app", |_| apps().len() == 1);
+    assert_eq!(apps()[0].start, ["npm", "{port}"]);
+    program.wait_until("no proposal any more", |_| proposals() == 0);
+}
+
+#[gpui_kit::test]
+fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"], "environment": {},
+        "address": "data:text/html,shop", "pages": ["/"],
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    let requests = run_slow_work(|| PageRequests::open(program.data.path()).unwrap());
+    let mut ask = |request: PageRequest| {
+        let id = run_slow_work(|| requests.ask(&key_of(&worktree), &request).unwrap());
+        let mut answer = None;
+        program.wait_until("the answer", |_| {
+            answer = run_slow_work(|| requests.take_answer(id).unwrap());
+            answer.is_some()
+        });
+        answer.unwrap()
+    };
+
+    assert!(ask(PageRequest::Look).contains("not open"));
+    for request in [
+        PageRequest::Test(String::new()),
+        PageRequest::Open(OpenPages::default()),
+    ] {
+        let answer = ask(request);
+        assert!(answer.contains("has to allow"), "{answer}");
+    }
+    assert!(ask(PageRequest::Look).contains("has to allow"));
+    // The user sees the question, although the agent asked.
+    assert!(program.shows("render once pages"));
+}
+
+#[gpui_kit::test]
+fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let own = json!({ "rendering": { "web": { "apps": [{
+        "repository": home.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["npm"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+    }] } } });
+    fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
+    let count = || run_slow_work(|| settings.read().unwrap().rendering.web.apps.len());
+
+    program.click("settings");
+    program.wait_until("the menu", |program| program.shows("open web apps"));
+    program.click("open web apps");
+    let remove = ("remove app", 0usize);
+    program.wait_for("the app", move |window, _| {
+        window.try_find(remove).is_some()
+    });
+    program.click(remove);
+    assert_eq!(count(), 1);
+    program.click(remove);
+
+    program.wait_until("no app", |_| count() == 0);
 }
 
 /// Git is on every PC that runs the tests. It is a server that nobody asks anything, because the address is a page itself.
@@ -1643,7 +1789,7 @@ fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     let data = TempDir::new().unwrap();
     let mut program = Program::open_window(data, None, &settings.to_string(), cx);
     program.open(&worktree);
-    program.wait_until("the pages", |program| program.shows("make pages"));
+    program.open_pages();
     program.click("make pages");
     program.wait_until("the question", |program| program.shows("render once pages"));
     program.click("render once pages");
@@ -1654,6 +1800,57 @@ fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     assert!(program.shows("close pages") && !program.shows("make pages"));
     program.click("close pages");
     assert!(program.shows("make pages") && !program.shows("close pages"));
+}
+
+/// The other settings of the test stay. Git is no browser, so it never answers.
+#[gpui_kit::test]
+fn settings_that_change_during_a_review_count_right_away(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"], "environment": {},
+        "address": "data:text/html,shop", "pages": ["/"],
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    program.open_pages();
+    let file = SettingsFile::in_folder(program.data.path());
+    let mut browsers = run_slow_work(|| file.read().unwrap().rendering.web.browsers);
+    browsers.insert(0, "git".to_owned());
+    settings["rendering"]["web"]["browsers"] = json!(browsers);
+    fs::write(
+        program.data.path().join("settings.json"),
+        settings.to_string(),
+    )
+    .unwrap();
+
+    program.click("make pages");
+    program.wait_until("the question", |program| program.shows("render once pages"));
+    assert!(!program.shows("try first browser"));
+    program.click("render once pages");
+
+    program.wait_until("the picture", |program| program.shows("use page /"));
+    assert!(program.shows("try first browser"));
+}
+
+#[gpui_kit::test]
+fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    // Any two programs will do.
+    let own = json!({ "rendering": { "web": { "browsers": ["git", "cargo"] } } });
+    fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
+    let first = || run_slow_work(|| settings.read().unwrap().rendering.web.first_browser);
+
+    program.click("settings");
+    program.wait_until("the browsers", |program| program.shows("browser cargo"));
+    program.click("browser cargo");
+    program.wait_until("the choice", |_| first() == "cargo");
+    program.click("any browser");
+    program.wait_until("no choice", |_| first().is_empty());
 }
 
 fn worktree_with_a_model() -> TempDir {
@@ -1853,6 +2050,13 @@ impl<'a> Program<'a> {
         self.press("alt-c");
         self.cx.update(|window, cx| window.input(text, cx));
         assert!(self.is_writing());
+    }
+
+    /// The place of the web app in a review.
+    fn open_pages(&mut self) {
+        self.wait_until("the way to the pages", |program| program.shows("see pages"));
+        self.click("see pages");
+        self.wait_until("the pages", |program| program.shows("make pages"));
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {

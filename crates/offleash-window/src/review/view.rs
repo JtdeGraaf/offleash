@@ -55,6 +55,7 @@ actions!(
         FinishFile,
         UndoFinish,
         CommentOnChange,
+        TakePicture,
         OpenInEditor
     ]
 );
@@ -89,6 +90,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", UndoFinish, Some(KEY_CONTEXT)),
         KeyBinding::new("f4", OpenInEditor, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-c", CommentOnChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", TakePicture, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -211,6 +213,10 @@ impl LoadedReview {
         .on_action(cx.listener(|review, _: &CommentOnChange, window, cx| {
             review.comment_on_change(window, cx);
         }))
+        .on_action(cx.listener(|review, _: &TakePicture, window, cx| {
+            let pages = review.pages.clone();
+            pages.update(cx, |pages, cx| pages.take_picture(window, cx));
+        }))
         .on_action(cx.listener(|review, _: &OpenInEditor, _, cx| {
             // The code of a branch in git is not in a file.
             if review.is_live() {
@@ -241,10 +247,8 @@ impl LoadedReview {
             return false;
         };
         let Some(path) = about.path() else {
-            // Without changes there is no start page, and a page that is used takes its place.
-            return !matches!(live.page, Page::Overview)
-                || live.changes.files().is_empty()
-                || self.pages.read(cx).is_used();
+            // Without changes there is no start page.
+            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
@@ -574,6 +578,7 @@ impl LoadedReview {
                     .to_string()
                     .into(),
             ),
+            None if matches!(live.page, Page::WebPages) => self.pages.clone().into_any_element(),
             None => self.show_start(live, cx),
             Some(state) if state.read(cx).files().is_empty() => {
                 show_message(t!("review.nothing_since_comments").to_string().into())
@@ -669,7 +674,9 @@ impl LoadedReview {
         let since_review = live.files_since_review();
         let shown_whole = match live.page {
             Page::Group(_) => live.shown_whole.clone(),
-            Page::Overview | Page::AllChanges | Page::SinceComments(_) => HashSet::new(),
+            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => {
+                HashSet::new()
+            }
         };
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();

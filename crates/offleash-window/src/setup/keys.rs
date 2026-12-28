@@ -27,6 +27,7 @@ fn show_list(cx: &App) -> impl IntoElement + use<> {
         ("Shift+Alt+Enter", t!("keys.finish_file")),
         ("Ctrl+Z", t!("keys.undo")),
         ("Alt+C", t!("keys.comment")),
+        ("Ctrl+Shift+S", t!("keys.picture")),
         ("F8", t!("keys.next_for_you")),
         ("Alt+Up, Alt+Down", t!("keys.groups")),
         ("Alt+Left, Alt+Right", t!("keys.history")),

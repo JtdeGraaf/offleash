@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- How a picture of before and now looks. Everything is in pixels of the page, so the text is as large as on the page. -->
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  html { background: #e9ebef }
+  body { display: inline-flex; gap: 16px; padding: 16px; font: 600 14px/20px system-ui, 'Segoe UI', sans-serif; color: #2b2f36 }
+  body.stacked { flex-direction: column }
+  figure { flex: none }
+  figcaption { padding-bottom: 8px }
+  img { display: block; box-shadow: 0 0 0 1px #c3c8d1 }
+  .divider { flex: none; align-self: stretch; background: #aab1bd }
+  .divider { width: 1px }
+  .stacked .divider { width: auto; height: 1px }
+  .layers { position: relative; background: #fff }
+  .layers img { position: absolute; top: 0; left: 0 }
+  .titles { display: flex; justify-content: space-between; gap: 24px }
+  .line { position: absolute; top: 0; bottom: 0; width: 2px; background: #e8590c }
+  .difference { background: #000 }
+  .difference img + img { mix-blend-mode: difference }
+  .missing { padding: 24px; border: 1px dashed #aab1bd; font-weight: 400 }
+</style>
+<script>
+  // `before` and `now` are { title, picture, width, height, missing }, with a null picture when there is none.
+  async function show({ kind, strength, before, now }) {
+    const add = (parent, name, properties = {}) => parent.appendChild(Object.assign(document.createElement(name), properties))
+    const draw = (parent, one) => add(parent, 'img', { src: `data:image/png;base64,${one.picture}`, width: one.width, height: one.height })
+    const sides = [before, now]
+    const hasBoth = sides.every((one) => one.picture)
+    if (!hasBoth || kind === 'sideBySide' || kind === 'stacked') {
+      document.body.className = kind
+      sides.forEach((one, place) => {
+        if (place) add(document.body, 'div', { className: 'divider' })
+        const figure = add(document.body, 'figure')
+        add(figure, 'figcaption', { textContent: one.title })
+        if (one.picture) draw(figure, one)
+        else add(figure, 'p', { className: 'missing', textContent: one.missing })
+      })
+    } else {
+      const figure = add(document.body, 'figure')
+      const titles = add(figure, 'figcaption', { className: 'titles' })
+      sides.forEach((one) => add(titles, 'span', { textContent: one.title }))
+      const layers = add(figure, 'div', { className: `layers ${kind}` })
+      const [width, height] = ['width', 'height'].map((size) => Math.max(...sides.map((one) => one[size])))
+      Object.assign(layers.style, { width: `${width}px`, height: `${height}px` })
+      const [, top] = sides.map((one) => draw(layers, one))
+      if (kind === 'overlay') top.style.opacity = strength
+      if (kind === 'slider') {
+        const place = width * strength
+        top.style.clipPath = `inset(0 0 0 ${place}px)`
+        add(layers, 'div', { className: 'line' }).style.left = `${place - 1}px`
+      }
+    }
+    await Promise.all([...document.images].map((image) => image.decode()))
+    const { width, height } = document.body.getBoundingClientRect()
+    return { width: Math.ceil(width), height: Math.ceil(height) }
+  }
+</script>
+<body></body>

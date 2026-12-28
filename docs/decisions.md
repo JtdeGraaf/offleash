@@ -3,6 +3,20 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-28 · An agent uses the pages in Offleash, and never approves for the user
+
+An agent can fill in how a web app runs, and open, use and close its pages. The user reads the commands and saves them, and
+says yes to running them, just as without an agent. An agent gets the names in the environment, never the values.
+**Why:** an agent can find the commands in the repository faster than Jan can type them, but text in that repository can also
+mislead it. What it opens is in the window and not only in a tool, because Jan has to see it too.
+
+## 2026-12-28 · Another browser is used when the first one doesn't answer
+
+Offleash goes on with the next browser in the settings, for both versions at once, and says so with the reason. The user can
+choose which one comes first. What a browser says goes to a file in the data folder.
+**Why:** Edge never answered on one PC while it worked outside Offleash, and nothing told why. A page in another browser is
+better than none, but Jan has to know, because a sign-in from the first browser may be gone.
+
 ## 2026-12-28 · A branch below that goes on is still the one below
 
 A branch stays compared with the one it was made on, when that one gets newer commits. The changes start at the commit where

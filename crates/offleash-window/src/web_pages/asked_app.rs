@@ -1,0 +1,110 @@
+//! What to run for the pages: the app, and what the settings say about it now.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, div};
+use offleash_core::look::Source;
+use offleash_core::running::progress::Working;
+use offleash_core::settings::{RenderingSettings, SettingsFile, WebApp};
+use offleash_core::trust::Trust;
+use offleash_core::web_apps::{AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps};
+use rust_i18n::t;
+
+use crate::web_pages::WebPages;
+use crate::web_pages::pictures::PageWork;
+
+/// Goes to the thread of the apps, and comes back with the settings that were used.
+#[derive(Clone)]
+pub(super) struct AskedApp {
+    pub(super) source: Source,
+    pub(super) app: WebApp,
+    pub(super) settings: RenderingSettings,
+    allowed: Option<Trust>,
+    pub(super) used_by: UsedBy,
+    pub(super) working: Working,
+}
+
+impl AskedApp {
+    /// The user or an AI tool can have changed them after the review opened. A mistake in them changes nothing.
+    pub(super) fn read_settings_again(mut self) -> Self {
+        let file = SettingsFile::in_folder(&self.source.data_folder);
+        if let Ok(settings) = file.read() {
+            let rendering = settings.rendering;
+            let apps = find_web_apps(&self.source.root, &rendering.web).unwrap_or_default();
+            let same = apps.into_iter().find(|app| app.folder == self.app.folder);
+            if let Some(app) = same {
+                self.app = app;
+                self.settings = rendering;
+            }
+        }
+        self
+    }
+
+    pub(super) fn review(&self) -> AppInReview<'_> {
+        AppInReview {
+            code: self.source.compared(),
+            app: &self.app,
+            used_by: self.used_by,
+            settings: &self.settings.web,
+            limits: self.settings.limits(),
+            allowed: self.allowed,
+            working: &self.working,
+        }
+    }
+}
+
+impl WebPages {
+    /// Null without an app.
+    pub(super) fn ask_app(&self, cx: &App) -> Option<AskedApp> {
+        let programs = self.programs.read(cx);
+        Some(AskedApp {
+            source: self.source.clone(),
+            app: self.app.clone()?,
+            settings: programs.settings.clone(),
+            allowed: programs.allowed,
+            used_by: self.used_by,
+            working: Working::default(),
+        })
+    }
+
+    /// What was used is also what is shown.
+    pub(super) fn remember_app(
+        &mut self,
+        asked: AskedApp,
+        other_browser: Option<OtherBrowser>,
+        cx: &mut Context<Self>,
+    ) {
+        self.app = Some(asked.app);
+        self.other_browser = other_browser;
+        self.programs
+            .update(cx, |programs, _| programs.settings = asked.settings);
+    }
+
+    /// Null when the first browser of the settings works.
+    pub(super) fn tell_other_browser(&self, cx: &App) -> Option<Div> {
+        let OtherBrowser {
+            wanted,
+            used,
+            reason,
+        } = self.other_browser.as_ref()?;
+        let text = t!(
+            "pages.other_browser",
+            wanted = wanted,
+            used = used,
+            reason = reason
+        );
+        let warning = div().whitespace_normal().text_color(cx.theme().warning);
+        Some(warning.child(text.to_string()))
+    }
+
+    /// Makes the pictures again with the first browser. Null when that one is used.
+    pub(super) fn show_way_to_first_browser(&self, cx: &Context<Self>) -> Option<Button> {
+        let wanted = &self.other_browser.as_ref()?.wanted;
+        let button = Button::new("try first browser").link().xsmall();
+        let button = button.label(t!("pages.try_again_with", browser = wanted).to_string());
+        Some(button.on_click(cx.listener(|pages, _, _, cx| {
+            drop(pages.running.run(WebApps::try_all_browsers_again));
+            pages.work_on_pages(PageWork::Pictures, cx);
+        })))
+    }
+}

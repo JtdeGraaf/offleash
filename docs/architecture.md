@@ -163,7 +163,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 ## Pages of web apps
 
 This is apart from the pictures above: neither knows the other, and both use `running.rs`. A test keeps it so. `web_pages.rs`
-in the window shows them: `pictures.rs` on the start page, and `using.rs` and `live_page.rs` a page that the user uses.
+in the window shows them, on a page of the review of their own: `pictures.rs` the pictures, `using.rs` and `live_page.rs` a page
+that the user uses, and `app_list.rs` how the apps are set up.
 
 - **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
@@ -171,6 +172,15 @@ in the window shows them: `pictures.rs` on the start page, and `using.rs` and `l
 - **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
+- `web_apps/starting.rs` starts the browser, and keeps what it says in a `.log` beside its profile, with its process and
+  how it stopped. A browser that stopped is noticed right away, not after the longest wait.
+- `web_apps/trying.rs` goes on with the next browser of the settings when one doesn't answer. Both versions always get the
+  same one, because two browsers draw a page differently. The window tells which one was skipped and why.
+- `web_apps/setup.rs` reads what the user wrote in the form, and checks it. The form, the settings file and an agent all go
+  through it.
+- `running/progress.rs` has the steps of an app that starts, with a log for each version. The thread that starts the app writes
+  it, and `web_pages/following.rs` only looks. Stopping is asked for there too, because that thread is busy.
+- The settings of an app are read again each time its pages are made or opened (`web_pages/asked_app.rs`).
 - The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
   to start sending pictures again.
 - **Pictures of pages** come from such a browser too, one for each version (`web_apps/pictures.rs`). The page gets a clock of
@@ -183,8 +193,22 @@ in the window shows them: `pictures.rs` on the start page, and `using.rs` and `l
   in one line, and never tells what was typed in a field.
 - `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
+- "Same in both" passes on the whole gesture of the mouse (`Gesture` in `web_apps/elements.rs`). Each one has the element
+  under the mouse and the place inside of it. The other version finds its own element first, and uses the same place in
+  that. A press is only done when it is sure which one it is; then a release always follows, and otherwise never.
+  `live_page/pointer.rs` draws the second pointer, which is not a part of the page.
+- Pictures for others (`web_apps/shots.rs`) are made by the browser, not from what is on screen. The page doesn't notice
+  it, because many pages close their lists when their size changes. Only a part that is larger than the screen can't be made
+  without that. `comparison.html` puts both versions in one picture, in a page of its own without cookies.
 - An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
   that asks for it stops the servers and pages of the one before.
+- **An agent uses the pages through the window**, so the user sees all of it. Its tools (`mcp/pages.rs`) save a request in the
+  database, and the review of that worktree does it and answers (`page_requests.rs`, `web_pages/using/agents.rs`). A request
+  nobody took in time is dropped. An agent names a button by its text (`web_apps/acting.rs`), and two with the same text are no
+  answer.
+- **An agent never lets something run that the user didn't approve.** The setup it fills in is kept apart from the settings
+  until the user saves it, with every command in sight. Running still needs the same yes as when the user does it. Values of
+  the environment are taken out of everything it gets (`WebApp::hide_values`).
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
 
@@ -232,7 +256,7 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   again after an edit.
 - Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
   AI tools keep the whole change.
-- What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs`.
+- What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs` and `mcp/`.
 
 ## Using the window from a script
 

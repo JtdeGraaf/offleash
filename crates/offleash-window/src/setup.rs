@@ -56,6 +56,11 @@ pub struct RestartAsked(pub PathBuf);
 
 impl EventEmitter<RestartAsked> for Setup {}
 
+/// To see all web apps that are set up.
+pub struct WebAppsAsked;
+
+impl EventEmitter<WebAppsAsked> for Setup {}
+
 enum StartMenu {
     /// Nothing to ask or tell.
     Quiet,

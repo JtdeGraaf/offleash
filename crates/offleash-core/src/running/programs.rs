@@ -9,13 +9,26 @@ use crate::program::find_program;
 
 /// The first one that is there. The settings tell how each can be written.
 pub fn find_first(programs: &[String]) -> Option<PathBuf> {
-    programs.iter().find_map(|program| {
-        if !program.contains(['/', '\\']) {
-            return find_program(program);
+    programs.iter().find_map(|program| find_one(program))
+}
+
+/// All that are there, in the same order.
+pub fn find_all(programs: &[String]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for program in programs.iter().filter_map(|program| find_one(program)) {
+        if !found.contains(&program) {
+            found.push(program);
         }
-        let fitting = find_fitting(&fill_in_folders(program)?);
-        fitting.into_iter().find_map(|path| find_program(&path))
-    })
+    }
+    found
+}
+
+fn find_one(program: &str) -> Option<PathBuf> {
+    if !program.contains(['/', '\\']) {
+        return find_program(program);
+    }
+    let fitting = find_fitting(&fill_in_folders(program)?);
+    fitting.into_iter().find_map(|path| find_program(&path))
 }
 
 /// Null when this PC has no such folder, as on another system.

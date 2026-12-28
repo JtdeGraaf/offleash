@@ -2,6 +2,7 @@
 
 pub mod copies;
 pub mod programs;
+pub mod progress;
 pub mod server;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use crate::git::GitError;
 use crate::platform::Family;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::running::copies::CopyError;
+use crate::running::progress::{Log, Working};
 use crate::trust::TrustError;
 
 const LONGEST_STOP: Duration = Duration::from_secs(10);
@@ -33,8 +35,15 @@ pub enum RunningError {
     Folder(#[source] io::Error),
     #[error("{0} failed: {1}")]
     Failed(String, String),
+    /// Another browser can still work.
+    #[error("{0} could not be used: {1}")]
+    NoBrowser(String, String),
     #[error("{0} was not ready after {1} seconds")]
     TooSlow(String, u64),
+    #[error("the repository has no folder {0}")]
+    NoFolder(String),
+    #[error("it was stopped")]
+    Cancelled,
 }
 
 impl From<GitError> for RunningError {
@@ -82,6 +91,42 @@ pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String
         Err(ProgramError::NotStarted(error)) => Err(failed(name, &error.to_string())),
         Err(ProgramError::Failed(reason)) => Err(failed(name, &reason)),
     }
+}
+
+/// The same for a slow program of the user, which writes what it says in the log. It stops when the user doesn't want it
+/// any more.
+pub fn run_and_log(
+    name: &str,
+    mut command: Command,
+    log: Log,
+    longest: Duration,
+    working: &Working,
+) -> Result<(), RunningError> {
+    let wrong = |error: io::Error| failed(name, &error.to_string());
+    let (said, start) = log.start(&show_command(&command)).map_err(wrong)?;
+    let copy = said.try_clone().map_err(wrong)?;
+    let started = Instant::now();
+    let (mut first, _family) = Family::start(command.stdout(copy).stderr(said)).map_err(wrong)?;
+    loop {
+        match first.try_wait().map_err(wrong)? {
+            Some(status) if status.success() => return Ok(()),
+            Some(_) => return Err(failed(name, &log.read_from(start))),
+            None if started.elapsed() >= longest => {
+                return Err(RunningError::TooSlow(name.to_owned(), longest.as_secs()));
+            }
+            None => working.check()?,
+        }
+        thread::sleep(TIME_BETWEEN_TRIES);
+    }
+}
+
+/// As the user would type it. Its environment stays out, because that can have secrets.
+pub(crate) fn show_command(command: &Command) -> String {
+    let words = [command.get_program()]
+        .into_iter()
+        .chain(command.get_args());
+    let words: Vec<_> = words.map(|word| word.to_string_lossy()).collect();
+    words.join(" ")
 }
 
 /// For deleting what a program used. After it was stopped, it can hold on to its files for a moment.

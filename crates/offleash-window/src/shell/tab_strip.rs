@@ -69,7 +69,7 @@ impl Shell {
                     .children(setup.read(cx).show_outdated(setup))
                     .child(Setup::show_bell(setup))
                     .child(show_keys())
-                    .child(Setup::show_settings(setup)),
+                    .child(Setup::show_settings(setup, cx)),
             )
         });
         match self.tabs.shown() {

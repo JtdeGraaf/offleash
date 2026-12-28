@@ -149,6 +149,8 @@ keys:
     en: Take back the last mark
   comment:
     en: Comment on this change or the selected lines
+  picture:
+    en: Take a picture of a page, before and now
   next_for_you:
     en: The next thing that waits for you, in any review
   groups:
@@ -168,6 +170,8 @@ keys:
   clicks:
     en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
+  web_apps_hint:
+    en: "Set up the apps whose pages you want to see in a review"
   title:
     en: Settings
   check_for_updates:
@@ -188,6 +192,12 @@ settings:
     en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
   take_back:
     en: Take back
+  browser:
+    en: Browser for web pages
+  browser_hint:
+    en: Shows the pages of web apps in reviews. The next one is used when it doesn't answer.
+  any_browser:
+    en: Automatic
   open_file:
     en: All settings
   open_file_hint:
@@ -405,18 +415,26 @@ rendering:
   same:
     en: Looks the same as before
 pages:
+  again:
+    en: "Make the pictures again"
+  change_setup:
+    en: "Change setup"
+  asks_to_sign_in:
+    en: "the page asks to sign in"
+  may_need_sign_in:
+    en: "The app may want you to sign in first: %{problem}. A window opens for it. Offleash never sees your password."
   title:
     en: Pages
   show:
-    en: "Show how they look: %{pages}"
+    en: "Show before and now"
   not_trusted:
     en: "This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
     en: "Others worked on this app. This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   busy:
-    en: "Starting the app before and now, and making pictures… The first time takes longer."
+    en: "Starting the app before and now, and making pictures. The first time takes longer."
   changed:
-    en: "The code changed. Make them again"
+    en: "The code changed. Make the pictures again"
   went_to:
     en: "the app went to %{address}"
   status:
@@ -438,7 +456,7 @@ pages:
   opening:
     en: "Opening the page before and now…"
   close:
-    en: "Review"
+    en: "Pages"
   back:
     en: "Previous page (Alt+Left)"
   reload:
@@ -453,6 +471,48 @@ pages:
     en: "Comment"
   pick:
     en: "Click on what it is about"
+  take_picture:
+    en: "Take a picture of both versions as they are now (Ctrl+Shift+S)"
+  taking_picture:
+    en: "Taking the picture…"
+  close_picture:
+    en: "Pages"
+  visible_part:
+    en: "On screen"
+  whole_page:
+    en: "Whole page"
+  pick_element:
+    en: "Click on what to take a picture of"
+  one_element:
+    en: "Choose an element"
+  side_by_side:
+    en: "Side by side"
+  stacked:
+    en: "One above the other"
+  slider:
+    en: "Line"
+  overlay:
+    en: "See-through"
+  difference:
+    en: "Differences"
+  strength:
+    en: "How much you see of each version"
+  copy_picture:
+    en: "Copy"
+  picture_copied:
+    en: "Copied"
+  save_picture:
+    en: "Save…"
+  picture_saved:
+    en: "Saved as %{file}"
+  picture_not_saved:
+    en: "Not saved: %{reason}"
+  picture_file:
+    en: "before-and-now.png"
+  picture_missing:
+    en: "Not in this version"
+  no_picture:
+    en: "The browser gave no picture: %{reason}"
   in_browser:
     en: "Open this page in your browser, such as for its developer tools"
   from_code:
@@ -469,6 +529,8 @@ pages:
     en: "Same in both"
   not_here:
     en: "Your last click was not done here"
+  no_match:
+    en: "Not surely here"
   loading:
     en: "Loading…"
   went_wrong:
@@ -479,10 +541,14 @@ pages:
     en: "Cancel"
   stopped:
     en: "This page stopped, such as because another review of this repository opened its pages. Go back to the review, and open the page again."
+  other_browser:
+    en: "%{wanted} did not answer, so this is %{used}. You may have to sign in again. %{wanted}: %{reason}"
+  try_again_with:
+    en: "Try %{browser} again"
   sign_in:
-    en: "Sign in to the app…"
+    en: "Sign in…"
   signing_in:
-    en: "Sign in in the window that opened, and close it. Then the pictures are made again."
+    en: "Sign in in the window that opens, and close it. Then the pictures are made again."
 discussion:
   on_pull_request:
     en: On the pull request
@@ -521,6 +587,8 @@ origin:
   other_path:
     en: "It was in %{path} then"
 overview:
+  see_pages:
+    en: "See the pages"
   comment:
     en: Comment on all changes
   start:
@@ -602,6 +670,8 @@ outline:
   more:
     en: "%{count} more"
 panel:
+  pages:
+    en: "Pages"
   in_branch:
     en: "in %{branch}"
   review:
@@ -794,8 +864,14 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  no_folder:
+    en: "The repository has no folder %{folder}"
+  cancelled:
+    en: "Stopped"
   no_renderer:
     en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
+  no_browser:
+    en: "%{program} did not answer: %{reason}. No other browser did either. The gear has a choice of browser."
   no_project:
     en: "There is no %{name} in a folder above this file."
   copy_too_large:
@@ -866,3 +942,147 @@ error:
     en: "Could not find out whether Offleash is open: %{reason}"
   changes_not_understood:
     en: "Git's list of changes could not be read, line %{line}: %{reason}"
+progress:
+  before:
+    en: "Before"
+  now:
+    en: "Now"
+  copying:
+    en: "Copy the code"
+  installing:
+    en: "Install"
+  building:
+    en: "Build"
+  starting:
+    en: "Start"
+  signing_in:
+    en: "Sign in"
+  taking_pictures:
+    en: "Make pictures"
+  opening:
+    en: "Open the page"
+  waiting:
+    en: "Waiting until another app is done…"
+  stop:
+    en: "Stop"
+  stopping:
+    en: "Stopping…"
+web_apps:
+  proposed:
+    en: "An agent filled in how to run %{name}"
+  proposed_hint:
+    en: "Read this first. After you save it, Offleash runs these commands on your PC to show the pages, and an agent can ask for that. Nothing runs before."
+  proposed_changes:
+    en: "It changes the setup you have. Values that you filled in stay."
+  edit_proposal:
+    en: "Change it first…"
+  decline_proposal:
+    en: "No, forget it"
+  title:
+    en: "Web apps"
+  set_up:
+    en: "Set up this app"
+  nothing:
+    en: "No web apps yet. Add one to see its pages, before and now, in a review."
+  add:
+    en: "Add an app"
+  app:
+    en: "App"
+  starts_with:
+    en: "Starts with"
+  status:
+    en: "Status"
+  not_tested:
+    en: "Not tested"
+  testing:
+    en: "Testing…"
+  works:
+    en: "Works"
+  works_with_problem:
+    en: "Works, but look"
+  failed:
+    en: "Failed"
+  test:
+    en: "Test"
+  test_hint:
+    en: "Runs its commands on your PC: installs, builds and starts the app, and opens its first page"
+  edit:
+    en: "Edit"
+  remove:
+    en: "Remove"
+  surely_remove:
+    en: "Really remove"
+  repository:
+    en: "Repository"
+  repository_example:
+    en: "The folder of the repository"
+  choose_folder:
+    en: "Choose…"
+  folder:
+    en: "Folder of the app"
+  folder_example:
+    en: "Empty for the top of the repository, or packages/web"
+  install:
+    en: "Install"
+  install_example:
+    en: "npm ci"
+  install_when:
+    en: "Install again after changes in"
+  install_when_example:
+    en: "package-lock.json"
+  build:
+    en: "Build"
+  build_example:
+    en: "Empty, or cmd /c \"yarn build-package\""
+  build_when:
+    en: "Build again after changes in"
+  build_when_example:
+    en: "Empty for all files, or packages/shared/**"
+  built_folders:
+    en: "Folders that it builds"
+  built_folders_example:
+    en: "dist"
+  start:
+    en: "Start"
+  start_example:
+    en: "npm run dev -- --port {port}"
+  environment:
+    en: "Environment"
+  environment_example:
+    en: "NAME=value on each line. These stay on this PC, and agents never see the values"
+  address:
+    en: "Address"
+  address_example:
+    en: "http://localhost:5173, as you open it yourself"
+  pages:
+    en: "Pages"
+  pages_example:
+    en: "/, /settings"
+  browser:
+    en: "Browser"
+  any_browser:
+    en: "Any"
+  form_hint:
+    en: "Offleash runs a copy of the app as it was and as it is now, each on its own port. It fills in {port} in the start command or in a value."
+  save:
+    en: "Save"
+  save_and_test:
+    en: "Save and test"
+  cancel:
+    en: "Cancel"
+  no_repository:
+    en: "This is not a folder on this PC: %{folder}"
+  no_start:
+    en: "Fill in the command to start the app"
+  no_port:
+    en: "Put {port} in the start command, or in a value of the environment"
+  no_address:
+    en: "The address has to start with http:// or https://"
+  no_page:
+    en: "A page has to start with a slash: %{page}"
+  open_quote:
+    en: "A quote is not closed: %{text}"
+  no_value:
+    en: "Write each value as NAME=value: %{line}"
+  wrong_pattern:
+    en: "This pattern is not right: %{reason}"

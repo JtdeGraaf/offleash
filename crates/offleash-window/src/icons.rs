@@ -8,9 +8,11 @@ use gpui_kit::{AssetSource, Result, SharedString};
 icon_assets!(
     ExtraIcons,
     [
+        Camera,
         Columns2,
         ExternalLink,
         MessageSquareText,
+        MousePointer2,
         Pilcrow,
         Radio,
         RotateCw

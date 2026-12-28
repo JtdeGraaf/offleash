@@ -1,6 +1,8 @@
 //! Lets the user use a page of a web app, before and now, instead of looking at its picture.
 
+pub(super) mod agents;
 mod bar;
+mod picture;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -10,19 +12,23 @@ use gpui_kit::{
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
+use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::PageWidth;
 use offleash_core::web_apps::live::PageSize;
-use offleash_core::web_apps::{AppInReview, AskedPage, LiveAnswer, Sides};
+use offleash_core::web_apps::shots::ShotPart;
+use offleash_core::web_apps::{AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::web_pages::live_page::{Did, NewCodeWanted, Picked, ShownPage, Used, listen};
+use crate::web_pages::live_page::{Did, NewCodeWanted, PickFor, Picked, ShownPage, Used, listen};
 use crate::web_pages::pictures::Shown;
+use crate::web_pages::using::picture::TakenPicture;
 use crate::web_pages::{NotOpened, WebPages};
 
 pub(super) enum UsedPages {
     /// Stops when the reader asks for another page.
     Opening {
+        working: Working,
         _task: Task<()>,
     },
     Open(OpenPages),
@@ -53,6 +59,8 @@ pub(super) struct OpenPages {
     width: Option<PageWidth>,
     /// Which code the pages have. Another one than that of the review after an edit.
     code: u64,
+    /// Null unless the user looks at a picture for others.
+    picture: Option<Box<TakenPicture>>,
     /// Null unless the pages are getting the code as it is now.
     updating: Option<Task<()>>,
 }
@@ -75,6 +83,21 @@ impl OpenPages {
             .map(|(_, page)| page)
     }
 
+    fn picks(&self, cx: &Context<WebPages>) -> Option<PickFor> {
+        self.all().find_map(|(_, page)| page.read(cx).picks)
+    }
+
+    /// Only what the user can see does the same, or it would be a surprise.
+    fn share_mouse(&self, cx: &mut Context<WebPages>) {
+        let is_shared = self.does_same && self.only.is_none();
+        for (_, page) in self.all() {
+            page.update(cx, |page, cx| {
+                page.is_shared = is_shared;
+                page.hide_pointer(cx);
+            });
+        }
+    }
+
     fn mark(&mut self, side: Side, cx: &mut Context<WebPages>) {
         self.marked = side;
         let has_both = self.all().count() > 1;
@@ -91,43 +114,47 @@ impl OpenPages {
 
 impl WebPages {
     pub(super) fn use_page(&mut self, page: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(app) = self.app.clone() else {
+        let Some(app) = self.ask_app(cx) else {
             return;
         };
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let (source, code) = (self.source.clone(), self.code);
-        let size = PageSize {
-            width: settings.width as f32,
-            height: settings.height as f32,
-        };
+        // It would lie over the page.
+        self.setting_up = None;
+        // One that still opens isn't wanted any more.
+        if let Some(UsedPages::Opening { working, .. }) = &self.used {
+            working.cancel();
+        }
+        self.follow(&app, &[Step::Opening], cx);
+        let working = app.working.clone();
+        let (code, wanted) = (self.code, page.clone());
         let asked = AskedPage {
             page,
             sharpness: window.scale_factor(),
         };
         let (before, news_before) = listen(cx.svg_renderer());
         let (now, news_now) = listen(cx.svg_renderer());
-        let used_by = self.used_by;
         let opening = self.running.run(move |apps| {
             let listeners = Sides { before, now };
-            let review = AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
-            };
-            apps.open_live(review, &asked, listeners)
+            let app = app.read_settings_again();
+            let answer = apps.open_live(app.review(), &asked, listeners);
+            (answer, app, apps.browser_used_instead())
         });
         let task = cx.spawn_in(window, async move |pages, cx| {
-            let answer: Result<LiveAnswer, RunningError> = opening.await;
+            let (answer, app, other_browser) = opening.await;
             let _ = pages.update_in(cx, |pages, window, cx| {
                 // The user can have closed it again.
                 if !matches!(pages.used, Some(UsedPages::Opening { .. })) {
                     return;
                 }
+                let web = &app.settings.web;
+                let size = PageSize {
+                    width: web.width as f32,
+                    height: web.height as f32,
+                };
+                pages.remember_app(app, other_browser, cx);
+                let has_failed = answer
+                    .as_ref()
+                    .is_err_and(|error| !matches!(error, RunningError::Cancelled));
+                pages.stop_following(has_failed, cx);
                 pages.used = match answer {
                     Ok(LiveAnswer::Opened(sides)) => {
                         let mut show = |page: Option<_>, news| {
@@ -144,14 +171,20 @@ impl WebPages {
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         pages.forget_pictures(cx);
                         pages.shown = Shown::Question(trust);
+                        pages.wanted_after_yes = Some(wanted);
                         None
                     }
+                    Err(RunningError::Cancelled) => None,
                     Err(error) => Some(UsedPages::Problem(error.text().into())),
                 };
+                pages.tell_opened(cx);
                 cx.notify();
             });
         });
-        self.used = Some(UsedPages::Opening { _task: task });
+        self.used = Some(UsedPages::Opening {
+            working,
+            _task: task,
+        });
         cx.notify();
     }
 
@@ -172,7 +205,7 @@ impl WebPages {
                 pages.load_new_code(cx)
             })
             .detach();
-            cx.subscribe_in(page, window, Self::comment_on_page)
+            cx.subscribe_in(page, window, Self::take_over_picked)
                 .detach();
             cx.subscribe(page, |pages, used, _: &Used, cx| {
                 if let Some(UsedPages::Open(open)) = &mut pages.used {
@@ -207,6 +240,7 @@ impl WebPages {
             does_same: false,
             width: None,
             code,
+            picture: None,
             updating: None,
         };
         open.mark(marked, cx);
@@ -245,6 +279,16 @@ impl WebPages {
 
     /// In both versions, to compare them.
     fn go_to_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_in_both(page, cx);
+        if let Some(UsedPages::Open(open)) = &self.used
+            && let Some(shown) = open.marked_page()
+        {
+            shown.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// The keys stay where the user uses them.
+    fn go_to_in_both(&mut self, page: &str, cx: &Context<Self>) {
         let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
             return;
         };
@@ -252,9 +296,6 @@ impl WebPages {
         open.filled_in = SharedString::default();
         for (_, shown) in open.all() {
             shown.read(cx).go_to(app.address_of(page));
-        }
-        if let Some(shown) = open.marked_page() {
-            shown.focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -265,23 +306,12 @@ impl WebPages {
 
     /// Many apps show it by themselves then, and what the user typed stays.
     pub(super) fn bring_new_code(&mut self, show: ShowNewCode, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, self.app.clone()) else {
+        let app = self.ask_app(cx);
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, app) else {
             return;
         };
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let (source, used_by, code) = (self.source.clone(), self.used_by, self.code);
-        let updating = self.running.run(move |apps| {
-            apps.update_live(AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
-            })
-        });
+        let code = self.code;
+        let updating = self.running.run(move |apps| apps.update_live(app.review()));
         open.updating = Some(cx.spawn(async move |pages, cx| {
             let updated: Result<(), RunningError> = updating.await;
             let _ = pages.update(cx, |pages, cx| pages.show_new_code(updated, code, show, cx));
@@ -328,16 +358,13 @@ impl WebPages {
         }
     }
 
-    /// The next click on a page is to write about something in it.
-    fn pick(&mut self, picks: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The next click on a page is to choose something in it.
+    fn pick(&mut self, picks: Option<PickFor>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
         for (_, page) in open.all() {
-            page.update(cx, |page, cx| {
-                page.picks = picks;
-                cx.notify();
-            });
+            page.update(cx, |page, cx| page.pick(picks, cx));
         }
         // So Escape stops it.
         if let Some(page) = open.marked_page() {
@@ -345,19 +372,27 @@ impl WebPages {
         }
     }
 
-    fn comment_on_page(
+    fn take_over_picked(
         &mut self,
         page: &Entity<ShownPage>,
         picked: &Picked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pick(false, window, cx);
+        self.pick(None, window, cx);
+        let element = match picked {
+            Picked::Nothing => return,
+            Picked::Picture(target) => {
+                let part = ShotPart::Element(target.clone());
+                return self.take_picture_of(part, window, cx);
+            }
+            Picked::Comment(element) => element,
+        };
         let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
             return;
         };
         let side = open.all().find(|(_, one)| *one == page);
-        let (Some((side, _)), Some(element)) = (side, &picked.0) else {
+        let Some((side, _)) = side else {
             return;
         };
         let shown = page.read(cx);
@@ -384,6 +419,7 @@ impl WebPages {
     fn show_only(&mut self, only: Option<Side>, cx: &mut Context<Self>) {
         if let Some(UsedPages::Open(open)) = &mut self.used {
             open.only = only;
+            open.share_mouse(cx);
             open.mark(only.unwrap_or(open.marked), cx);
         }
     }
@@ -415,19 +451,29 @@ impl WebPages {
         let bar = div().flex().flex_none().items_center().gap_4();
         let bar = bar.child(Self::show_way_back(cx));
         let shown = match used {
-            UsedPages::Opening { .. } => bar.child(t!("pages.opening").to_string()),
-            UsedPages::Problem(reason) => bar.child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .whitespace_normal()
-                    .child(reason.clone()),
-            ),
+            UsedPages::Opening { .. } => {
+                let all = div().flex().flex_col().gap_3();
+                let bar = bar.child(t!("pages.opening").to_string());
+                all.child(bar).children(self.following.clone())
+            }
+            UsedPages::Problem(reason) => {
+                let reason = div().whitespace_normal().child(reason.clone());
+                let all = div().flex().flex_col().gap_3().child(bar);
+                all.child(reason.text_color(cx.theme().danger))
+                    .children(self.following.clone())
+            }
+            UsedPages::Open(OpenPages {
+                picture: Some(taken),
+                ..
+            }) => self.show_picture(taken, cx),
             UsedPages::Open(open) => {
                 let sides = open.shown();
                 let sides = sides.map(|(side, page)| self.show_used_side(side, page, cx));
                 let sides = div().flex().flex_1().min_h_0().gap_4().children(sides);
                 let page = div().flex().flex_col().size_full().gap_3();
-                page.child(self.fill_bar(bar, open, cx)).child(sides)
+                page.child(self.fill_bar(bar, open, cx))
+                    .children(self.tell_other_browser(cx))
+                    .child(sides)
             }
         };
         let around = div().id("used pages").size_full();

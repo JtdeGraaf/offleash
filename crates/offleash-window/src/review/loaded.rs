@@ -42,7 +42,7 @@ use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
 use crate::side_panel::{PanelEvent, SidePanel};
-use crate::web_pages::{NotOpened, WebPages};
+use crate::web_pages::{AgentShows, NotOpened, WebPages};
 
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
@@ -110,6 +110,10 @@ pub enum LoadedEvent {
     /// Without a name it is the code in the worktree itself.
     BranchChosen(Option<String>, Option<ShownPlace>),
     NextReviewWanted,
+    /// Whether the user was reading in Offleash.
+    AgentShowsPages {
+        is_reading: bool,
+    },
 }
 
 impl EventEmitter<LoadedEvent> for LoadedReview {}
@@ -248,9 +252,24 @@ impl LoadedReview {
             comments.update(cx, |comments, cx| comments.start_on_page(place, window, cx));
         };
         let pages = cx.new(|cx| WebPages::new(source, changes, programs, comment, cx));
-        cx.observe(&pages, |_, _, cx| cx.notify()).detach();
+        cx.observe(&pages, |review: &mut Self, pages, cx| {
+            let has_pages = pages.read(cx).is_useful(cx);
+            let side_panel = &review.live.side_panel;
+            side_panel.update(cx, |panel, cx| panel.show_pages(has_pages, cx));
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&pages, |review, _, NotOpened(reason), cx| {
             review.notify_about(reason.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&pages, |review, _, shows: &AgentShows, cx| {
+            let is_reading = shows.is_reading;
+            // Another page would take the keys away.
+            if !(is_reading && review.comments.read(cx).is_writing(cx)) {
+                review.show_web_pages(cx);
+            }
+            cx.emit(LoadedEvent::AgentShowsPages { is_reading });
         })
         .detach();
         pages
@@ -311,6 +330,7 @@ impl LoadedReview {
             }
             PanelEvent::DiscussionChosen(link) => review.show_discussion(link, cx),
             PanelEvent::OverviewChosen => review.show_overview(cx),
+            PanelEvent::PagesChosen => review.show_web_pages(cx),
             PanelEvent::GroupChosen(number) => review.show_group(*number, cx),
             PanelEvent::GroupFileChosen(path) => review.show_file_in_group(path, cx),
             PanelEvent::GroupReviewToggled(number) => review.toggle_group_reviewed(*number, cx),

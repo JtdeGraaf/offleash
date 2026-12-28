@@ -49,6 +49,8 @@ pub struct SidePanel {
     /// In the order to review them.
     groups: Rc<[ListedGroup]>,
     page: ListedPage,
+    /// Whether the review has code of a web app.
+    has_pages: bool,
     group_scroll: UniformListScrollHandle,
     changes: Vec<ListedChange>,
     comments: Vec<Comment>,
@@ -99,6 +101,7 @@ pub struct ListedGroup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListedPage {
     Overview,
+    WebPages,
     Group(usize),
     AllChanges,
     SinceComments,
@@ -152,6 +155,7 @@ pub enum PanelEvent {
     /// The link of the discussion.
     DiscussionChosen(String),
     OverviewChosen,
+    PagesChosen,
     GroupChosen(usize),
     GroupFileChosen(SharedString),
     GroupReviewToggled(usize),
@@ -166,6 +170,7 @@ impl EventEmitter<PanelEvent> for SidePanel {}
 #[derive(Debug, PartialEq, Eq)]
 enum GroupRow {
     Overview,
+    WebPages,
     Group(usize),
     File { group: usize, file: usize },
 }
@@ -185,6 +190,7 @@ impl SidePanel {
             view: View::Review,
             groups: Rc::new([]),
             page: ListedPage::Overview,
+            has_pages: false,
             group_scroll: UniformListScrollHandle::new(),
             changes: Vec::new(),
             comments: Vec::new(),
@@ -202,6 +208,13 @@ impl SidePanel {
             self.read_files(cx);
         }
         cx.notify();
+    }
+
+    pub fn show_pages(&mut self, has_pages: bool, cx: &mut Context<Self>) {
+        if self.has_pages != has_pages {
+            self.has_pages = has_pages;
+            cx.notify();
+        }
     }
 
     pub fn show_groups(
@@ -225,7 +238,7 @@ impl SidePanel {
         };
         let search = self.search.as_ref();
         let search = search.map_or(String::new(), |search| search.read(cx).value().to_string());
-        let rows = group_rows(&self.groups, self.page, search.trim());
+        let rows = self.list_rows(search.trim());
         let row = rows.iter().position(|row| *row == GroupRow::Group(shown));
         if let Some(row) = row {
             self.group_scroll
@@ -313,8 +326,16 @@ impl SidePanel {
         search
     }
 
+    fn list_rows(&self, search: &str) -> Vec<GroupRow> {
+        let mut rows = group_rows(&self.groups, self.page, search);
+        if self.has_pages && rows.first() == Some(&GroupRow::Overview) {
+            rows.insert(1, GroupRow::WebPages);
+        }
+        rows
+    }
+
     fn show_group_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let rows = group_rows(&self.groups, self.page, search);
+        let rows = self.list_rows(search);
         if rows.is_empty() {
             return show_nothing_found(cx);
         }
@@ -336,7 +357,18 @@ impl SidePanel {
     /// Null for a row from before the last edit.
     fn show_group_row(&self, row: &GroupRow, cx: &Context<Self>) -> Option<AnyElement> {
         match *row {
-            GroupRow::Overview => Some(show_overview_row(self.page == ListedPage::Overview, cx)),
+            GroupRow::Overview => {
+                let is_shown = self.page == ListedPage::Overview;
+                let text = t!("panel.overview").to_string();
+                let row = show_page_row("overview-row", text, || PanelEvent::OverviewChosen, cx);
+                Some(show_marked(is_shown, cx).child(row).into_any_element())
+            }
+            GroupRow::WebPages => {
+                let is_shown = self.page == ListedPage::WebPages;
+                let text = t!("panel.pages").to_string();
+                let row = show_page_row("pages-row", text, || PanelEvent::PagesChosen, cx);
+                Some(show_marked(is_shown, cx).child(row).into_any_element())
+            }
             GroupRow::Group(number) => {
                 let is_shown = self.page == ListedPage::Group(number);
                 Some(show_group(number, self.groups.get(number)?, is_shown, cx))
@@ -557,15 +589,20 @@ fn group_rows(groups: &[ListedGroup], page: ListedPage, search: &str) -> Vec<Gro
     rows
 }
 
-fn show_overview_row(is_shown: bool, cx: &Context<SidePanel>) -> AnyElement {
-    let row = Button::new("overview-row")
+/// Of a page that is no group.
+fn show_page_row(
+    id: &'static str,
+    text: String,
+    event: fn() -> PanelEvent,
+    cx: &Context<SidePanel>,
+) -> Button {
+    Button::new(id)
         .ghost()
         .small()
         .w_full()
-        .accessibility_label(t!("panel.overview").to_string())
-        .child(div().w_full().child(t!("panel.overview").to_string()))
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::OverviewChosen)));
-    show_marked(is_shown, cx).child(row).into_any_element()
+        .accessibility_label(text.clone())
+        .child(div().w_full().child(text))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
 }
 
 /// A row that stands out when its page is on screen.

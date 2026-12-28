@@ -160,12 +160,17 @@ impl ErrorText for RunningError {
             Self::Copy(error) => return error.text(),
             Self::NotInstalled(program) => t!("error.no_renderer", program = program),
             Self::Folder(reason) => t!("error.not_copied", reason = reason),
+            Self::NoBrowser(program, reason) => {
+                t!("error.no_browser", program = program, reason = reason)
+            }
             Self::Failed(program, reason) => {
                 t!("error.failed", program = program, reason = reason)
             }
             Self::TooSlow(program, seconds) => {
                 t!("error.no_answer", program = program, seconds = seconds)
             }
+            Self::NoFolder(folder) => t!("error.no_folder", folder = folder),
+            Self::Cancelled => t!("error.cancelled"),
         }
         .to_string()
     }

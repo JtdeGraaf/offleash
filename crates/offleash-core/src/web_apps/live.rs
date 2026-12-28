@@ -1,6 +1,6 @@
 //! A page of a web app that the user can use. It runs in a browser that nobody sees, and its pictures are shown elsewhere.
 
-use std::process::Command;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 use crate::running::RunningError;
 use crate::running::failed;
 use crate::web_apps::connection::{Connection, Event, Running};
+use crate::web_apps::elements::Pressed;
 use crate::web_apps::keys::Key;
 use crate::web_apps::pictures::read_error;
+use crate::web_apps::starting::{Start, Started};
 
-const LONGEST_START: Duration = Duration::from_secs(15);
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
@@ -79,6 +80,8 @@ pub struct LivePage {
     /// How the browser calls the page.
     session: String,
     running: Running,
+    /// Null unless the button is down here because of the other version.
+    pub(super) pressed: Mutex<Option<Box<Pressed>>>,
 }
 
 /// Answers the questions of a page. It stands apart, because until then the page does nothing else that it is asked.
@@ -88,32 +91,27 @@ pub struct Answerer {
 }
 
 impl LivePage {
-    /// `name` is what the user calls the browser. `listen` is called on another thread, and the next picture waits for it.
+    /// `listen` is called on another thread, and the next picture waits for it.
     pub fn open(
-        name: &str,
-        command: Command,
+        start: Start,
         address: &str,
         size: PageSize,
-        longest_answer: Duration,
         listen: Listener,
     ) -> Result<Self, RunningError> {
-        let started = Connection::start(command, longest_answer, follow(listen));
-        let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
-        // The first one is the page itself, see `follow`.
-        let pages = browser.ask(
-            None,
-            "Target.setDiscoverTargets",
-            json!({ "discover": true }),
-        );
-        pages.map_err(|reason| failed(name, &reason))?;
-        let session = find_page(&browser).map_err(|reason| failed(name, &reason))?;
+        let Started {
+            name,
+            browser,
+            session,
+            running,
+        } = start.open(follow(listen))?;
         let page = Self {
             browser,
             session,
             running,
+            pressed: Mutex::default(),
         };
         page.show(address, size)
-            .map_err(|reason| failed(name, &reason))?;
+            .map_err(|reason| failed(&name, &reason))?;
         Ok(page)
     }
 
@@ -252,6 +250,10 @@ impl LivePage {
         }
     }
 
+    pub(super) fn browser(&self) -> &Connection {
+        &self.browser
+    }
+
     pub(super) fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
         self.browser.ask(Some(&self.session), method, params)
     }
@@ -270,29 +272,9 @@ impl Answerer {
     }
 }
 
-/// The browser needs a moment before it has a page.
-pub(super) fn find_page(browser: &Connection) -> Result<String, String> {
-    let started = Instant::now();
-    loop {
-        let found = browser.ask(None, "Target.getTargets", json!({}))?;
-        let mut targets = found["targetInfos"].as_array().into_iter().flatten();
-        if let Some(page) = targets.find(|target| target["type"] == "page") {
-            let page = json!({ "targetId": page["targetId"], "flatten": true });
-            let attached = browser.ask(None, "Target.attachToTarget", page)?;
-            let session = attached["sessionId"].as_str();
-            return session
-                .map(str::to_owned)
-                .ok_or_else(|| "it has no page".to_owned());
-        }
-        if started.elapsed() > LONGEST_START {
-            return Err("it opened no page".to_owned());
-        }
-        thread::sleep(TIME_BETWEEN_TRIES);
-    }
-}
-
 fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
     let mut own_page = None;
+    let mut own_context = Value::Null;
     move |browser, event| {
         let Some(Event {
             session,
@@ -346,7 +328,13 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
             }
             "Target.targetCreated" if params["targetInfo"]["type"] == "page" => {
                 let page = &params["targetInfo"]["targetId"];
-                if own_page.get_or_insert_with(|| page.clone()) != page {
+                let context = &params["targetInfo"]["browserContextId"];
+                if own_page.is_none() {
+                    own_context = context.clone();
+                }
+                // One in another context is ours, to draw something.
+                let is_of_page = own_context == *context;
+                if own_page.get_or_insert_with(|| page.clone()) != page && is_of_page {
                     browser.tell("", "Target.closeTarget", json!({ "targetId": page }));
                 }
             }
@@ -362,7 +350,7 @@ mod tests {
     use std::net::TcpListener;
     use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver};
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{MutexGuard, PoisonError};
 
     use tempfile::TempDir;
 
@@ -370,6 +358,15 @@ mod tests {
     use crate::program::hidden_command;
     use crate::running::programs::find_first;
     use crate::settings::SettingsFile;
+    use crate::web_apps::elements::{Gesture, Target};
+    use crate::web_apps::shots::{
+        Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart,
+    };
+
+    const SHARP: Sharpness = Sharpness {
+        wanted: 2.,
+        longest_side: 12_000.,
+    };
 
     const PAGE: &str = "<title>none</title><style>body { margin: 0 } button, input { position: absolute; left: 0; width: 200px; height: 50px }</style>\
         <button onclick='document.title += \" clicked\"'>Click</button>\
@@ -392,6 +389,7 @@ mod tests {
     static ONE_TEST: Mutex<()> = Mutex::new(());
 
     /// A test can have more than one browser.
+    const LONGEST_START: Duration = Duration::from_secs(15);
     type Turn = Rc<MutexGuard<'static, ()>>;
 
     fn wait_for_turn() -> Turn {
@@ -463,15 +461,14 @@ mod tests {
             let (sender, events) = mpsc::channel();
             // The test can be over.
             let listen = Box::new(move |event| sender.send(event).unwrap_or_default());
-            let page = LivePage::open(
-                "browser",
+            let start = Start {
+                name: "browser".to_owned(),
                 command,
-                &address,
-                size(800., 600.),
-                LONGEST_START,
-                listen,
-            )
-            .unwrap();
+                log: profile.path().join("browser.log"),
+                longest_start: LONGEST_START,
+                longest_answer: LONGEST_START,
+            };
+            let page = LivePage::open(start, &address, size(800., 600.), listen).unwrap();
             let opened = Self {
                 page,
                 events,
@@ -496,6 +493,43 @@ mod tests {
                 let found = self.find(script);
                 assert!(started.elapsed() < LONGEST_START, "{script} is {found}");
                 thread::sleep(TIME_BETWEEN_TRIES);
+            }
+        }
+
+        /// As when the user clicked on it in the other version.
+        fn click_same(&self, target: &Target) -> bool {
+            let pressed = self.page.follow(Gesture::Press(1), Some(target));
+            let released = self.page.follow(Gesture::Release(1), Some(target));
+            assert_eq!(pressed.is_some(), released.is_some());
+            pressed.is_some()
+        }
+
+        /// What this script gives, in the middle.
+        fn spot_of(&self, element: &str) -> Spot {
+            let script = format!(
+                "box = ({element}).getBoundingClientRect(); [box.left + box.width / 2, box.top + box.height / 2]"
+            );
+            let [x, y] = serde_json::from_value(self.find(&script)).unwrap();
+            Spot { x, y }
+        }
+
+        /// Does it here, and the same in the other.
+        fn do_in_both(&self, other: &Self, gesture: Gesture, spot: Spot) -> Option<Spot> {
+            let target = self.page.point_at(spot);
+            self.page.send(&match gesture {
+                Gesture::Move(is_down) => Input::Move(spot, is_down),
+                Gesture::Press(clicks) => Input::Press(spot, clicks),
+                Gesture::Release(clicks) => Input::Release(spot, clicks),
+                Gesture::Scroll(right, down) => Input::Scroll(spot, right, down),
+            });
+            other.page.follow(gesture, target.as_ref())
+        }
+
+        fn click_in_both(&self, other: &Self, element: &str) {
+            let spot = self.spot_of(element);
+            for gesture in [Gesture::Move(false), Gesture::Press(1), Gesture::Release(1)] {
+                let done = self.do_in_both(other, gesture, spot);
+                assert!(done.is_some(), "{gesture:?} on {element}");
             }
         }
 
@@ -566,6 +600,12 @@ mod tests {
         assert_eq!(at(20.), "<button>Click");
         assert_eq!(at(120.), "<input>");
         assert_eq!(at(210.), "<a href=\"/second\">Second page");
+
+        // What only catches clicks is not what the user means.
+        opened.find("document.body.insertAdjacentHTML('beforeend', '<div style=\"position: fixed; inset: 0\"></div>')");
+        assert_eq!(at(20.), "<button>Click");
+        let place = opened.page.pick_at(Spot { x: 20., y: 120. }).unwrap().place;
+        assert_eq!((place.y, place.width, place.height), (100., 200., 50.));
     }
 
     #[test]
@@ -666,10 +706,10 @@ mod tests {
         let ask = old.page.press(Spot { x: 20., y: 520. }, 1).unwrap().target;
         let link = old.page.press(Spot { x: 20., y: 205. }, 1).unwrap().target;
 
-        new.page.click_on(&ask);
+        assert!(new.click_same(&ask));
         new.wait_for("document.title", "ask");
         new.find("document.querySelectorAll('a').forEach((link) => link.remove())");
-        assert!(!new.page.click_on(&link));
+        assert!(!new.click_same(&link));
     }
 
     #[test]
@@ -689,7 +729,7 @@ mod tests {
 
         show(&old, &row(0, "", "Export"));
         show(&new, &row(0, "", "Delete"));
-        assert!(!new.page.click_on(&press(20.)));
+        assert!(!new.click_same(&press(20.)));
 
         let rows = |names: [&str; 2]| {
             let [first, second] = names;
@@ -697,9 +737,233 @@ mod tests {
         };
         show(&old, &rows(["Ann", "Bob"]));
         show(&new, &rows(["Bob", "Cas"]));
-        assert!(!new.page.click_on(&press(20.)));
-        assert!(new.page.click_on(&press(120.)));
+        assert!(!new.click_same(&press(20.)));
+        assert!(new.click_same(&press(120.)));
         new.wait_for("document.title.includes('Bob')", true);
+    }
+
+    /// The lists of a library: they open on press, below everything is something that closes them, and all arrows are
+    /// called "Open".
+    const LISTS: &str = r#"
+        <style>.list { position: relative } .options, .behind { position: fixed } .behind { inset: 0 } .options { top: 300px }</style>
+        <script>
+          const show = (names) => names.map((name) => `<div class=list><div><label>${name}</label><input>
+            <button aria-label=Open onmousedown="openList('${name}')">v</button></div></div>`).join('')
+          const openList = (name) => {
+            document.title = 'open ' + name
+            document.body.insertAdjacentHTML('beforeend', `<div id=shown><div class=behind onclick="closeList('nothing')"></div>
+              <ul class=options>${['Ten', 'Twenty'].map((one) => `<li role=option onclick="closeList('${name} ${one}')">${one}</li>`).join('')}</ul></div>`)
+          }
+          const closeList = (chosen) => { shown.remove(); document.title = chosen }
+        </script>"#;
+
+    fn show_lists(opened: &Opened, names: &str, before: &str) {
+        let page = json!(format!("{LISTS}<main></main>"));
+        opened.find(&format!(
+            "document.open(); document.write({page}); document.close()"
+        ));
+        opened.find(&format!(
+            "document.querySelector('main').innerHTML = `{before}` + show({names})"
+        ));
+    }
+
+    #[test]
+    fn a_list_of_a_library_works_in_both_versions_also_after_the_layout_changed() {
+        let (old, new) = Opened::two();
+        show_lists(&old, "['Country', 'Size']", "");
+        show_lists(
+            &new,
+            "['Colour', 'Size', 'Country']",
+            "<h1 style='height: 90px'>New</h1>",
+        );
+
+        old.click_in_both(&new, "document.querySelectorAll('button')[0]");
+        new.wait_for("document.title", "open Country");
+        old.click_in_both(&new, "document.querySelectorAll('li')[1]");
+        old.wait_for("document.title", "Country Twenty");
+        new.wait_for("document.title", "Country Twenty");
+
+        old.click_in_both(&new, "document.querySelectorAll('button')[1]");
+        new.wait_for("document.title", "open Size");
+        // Beside the list, to close it.
+        old.click_in_both(&new, "document.querySelector('.behind')");
+        old.wait_for("document.title", "nothing");
+        new.wait_for("document.title", "nothing");
+    }
+
+    #[test]
+    fn an_arrow_of_a_list_that_is_gone_is_not_pressed() {
+        let (old, new) = Opened::two();
+        show_lists(&old, "['Country', 'Size']", "");
+        show_lists(&new, "['Colour', 'Size']", "");
+        new.find("document.title = 'as it was'");
+        let country = old.spot_of("document.querySelector('button')");
+
+        assert_eq!(old.do_in_both(&new, Gesture::Move(false), country), None);
+        assert_eq!(old.do_in_both(&new, Gesture::Press(1), country), None);
+        assert_eq!(old.do_in_both(&new, Gesture::Release(1), country), None);
+
+        old.wait_for("document.title", "open Country");
+        new.wait_for("document.title", "as it was");
+    }
+
+    #[test]
+    fn a_menu_opens_under_the_pointer_in_both_versions() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, top: usize| {
+            opened.find(&format!(
+                "document.body.innerHTML = `<style>ul {{ display: none }} nav:hover ul {{ display: block }}</style>
+                 <nav style='position: absolute; top: {top}px'><a href='#'>File</a><ul><li role=menuitem onclick='document.title = innerText'>Save</li></ul></nav>`"
+            ));
+        };
+        show(&old, 0);
+        show(&new, 300);
+
+        let file = old.spot_of("document.querySelector('a')");
+        let pointed = old.do_in_both(&new, Gesture::Move(false), file).unwrap();
+
+        assert!((pointed.y - file.y - 300.).abs() < 2., "{pointed:?}");
+        new.wait_for(
+            "getComputedStyle(document.querySelector('ul')).display",
+            "block",
+        );
+        old.click_in_both(&new, "document.querySelector('li')");
+        new.wait_for("document.title", "Save");
+    }
+
+    #[test]
+    fn dragging_and_scrolling_work_in_both_versions() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, width: usize, top: usize| {
+            opened.find(&format!(
+                "document.body.innerHTML = `<div style='height: {top}px'></div><input type=range name=price value=0 style='position: static; width: {width}px'>
+                 <div id=knob style='position: absolute; left: 0; top: 200px; width: 20px; height: 20px'></div>
+                 <div id=part style='position: absolute; top: 300px; width: 300px; height: 100px; overflow: auto'><p style='height: 900px'>Part</p></div>`;
+                 knob.onmousedown = () => onmousemove = (event) => knob.style.left = event.clientX - 10 + 'px'; onmouseup = () => onmousemove = null"
+            ));
+        };
+        show(&old, 200, 0);
+        show(&new, 400, 60);
+        let drag = |from: Spot, to: f32| {
+            old.do_in_both(&new, Gesture::Press(1), from).unwrap();
+            for step in 1..=4 {
+                let x = from.x + (to - from.x) * step as f32 / 4.;
+                old.do_in_both(&new, Gesture::Move(true), Spot { x, ..from })
+                    .unwrap();
+            }
+            old.do_in_both(&new, Gesture::Release(1), Spot { x: to, ..from })
+                .unwrap();
+        };
+
+        // The field stays where it is, and is wider in the new version.
+        let field = old.spot_of("document.querySelector('input')");
+        drag(Spot { x: 10., ..field }, 150.);
+        let value = |opened: &Opened| {
+            opened
+                .find("Number(document.querySelector('input').value)")
+                .as_f64()
+                .unwrap()
+        };
+        assert!((value(&old) - 75.).abs() < 6., "{}", value(&old));
+        assert!((value(&new) - value(&old)).abs() < 6., "{}", value(&new));
+
+        // This one moves along with the mouse.
+        drag(old.spot_of("knob"), 160.);
+        old.wait_for("knob.style.left", "150px");
+        new.wait_for("knob.style.left", "150px");
+
+        let part = old.spot_of("part");
+        old.do_in_both(&new, Gesture::Scroll(0., 120.), part)
+            .unwrap();
+        new.wait_for("part.scrollTop", 120);
+    }
+
+    fn texts() -> ComparisonTexts {
+        ComparisonTexts {
+            before: "Before".to_owned(),
+            now: "Now".to_owned(),
+            missing: "Not here".to_owned(),
+        }
+    }
+
+    /// In pixels of the picture.
+    fn png_size(picture: &[u8]) -> (u32, u32) {
+        let number = |from: usize| u32::from_be_bytes(picture[from..from + 4].try_into().unwrap());
+        (number(16), number(20))
+    }
+
+    #[test]
+    fn a_shot_is_sharp_and_leaves_the_page_as_it_is() {
+        let opened = Opened::new();
+        opened
+            .find("times = 0; onresize = () => times++; onscroll = () => times++; scrollTo(0, 50)");
+        opened.wait_for("times", 1);
+        let size = |part: &ShotPart| {
+            let shot = opened.page.take_shot(part, SHARP).unwrap().unwrap();
+            png_size(&STANDARD.decode(shot.picture()).unwrap())
+        };
+
+        // Without the scroll bar.
+        assert_eq!(size(&ShotPart::Visible), (1568, 1200));
+        let button = opened
+            .page
+            .point_at(opened.spot_of("document.querySelector('input')"));
+        assert_eq!(size(&ShotPart::Element(button.unwrap())), (400, 100));
+
+        thread::sleep(Duration::from_millis(300));
+        opened.wait_for(
+            "[times, scrollY, innerWidth, innerHeight].join()",
+            "1,50,800,600",
+        );
+
+        // Also what is not on screen.
+        let (width, height) = size(&ShotPart::Whole);
+        assert!(width == 1568 && height > 10_000, "{width} x {height}");
+        let small = Sharpness {
+            wanted: 2.,
+            longest_side: 2000.,
+        };
+        let small = opened
+            .page
+            .take_shot(&ShotPart::Whole, small)
+            .unwrap()
+            .unwrap();
+        assert_eq!(png_size(&STANDARD.decode(small.picture()).unwrap()).1, 2000);
+    }
+
+    #[test]
+    fn both_versions_are_drawn_in_one_picture() {
+        let opened = Opened::new();
+        let shot = opened.page.take_shot(&ShotPart::Visible, SHARP).unwrap();
+        let draw = |kind, before: Option<&Shot>| {
+            let how = Comparison {
+                kind,
+                strength: 0.5,
+                sharpness: SHARP,
+            };
+            let picture = opened
+                .page
+                .compare_shots(before, shot.as_ref(), &how, &texts());
+            png_size(&picture.unwrap())
+        };
+
+        // The titles, and room around it.
+        let (wide, low) = draw(ComparisonKind::SideBySide, shot.as_ref());
+        assert!(wide > 3200 && low < 1400, "{wide} x {low}");
+        let (narrow, high) = draw(ComparisonKind::Stacked, shot.as_ref());
+        assert!(narrow < 1800 && high > 2400, "{narrow} x {high}");
+        for kind in [
+            ComparisonKind::Slider,
+            ComparisonKind::Overlay,
+            ComparisonKind::Difference,
+        ] {
+            assert_eq!(draw(kind, shot.as_ref()), (narrow, low));
+        }
+        assert!(draw(ComparisonKind::Slider, None).0 > 1600);
+
+        // What draws it is no page of the app.
+        opened.wait_for("location.pathname", "/");
+        opened.wait_for("document.title", "none");
     }
 
     #[test]

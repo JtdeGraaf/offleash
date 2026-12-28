@@ -1,9 +1,10 @@
 use std::fs::File;
-use std::io::{self, PipeReader, PipeWriter, Stdout, Write as _, pipe};
+use std::io::{self, PipeReader, PipeWriter, Seek as _, SeekFrom, Stdout, Write as _, pipe};
 use std::os::windows::io::{AsHandle as _, AsRawHandle};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::{env, thread};
 
 use win32job::{ExtendedLimitInfo, Job};
@@ -17,6 +18,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub(crate) const START_MENU_FOLDER: &str = "Microsoft/Windows/Start Menu/Programs";
 pub(crate) const START_MENU_ENTRY: &str = "Offleash.lnk";
 const PROGRAM_ENDINGS: [&str; 3] = [".exe", ".cmd", ".bat"];
+/// Two browsers that start at the same moment would get each other's pipes, and then nobody hears that one stopped.
+static ONE_START: Mutex<()> = Mutex::new(());
 /// Windows puts it in front of a full path.
 const PATH_MARK: &str = r"\\?\";
 
@@ -46,10 +49,25 @@ impl Family {
     }
 }
 
-/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them.
+/// To write after what is there. It makes the file when needed. Not with `append`, because Git Bash and other shells from
+/// Linux write nothing in a file that was opened like that.
+pub(crate) fn open_at_end(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    let mut file = options
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(file)
+}
+
+/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them. `log` gets what
+/// it says.
 pub(crate) fn start_with_pipes(
     mut command: Command,
-) -> io::Result<(Family, PipeReader, PipeWriter)> {
+    log: File,
+) -> io::Result<(Child, Family, PipeReader, PipeWriter)> {
     let (questions, writer) = pipe()?;
     let (reader, answers) = pipe()?;
     let number = |pipe: &dyn AsRawHandle| pipe.as_raw_handle() as usize;
@@ -61,14 +79,16 @@ pub(crate) fn start_with_pipes(
     command
         .args(["--remote-debugging-pipe", &pipes])
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(log);
+    let _turn = ONE_START.lock().unwrap_or_else(PoisonError::into_inner);
     // Only while it starts. Any program that starts at the same moment would get them too.
     pass_on(&questions, true)?;
     pass_on(&answers, true)?;
     let started = Family::start(&mut command);
     pass_on(&questions, false)?;
     pass_on(&answers, false)?;
-    Ok((started?.1, reader, writer))
+    let (first, family) = started?;
+    Ok((first, family, reader, writer))
 }
 
 /// Whether a program that is started gets this pipe too.

@@ -1,8 +1,10 @@
 //! A page of a web app that the user can use. It shows the pictures of a browser, and passes on what the user does.
 
 mod asking;
+mod pointer;
 mod typing;
 
+use std::future::Future;
 use std::mem::take;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,17 +16,20 @@ use gpui_kit::{
     FocusHandle, Focusable, Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, NoAction,
     ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString,
-    Styled as _, StyledImage as _, SvgRenderer, Task, Window, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
+    canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use offleash_core::web_apps::elements::{Pointed, Target};
+use offleash_core::web_apps::Sides;
+use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
 use offleash_core::web_apps::live::{
     Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
 };
+use offleash_core::web_apps::shots::{Comparison, ComparisonTexts, Sharpness, Shot, ShotPart};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::web_pages::live_page::asking::OpenList;
+use crate::web_pages::live_page::pointer::{Moves, Pointer};
 
 const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.
@@ -58,20 +63,28 @@ pub(super) enum News {
     Ended,
     /// What the page did with what the user did, in the same order.
     Did(Did),
-    Pointed(Pointed),
-    Picked(String),
+    /// After a press of the mouse button, with the number of clicks.
+    Pointed(Pointed, usize),
+    Picked(Picked),
+    /// Where the thing is that a click would pick.
+    Outlined(Option<Place>),
     Copied(String),
     Resized(PageSize),
-    /// Whether what the user clicked in the other version is here too.
-    Followed(bool),
+    /// Where the mouse of the other version is here. Null when what it is on is not surely here.
+    Followed(Gesture, Option<Spot>),
+    /// Whether what the user chose from a list in the other version is here too.
+    Chosen(bool),
 }
 
 /// What the user did here, so the other version can do the same.
 #[derive(Clone)]
 pub(super) enum Did {
-    Click(Target),
+    /// On this thing. Null where there is nothing.
+    Mouse(Gesture, Option<Target>),
+    /// The mouse went away.
+    Leave,
     Choose(Target, String),
-    /// Anything but a click, because that depends on where things are.
+    /// Anything but the mouse, because that depends on where things are.
     Send(Input),
     /// Whether it was a yes.
     Answer(bool),
@@ -91,8 +104,21 @@ pub(super) struct Used;
 
 impl EventEmitter<Used> for ShownPage {}
 
-/// What the user clicked on to write about it. Null when they changed their mind.
-pub(super) struct Picked(pub(super) Option<String>);
+/// Why the user picks something on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PickFor {
+    Comment,
+    Picture,
+}
+
+pub(super) enum Picked {
+    /// The user changed their mind.
+    Nothing,
+    /// To write about it.
+    Comment(String),
+    /// To take a picture of it.
+    Picture(Target),
+}
 
 impl EventEmitter<Picked> for ShownPage {}
 
@@ -105,6 +131,13 @@ pub(super) struct ShownPage {
     question: Option<Question>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
+    /// The other version does what the user does here.
+    pub(super) is_shared: bool,
+    /// Null unless the user is in the other version.
+    pointer: Option<Pointer>,
+    /// Of the mouse here, and of the one of the other version.
+    moves: Moves,
+    followed: Moves,
     /// The last click in the other version was not done here. What the user types is not for this one then.
     pub(super) is_lost: bool,
     focus: FocusHandle,
@@ -114,8 +147,9 @@ pub(super) struct ShownPage {
     pub(super) can_go_back: bool,
     /// The bar above the pages is about this version.
     pub(super) is_marked: bool,
-    /// The next click is to write about something, so the page doesn't get it.
-    pub(super) picks: bool,
+    /// Not null when the next click is to pick something, so the page doesn't get it.
+    pub(super) picks: Option<PickFor>,
+    outline: Option<Place>,
     has_ended: bool,
     is_loading: bool,
     /// The last error on the page.
@@ -193,13 +227,18 @@ impl ShownPage {
             choosing: None,
             question: None,
             is_pressed: false,
+            is_shared: false,
+            pointer: None,
+            moves: Moves::default(),
+            followed: Moves::default(),
             is_lost: false,
             focus: cx.focus_handle(),
             picture: None,
             address: SharedString::default(),
             can_go_back: false,
             is_marked: false,
-            picks: false,
+            picks: None,
+            outline: None,
             has_ended: false,
             is_loading: false,
             error: None,
@@ -233,15 +272,17 @@ impl ShownPage {
             News::Answered => self.question = None,
             News::Ended => self.has_ended = true,
             News::Did(did) => cx.emit(did),
-            News::Pointed(pointed) => match pointed.choices {
+            News::Pointed(pointed, clicks) => match pointed.choices {
                 Some(choices) => self.choosing = Some(OpenList::new(pointed.target, choices)),
-                None => cx.emit(Did::Click(pointed.target)),
+                None => cx.emit(Did::Mouse(Gesture::Press(clicks), Some(pointed.target))),
             },
-            News::Picked(element) => cx.emit(Picked(Some(element))),
+            News::Picked(picked) => cx.emit(picked),
+            News::Outlined(place) => self.outline = place.filter(|_| self.picks.is_some()),
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             News::Resized(size) => self.size = size,
-            News::Followed(is_here) => self.is_lost = !is_here,
+            News::Followed(gesture, spot) => self.show_followed(gesture, spot),
+            News::Chosen(is_here) => self.is_lost = !is_here,
         }
         cx.notify();
     }
@@ -281,12 +322,7 @@ impl ShownPage {
         }
         self.do_next(move |page| {
             page.send(&input);
-            // Moving would send the other pointer to places that are something else there.
-            let is_place = matches!(
-                input,
-                Input::Press(..) | Input::Release(..) | Input::Move(..)
-            );
-            (!is_place).then_some(News::Did(Did::Send(input)))
+            Some(News::Did(Did::Send(input)))
         });
     }
 
@@ -308,14 +344,16 @@ impl ShownPage {
             Did::Answer(is_yes) => self.answer(is_yes, cx),
             // The page would do it later, after the answer.
             did if self.question.is_some() => {
-                self.is_lost |= !matches!(did, Did::Send(_));
+                self.is_lost |= matches!(
+                    did,
+                    Did::Mouse(Gesture::Press(_), _) | Did::Choose(..) | Did::GoBack | Did::Reload
+                );
                 cx.notify();
             }
-            Did::Click(target) => {
-                self.do_next(move |page| Some(News::Followed(page.click_on(&target))));
-            }
+            Did::Mouse(gesture, target) => self.follow_mouse(gesture, target),
+            Did::Leave => self.hide_pointer(cx),
             Did::Choose(target, text) => {
-                self.do_next(move |page| Some(News::Followed(page.choose(&target, &text))));
+                self.do_next(move |page| Some(News::Chosen(page.choose(&target, &text))));
             }
             // It can be the first page, or closed.
             Did::GoBack => drop(self.page.run(|page| page.go_back())),
@@ -327,6 +365,12 @@ impl ShownPage {
                 }
             }
         }
+    }
+
+    pub(super) fn pick(&mut self, picks: Option<PickFor>, cx: &mut Context<Self>) {
+        self.picks = picks;
+        self.outline = None;
+        cx.notify();
     }
 
     pub(super) fn set_width(&mut self, width: Option<usize>, cx: &mut Context<Self>) {
@@ -352,6 +396,31 @@ impl ShownPage {
                 });
             });
         }));
+    }
+
+    /// Not while it waits for an answer, because the browser doesn't draw then.
+    pub(super) fn can_take_shot(&self) -> bool {
+        self.question.is_none() && !self.has_ended
+    }
+
+    pub(super) fn take_shot(
+        &self,
+        part: ShotPart,
+        sharpness: Sharpness,
+    ) -> impl Future<Output = Result<Option<Shot>, String>> + use<> {
+        self.page.run(move |page| page.take_shot(&part, sharpness))
+    }
+
+    pub(super) fn compare_shots(
+        &self,
+        shots: Arc<Sides<Option<Shot>>>,
+        how: Comparison,
+        texts: ComparisonTexts,
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + use<> {
+        self.page.run(move |page| {
+            let (before, now) = (shots.before.as_ref(), shots.now.as_ref());
+            page.compare_shots(before, now, &how, &texts)
+        })
     }
 
     pub(super) fn page_width(&self) -> usize {
@@ -382,30 +451,44 @@ impl ShownPage {
         }
         self.choosing = None;
         let (spot, clicks) = (self.spot(event.position), event.click_count);
-        if self.picks {
-            self.do_next(move |page| Some(News::Picked(page.describe(spot))));
+        if let Some(reason) = self.picks {
+            self.do_next(move |page| {
+                Some(News::Picked(match reason {
+                    PickFor::Comment => Picked::Comment(page.describe(spot)),
+                    PickFor::Picture => page
+                        .pick_at(spot)
+                        .map_or(Picked::Nothing, |seen| Picked::Picture(seen.target)),
+                }))
+            });
             return;
         }
         self.is_lost = false;
         self.is_pressed = true;
-        self.do_next(move |page| page.press(spot, clicks).map(News::Pointed));
+        self.pointer = None;
+        self.do_next(move |page| {
+            let pointed = page.press(spot, clicks)?;
+            Some(News::Pointed(pointed, clicks))
+        });
     }
 
     /// Also outside of the page, after it was pressed inside.
     fn release(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         if take(&mut self.is_pressed) {
-            self.send(Input::Release(self.spot(event.position), event.click_count));
+            self.use_mouse(
+                Gesture::Release(event.click_count),
+                self.spot(event.position),
+            );
         }
     }
 
     fn move_to(&mut self, event: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.send(Input::Move(self.spot(event.position), self.is_pressed));
+        self.use_mouse(Gesture::Move(self.is_pressed), self.spot(event.position));
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(window.line_height());
         let (right, down) = (-f32::from(delta.x), -f32::from(delta.y));
-        self.send(Input::Scroll(self.spot(event.position), right, down));
+        self.use_mouse(Gesture::Scroll(right, down), self.spot(event.position));
         cx.stop_propagation();
     }
 }
@@ -484,7 +567,9 @@ impl Render for ShownPage {
                 cx.theme().border
             })
             .overflow_hidden()
-            .when(self.picks, |page| page.cursor(CursorStyle::Crosshair))
+            .when(self.picks.is_some(), |page| {
+                page.cursor(CursorStyle::Crosshair)
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
@@ -497,9 +582,16 @@ impl Render for ShownPage {
             )
             .on_mouse_move(cx.listener(Self::move_to))
             .on_scroll(cx.listener(Self::scroll))
+            .on_hover(cx.listener(|_, is_over: &bool, _, cx| {
+                if !is_over {
+                    cx.emit(Did::Leave);
+                }
+            }))
             .on_key_down(cx.listener(Self::press_key))
             .children(picture)
             .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
+            .children(self.show_outline(cx))
+            .children(self.show_pointer(cx))
             .children(self.show_choices(cx))
             .children(self.show_state(cx))
             .children(self.show_question(cx))

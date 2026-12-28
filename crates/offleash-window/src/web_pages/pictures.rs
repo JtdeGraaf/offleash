@@ -1,23 +1,32 @@
-//! Pictures of the pages, before and now, and the way to use a page.
+//! The pages of an app: how to start it, pictures of the pages before and now, and the way to use a page.
 
 use std::mem::replace;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    App, AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px, rems,
 };
 use offleash_core::running::RunningError;
+use offleash_core::running::progress::Step;
+use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides};
+use offleash_core::web_apps::setup::write_command;
+use offleash_core::web_apps::{PageProblem, PagesAnswer, RenderedPage, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::other_programs::show_choices;
-use crate::sections::show_section_with;
 use crate::side_by_side::Pictures;
 use crate::web_pages::WebPages;
+use crate::web_pages::asked_app::AskedApp;
+use crate::web_pages::following::Following;
+
+/// Longer lines are hard to follow.
+const WIDEST_REMS: f32 = 75.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PageWork {
@@ -52,16 +61,21 @@ impl From<RenderedPage> for PageInPictures {
     }
 }
 
+pub(super) fn tell_problem(problem: &PageProblem) -> String {
+    match problem {
+        PageProblem::WentTo(address) => t!("pages.went_to", address = address),
+        PageProblem::AsksToSignIn => t!("pages.asks_to_sign_in"),
+        PageProblem::Status(status) => t!("pages.status", status = status),
+        PageProblem::Error(error) => t!("pages.error", error = error),
+        PageProblem::NeverReady(seconds) => t!("pages.never_ready", seconds = seconds),
+    }
+    .to_string()
+}
+
 /// One line when it was the same before.
 fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
-    let tell = |problem: &PageProblem| match problem {
-        PageProblem::WentTo(address) => t!("pages.went_to", address = address).to_string(),
-        PageProblem::Status(status) => t!("pages.status", status = status).to_string(),
-        PageProblem::Error(error) => t!("pages.error", error = error).to_string(),
-        PageProblem::NeverReady(seconds) => t!("pages.never_ready", seconds = seconds).to_string(),
-    };
-    let before = problems.before.as_ref().map(tell);
-    let now = problems.now.as_ref().map(tell);
+    let before = problems.before.as_ref().map(tell_problem);
+    let now = problems.now.as_ref().map(tell_problem);
     if let Some(problem) = before.as_ref().filter(|_| before == now) {
         return vec![t!("pages.problem_in_both", problem = problem).to_string()];
     }
@@ -77,48 +91,149 @@ impl WebPages {
         }
     }
 
-    /// Empty when there is no app to look at.
-    pub(super) fn show_pictures(&self, cx: &Context<Self>) -> Div {
+    /// The app, its pages, and how they looked before and look now. Without an app, the way to set it up.
+    pub(super) fn show_page_list(&self, cx: &Context<Self>) -> Div {
+        let page = div().flex().flex_col().gap_4().w_full();
+        if let Some(list) = &self.setting_up {
+            let back = self.app.is_some().then(|| {
+                let back = Button::new("close setup").ghost().small();
+                let back = back.icon(IconName::ChevronLeft);
+                let back = back.label(t!("pages.title").to_string());
+                let back = back.on_click(cx.listener(|pages, _, _, cx| {
+                    pages.setting_up = None;
+                    cx.notify();
+                }));
+                div().flex().px_4().pt_2().child(back)
+            });
+            return page.children(back).child(list.clone());
+        }
         let Some(app) = &self.app else {
-            return div();
+            return page;
         };
-        let quiet = cx.theme().muted_foreground;
-        let work = |id: &'static str, text: String, work: PageWork| {
-            Button::new(id)
-                .link()
-                .xsmall()
-                .label(text)
-                .on_click(cx.listener(move |pages, _, _, cx| pages.work_on_pages(work, cx)))
+        let page = page
+            .max_w(rems(WIDEST_REMS))
+            .p_4()
+            .child(self.show_app_bar(app, cx));
+        if self.busy_with.is_some() {
+            return page.children(self.show_waiting(cx));
+        }
+        page.children(self.show_sign_in(cx))
+            .child(self.show_answer(app, cx))
+            .children(self.following.clone())
+            .children(self.tell_other_browser(cx))
+            .children(self.show_way_to_first_browser(cx))
+    }
+
+    /// Which app it is, with what the user can do with it.
+    fn show_app_bar(&self, app: &WebApp, cx: &Context<Self>) -> Div {
+        let apps = self.apps.iter().flatten();
+        let folders: Vec<String> = apps.map(|app| app.folder.clone()).collect();
+        let choice = (folders.len() > 1).then(|| {
+            let buttons = folders.iter().map(|folder| {
+                let button = Button::new(SharedString::from(format!("app in {folder}")));
+                let button = button.label(folder.clone());
+                button.selected(*folder == app.folder)
+            });
+            let choice = ButtonGroup::new("apps of repository").outline().small();
+            choice
+                .children(buttons)
+                .disabled(self.busy_with.is_some())
+                .on_click(cx.listener(|pages, clicked: &Vec<usize>, _, cx| {
+                    if let Some(place) = clicked.first() {
+                        pages.choose_app(*place, cx);
+                    }
+                }))
+        });
+        let text = match &self.shown {
+            Shown::Pages(_, code) if *code != self.code => t!("pages.changed"),
+            Shown::Pages(..) | Shown::Problem(_) => t!("pages.again"),
+            Shown::Nothing | Shown::Question(_) => t!("pages.show"),
         };
-        let make = |text: String| work("make pages", text, PageWork::Pictures);
-        let has_tried = matches!(self.shown, Shown::Pages(..) | Shown::Problem(_));
-        let sign_in = (has_tried && self.busy_with.is_none())
-            .then(|| work("sign in", t!("pages.sign_in").to_string(), PageWork::SignIn));
-        let section = show_section_with(t!("pages.title").to_string(), sign_in, cx);
-        let links = div().flex().gap_4();
-        let links = match self.busy_with {
-            Some(PageWork::Pictures) => links.text_color(quiet).child(t!("pages.busy").to_string()),
-            Some(PageWork::SignIn) => links
-                .text_color(quiet)
-                .child(t!("pages.signing_in").to_string()),
-            None => match &self.shown {
-                Shown::Nothing => {
-                    let text = t!("pages.show", pages = app.pages.join(", "));
-                    links.child(make(text.to_string()))
-                }
-                Shown::Question(_) => links,
-                Shown::Pages(_, code) if *code != self.code => {
-                    links.child(make(t!("pages.changed").to_string()))
-                }
-                Shown::Pages(..) | Shown::Problem(_) => {
-                    links.child(make(t!("rendering.again").to_string()))
-                }
-            },
+        let is_first = matches!(self.shown, Shown::Nothing);
+        let make = Button::new("make pages").small().label(text.to_string());
+        let make = if is_first {
+            make.primary()
+        } else {
+            make.outline()
         };
-        let shown = match &self.shown {
-            Shown::Nothing => div(),
+        let make = make.on_click(cx.listener(|pages, _, _, cx| {
+            pages.work_on_pages(PageWork::Pictures, cx);
+        }));
+        let may_make = self.busy_with.is_none() && !matches!(self.shown, Shown::Question(_));
+        let change = Button::new("change setup")
+            .ghost()
+            .small()
+            .label(t!("pages.change_setup").to_string())
+            .on_click(cx.listener(|pages, _, _, cx| {
+                if let Some(app) = &pages.app {
+                    pages.set_up(app.repository.clone(), cx);
+                }
+            }));
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(div().text_base().child(t!("pages.title").to_string()))
+            .children(choice)
+            .children(may_make.then_some(make))
+            .child(change)
+    }
+
+    fn choose_app(&mut self, place: usize, cx: &mut Context<Self>) {
+        self.app = self.apps.iter().flatten().nth(place).cloned();
+        self.forget_pictures(cx);
+        self.following = None;
+        cx.notify();
+    }
+
+    fn show_waiting(&self, cx: &Context<Self>) -> Option<Div> {
+        let text = match self.busy_with? {
+            PageWork::Pictures => t!("pages.busy"),
+            PageWork::SignIn => t!("pages.signing_in"),
+        };
+        let text = div().whitespace_normal().child(text.to_string());
+        let text = text.text_color(cx.theme().muted_foreground);
+        let all = div().flex().flex_col().gap_2().child(text);
+        Some(all.children(self.following.clone()))
+    }
+
+    /// Null when no page asks for it.
+    fn show_sign_in(&self, cx: &Context<Self>) -> Option<Div> {
+        let Shown::Pages(pages, _) = &self.shown else {
+            return None;
+        };
+        let mut problems = pages.iter().flat_map(|page| {
+            let Sides { before, now } = &page.problems;
+            now.iter().chain(before)
+        });
+        let asks = problems.find(|problem| problem.may_need_sign_in())?;
+        let text = t!("pages.may_need_sign_in", problem = tell_problem(asks));
+        let sign_in = Button::new("sign in").primary().small();
+        let sign_in = sign_in.label(t!("pages.sign_in").to_string());
+        let sign_in = sign_in.on_click(cx.listener(|pages, _, _, cx| {
+            pages.work_on_pages(PageWork::SignIn, cx);
+        }));
+        let step = div().flex().flex_col().gap_2().p_3();
+        let step = step.border_1().border_color(cx.theme().border);
+        let step = step.rounded(cx.theme().radius);
+        let step = step.child(div().whitespace_normal().child(text.to_string()));
+        Some(step.child(div().flex().child(sign_in)))
+    }
+
+    fn show_answer(&self, app: &WebApp, cx: &Context<Self>) -> Div {
+        match &self.shown {
+            // They can be opened without pictures too.
+            Shown::Nothing => {
+                let pages = app.pages.iter().map(|page| {
+                    let row = div().flex().items_center().gap_3();
+                    row.child(page.clone()).child(Self::show_way_to(page, cx))
+                });
+                div().flex().flex_col().gap_1().children(pages)
+            }
             Shown::Question(trust) => {
-                let commands = [&app.install, &app.start].map(|command| command.join(" "));
+                let commands = [&app.install, &app.build, &app.start];
+                let commands = commands.map(|command| write_command(command));
                 let commands = commands.into_iter().filter(|command| !command.is_empty());
                 let commands = commands.collect::<Vec<_>>().join(" · ");
                 let text = match trust {
@@ -127,6 +242,7 @@ impl WebPages {
                 };
                 let no = cx.listener(|pages, _, _, cx| {
                     pages.shown = Shown::Nothing;
+                    pages.wanted_after_yes = None;
                     cx.notify();
                 });
                 show_choices(&self.programs, "pages", text.to_string(), *trust, no)
@@ -140,11 +256,40 @@ impl WebPages {
                 let pages = pages.map(|page| self.show_pictures_of(page, cx));
                 div().flex().flex_col().gap_3().children(pages)
             }
-        };
-        section.child(div().flex().flex_col().gap_2().child(shown).child(links))
+        }
     }
 
-    /// One line when nothing changed, except when the pictures may show something else than the page. A click on the pictures opens the page too.
+    fn show_way_to(page: &str, cx: &Context<Self>) -> Button {
+        let wanted = page.to_owned();
+        Button::new(SharedString::from(format!("use page {page}")))
+            .link()
+            .xsmall()
+            .label(t!("pages.use").to_string())
+            .on_click(cx.listener(move |pages, _, window, cx| {
+                pages.use_page(wanted.clone(), window, cx);
+            }))
+    }
+
+    pub(super) fn follow(&mut self, asked: &AskedApp, last: &[Step], cx: &mut Context<Self>) {
+        let most_lines = asked.settings.web.shown_log_lines;
+        self.following = Some(cx.new(|cx| {
+            let working = asked.working.clone();
+            Following::new(working, &asked.app, last, most_lines, cx)
+        }));
+    }
+
+    /// The step that failed stays on screen.
+    pub(super) fn stop_following(&mut self, has_failed: bool, cx: &mut Context<Self>) {
+        if !has_failed {
+            self.following = None;
+        }
+        if let Some(following) = &self.following {
+            following.update(cx, Following::finish);
+        }
+    }
+
+    /// One line when nothing changed, except when the pictures may show something else than the page. A click on the
+    /// pictures opens the page too.
     fn show_pictures_of(&self, shown: &PageInPictures, cx: &Context<Self>) -> Div {
         let PageInPictures {
             page,
@@ -154,16 +299,7 @@ impl WebPages {
         } = shown;
         let problems = tell_problems(problems);
         let is_as_before = pictures.looks_the_same && problems.is_empty();
-        let use_it = |page: String| {
-            cx.listener(move |pages, _: &ClickEvent, window, cx| {
-                pages.use_page(page.clone(), window, cx);
-            })
-        };
-        let open = Button::new(SharedString::from(format!("use page {page}")))
-            .link()
-            .xsmall()
-            .label(t!("pages.use").to_string())
-            .on_click(use_it(page.to_owned()));
+        let open = Self::show_way_to(page, cx);
         let about = if is_as_before {
             Some(t!("rendering.same"))
         } else {
@@ -175,6 +311,7 @@ impl WebPages {
         });
         let has_pictures = !is_as_before && !pictures.sides().is_empty();
         let shown = has_pictures.then(|| {
+            let wanted = page.clone();
             let web = &self.programs.read(cx).settings.web;
             let height = web.shown_height as f32;
             // Two pages beside each other.
@@ -183,7 +320,9 @@ impl WebPages {
                 .id(SharedString::from(format!("pictures of page {page}")))
                 .cursor_pointer()
                 .max_w(px(widest))
-                .on_click(use_it(page.to_owned()))
+                .on_click(cx.listener(move |pages, _, window, cx| {
+                    pages.use_page(wanted.clone(), window, cx);
+                }))
                 .child(pictures.show(px(height), cx))
         });
         let name = div().flex().items_center().gap_3();
@@ -199,48 +338,55 @@ impl WebPages {
         // Only when the pages asked for that yes.
         if matches!(self.shown, Shown::Question(_)) {
             self.shown = Shown::Nothing;
-            self.work_on_pages(PageWork::Pictures, cx);
+            self.wants_page = self.wanted_after_yes.take();
+            if self.wants_page.is_none() {
+                self.work_on_pages(PageWork::Pictures, cx);
+            }
+            cx.notify();
         }
     }
 
-    fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
-        let Some(app) = self.app.clone() else {
+    pub(super) fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
+        let Some(asked) = self.ask_app(cx) else {
             return;
         };
         self.busy_with = Some(work);
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let source = self.source.clone();
+        let last: &[Step] = match work {
+            PageWork::Pictures => &[Step::TakingPictures],
+            PageWork::SignIn => &[Step::SigningIn, Step::TakingPictures],
+        };
+        self.follow(&asked, last, cx);
         let code = self.code;
-        let used_by = self.used_by;
         let working = self.running.run(move |apps| {
-            let review = AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
+            let asked = asked.read_settings_again();
+            let mut work_on = || {
+                if work == PageWork::SignIn
+                    && let Some(trust) = apps.sign_in(asked.review())?
+                {
+                    return Ok(PagesAnswer::NeedsTrust(trust));
+                }
+                apps.render(asked.review())
             };
-            if work == PageWork::SignIn
-                && let Some(trust) = apps.sign_in(review)?
-            {
-                return Ok(PagesAnswer::NeedsTrust(trust));
-            }
-            apps.render(review)
+            let answer: Result<PagesAnswer, RunningError> = work_on();
+            (answer, asked, apps.browser_used_instead())
         });
         cx.spawn(async move |pages, cx| {
-            let answer: Result<PagesAnswer, RunningError> = working.await;
+            let (answer, asked, other_browser) = working.await;
             let _ = pages.update(cx, |pages, cx| {
                 pages.forget_pictures(cx);
                 pages.busy_with = None;
+                let has_failed = answer
+                    .as_ref()
+                    .is_err_and(|error| !matches!(error, RunningError::Cancelled));
+                pages.stop_following(has_failed, cx);
+                pages.remember_app(asked, other_browser, cx);
                 pages.shown = match answer {
                     Ok(PagesAnswer::Rendered(pages)) => {
                         let pages = pages.into_iter().map(PageInPictures::from);
                         Shown::Pages(pages.collect(), code)
                     }
                     Ok(PagesAnswer::NeedsTrust(trust)) => Shown::Question(trust),
+                    Err(RunningError::Cancelled) => Shown::Nothing,
                     Err(error) => Shown::Problem(error.text().into()),
                 };
                 cx.notify();

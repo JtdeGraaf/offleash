@@ -26,7 +26,7 @@ similar = "2.7.0"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "time"] }
 tree-sitter = "0.27.3"
 # The version GPUI Kit uses. Two versions share one name in the program, so luck would decide which one runs.
 tree-sitter-c-sharp = "0.23.5"

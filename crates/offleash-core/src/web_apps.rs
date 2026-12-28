@@ -2,6 +2,7 @@
 //!
 //! The browser finds both at the address the app normally has, because a sign-in and a backend often only accept that one.
 
+pub mod acting;
 mod browser;
 mod compare;
 mod connection;
@@ -9,6 +10,10 @@ pub mod elements;
 pub mod keys;
 pub mod live;
 mod pictures;
+pub mod setup;
+pub mod shots;
+mod starting;
+mod trying;
 mod version;
 
 use std::collections::HashMap;
@@ -18,17 +23,20 @@ use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::git::GitError;
+use crate::platform::without_path_mark;
 use crate::previews::Rendered;
-use crate::running::RunningError;
-use crate::running::failed;
+use crate::running::progress::{Doing, Log, Step, Working};
+use crate::running::{RunningError, failed};
 use crate::settings::{Limits, WebApp, WebSettings};
 use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
-use crate::version::Compared;
+use crate::version::{Compared, Version};
 use crate::web_apps::browser::Browser;
 use crate::web_apps::compare::find_change;
 use crate::web_apps::live::{Listener, LivePage};
 use crate::web_apps::pictures::PageOnPicture;
 pub use crate::web_apps::pictures::PageProblem;
+use crate::web_apps::trying::{Browsers, Tries, Try};
+pub use crate::web_apps::trying::{FoundBrowser, OtherBrowser, find_browsers};
 use crate::web_apps::version::{Asked, RunningVersion};
 
 const FOLDER: &str = "web";
@@ -73,7 +81,22 @@ pub enum LiveAnswer {
 impl WebApp {
     /// Whether a page can look different because of this file. The folder of the app can be empty.
     pub fn has_page_code(&self, path: &str, settings: &WebSettings) -> bool {
-        Path::new(path).starts_with(&self.folder) && settings.page_code.is_match(path)
+        self.has_file(path) && settings.page_code.is_match(path)
+    }
+
+    /// Values of the environment can be secrets, and agents never see them. Short ones are no secrets, and would make the
+    /// text unreadable.
+    pub fn hide_values(&self, text: &str) -> String {
+        let is_long = |value: &&String| value.len() > SHORTEST_SECRET && !value.contains("{port}");
+        let mut secrets: Vec<&String> = self.environment.values().filter(is_long).collect();
+        // One can be a part of another one.
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        let hide = |text: String, secret: &&String| text.replace(secret.as_str(), "…");
+        secrets.iter().fold(text.to_owned(), hide)
+    }
+
+    fn has_file(&self, path: &str) -> bool {
+        Path::new(path).starts_with(&self.folder)
     }
 
     /// `page` is as in the settings, such as `/settings`.
@@ -90,6 +113,14 @@ impl WebApp {
 }
 
 impl PageProblem {
+    /// Whether signing in can solve it.
+    pub fn may_need_sign_in(&self) -> bool {
+        matches!(
+            self,
+            Self::AsksToSignIn | Self::WentTo(_) | Self::Status(401 | 403)
+        )
+    }
+
     /// With a page of the app as in the settings.
     fn with_page_of(self, app: &WebApp) -> Self {
         match self {
@@ -99,13 +130,59 @@ impl PageProblem {
     }
 }
 
-/// The app of this repository, when the user set one up.
-pub fn find_web_app(root: &Path, settings: &WebSettings) -> Result<Option<WebApp>, GitError> {
+/// Those of this repository that the user set up.
+pub fn find_web_apps(root: &Path, settings: &WebSettings) -> Result<Vec<WebApp>, GitError> {
     let repository = find_repository(root)?;
-    let mut apps = settings.apps.iter();
-    Ok(apps
-        .find(|app| is_at(&app.repository, &repository))
-        .cloned())
+    let apps = settings.apps.iter();
+    let here = apps.filter(|app| is_at(&app.repository, &repository));
+    Ok(here.cloned().collect())
+}
+
+/// How the settings write the repository of this folder.
+pub fn repository_of(root: &Path) -> Result<PathBuf, GitError> {
+    find_repository(root).map(|folder| {
+        let folder = folder.to_string_lossy();
+        PathBuf::from(without_path_mark(&folder))
+    })
+}
+
+/// The one to show first: the first app with a change, or else the first one.
+pub fn first_to_look_at(apps: &[WebApp], changed: &[&str]) -> Option<WebApp> {
+    let is_changed = |app: &&WebApp| changed.iter().any(|path| app.has_file(path));
+    apps.iter().find(is_changed).or(apps.first()).cloned()
+}
+
+/// Where a version is, with the last lines of its log. Null before it starts.
+pub fn look_at(working: &Working, most_lines: usize) -> Sides<Option<Followed>> {
+    let look = |side| {
+        let doing = working.step(side)?;
+        let said = Log(&doing.log).read_end(most_lines);
+        Some(Followed { doing, said })
+    };
+    Sides {
+        before: look(Side::Old),
+        now: look(Side::New),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Followed {
+    pub doing: Doing,
+    /// Empty when no program said anything.
+    pub said: String,
+}
+
+/// In letters.
+const SHORTEST_SECRET: usize = 3;
+
+/// No review has this number.
+const TESTER: UsedBy = UsedBy(u64::MAX);
+
+/// An app that works.
+#[derive(Debug)]
+pub struct TestedApp {
+    /// Of its first page.
+    pub problem: Option<PageProblem>,
 }
 
 /// Tells the reviews apart that can use an app.
@@ -122,6 +199,8 @@ pub struct AppInReview<'a> {
     pub limits: Limits,
     /// What the user said yes to for this review.
     pub allowed: Option<Trust>,
+    /// Tells how far it is.
+    pub working: &'a Working,
 }
 
 impl<'a> AppInReview<'a> {
@@ -131,6 +210,7 @@ impl<'a> AppInReview<'a> {
             app: self.app,
             web: self.settings,
             limits: self.limits,
+            working: self.working,
         }
     }
 }
@@ -140,6 +220,7 @@ impl<'a> AppInReview<'a> {
 pub struct WebApps {
     data_folder: PathBuf,
     running: HashMap<PathBuf, RunningApp>,
+    browsers: Browsers,
 }
 
 struct RunningApp {
@@ -166,6 +247,7 @@ impl WebApps {
         Self {
             data_folder,
             running: HashMap::new(),
+            browsers: Browsers::default(),
         }
     }
 
@@ -175,20 +257,32 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.follow(asked, review.code)?;
 
-        let browser = Browser { folder, asked };
-        let pictures_of = |version: &RunningVersion, name| {
-            let server = version.server.as_ref();
-            let pictures = server.map(|server| browser.make_pictures(server, name));
-            Ok::<_, RunningError>(pictures.transpose()?.unwrap_or_default().into_iter())
-        };
-        let (before, now) = rayon::join(
-            || pictures_of(&running.before, "before"),
-            || pictures_of(&running.now, "now"),
-        );
-        let (mut before, mut now) = (before?, now?);
+        let (before, now) =
+            self.browsers
+                .try_each(&review.settings.for_app(review.app), |program| {
+                    let browser = Browser {
+                        program: program.to_owned(),
+                        folder: folder.clone(),
+                        asked,
+                    };
+                    let pictures_of = |version: &RunningVersion, name| {
+                        let Some(server) = &version.server else {
+                            return Ok(Vec::new());
+                        };
+                        version.start_step(Step::TakingPictures, asked)?;
+                        let pictures = browser.make_pictures(server, name);
+                        pictures.inspect_err(|_| asked.working.fail(version.side))
+                    };
+                    let (before, now) = rayon::join(
+                        || pictures_of(&running.before, "before"),
+                        || pictures_of(&running.now, "now"),
+                    );
+                    Ok((before?, now?))
+                })?;
+        let (mut before, mut now) = (before.into_iter(), now.into_iter());
         let mut pages = Vec::new();
         for page in &review.app.pages {
             let (before, now) = (before.next(), now.next());
@@ -223,27 +317,110 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.follow(asked, review.code)?;
-        let browser = Browser { folder, asked };
-        let open = |version: &mut RunningVersion, name, listen| {
-            // The next one uses the same profile.
-            version.live = None;
-            let Some(server) = &version.server else {
-                return Ok(None);
-            };
-            let page = browser.open_live(server, page, name, listen)?;
-            version.live = Some(page.running());
-            Ok::<_, RunningError>(Some(page))
+        let (to_before, to_now) = (Tries::new(listeners.before), Tries::new(listeners.now));
+        let sides = self
+            .browsers
+            .try_each(&review.settings.for_app(review.app), |program| {
+                let browser = Browser {
+                    program: program.to_owned(),
+                    folder: folder.clone(),
+                    asked,
+                };
+                let open = |version: &mut RunningVersion, name, listen| {
+                    // The next one uses the same profile.
+                    version.live = None;
+                    let Some(server) = &version.server else {
+                        return Ok(None);
+                    };
+                    version.start_step(Step::Opening, asked)?;
+                    let page = browser.open_live(server, page, name, listen);
+                    let page = page.inspect_err(|_| asked.working.fail(version.side))?;
+                    version.live = Some(page.running());
+                    Ok::<_, RunningError>(Some(page))
+                };
+                let (try_before, try_now) = (Try::default(), Try::default());
+                let (before, now) = rayon::join(
+                    || open(&mut running.before, "before", to_before.listen(&try_before)),
+                    || open(&mut running.now, "now", to_now.listen(&try_now)),
+                );
+                let sides = Sides {
+                    before: before?,
+                    now: now?,
+                };
+                to_before.keep(&try_before);
+                to_now.keep(&try_now);
+                Ok(sides)
+            })?;
+        Ok(LiveAnswer::Opened(sides))
+    }
+
+    /// Tries a setup with the code that is in this folder of the repository now, up to a picture of the first page. The
+    /// user has seen the commands and asked for it, so there is no other question. Nothing goes on after it.
+    pub fn test(
+        &mut self,
+        root: &Path,
+        app: &WebApp,
+        settings: &WebSettings,
+        limits: Limits,
+        working: &Working,
+    ) -> Result<TestedApp, RunningError> {
+        let mut first_page = app.clone();
+        first_page.pages.truncate(1);
+        let asked = Asked {
+            root,
+            app: &first_page,
+            web: settings,
+            limits,
+            working,
         };
-        let (before, now) = rayon::join(
-            || open(&mut running.before, "before", listeners.before),
-            || open(&mut running.now, "now", listeners.now),
-        );
-        Ok(LiveAnswer::Opened(Sides {
-            before: before?,
-            now: now?,
-        }))
+        let folder = self.folder_of(app);
+        let running = take_over(&mut self.running, &folder, TESTER);
+        let tested = running.now.follow(Some(&Version::Worktree), asked);
+        let tested = tested.and_then(|()| {
+            let version = &running.now;
+            let Some(server) = &version.server else {
+                working.fail(version.side);
+                return Err(RunningError::NoFolder(app.folder.clone()));
+            };
+            let mut pictures = self.browsers.try_each(&settings.for_app(app), |program| {
+                version.start_step(Step::TakingPictures, asked)?;
+                let browser = Browser {
+                    program: program.to_owned(),
+                    folder: folder.clone(),
+                    asked,
+                };
+                let pictures = browser.make_pictures(server, "now");
+                pictures.inspect_err(|_| working.fail(version.side))
+            })?;
+            let first = pictures.pop();
+            Ok(TestedApp {
+                problem: first.and_then(|first| first.problem),
+            })
+        });
+        self.stop(TESTER);
+        tested
+    }
+
+    /// What the programs of one version said the last time, at most this many lines.
+    pub fn read_log(&self, app: &WebApp, side: Side, most_lines: usize) -> String {
+        let name = match side {
+            Side::Old => "before",
+            Side::New => "now",
+        };
+        let version = RunningVersion::new(side, self.folder_of(app).join(name));
+        app.hide_values(&Log(&version.log_file()).read_end(most_lines))
+    }
+
+    /// Null when the first browser of the settings works.
+    pub fn browser_used_instead(&self) -> Option<OtherBrowser> {
+        self.browsers.used_instead()
+    }
+
+    /// Also those that didn't answer before.
+    pub fn try_all_browsers_again(&mut self) {
+        self.browsers = Browsers::default();
     }
 
     /// Gives the open pages the code as it is now. They have to be loaded again to show it. Does nothing when these pages
@@ -258,6 +435,15 @@ impl WebApps {
         }
     }
 
+    /// What the user has to say yes to, before this can run.
+    pub fn missing_trust(&self, review: AppInReview) -> Result<Option<Trust>, RunningError> {
+        Ok(find_missing_trust(
+            review.code,
+            &self.data_folder,
+            review.allowed,
+        )?)
+    }
+
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
     /// sees a password. Gives back what the user has to say yes to first.
     pub fn sign_in(&mut self, review: AppInReview) -> Result<Option<Trust>, RunningError> {
@@ -267,10 +453,18 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let program = self.browsers.choose(&review.settings.for_app(review.app))?;
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.now.follow(Some(review.code.version), asked)?;
         if let Some(server) = &running.now.server {
-            Browser { folder, asked }.sign_in(server)?;
+            let browser = Browser {
+                program,
+                folder,
+                asked,
+            };
+            running.now.start_step(Step::SigningIn, asked)?;
+            let signed_in = browser.sign_in(server, Log(&running.now.log_file()));
+            signed_in.inspect_err(|_| asked.working.fail(Side::New))?;
         }
         Ok(None)
     }
@@ -291,15 +485,21 @@ impl WebApps {
             app,
             web: settings,
             limits,
+            working: &Working::default(),
         };
         let folder = self.folder_of(app);
-        let running = self.take_over(app, used_by);
+        let program = self.browsers.choose(&settings.for_app(app))?;
+        let running = take_over(&mut self.running, &folder, used_by);
         let (name, version) = match side {
             Side::Old => ("before", &mut running.before),
             Side::New => ("now", &mut running.now),
         };
         if let Some(server) = &version.server {
-            let browser = Browser { folder, asked };
+            let browser = Browser {
+                program,
+                folder,
+                asked,
+            };
             browser.open_window(server, page, name, &mut version.window)?;
         }
         Ok(())
@@ -308,28 +508,6 @@ impl WebApps {
     /// Only what still runs for this review.
     pub fn stop(&mut self, used_by: UsedBy) {
         self.running.retain(|_, app| app.used_by != used_by);
-    }
-
-    /// What runs for another review stops first, also the pages that its user has open.
-    fn take_over(&mut self, app: &WebApp, used_by: UsedBy) -> &mut BothVersions {
-        let folder = self.folder_of(app);
-        if self
-            .running
-            .get(&folder)
-            .is_some_and(|app| app.used_by != used_by)
-        {
-            self.running.remove(&folder);
-        }
-        let version = |name: &str| RunningVersion::new(folder.join(name));
-        let running = self.running.entry(folder.clone());
-        let running = running.or_insert_with(|| RunningApp {
-            used_by,
-            versions: BothVersions {
-                before: version("before"),
-                now: version("now"),
-            },
-        });
-        &mut running.versions
     }
 
     fn folder_of(&self, app: &WebApp) -> PathBuf {
@@ -344,6 +522,26 @@ impl WebApps {
     }
 }
 
+/// What runs for another review stops first, also the pages that its user has open.
+fn take_over<'a>(
+    all: &'a mut HashMap<PathBuf, RunningApp>,
+    folder: &Path,
+    used_by: UsedBy,
+) -> &'a mut BothVersions {
+    if all.get(folder).is_some_and(|app| app.used_by != used_by) {
+        all.remove(folder);
+    }
+    let version = |side, name: &str| RunningVersion::new(side, folder.join(name));
+    let running = all.entry(folder.to_owned()).or_insert_with(|| RunningApp {
+        used_by,
+        versions: BothVersions {
+            before: version(Side::Old, "before"),
+            now: version(Side::New, "now"),
+        },
+    });
+    &mut running.versions
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,6 +553,10 @@ mod tests {
             folder: folder.to_owned(),
             install: Vec::new(),
             install_when_changed: Vec::new(),
+            build: Vec::new(),
+            build_when_changed: Vec::new(),
+            built_folders: Vec::new(),
+            browser: String::new(),
             start: Vec::new(),
             environment: Default::default(),
             address: "http://localhost:5173/".to_owned(),

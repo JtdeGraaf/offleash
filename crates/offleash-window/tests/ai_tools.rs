@@ -13,6 +13,7 @@ use std::time::Duration;
 use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::Discussions;
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::page_requests::{PageRequest, PageRequests};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -290,6 +291,69 @@ fn an_ai_tool_is_asked_to_explain_a_large_change_until_it_has_done_so() {
     tool.call("set_groups", &json!({ "folder": folder, "groups": groups }));
     let answer = tool.call("open_review", &shown);
     assert_eq!(answer.lines().count(), 1, "{answer}");
+}
+
+#[test]
+fn an_ai_tool_proposes_a_web_app_and_never_sees_the_values_of_the_user() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path().canonicalize().unwrap();
+    let own = json!({ "rendering": { "web": { "apps": [{
+        "repository": folder, "folder": "", "install": [], "installWhenChanged": [], "start": ["npm", "{port}"],
+        "environment": { "API_KEY": "very-secret" }, "address": "http://localhost:5173", "pages": ["/"],
+    }] } } });
+    std::fs::write(data.path().join("settings.json"), own.to_string()).unwrap();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+
+    let told = tool.call("get_web_app", &json!({ "folder": folder }));
+    assert!(
+        told.contains("API_KEY") && !told.contains("very-secret"),
+        "{told}"
+    );
+
+    let mut proposal = json!({
+        "folder": folder, "app_folder": "", "install": ["npm", "ci"], "install_when_changed": ["package-lock.json"],
+        "start": ["npm", "run", "dev"], "address": "http://localhost:5173", "pages": ["/"],
+    });
+    let refused = tool.call("propose_web_app", &proposal);
+    assert!(refused.contains("{port}"), "{refused}");
+
+    // The window of the user, which only this worktree belongs to.
+    let (key, data_folder) = (WorktreeKey::find(&folder).unwrap(), data.path().to_owned());
+    let window = std::thread::spawn(move || {
+        let requests = PageRequests::open(&data_folder).unwrap();
+        loop {
+            let taken = requests.take(&key).unwrap().pop();
+            if let Some((id, request)) = taken {
+                requests.answer(id, "They see it.").unwrap();
+                return request;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    proposal["start"] = json!(["npm", "run", "dev", "--", "--port", "{port}"]);
+    let told = tool.call("propose_web_app", &proposal);
+    assert!(told.starts_with("They see it."), "{told}");
+    assert_eq!(window.join().unwrap(), PageRequest::ShowProposal);
+    // It only waits. The user decides.
+    let settings = SettingsFile::in_folder(data.path()).read().unwrap();
+    assert_eq!(settings.rendering.web.apps[0].start, ["npm", "{port}"]);
+    let requests = PageRequests::open(data.path()).unwrap();
+    assert_eq!(requests.proposals().unwrap()[0].install, ["npm", "ci"]);
+}
+
+#[test]
+fn pages_that_nobody_opened_can_not_be_looked_at() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+
+    let told = tool.call("look_at_pages", &json!({ "folder": worktree.path() }));
+
+    assert!(told.contains("not open"), "{told}");
+    // Looking opens no review.
+    let requests = WindowRequests::open(data.path()).unwrap();
+    assert!(requests.take().unwrap().is_empty());
 }
 
 #[test]

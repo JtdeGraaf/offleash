@@ -39,6 +39,7 @@ pub(super) struct MadeRoom {
 /// Where a page was scrolled to is null at the very top.
 enum PageSpot {
     Overview,
+    WebPages,
     AllChanges(Option<DiffLinePosition>),
     SinceComments(Option<DiffLinePosition>),
     /// A group by its files, because its number can change with every edit.
@@ -461,6 +462,7 @@ impl LoadedReview {
         let top = |diff: &Entity<DiffState>| diff.read(cx).top_visible_line(DiffSide::Modified);
         let page = match &live.page {
             Page::Overview => PageSpot::Overview,
+            Page::WebPages => PageSpot::WebPages,
             Page::Group(shown) => {
                 let paths = live.groups[shown.number].paths.clone();
                 PageSpot::Group(paths, top(&shown.diff))
@@ -504,6 +506,10 @@ impl LoadedReview {
         let top = match spot.page {
             PageSpot::Overview => {
                 self.show_page(Page::Overview, cx);
+                None
+            }
+            PageSpot::WebPages => {
+                self.show_page(Page::WebPages, cx);
                 None
             }
             PageSpot::AllChanges(top) => {

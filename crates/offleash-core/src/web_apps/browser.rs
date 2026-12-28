@@ -8,12 +8,14 @@ use std::{fs, io};
 
 use crate::platform::Family;
 use crate::running::RunningError;
-use crate::running::programs::find_first;
+use crate::running::progress::Log;
 use crate::running::server::Server;
-use crate::running::{delete_after_stop, failed, make_command, run};
+use crate::running::{delete_after_stop, failed, make_command, run, run_and_log};
 use crate::web_apps::AskedPage;
 use crate::web_apps::live::{Listener, LivePage, PageSize};
 use crate::web_apps::pictures::{Drawing, PageOnPicture, PageProblem, PictureMaker};
+use crate::web_apps::starting::Start;
+use crate::web_apps::trying::name_of;
 use crate::web_apps::version::Asked;
 
 /// The folder in which the browser remembers the user.
@@ -23,6 +25,7 @@ const NOT_COPIED: [&str; 4] = ["Cache", "Code Cache", "GPUCache", "lockfile"];
 
 /// The one of the user, with a memory of its own for each app.
 pub struct Browser<'a> {
+    pub program: PathBuf,
     pub folder: PathBuf,
     pub asked: Asked<'a>,
 }
@@ -44,13 +47,13 @@ impl Browser<'_> {
         let start = |drawing| {
             replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
                 .map_err(RunningError::Folder)?;
-            let (name, command) = self.command(server, &asked, &web.live_arguments, &profile)?;
-            PictureMaker::start(name, command, drawing, longest)
+            PictureMaker::start(self.prepare(server, &asked, &profile), drawing)
         };
         let app = self.asked.app;
         let mut running = None;
         let mut pictures = Vec::new();
         for page in &app.pages {
+            self.asked.working.check()?;
             let address = app.address_of(page);
             let maker = match running.take() {
                 Some(maker) => maker,
@@ -82,7 +85,7 @@ impl Browser<'_> {
         Ok(pictures)
     }
 
-    pub fn sign_in(&self, server: &Server) -> Result<(), RunningError> {
+    pub fn sign_in(&self, server: &Server, log: Log) -> Result<(), RunningError> {
         let web = self.asked.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
@@ -90,9 +93,8 @@ impl Browser<'_> {
             page: page.to_owned(),
             sharpness: 1.,
         };
-        let (name, command) = self.command(server, &asked, &web.window_arguments, PROFILE)?;
-        run(&name, command, longest)?;
-        Ok(())
+        let (name, command) = self.command(server, &asked, &web.window_arguments, PROFILE);
+        run_and_log(&name, command, log, longest, self.asked.working)
     }
 
     /// A page that the user can use. `version` keeps the memories of both versions apart, because they run at the same time.
@@ -108,18 +110,15 @@ impl Browser<'_> {
         let profile = format!("{PROFILE}-{version}");
         replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RunningError::Folder)?;
-        let (name, command) = self.command(server, asked, &web.live_arguments, &profile)?;
         // Until it is on screen.
         let size = PageSize {
             width: web.width as f32,
             height: web.height as f32,
         };
         LivePage::open(
-            &name,
-            command,
+            self.prepare(server, asked, &profile),
             &self.asked.app.address_of(&asked.page),
             size,
-            Duration::from_secs(self.asked.limits.longest_seconds),
             listen,
         )
     }
@@ -139,7 +138,7 @@ impl Browser<'_> {
         };
         let profile = format!("{PROFILE}-window-{version}");
         let arguments = &web.window_arguments;
-        let (name, mut command) = self.command(server, &asked, arguments, &profile)?;
+        let (name, mut command) = self.command(server, &asked, arguments, &profile);
         if last.as_mut().is_some_and(|last| last.shows(server)) {
             // The browser that is open takes the page over, and this one stops right away.
             let longest = Duration::from_secs(self.asked.limits.longest_seconds);
@@ -159,6 +158,19 @@ impl Browser<'_> {
         Ok(())
     }
 
+    /// One without a window.
+    fn prepare(&self, server: &Server, asked: &AskedPage, profile: &str) -> Start {
+        let web = self.asked.web;
+        let (name, command) = self.command(server, asked, &web.live_arguments, profile);
+        Start {
+            name,
+            command,
+            log: self.folder.join(format!("{profile}.log")),
+            longest_start: Duration::from_secs(web.longest_browser_start_seconds),
+            longest_answer: Duration::from_secs(self.asked.limits.longest_seconds),
+        }
+    }
+
     /// With the name of the browser.
     fn command(
         &self,
@@ -166,11 +178,8 @@ impl Browser<'_> {
         asked: &AskedPage,
         arguments: &[String],
         profile: &str,
-    ) -> Result<(String, Command), RunningError> {
+    ) -> (String, Command) {
         let web = self.asked.web;
-        let program = find_first(&web.browsers);
-        let program = program.ok_or_else(|| RunningError::NotInstalled(web.browsers.join(", ")))?;
-        let name = program.file_stem().unwrap_or_default().to_string_lossy();
         let profile = self.folder.join(profile);
         let values = vec![
             ("{profile}", profile.to_string_lossy().replace('\\', "/")),
@@ -182,9 +191,9 @@ impl Browser<'_> {
             ("{sharpness}", asked.sharpness.to_string()),
         ];
         let environment = Default::default();
-        let mut command = make_command(&program, arguments, &environment, &values);
+        let mut command = make_command(&self.program, arguments, &environment, &values);
         command.current_dir(&self.folder);
-        Ok((name.into_owned(), command))
+        (name_of(&self.program), command)
     }
 }
 

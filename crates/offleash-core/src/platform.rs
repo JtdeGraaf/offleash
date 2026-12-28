@@ -9,7 +9,7 @@ mod system;
 mod system;
 
 pub(crate) use system::{
-    Family, START_MENU_ENTRY, START_MENU_FOLDER, file_names, hide_console, is_program,
+    Family, START_MENU_ENTRY, START_MENU_FOLDER, file_names, hide_console, is_program, open_at_end,
     release_file, start_with_pipes, system_folder, with_slashes, without_path_mark,
     write_start_menu_entry,
 };

@@ -26,10 +26,6 @@ const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
-        let pages = self.pages.read(cx);
-        if pages.is_used() {
-            return self.pages.clone().into_any_element();
-        }
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
             groups()
@@ -82,7 +78,6 @@ impl LoadedReview {
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
-                    .children(pages.has_app().then(|| self.pages.clone()))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
                     .children(easy_to_miss)
@@ -155,6 +150,15 @@ impl LoadedReview {
         has_any.then(|| show_section(t!("overview.questions").to_string(), cx).children(questions))
     }
 
+    /// Null without code of a web app.
+    fn show_way_to_pages(&self, cx: &Context<Self>) -> Option<Button> {
+        let button = Button::new("see pages").outline().small();
+        let button = button
+            .label(t!("overview.see_pages").to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.show_web_pages(cx)));
+        self.pages.read(cx).is_useful(cx).then_some(button)
+    }
+
     /// How much is reviewed, with the buttons to go on.
     fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
         let groups = || live.listed_groups.iter();
@@ -218,6 +222,7 @@ impl LoadedReview {
             .gap_x_3()
             .gap_y_1()
             .children((reviewed < count).then_some(start))
+            .children(self.show_way_to_pages(cx))
             .child(div().text_color(color).child(progress))
             .children(next)
             .children(next_review)

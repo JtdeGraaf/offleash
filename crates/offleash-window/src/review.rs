@@ -49,6 +49,7 @@ use crate::review::comparing::Pickers;
 use crate::review::links::Links;
 use crate::review::live::{Opening, ReviewError, read_first};
 use crate::review::loaded::LoadedEvent;
+use crate::web_pages::AgentShows;
 
 pub use crate::review::comparing::ComparisonChosen;
 pub use crate::review::loaded::LoadedReview;
@@ -88,6 +89,7 @@ enum Content {
 impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
 impl EventEmitter<NextReviewWanted> for Review {}
+impl EventEmitter<AgentShows> for Review {}
 
 /// The user is done here.
 pub struct NextReviewWanted;
@@ -269,6 +271,9 @@ impl Review {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
             LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
+            LoadedEvent::AgentShowsPages { is_reading } => cx.emit(AgentShows {
+                is_reading: *is_reading,
+            }),
         })
         .detach();
         loaded.update(cx, |loaded, cx| {

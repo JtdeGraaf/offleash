@@ -7,7 +7,7 @@ use std::{env, fs, io};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::Regex;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
@@ -245,8 +245,10 @@ impl RenderingSettings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebSettings {
-    /// Written like the programs of a renderer.
+    /// Written like the programs of a renderer. The next one is used when one doesn't answer.
     pub browsers: Vec<String>,
+    /// The one of `browsers` to use before the others. Empty for their own order.
+    pub first_browser: String,
     /// Of a page, in pixels.
     pub width: usize,
     pub height: usize,
@@ -265,11 +267,45 @@ pub struct WebSettings {
     /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
+    /// Of a picture for others: how many pixels it has for each of the page. More when the screen has more.
+    pub picture_sharpness: f32,
+    /// In pixels. Browsers can't draw larger pictures, so a longer page is less sharp.
+    pub longest_picture_side: usize,
+    /// Until it has a page. Then the next browser is used.
+    pub longest_browser_start_seconds: u64,
     pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
+    /// Of what the programs say, while the user waits for the pages.
+    pub shown_log_lines: usize,
+    /// In letters, of what an agent gets to read of a page.
+    pub longest_page_text: usize,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,
+}
+
+impl WebSettings {
+    /// With the browser that this app needs.
+    pub fn for_app(&self, app: &WebApp) -> Self {
+        let mut settings = self.clone();
+        if !app.browser.is_empty() {
+            settings.first_browser = app.browser.clone();
+        }
+        settings
+    }
+
+    /// As they are tried.
+    pub fn browsers_in_order(&self) -> Vec<String> {
+        let first = self
+            .browsers
+            .iter()
+            .filter(|one| **one == self.first_browser);
+        let others = self
+            .browsers
+            .iter()
+            .filter(|one| **one != self.first_browser);
+        first.chain(others).cloned().collect()
+    }
 }
 
 /// How wide a page can be, such as on a phone.
@@ -282,7 +318,7 @@ pub struct PageWidth {
 }
 
 /// How to start the web app of a repository.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebApp {
     pub repository: PathBuf,
@@ -292,6 +328,19 @@ pub struct WebApp {
     pub install: Vec<String>,
     /// Files in the folder of the app. Without a change in them, nothing is installed again.
     pub install_when_changed: Vec<String>,
+    /// After installing, such as packages of the same repository that the app uses. Empty when there is nothing to build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build: Vec<String>,
+    /// Patterns for files of the repository. Without a change in them, nothing is built again. Empty stands for all files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_when_changed: Vec<String>,
+    /// The names of the folders it makes, such as `dist`. They stay when a copy is used again. Without any, it builds each
+    /// time that the app is opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub built_folders: Vec<String>,
+    /// As in `browsers`, when this app needs another one than the others.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub browser: String,
     /// `{port}` is filled in.
     pub start: Vec<String>,
     /// Filled in like `start`. Files that git ignores are not copied, so what is in `.env` goes here.
@@ -470,6 +519,38 @@ impl SettingsFile {
         self.save_in("explanations", "ask", Value::Bool(is_on))
     }
 
+    /// As in `browsers`, or empty for their own order.
+    pub fn set_first_browser(&self, browser: &str) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in_web("firstBrowser", json!(browser))
+    }
+
+    /// Takes the place of the app at `replaced`, or comes after the others. There is one for each folder.
+    pub fn save_web_app(
+        &self,
+        app: &WebApp,
+        replaced: Option<(&Path, &str)>,
+    ) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut apps = self.read()?.rendering.web.apps;
+        let is_at =
+            |one: &WebApp, place: (&Path, &str)| one.repository == place.0 && one.folder == place.1;
+        let own_place = (app.repository.as_path(), app.folder.as_str());
+        let place = replaced.unwrap_or(own_place);
+        let at = apps.iter().position(|one| is_at(one, place));
+        // It can have moved to the place of another one.
+        apps.retain(|one| !is_at(one, place) && !is_at(one, own_place));
+        apps.insert(at.unwrap_or(apps.len()).min(apps.len()), app.clone());
+        self.write_in_web("apps", json!(apps))
+    }
+
+    pub fn remove_web_app(&self, repository: &Path, folder: &str) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        let mut apps = self.read()?.rendering.web.apps;
+        apps.retain(|app| app.repository != repository || app.folder != folder);
+        self.write_in_web("apps", json!(apps))
+    }
+
     /// Makes an empty one when there is none yet, so an editor has something to open.
     pub fn make_file(&self) -> Result<&Path, SettingsError> {
         let _lock = self.lock()?;
@@ -502,6 +583,15 @@ impl SettingsFile {
         let own_group = own_values.entry(group).or_insert_with(|| json!({}));
         own_group[name] = value;
         self.write(&own_values)
+    }
+
+    /// Only while it is locked. The rest of what the user set for pages stays.
+    fn write_in_web(&self, name: &str, value: Value) -> Result<(), SettingsError> {
+        self.read()?;
+        let own_values = Value::Object(self.read_own_values()?);
+        let mut web = own_values["rendering"]["web"].clone();
+        web[name] = value;
+        self.write_in("rendering", "web", web)
     }
 
     /// The window and an AI tool can both change a setting. Without this, one of the two could be lost.
@@ -592,17 +682,27 @@ fn read_globs<'de, D: Deserializer<'de>>(
     deserializer: D,
     ignores_case: bool,
 ) -> Result<GlobSet, D::Error> {
-    let mut patterns = GlobSetBuilder::new();
-    for pattern in Vec::<String>::deserialize(deserializer)? {
+    let patterns = Vec::<String>::deserialize(deserializer)?;
+    make_globs(&patterns, ignores_case).map_err(serde::de::Error::custom)
+}
+
+/// The same for patterns that are saved as the user wrote them.
+pub(crate) fn make_file_patterns(patterns: &[String]) -> Result<GlobSet, globset::Error> {
+    make_globs(patterns, true)
+}
+
+fn make_globs(patterns: &[String], ignores_case: bool) -> Result<GlobSet, globset::Error> {
+    let mut all = GlobSetBuilder::new();
+    for pattern in patterns {
         let full_pattern = if pattern.contains('/') {
-            pattern
+            pattern.clone()
         } else {
             format!("**/{pattern}")
         };
         let glob = GlobBuilder::new(&full_pattern)
             .case_insensitive(ignores_case)
-            .build();
-        patterns.add(glob.map_err(serde::de::Error::custom)?);
+            .build()?;
+        all.add(glob);
     }
-    patterns.build().map_err(serde::de::Error::custom)
+    all.build()
 }

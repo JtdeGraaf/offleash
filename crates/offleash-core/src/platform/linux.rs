@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, PipeReader, PipeWriter, Stdout, pipe};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -43,8 +43,17 @@ impl Drop for Family {
     }
 }
 
-/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them.
-pub(crate) fn start_with_pipes(command: Command) -> io::Result<(Family, PipeReader, PipeWriter)> {
+/// To write after what is there. It makes the file when needed.
+pub(crate) fn open_at_end(path: &Path) -> io::Result<File> {
+    File::options().create(true).append(true).open(path)
+}
+
+/// Starts a browser that listens to a pipe, and answers in another one. No other program can get to them. `log` gets what
+/// it says.
+pub(crate) fn start_with_pipes(
+    command: Command,
+    log: File,
+) -> io::Result<(Child, Family, PipeReader, PipeWriter)> {
     let (questions, writer) = pipe()?;
     let (reader, answers) = pipe()?;
     let mut shell = Command::new("sh");
@@ -55,12 +64,13 @@ pub(crate) fn start_with_pipes(command: Command) -> io::Result<(Family, PipeRead
         .arg("--remote-debugging-pipe")
         .stdin(questions)
         .stdout(answers)
-        .stderr(Stdio::null());
+        .stderr(log);
     if let Some(folder) = command.get_current_dir() {
         shell.current_dir(folder);
     }
-    let (_, family) = Family::start(&mut shell)?;
-    Ok((family, reader, writer))
+    // The shell becomes the browser.
+    let (first, family) = Family::start(&mut shell)?;
+    Ok((first, family, reader, writer))
 }
 
 /// How the file of a program can be called.
