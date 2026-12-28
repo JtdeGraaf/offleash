@@ -27,6 +27,7 @@ mod side_by_side;
 mod side_panel;
 mod theme;
 mod time;
+mod used_versions;
 mod web_pages;
 
 use std::env;

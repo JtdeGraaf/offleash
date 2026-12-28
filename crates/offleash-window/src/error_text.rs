@@ -159,6 +159,16 @@ impl ErrorText for RunningError {
             Self::Trust(error) => return error.text(),
             Self::Copy(error) => return error.text(),
             Self::NotInstalled(program) => t!("error.no_renderer", program = program),
+            Self::TooOld {
+                name,
+                needed,
+                newest,
+            } => t!(
+                "error.too_old",
+                program = name,
+                needed = needed,
+                newest = newest
+            ),
             Self::Folder(reason) => t!("error.not_copied", reason = reason),
             Self::NoBrowser(program, reason) => {
                 t!("error.no_browser", program = program, reason = reason)

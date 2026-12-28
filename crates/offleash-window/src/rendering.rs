@@ -13,6 +13,7 @@ use gpui_kit::{
 use offleash_core::changes::FileChange;
 use offleash_core::look::Source;
 use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
+use offleash_core::running::progress::Sides;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
 
@@ -21,6 +22,7 @@ use crate::error_text::ErrorText as _;
 use crate::live_file::LiveFileView;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::side_by_side::{Pictures, show_clickable};
+use crate::used_versions::tell_versions;
 
 /// The pictures of the files that were on screen, by path.
 pub struct RenderedFiles {
@@ -52,7 +54,8 @@ struct RenderedFile {
 }
 
 enum Shown {
-    Pictures(Pictures),
+    /// With a line about the version of the program for each side that needs one.
+    Pictures(Pictures, Vec<String>),
     /// Whether the reader wants to know more before they decide.
     Question(Trust, bool),
     Problem(SharedString),
@@ -81,7 +84,7 @@ impl RenderedFiles {
     /// Before and now, with a title. Empty when there are no pictures.
     pub fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
         match self.files.get(path).and_then(|file| file.shown.as_ref()) {
-            Some(Shown::Pictures(pictures)) => pictures.sides(),
+            Some(Shown::Pictures(pictures, _)) => pictures.sides(),
             _ => Vec::new(),
         }
     }
@@ -104,7 +107,7 @@ impl RenderedFiles {
 
 impl Shown {
     fn forget(self, cx: &mut App) {
-        if let Self::Pictures(pictures) = self {
+        if let Self::Pictures(pictures, _) = self {
             pictures.forget(cx);
         }
     }
@@ -133,12 +136,16 @@ impl RenderedFiles {
             Some(Shown::Problem(reason)) => {
                 div().text_color(cx.theme().danger).child(reason.clone())
             }
-            Some(Shown::Pictures(pictures)) => {
+            Some(Shown::Pictures(pictures, versions)) => {
                 let (id, clicked) = (format!("rendering {path}"), path.clone());
                 let enlarge = cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.emit(Enlarged(clicked.clone()));
                 });
-                div().child(show_clickable(&id, pictures.show(height, cx), enlarge))
+                let versions = versions.iter().cloned();
+                let versions = versions.map(|line| div().text_color(quiet).child(line));
+                div()
+                    .child(show_clickable(&id, pictures.show(height, cx), enlarge))
+                    .children(versions)
             }
         };
         let again = if file.is_busy {
@@ -271,7 +278,13 @@ impl RenderedFiles {
         };
         file.is_busy = false;
         let shown = match answer {
-            Ok(Answer::Rendered(rendered)) => Some(Shown::Pictures(rendered.into())),
+            Ok(Answer::Rendered(rendered, versions)) => {
+                let Sides { before, now } = tell_versions(&versions);
+                let before = before.map(|text| format!("{}: {text}", t!("preview.before")));
+                let now = now.map(|text| format!("{}: {text}", t!("preview.now")));
+                let lines = before.into_iter().chain(now).collect();
+                Some(Shown::Pictures(rendered.into(), lines))
+            }
             Ok(Answer::NeedsTrust(trust)) => Some(Shown::Question(trust, false)),
             Ok(Answer::NoRenderer) => None,
             Err(error) => Some(Shown::Problem(error.text().into())),

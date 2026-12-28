@@ -14,9 +14,10 @@ use crate::comments::Side;
 use crate::live_programs::{LiveProgram, Moment, Start, Step, step_together};
 use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
-use crate::rendering::{RenderingError, SCRIPTS, find_renderer, make_work_folder};
+use crate::rendering::{RenderingError, SCRIPTS, UsedVersions, find_renderer, make_work_folder};
 use crate::running::copies::{Copy, Part};
 use crate::running::progress::{Log, Sides, Step as Doing, Working};
+use crate::running::versions::UsedVersion;
 use crate::running::{RunningError, delete_after_stop, fill_in, run_and_log};
 use crate::settings::{LiveSettings, RenderingSettings};
 use crate::trust::{Trust, find_missing_trust};
@@ -34,6 +35,7 @@ pub enum LiveAnswer {
 pub struct LiveFile {
     versions: Sides<LiveVersion>,
     logs: Logs,
+    used: UsedVersions,
     time_for_step: Duration,
     /// When the next step starts, so a game is not faster than it should be.
     next_step: Instant,
@@ -103,7 +105,15 @@ impl LiveFile {
         working.check()?;
         let (before_log, before) = before.unzip();
         let (now_log, now) = now.unzip();
+        let used = |opened: &Option<Result<Opened, _>>| {
+            let opened = opened.as_ref()?.as_ref().ok()?;
+            opened.version.clone()
+        };
         let opened = Self {
+            used: Sides {
+                before: used(&before),
+                now: used(&now),
+            },
             versions: Sides {
                 before: before.into(),
                 now: now.into(),
@@ -120,6 +130,10 @@ impl LiveFile {
             folder,
         };
         Ok(LiveAnswer::Opened(Box::new(opened)))
+    }
+
+    pub fn used_versions(&self) -> UsedVersions {
+        self.used.clone()
     }
 
     pub fn logs(&self) -> Logs {
@@ -161,10 +175,10 @@ impl Drop for LiveFile {
     }
 }
 
-impl From<Option<Result<LiveProgram, RenderingError>>> for LiveVersion {
-    fn from(opened: Option<Result<LiveProgram, RenderingError>>) -> Self {
+impl From<Option<Result<Opened, RenderingError>>> for LiveVersion {
+    fn from(opened: Option<Result<Opened, RenderingError>>) -> Self {
         match opened {
-            Some(Ok(program)) => Self::Running(program),
+            Some(Ok(opened)) => Self::Running(opened.program),
             Some(Err(error)) => Self::Failed(error),
             None => Self::Gone,
         }
@@ -210,6 +224,11 @@ fn folder_name(side: Side) -> &'static str {
     }
 }
 
+struct Opened {
+    program: LiveProgram,
+    version: Option<UsedVersion>,
+}
+
 /// One version that is on its way.
 struct Opening<'a> {
     root: &'a Path,
@@ -228,7 +247,7 @@ impl Opening<'_> {
         self.work.join("said.log")
     }
 
-    fn open(&self) -> Result<LiveProgram, RenderingError> {
+    fn open(&self) -> Result<Opened, RenderingError> {
         let opened = self.go_through_steps();
         if opened.is_err() {
             self.working.fail(self.side);
@@ -236,7 +255,7 @@ impl Opening<'_> {
         opened
     }
 
-    fn go_through_steps(&self) -> Result<LiveProgram, RenderingError> {
+    fn go_through_steps(&self) -> Result<Opened, RenderingError> {
         let (renderer, log) = (self.renderer, self.log_file());
         let extracted = fs::create_dir_all(&self.work).and_then(|()| SCRIPTS.extract(&self.work));
         extracted.map_err(RunningError::Folder)?;
@@ -251,7 +270,8 @@ impl Opening<'_> {
         copy.update(self.root, self.version, part)?;
         let project = copy.folder().join(&folders.project);
         let file = copy.folder().join(self.path);
-        let mut job = Job::new(&self.work, &project, &file, renderer.all);
+        let chosen = renderer.choose_program(&project)?;
+        let mut job = Job::new(chosen.program, &self.work, &project, &file, renderer.all);
         let steps_per_second = self.live.steps_per_second.to_string();
         job.values.push(("{stepsPerSecond}", steps_per_second));
 
@@ -275,7 +295,10 @@ impl Opening<'_> {
             longest_start: longest,
             longest_step: Duration::from_secs(self.live.longest_step_seconds),
         };
-        Ok(LiveProgram::start(start, self.working)?)
+        Ok(Opened {
+            program: LiveProgram::start(start, self.working)?,
+            version: chosen.version,
+        })
     }
 }
 

@@ -7,6 +7,7 @@ use crate::settings::RenderingSettings;
 
 /// What is filled in for a program.
 pub struct Job {
+    pub program: PathBuf,
     pub project: PathBuf,
     pub picture: PathBuf,
     /// Made empty each time a program starts.
@@ -15,7 +16,13 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn new(work: &Path, project: &Path, file: &Path, settings: &RenderingSettings) -> Self {
+    pub fn new(
+        program: PathBuf,
+        work: &Path,
+        project: &Path,
+        file: &Path,
+        settings: &RenderingSettings,
+    ) -> Self {
         let picture = work.join("picture.png");
         let empty_folder = work.join("empty");
         let text = |path: &Path| path.to_string_lossy().replace('\\', "/");
@@ -31,6 +38,7 @@ impl Job {
             ("{height}", settings.height.to_string()),
         ];
         Self {
+            program,
             project: project.to_owned(),
             picture,
             empty_folder,

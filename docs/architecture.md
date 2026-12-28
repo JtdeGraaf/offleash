@@ -147,6 +147,9 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 - **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
   ask. The user can add one without code. A program that needs to be told how to make a picture gets a script from
   `renderers/`.
+- **A project can say which version of the program it needs.** `versions` in the settings of a renderer has where that is written,
+  and how to ask a program for its own version. `running/versions.rs` chooses, after the copy is made, so before and now can
+  use another one. When a version breaks something, only the settings and the script have to change.
 - **A program only gets a copy.** `running/copies.rs` makes one of the old version from git and one of the files on disk,
   outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
   left out. The copies go away when the review closes. After a crash, they go away with the first

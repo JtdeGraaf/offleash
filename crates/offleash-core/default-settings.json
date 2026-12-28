@@ -105,7 +105,14 @@
       },
       "Godot": {
         "isOn": true,
-        "programs": ["godot", "godot4", "godot-mono"],
+        "programs": ["godot", "godot4", "godot-mono", "${ProgramFiles}/Godot*"],
+        "versions": {
+          "ask": ["--version"],
+          "written": [
+            { "file": "*.csproj", "after": "Godot.NET.Sdk/" },
+            { "file": "project.godot", "after": "config/features=" }
+          ]
+        },
         "files": ["*.tscn"],
         "copies": { "repositoryWithProject": "project.godot" },
         "opensWindow": true,

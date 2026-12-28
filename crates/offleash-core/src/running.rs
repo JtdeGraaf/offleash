@@ -4,6 +4,7 @@ pub mod copies;
 pub mod programs;
 pub mod progress;
 pub mod server;
+pub mod versions;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,6 +19,7 @@ use crate::platform::Family;
 use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::running::copies::CopyError;
 use crate::running::progress::{Log, Working};
+use crate::running::versions::ProgramVersion;
 use crate::trust::TrustError;
 
 const LONGEST_STOP: Duration = Duration::from_secs(10);
@@ -29,6 +31,12 @@ pub enum RunningError {
     Trust(#[from] TrustError),
     #[error("{0} was not found on this PC")]
     NotInstalled(String),
+    #[error("the project needs {name} {needed}, and the newest on this PC is {newest}")]
+    TooOld {
+        name: String,
+        needed: ProgramVersion,
+        newest: ProgramVersion,
+    },
     #[error(transparent)]
     Copy(#[from] CopyError),
     #[error("the folder for it could not be made: {0}")]
