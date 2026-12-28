@@ -12,7 +12,7 @@ use rust_i18n::t;
 
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::overview::show_section;
+use crate::sections::show_section;
 use crate::time::text_for_age;
 
 /// Null when there is nothing to tell.

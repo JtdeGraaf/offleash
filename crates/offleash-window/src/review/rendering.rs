@@ -1,6 +1,5 @@
 //! What a file looks like, in a picture that another program made of it.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::replace;
 use std::sync::Arc;
@@ -8,10 +7,9 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Image, ImageFormat, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, px,
+    App, ClickEvent, Context, Div, Image, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
 };
-use offleash_core::previews::{Picture, Rendered};
 use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
 use offleash_core::trust::{Trust, find_repository};
 use rust_i18n::t;
@@ -20,7 +18,7 @@ use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
 use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
-use crate::review::previews::{show_box, show_side};
+use crate::side_by_side::Pictures;
 
 /// The pictures of the files that were on screen, by path.
 pub(super) struct RenderedFiles {
@@ -39,12 +37,6 @@ struct RenderedFile {
     is_busy: bool,
     /// Null until the first answer.
     shown: Option<Shown>,
-}
-
-pub(super) struct Pictures {
-    before: Option<Arc<Image>>,
-    now: Option<Arc<Image>>,
-    pub(super) looks_the_same: bool,
 }
 
 enum Shown {
@@ -93,50 +85,6 @@ impl Shown {
         if let Self::Pictures(pictures) = self {
             pictures.forget(cx);
         }
-    }
-}
-
-impl From<Rendered> for Pictures {
-    fn from(rendered: Rendered) -> Self {
-        let looks_the_same = rendered.looks_the_same();
-        let as_image = |picture: Picture| {
-            let image = Image::from_bytes(ImageFormat::Png, picture.content);
-            Arc::new(image)
-        };
-        Self {
-            looks_the_same,
-            before: rendered.before.map(as_image),
-            now: rendered.now.map(as_image),
-        }
-    }
-}
-
-impl Pictures {
-    pub(super) fn forget(self, cx: &mut App) {
-        for image in self.before.into_iter().chain(self.now) {
-            image.remove_asset(cx);
-        }
-    }
-
-    /// Next to each other, or only one when nothing changed.
-    pub(super) fn show(&self, height: Pixels, cx: &App) -> Div {
-        let sides = self.sides().into_iter();
-        let sides = sides.map(|(title, image)| show_side(title, show_box(Some(image), cx), cx));
-        div().flex().gap_4().w_full().h(height).children(sides)
-    }
-
-    /// With their titles.
-    fn sides(&self) -> Vec<(String, Arc<Image>)> {
-        let title = |title: Cow<str>, image: &Option<Arc<Image>>| {
-            image.clone().map(|image| (title.into_owned(), image))
-        };
-        let sides = if self.looks_the_same {
-            [None, title(t!("rendering.same"), &self.now)]
-        } else {
-            let before = title(t!("preview.before"), &self.before);
-            [before, title(t!("preview.now"), &self.now)]
-        };
-        sides.into_iter().flatten().collect()
     }
 }
 
