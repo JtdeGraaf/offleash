@@ -8,7 +8,8 @@ use std::time::Duration;
 use async_channel::Receiver;
 use gpui_kit::component::diff::{DiffEvent, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
+    Window,
 };
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
@@ -36,7 +37,7 @@ use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
-use crate::review::pages::ShownPages;
+use crate::review::pages::{NotOpened, WebPages};
 use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
@@ -58,9 +59,8 @@ pub struct LoadedReview {
     pub(super) current_change: Option<CurrentChange>,
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
-    pub(super) programs: Entity<OtherPrograms>,
     pub(super) rendered: Entity<RenderedFiles>,
-    pub(super) pages: ShownPages,
+    pub(super) pages: Entity<WebPages>,
     /// The picture that covers the page.
     pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
@@ -156,8 +156,7 @@ impl LoadedReview {
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
         let (programs, rendered) = Self::connect_programs(&live, cx);
-        let pages = ShownPages::new(live.source.clone(), &live.changes, programs.clone(), cx);
-        Self::find_pages(&live, cx);
+        let pages = Self::connect_pages(&live, programs, comments.clone(), cx);
         Self {
             live,
             comments,
@@ -171,7 +170,6 @@ impl LoadedReview {
             current_change: None,
             search: None,
             previews: Previews::default(),
-            programs,
             rendered,
             pages,
             large: None,
@@ -197,15 +195,10 @@ impl LoadedReview {
         }
     }
 
-    /// Pictures stay in memory, and what other programs use stays on the PC, until they are let go of.
+    /// Pictures stay in memory until they are let go of.
     fn clean_up_at_the_end(cx: &mut Context<Self>) {
-        cx.on_release(|review, cx| {
-            review.previews.forget_all(cx);
-            review.pages.forget_pictures(cx);
-            drop(review.pages.stop());
-        })
-        .detach();
-        cx.on_app_quit(|review, _| review.pages.stop()).detach();
+        cx.on_release(|review, cx| review.previews.forget_all(cx))
+            .detach();
     }
 
     fn connect_programs(
@@ -214,9 +207,8 @@ impl LoadedReview {
     ) -> (Entity<OtherPrograms>, Entity<RenderedFiles>) {
         let settings = live.settings.rendering.clone();
         let programs = cx.new(|cx| OtherPrograms::new(&live.source, settings, cx));
-        cx.subscribe(&programs, |review, _, event, cx| match event {
-            OtherProgramsEvent::Allowed => review.go_on_after_yes(cx),
-            OtherProgramsEvent::NotRemembered(reason) => {
+        cx.subscribe(&programs, |review, _, event, cx| {
+            if let OtherProgramsEvent::NotRemembered(reason) = event {
                 let text = t!("review.not_remembered", reason = reason).to_string();
                 review.notify_about(text, cx);
             }
@@ -231,6 +223,25 @@ impl LoadedReview {
         })
         .detach();
         (programs, rendered)
+    }
+
+    fn connect_pages(
+        live: &LiveChanges,
+        programs: Entity<OtherPrograms>,
+        comments: Entity<Comments>,
+        cx: &mut Context<Self>,
+    ) -> Entity<WebPages> {
+        let (source, changes) = (live.source.clone(), &live.changes);
+        let comment = move |place, window: &mut Window, cx: &mut App| {
+            comments.update(cx, |comments, cx| comments.start_on_page(place, window, cx));
+        };
+        let pages = cx.new(|cx| WebPages::new(source, changes, programs, comment, cx));
+        cx.observe(&pages, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pages, |review, _, NotOpened(reason), cx| {
+            review.notify_about(reason.clone(), cx);
+        })
+        .detach();
+        pages
     }
 
     fn connect_comments(
@@ -424,7 +435,8 @@ impl LoadedReview {
         let edits = self.live.take_over(latest)?;
         self.not_refreshed = None;
         self.moved_to = None;
-        self.pages.follow_code(&self.live.changes);
+        self.pages
+            .update(cx, |pages, cx| pages.follow_code(&self.live.changes, cx));
         self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);

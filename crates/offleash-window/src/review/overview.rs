@@ -25,8 +25,9 @@ const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
-        if let Some(used) = &self.pages.used {
-            return self.show_used(used, cx).into_any_element();
+        let pages = self.pages.read(cx);
+        if pages.is_used() {
+            return self.pages.clone().into_any_element();
         }
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
@@ -80,7 +81,7 @@ impl LoadedReview {
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
-                    .children(self.pages.has_app().then(|| self.show_pictures(cx)))
+                    .children(pages.has_app().then(|| self.pages.clone()))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
                     .children(easy_to_miss)

@@ -17,8 +17,7 @@ use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
 use crate::review::live_page::{Did, Picked, ShownPage, Used, listen};
-use crate::review::loaded::LoadedReview;
-use crate::review::pages::Shown;
+use crate::review::pages::{NotOpened, Shown, WebPages};
 
 pub(super) enum UsedPages {
     Opening,
@@ -61,7 +60,7 @@ impl OpenPages {
             .map(|(_, page)| page)
     }
 
-    fn mark(&mut self, side: Side, cx: &mut Context<LoadedReview>) {
+    fn mark(&mut self, side: Side, cx: &mut Context<WebPages>) {
         self.marked = side;
         let has_both = self.all().count() > 1;
         for (one, page) in self.all() {
@@ -75,16 +74,16 @@ impl OpenPages {
     }
 }
 
-impl LoadedReview {
+impl WebPages {
     pub(super) fn use_page(&mut self, page: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(app) = self.pages.app.clone() else {
+        let Some(app) = self.app.clone() else {
             return;
         };
-        self.pages.used = Some(UsedPages::Opening);
+        self.used = Some(UsedPages::Opening);
         let programs = self.programs.read(cx);
         let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
         let limits = programs.settings.limits();
-        let source = self.pages.source.clone();
+        let source = self.source.clone();
         let size = PageSize {
             width: settings.width as f32,
             height: settings.height as f32,
@@ -95,8 +94,8 @@ impl LoadedReview {
         };
         let (before, news_before) = listen(cx.svg_renderer());
         let (now, news_now) = listen(cx.svg_renderer());
-        let used_by = self.pages.used_by;
-        let opening = self.pages.running.run(move |apps| {
+        let used_by = self.used_by;
+        let opening = self.running.run(move |apps| {
             let listeners = Sides { before, now };
             let review = AppInReview {
                 code: source.compared(),
@@ -108,14 +107,14 @@ impl LoadedReview {
             };
             apps.open_live(review, &asked, listeners)
         });
-        cx.spawn_in(window, async move |review, cx| {
+        cx.spawn_in(window, async move |pages, cx| {
             let answer: Result<LiveAnswer, RunningError> = opening.await;
-            let _ = review.update_in(cx, |review, window, cx| {
+            let _ = pages.update_in(cx, |pages, window, cx| {
                 // The user can have closed it again.
-                if !matches!(review.pages.used, Some(UsedPages::Opening)) {
+                if !matches!(pages.used, Some(UsedPages::Opening)) {
                     return;
                 }
-                review.pages.used = match answer {
+                pages.used = match answer {
                     Ok(LiveAnswer::Opened(sides)) => {
                         let mut show = |page: Option<_>, news| {
                             page.map(|page| cx.new(|cx| ShownPage::new(page, news, size, cx)))
@@ -127,8 +126,8 @@ impl LoadedReview {
                         Some(UsedPages::Open(Self::connect_pages(sides, window, cx)))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
-                        review.pages.forget_pictures(cx);
-                        review.pages.shown = Shown::Question(trust);
+                        pages.forget_pictures(cx);
+                        pages.shown = Shown::Question(trust);
                         None
                     }
                     Err(error) => Some(UsedPages::Problem(error.text().into())),
@@ -146,16 +145,16 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) -> OpenPages {
         for page in sides.before.iter().chain(&sides.now) {
-            cx.observe_in(page, window, |review, _, window, cx| {
-                review.fill_in_address(window, cx);
+            cx.observe_in(page, window, |pages, _, window, cx| {
+                pages.fill_in_address(window, cx);
                 cx.notify();
             })
             .detach();
             cx.subscribe(page, Self::do_the_same).detach();
             cx.subscribe_in(page, window, Self::comment_on_page)
                 .detach();
-            cx.subscribe(page, |review, used, _: &Used, cx| {
-                if let Some(UsedPages::Open(open)) = &mut review.pages.used {
+            cx.subscribe(page, |pages, used, _: &Used, cx| {
+                if let Some(UsedPages::Open(open)) = &mut pages.used {
                     let side = open.all().find(|(_, page)| **page == used);
                     if let Some((side, _)) = side {
                         open.mark(side, cx);
@@ -166,10 +165,10 @@ impl LoadedReview {
         }
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pages.address").to_string()));
-        cx.subscribe_in(&address, window, |review, address, event, window, cx| {
+        cx.subscribe_in(&address, window, |pages, address, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 let page = address.read(cx).value().to_string();
-                review.go_to_page(&page, window, cx);
+                pages.go_to_page(&page, window, cx);
             }
         })
         .detach();
@@ -193,8 +192,7 @@ impl LoadedReview {
 
     /// Shows where the marked version is, after it went somewhere.
     fn fill_in_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.pages.used, &self.pages.app)
-        else {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
             return;
         };
         let Some(page) = open.marked_page() else {
@@ -210,8 +208,7 @@ impl LoadedReview {
 
     /// In both versions, to compare them.
     fn go_to_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.pages.used, &self.pages.app)
-        else {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
             return;
         };
         // So the field shows where the page is, also when that is where it was.
@@ -225,7 +222,7 @@ impl LoadedReview {
     }
 
     fn do_the_same(&mut self, from: Entity<ShownPage>, did: &Did, cx: &mut Context<Self>) {
-        let Some(UsedPages::Open(open)) = &self.pages.used else {
+        let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
         // What the user can't see would be a surprise.
@@ -240,7 +237,7 @@ impl LoadedReview {
 
     /// The next click on a page is to write about something in it.
     fn pick(&mut self, picks: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(UsedPages::Open(open)) = &self.pages.used else {
+        let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
         for (_, page) in open.all() {
@@ -263,7 +260,7 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) {
         self.pick(false, window, cx);
-        let (Some(UsedPages::Open(open)), Some(app)) = (&self.pages.used, &self.pages.app) else {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
             return;
         };
         let side = open.all().find(|(_, one)| *one == page);
@@ -277,12 +274,11 @@ impl LoadedReview {
             width: shown.page_width(),
             element: element.clone(),
         };
-        self.comments
-            .update(cx, |comments, cx| comments.start_on_page(place, window, cx));
+        (self.on_comment)(place, window, cx);
     }
 
     fn choose_width(&mut self, width: Option<PageWidth>, cx: &mut Context<Self>) {
-        if let Some(UsedPages::Open(open)) = &mut self.pages.used {
+        if let Some(UsedPages::Open(open)) = &mut self.used {
             for (_, page) in open.all() {
                 let width = width.as_ref().map(|width| width.width);
                 page.update(cx, |page, cx| page.set_width(width, cx));
@@ -293,7 +289,7 @@ impl LoadedReview {
     }
 
     fn show_only(&mut self, only: Option<Side>, cx: &mut Context<Self>) {
-        if let Some(UsedPages::Open(open)) = &mut self.pages.used {
+        if let Some(UsedPages::Open(open)) = &mut self.used {
             open.only = only;
             open.mark(only.unwrap_or(open.marked), cx);
         }
@@ -301,7 +297,7 @@ impl LoadedReview {
 
     /// The page of the marked version, in the browser of the user.
     fn open_in_browser(&self, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&self.pages.used, &self.pages.app) else {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
             return;
         };
         let Some(page) = open.marked_page() else {
@@ -311,15 +307,12 @@ impl LoadedReview {
         let (app, side) = (app.clone(), open.marked);
         let settings = &self.programs.read(cx).settings;
         let (settings, limits) = (settings.web.clone(), settings.limits());
-        let (running, used_by) = (&self.pages.running, self.pages.used_by);
+        let (running, used_by) = (&self.running, self.used_by);
         let opening = running
             .run(move |apps| apps.open_window(&app, used_by, &settings, limits, side, &page));
-        cx.spawn(async move |review, cx| {
+        cx.spawn(async move |pages, cx| {
             if let Err(error) = opening.await {
-                let _ = review.update(cx, |review, cx| {
-                    review.notice = Some(error.text().into());
-                    cx.notify();
-                });
+                let _ = pages.update(cx, |_, cx| cx.emit(NotOpened(error.text())));
             }
         })
         .detach();
@@ -355,7 +348,7 @@ impl LoadedReview {
         };
         let shown = page.read(cx);
         let quiet = cx.theme().muted_foreground;
-        let app = self.pages.app.as_ref();
+        let app = self.app.as_ref();
         let address = app.map(|app| app.page_at(&shown.address).to_owned());
         let address = address.map(|address| {
             let address = div().min_w_0().truncate().child(address);

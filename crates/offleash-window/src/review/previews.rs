@@ -177,9 +177,10 @@ impl LoadedReview {
         state: &Entity<DiffState>,
         cx: &Context<Self>,
     ) -> Vec<BetweenCode> {
+        let pages = self.pages.read(cx);
         let paths = state.read(cx).files().iter().map(|file| file.path());
         let previewed = paths.filter(|path| {
-            self.live.previewed_paths.contains(path.as_str()) || self.pages.has_code(path, cx)
+            self.live.previewed_paths.contains(path.as_str()) || pages.has_code(path, cx)
         });
         // The parts tell about the whole change, so they don't fit with only the new lines.
         let previewed = previewed.filter(|path| {
@@ -201,7 +202,7 @@ impl LoadedReview {
     }
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
-        let pages = self.pages.has_code(path, cx).then(|| {
+        let pages = self.pages.read(cx).has_code(path, cx).then(|| {
             Button::new(SharedString::from(format!("pages of {path}")))
                 .link()
                 .xsmall()
