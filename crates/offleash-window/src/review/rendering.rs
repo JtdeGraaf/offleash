@@ -6,16 +6,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::{
-    App, ClickEvent, Context, Div, Image, ParentElement as _, SharedString, Styled as _, Window,
-    div, px,
-};
+use gpui_kit::{App, Context, Div, Image, ParentElement as _, SharedString, Styled as _, div, px};
 use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
-use offleash_core::trust::{Trust, find_repository};
+use offleash_core::trust::Trust;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
+use crate::other_programs::show_choices;
 use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
 use crate::side_by_side::Pictures;
@@ -23,8 +21,6 @@ use crate::side_by_side::Pictures;
 /// The pictures of the files that were on screen, by path.
 pub(super) struct RenderedFiles {
     files: HashMap<String, RenderedFile>,
-    /// What the reader said yes to, until the review closes.
-    pub(super) allowed: Option<Trust>,
     /// Makes one picture at a time, because each one starts a heavy program.
     renderings: BackgroundStore<Renderings>,
     /// Nobody needs the pictures that are still waiting when this is gone.
@@ -50,7 +46,6 @@ impl RenderedFiles {
     pub(super) fn new(cx: &App) -> Self {
         Self {
             files: HashMap::new(),
-            allowed: None,
             renderings: BackgroundStore::new(Renderings::default(), cx),
             is_open: Arc::new(()),
         }
@@ -96,10 +91,10 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.render_again_after_change(path, cx);
-        let settings = &self.live.settings.rendering;
+        let programs = self.programs.read(cx);
+        let settings = &programs.settings;
         let (renderer, _) = find_renderer(path, settings)?;
-        let expects_pictures =
-            self.rendered.allowed.is_some() || !settings.trusted_repositories.is_empty();
+        let expects_pictures = programs.expects_yes();
         let (renderer, height) = (renderer.to_owned(), px(settings.shown_height as f32));
         let file = self.rendered.files.get(path.as_str())?;
         let quiet = cx.theme().muted_foreground;
@@ -166,40 +161,7 @@ impl LoadedReview {
         };
         let shown_path = path.clone();
         let no = cx.listener(move |review, _, _, cx| review.open_question(&shown_path, false, cx));
-        self.show_choices(path, text.to_string(), trust, no, cx)
-    }
-
-    /// What it means to say yes, and to what the user can say it. `id` tells the buttons apart, and `no` is what happens
-    /// without a yes.
-    pub(super) fn show_choices(
-        &self,
-        id: &str,
-        text: String,
-        trust: Trust,
-        no: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        cx: &Context<Self>,
-    ) -> Div {
-        let only_now = Button::new(SharedString::from(format!("render once {id}")))
-            .outline()
-            .small()
-            .label(t!("rendering.only_now").to_string())
-            .on_click(cx.listener(move |review, _, _, cx| review.allow(trust, cx)));
-        let always = (trust == Trust::NotGiven).then(|| {
-            Button::new(SharedString::from(format!("render always {id}")))
-                .outline()
-                .small()
-                .label(t!("rendering.always").to_string())
-                .on_click(cx.listener(|review, _, _, cx| review.trust_repository(cx)))
-        });
-        let no = Button::new(SharedString::from(format!("render never {id}")))
-            .ghost()
-            .small()
-            .label(t!("rendering.no").to_string())
-            .on_click(no);
-        let choices = div().flex().gap_2().child(only_now).children(always);
-        let choices = choices.child(no);
-        let text = div().whitespace_normal().child(text);
-        div().flex().flex_col().gap_2().child(text).child(choices)
+        show_choices(&self.programs, path, text.to_string(), trust, no)
     }
 
     fn open_question(&mut self, path: &str, opens: bool, cx: &mut Context<Self>) {
@@ -210,46 +172,17 @@ impl LoadedReview {
         }
     }
 
-    fn allow(&mut self, trust: Trust, cx: &mut Context<Self>) {
-        self.rendered.allowed = Some(trust);
-        self.make_pictures_after_yes(cx);
-    }
-
-    fn make_pictures_after_yes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn make_pictures_after_yes(&mut self, cx: &mut Context<Self>) {
         self.rendered.forget_all(cx);
         self.render_pages_after_yes(cx);
         cx.notify();
-    }
-
-    fn trust_repository(&mut self, cx: &mut Context<Self>) {
-        let root = self.live.source.root.clone();
-        let saving = self.settings.run(move |settings| {
-            let repository = find_repository(&root).map_err(|error| error.text())?;
-            let saved = settings.trust_repository(&repository);
-            let saved = saved.and_then(|()| settings.read());
-            saved.map_err(|error| error.text())
-        });
-        cx.spawn(async move |review, cx| {
-            let saved = saving.await;
-            let _ = review.update(cx, |review, cx| match saved {
-                Ok(settings) => {
-                    review.live.settings.rendering = settings.rendering;
-                    review.make_pictures_after_yes(cx);
-                }
-                Err(reason) => {
-                    let text = t!("review.not_remembered", reason = reason).to_string();
-                    review.notify_about(text, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn render_again_after_change(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(change) = self.live.find_change(path) else {
             return;
         };
-        if find_renderer(path, &self.live.settings.rendering).is_none() {
+        if find_renderer(path, &self.programs.read(cx).settings).is_none() {
             return;
         }
         let known = self.rendered.files.get(path);
@@ -271,8 +204,9 @@ impl LoadedReview {
         };
         self.rendered.files.insert(path.to_owned(), file);
 
-        let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
-        let settings = self.live.settings.rendering.clone();
+        let programs = self.programs.read(cx);
+        let (settings, allowed) = (programs.settings.clone(), programs.allowed);
+        let source = self.live.source.clone();
         let (path, patch) = (path.to_owned(), change.patch.clone());
         let is_open = Arc::downgrade(&self.rendered.is_open);
         let rendering = self.rendered.renderings.run(move |renderings| {

@@ -81,9 +81,10 @@ impl LoadedReview {
             return;
         };
         self.pages.used = Some(UsedPages::Opening);
-        let (source, allowed) = (self.live.source.clone(), self.rendered.allowed);
-        let settings = self.live.settings.rendering.web.clone();
-        let limits = self.live.settings.rendering.limits();
+        let programs = self.programs.read(cx);
+        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
+        let limits = programs.settings.limits();
+        let source = self.live.source.clone();
         let size = PageSize {
             width: settings.width as f32,
             height: settings.height as f32,

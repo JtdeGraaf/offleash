@@ -11,6 +11,7 @@ mod inbox;
 mod jump;
 mod notice;
 mod notifying;
+mod other_programs;
 mod peek;
 mod pull_request;
 mod review;
