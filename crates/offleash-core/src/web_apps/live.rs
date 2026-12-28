@@ -9,10 +9,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rendering::web::connection::{Connection, Event, Running};
-use crate::rendering::web::keys::Key;
 use crate::running::RunningError;
 use crate::running::failed;
+use crate::web_apps::connection::{Connection, Event, Running};
+use crate::web_apps::keys::Key;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);

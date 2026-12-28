@@ -7,14 +7,14 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::platform::Family;
-use crate::rendering::web::AskedPage;
-use crate::rendering::web::live::{Listener, LivePage, PageSize};
-use crate::rendering::web::pictures::{Drawing, PageOnPicture, PictureMaker};
-use crate::rendering::web::version::Asked;
 use crate::running::RunningError;
 use crate::running::programs::find_first;
 use crate::running::server::Server;
 use crate::running::{delete_after_stop, failed, make_command, run};
+use crate::web_apps::AskedPage;
+use crate::web_apps::live::{Listener, LivePage, PageSize};
+use crate::web_apps::pictures::{Drawing, PageOnPicture, PictureMaker};
+use crate::web_apps::version::Asked;
 
 /// The folder in which the browser remembers the user.
 const PROFILE: &str = "browser";
@@ -34,13 +34,13 @@ impl Browser<'_> {
         server: &Server,
         version: &str,
     ) -> Result<Vec<PageOnPicture>, RunningError> {
-        let web = &self.asked.all.web;
+        let web = self.asked.web;
         let profile = format!("{PROFILE}-picture-{version}");
         let asked = AskedPage {
             page: String::new(),
             sharpness: 1.,
         };
-        let longest = Duration::from_secs(self.asked.all.longest_seconds);
+        let longest = Duration::from_secs(self.asked.limits.longest_seconds);
         let start = |drawing| {
             replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
                 .map_err(RunningError::Folder)?;
@@ -69,7 +69,7 @@ impl Browser<'_> {
     }
 
     pub fn sign_in(&self, server: &Server) -> Result<(), RunningError> {
-        let web = &self.asked.all.web;
+        let web = self.asked.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
         let asked = AskedPage {
@@ -90,7 +90,7 @@ impl Browser<'_> {
         version: &str,
         listen: Listener,
     ) -> Result<LivePage, RunningError> {
-        let web = &self.asked.all.web;
+        let web = self.asked.web;
         let profile = format!("{PROFILE}-{version}");
         replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
             .map_err(RunningError::Folder)?;
@@ -105,7 +105,7 @@ impl Browser<'_> {
             command,
             &self.asked.app.address_of(&asked.page),
             size,
-            Duration::from_secs(self.asked.all.longest_seconds),
+            Duration::from_secs(self.asked.limits.longest_seconds),
             listen,
         )
     }
@@ -118,7 +118,7 @@ impl Browser<'_> {
         version: &str,
         last: &mut Option<BrowserWindow>,
     ) -> Result<(), RunningError> {
-        let web = &self.asked.all.web;
+        let web = self.asked.web;
         let asked = AskedPage {
             page: page.to_owned(),
             sharpness: 1.,
@@ -128,7 +128,7 @@ impl Browser<'_> {
         let (name, mut command) = self.command(server, &asked, arguments, &profile)?;
         if last.as_mut().is_some_and(|last| last.shows(server)) {
             // The browser that is open takes the page over, and this one stops right away.
-            let longest = Duration::from_secs(self.asked.all.longest_seconds);
+            let longest = Duration::from_secs(self.asked.limits.longest_seconds);
             run(&name, command, longest)?;
             return Ok(());
         }
@@ -153,7 +153,7 @@ impl Browser<'_> {
         arguments: &[String],
         profile: &str,
     ) -> Result<(String, Command), RunningError> {
-        let web = &self.asked.all.web;
+        let web = self.asked.web;
         let program = find_first(&web.browsers);
         let program = program.ok_or_else(|| RunningError::NotInstalled(web.browsers.join(", ")))?;
         let name = program.file_stem().unwrap_or_default().to_string_lossy();

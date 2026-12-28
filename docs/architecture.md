@@ -28,6 +28,7 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only the start of the program looks for the user's data folder; the rest gets it passed in | `tests/architecture.rs` |
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
+| Pictures by other programs and pages of web apps don't know each other in the core | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
 | A step of the database never changes, and old data survives all of them | Tests in `database.rs` |
@@ -153,15 +154,21 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
   version don't see each other's saves, and those of the user stay as they are.
-- **A web app runs in two versions at once.** `rendering/web.rs` starts both from a copy, each on its own port. The browser is
+- One picture is made at a time, only for what is on screen. What came from git is made once.
+
+## Pages of web apps
+
+This is apart from the pictures above: neither knows the other, and both use `running.rs`. A test keeps it so.
+
+- **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
   the same backend.
-- **A page the user can use** runs in a browser without a window. `rendering/web/live.rs` gets its pictures and passes on what
+- **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
 - The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
   to start sending pictures again.
-- **Pictures of pages** come from such a browser too, one for each version (`rendering/web/pictures.rs`). The page gets a clock of
+- **Pictures of pages** come from such a browser too, one for each version (`web_apps/pictures.rs`). The page gets a clock of
   the browser and its animations are stopped, because two pictures of the same page have to be exactly the same.
   Two pictures of a sign-in page or of an error are the same too, so each page also tells how it ended (`PageProblem`).
   `compare.rs` finds the first row that differs, and only the part around it goes to the window.
@@ -169,13 +176,12 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   stops with the server of that version.
 - A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
   in one line, and never tells what was typed in a field.
-- `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
+- `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
 - An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
   that asks for it stops the servers and pages of the one before.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
-- One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Comments and AI tools
 

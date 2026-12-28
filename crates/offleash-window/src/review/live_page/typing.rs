@@ -5,8 +5,8 @@ use std::ops::Range;
 use gpui_kit::{
     Bounds, Context, EntityInputHandler, KeyDownEvent, Pixels, Point, UTF16Selection, Window,
 };
-use offleash_core::rendering::web::keys::Key;
-use offleash_core::rendering::web::live::Input;
+use offleash_core::web_apps::keys::Key;
+use offleash_core::web_apps::live::Input;
 
 use crate::review::live_page::{Did, News, Picked, ShownPage};
 

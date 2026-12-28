@@ -6,7 +6,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, point, px, rems,
 };
-use offleash_core::rendering::web::elements::{Choice, Choices, Target};
+use offleash_core::web_apps::elements::{Choice, Choices, Target};
 use rust_i18n::t;
 
 use crate::review::live_page::{Did, News, ShownPage};

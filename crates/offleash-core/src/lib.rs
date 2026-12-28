@@ -50,4 +50,5 @@ pub mod trust;
 pub mod updates;
 pub mod version;
 pub mod watch;
+pub mod web_apps;
 pub mod window;

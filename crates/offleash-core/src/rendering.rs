@@ -4,7 +4,6 @@
 
 mod job;
 mod renderer;
-pub mod web;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

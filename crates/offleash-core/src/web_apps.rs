@@ -19,17 +19,17 @@ use sha2::{Digest as _, Sha256};
 use crate::comments::Side;
 use crate::git::GitError;
 use crate::previews::Rendered;
-use crate::rendering::web::browser::Browser;
-use crate::rendering::web::compare::find_change;
-use crate::rendering::web::live::{Listener, LivePage};
-use crate::rendering::web::pictures::PageOnPicture;
-pub use crate::rendering::web::pictures::PageProblem;
-use crate::rendering::web::version::{Asked, RunningVersion};
 use crate::running::RunningError;
 use crate::running::failed;
-use crate::settings::{RenderingSettings, WebApp, WebSettings};
+use crate::settings::{Limits, WebApp, WebSettings};
 use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
 use crate::version::Compared;
+use crate::web_apps::browser::Browser;
+use crate::web_apps::compare::find_change;
+use crate::web_apps::live::{Listener, LivePage};
+use crate::web_apps::pictures::PageOnPicture;
+pub use crate::web_apps::pictures::PageProblem;
+use crate::web_apps::version::{Asked, RunningVersion};
 
 const FOLDER: &str = "web";
 
@@ -100,9 +100,9 @@ impl PageProblem {
 }
 
 /// The app of this repository, when the user set one up.
-pub fn find_web_app(root: &Path, settings: &RenderingSettings) -> Result<Option<WebApp>, GitError> {
+pub fn find_web_app(root: &Path, settings: &WebSettings) -> Result<Option<WebApp>, GitError> {
     let repository = find_repository(root)?;
-    let mut apps = settings.web.apps.iter();
+    let mut apps = settings.apps.iter();
     Ok(apps
         .find(|app| is_at(&app.repository, &repository))
         .cloned())
@@ -118,7 +118,8 @@ pub struct AppInReview<'a> {
     pub code: Compared<'a>,
     pub app: &'a WebApp,
     pub used_by: UsedBy,
-    pub settings: &'a RenderingSettings,
+    pub settings: &'a WebSettings,
+    pub limits: Limits,
     /// What the user said yes to for this review.
     pub allowed: Option<Trust>,
 }
@@ -128,7 +129,8 @@ impl<'a> AppInReview<'a> {
         Asked {
             root: self.code.root,
             app: self.app,
-            all: self.settings,
+            web: self.settings,
+            limits: self.limits,
         }
     }
 }
@@ -196,7 +198,7 @@ impl WebApps {
                 now: problem_of(&now).map(|one| one.with_page_of(review.app)),
             };
             let picture_of = |made: Option<PageOnPicture>| made.map(|made| made.picture);
-            let height = review.settings.web.height;
+            let height = review.settings.height;
             let part = find_change(picture_of(before), picture_of(now), height);
             let part = part.map_err(|error| failed(page, &error.to_string()))?;
             pages.push(RenderedPage {
@@ -267,14 +269,16 @@ impl WebApps {
         &mut self,
         app: &WebApp,
         used_by: UsedBy,
-        settings: &RenderingSettings,
+        settings: &WebSettings,
+        limits: Limits,
         side: Side,
         page: &str,
     ) -> Result<(), RunningError> {
         let asked = Asked {
             root: &app.repository,
             app,
-            all: settings,
+            web: settings,
+            limits,
         };
         let folder = self.folder_of(app);
         let running = self.take_over(app, used_by);

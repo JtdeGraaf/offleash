@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::rendering::web::live::{Input, LivePage, Spot};
+use crate::web_apps::live::{Input, LivePage, Spot};
 
 const FUNCTIONS: &str = include_str!("page.js");
 
