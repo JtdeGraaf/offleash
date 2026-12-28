@@ -214,8 +214,8 @@ fn the_program_itself() {
         }
         let mut step = vec![0; u32::from_le_bytes(length) as usize];
         line.read_exact(&mut step).unwrap();
-        let step: serde_json::Value = serde_json::from_slice(&step).unwrap();
-        let count = step["inputs"].as_array().unwrap().len();
+        // Each input has one.
+        let count = String::from_utf8(step).unwrap().matches("\"kind\"").count();
         let picture = format!("{level}, {count} inputs, {}", settings.escape_debug());
         for message in [r#"{"pointedAt":null}"#, &picture] {
             line.write_all(&(message.len() as u32).to_le_bytes())
