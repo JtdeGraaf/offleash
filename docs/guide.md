@@ -82,7 +82,7 @@ next to each other. Tell it once how your app starts, in the settings file:
 - Click the pictures, or "Open", to click, type and scroll in the old and the new version, next to each other. Copy, paste,
   the arrow keys and dropdowns work too.
 - The bar above them is about the version with the coloured border, where you clicked last. You can go back (Alt+Left),
-  load the page again (F5), and type which page to open in both.
+  load the page again with the newest code (F5), and type which page to open in both.
 - "Before", "Both" and "Now" choose what you see. "Width" makes the page as wide as on a phone, a tablet or a desktop. You can
   add your own in `rendering.web.liveWidths`.
 - To comment on a page, click "Comment", and then on what it is about. The agent gets the page, which version it was, how

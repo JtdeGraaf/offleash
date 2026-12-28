@@ -403,7 +403,11 @@ pages:
   back:
     en: "Previous page (Alt+Left)"
   reload:
-    en: "Load the page again (F5)"
+    en: "Load the page again, with the code as it is now (F5)"
+  load_new_code:
+    en: "The code changed. Load it (F5)"
+  loading_new_code:
+    en: "Loading the new code…"
   address:
     en: "Page to open in both versions"
   comment:

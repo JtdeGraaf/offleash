@@ -18,7 +18,7 @@ use offleash_core::web_apps::{UsedBy, WebApps, find_web_app};
 use crate::background::{BackgroundStore, run_in_background};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::web_pages::pictures::{PageWork, Shown};
-use crate::web_pages::using::UsedPages;
+use crate::web_pages::using::{ShowNewCode, UsedPages};
 
 pub use crate::web_pages::live_page::bind_keys;
 
@@ -142,7 +142,11 @@ impl WebPages {
 
     /// Pictures of earlier code are then marked as old.
     pub fn follow_code(&mut self, changes: &Changes, cx: &mut Context<Self>) {
-        self.code = mark_of(changes);
+        let code = mark_of(changes);
+        if code != self.code {
+            self.code = code;
+            self.bring_new_code(ShowNewCode::WhenAsked, cx);
+        }
         cx.notify();
     }
 

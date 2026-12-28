@@ -16,7 +16,7 @@ use offleash_core::web_apps::{AppInReview, AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::web_pages::live_page::{Did, Picked, ShownPage, Used, listen};
+use crate::web_pages::live_page::{Did, NewCodeWanted, Picked, ShownPage, Used, listen};
 use crate::web_pages::pictures::Shown;
 use crate::web_pages::{NotOpened, WebPages};
 
@@ -27,6 +27,13 @@ pub(super) enum UsedPages {
     },
     Open(OpenPages),
     Problem(SharedString),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShowNewCode {
+    Now,
+    /// Loading a page again would throw away what the user typed in it.
+    WhenAsked,
 }
 
 pub(super) struct OpenPages {
@@ -44,6 +51,10 @@ pub(super) struct OpenPages {
     does_same: bool,
     /// Null when a page is as wide as there is room for.
     width: Option<PageWidth>,
+    /// Which code the pages have. Another one than that of the review after an edit.
+    code: u64,
+    /// Null unless the pages are getting the code as it is now.
+    updating: Option<Task<()>>,
 }
 
 impl OpenPages {
@@ -86,7 +97,7 @@ impl WebPages {
         let programs = self.programs.read(cx);
         let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
         let limits = programs.settings.limits();
-        let source = self.source.clone();
+        let (source, code) = (self.source.clone(), self.code);
         let size = PageSize {
             width: settings.width as f32,
             height: settings.height as f32,
@@ -126,7 +137,9 @@ impl WebPages {
                             before: show(sides.before, news_before),
                             now: show(sides.now, news_now),
                         };
-                        Some(UsedPages::Open(Self::connect_pages(sides, window, cx)))
+                        Some(UsedPages::Open(Self::connect_pages(
+                            sides, code, window, cx,
+                        )))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         pages.forget_pictures(cx);
@@ -144,6 +157,7 @@ impl WebPages {
 
     fn connect_pages(
         sides: Sides<Option<Entity<ShownPage>>>,
+        code: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> OpenPages {
@@ -154,6 +168,10 @@ impl WebPages {
             })
             .detach();
             cx.subscribe(page, Self::do_the_same).detach();
+            cx.subscribe(page, |pages, _, _: &NewCodeWanted, cx| {
+                pages.load_new_code(cx)
+            })
+            .detach();
             cx.subscribe_in(page, window, Self::comment_on_page)
                 .detach();
             cx.subscribe(page, |pages, used, _: &Used, cx| {
@@ -188,6 +206,8 @@ impl WebPages {
             filled_in: SharedString::default(),
             does_same: false,
             width: None,
+            code,
+            updating: None,
         };
         open.mark(marked, cx);
         open
@@ -235,6 +255,62 @@ impl WebPages {
         }
         if let Some(shown) = open.marked_page() {
             shown.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Loads the pages again with the code as it is now. The one from before the changes only when it is on screen.
+    pub(super) fn load_new_code(&mut self, cx: &mut Context<Self>) {
+        self.bring_new_code(ShowNewCode::Now, cx);
+    }
+
+    /// Many apps show it by themselves then, and what the user typed stays.
+    pub(super) fn bring_new_code(&mut self, show: ShowNewCode, cx: &mut Context<Self>) {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, self.app.clone()) else {
+            return;
+        };
+        let programs = self.programs.read(cx);
+        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
+        let limits = programs.settings.limits();
+        let (source, used_by, code) = (self.source.clone(), self.used_by, self.code);
+        let updating = self.running.run(move |apps| {
+            apps.update_live(AppInReview {
+                code: source.compared(),
+                app: &app,
+                used_by,
+                settings: &settings,
+                limits,
+                allowed,
+            })
+        });
+        open.updating = Some(cx.spawn(async move |pages, cx| {
+            let updated: Result<(), RunningError> = updating.await;
+            let _ = pages.update(cx, |pages, cx| pages.show_new_code(updated, code, show, cx));
+        }));
+        cx.notify();
+    }
+
+    fn show_new_code(
+        &mut self,
+        updated: Result<(), RunningError>,
+        code: u64,
+        show: ShowNewCode,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(UsedPages::Open(open)) = &mut self.used else {
+            return;
+        };
+        open.updating = None;
+        cx.notify();
+        if show == ShowNewCode::WhenAsked {
+            return;
+        }
+        if let Err(error) = updated {
+            self.used = Some(UsedPages::Problem(error.text().into()));
+            return;
+        }
+        open.code = code;
+        for (_, page) in open.shown() {
+            page.update(cx, |page, cx| page.follow(Did::Reload, cx));
         }
     }
 

@@ -246,6 +246,18 @@ impl WebApps {
         }))
     }
 
+    /// Gives the open pages the code as it is now. They have to be loaded again to show it. Does nothing when these pages
+    /// don't run any more.
+    pub fn update_live(&mut self, review: AppInReview) -> Result<(), RunningError> {
+        let asked = review.asked();
+        let folder = self.folder_of(review.app);
+        let running = self.running.get_mut(&folder);
+        match running.filter(|app| app.used_by == review.used_by) {
+            Some(app) => app.versions.follow(asked, review.code),
+            None => Ok(()),
+        }
+    }
+
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
     /// sees a password. Gives back what the user has to say yes to first.
     pub fn sign_in(&mut self, review: AppInReview) -> Result<Option<Trust>, RunningError> {

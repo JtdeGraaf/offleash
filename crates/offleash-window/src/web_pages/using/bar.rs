@@ -46,8 +46,25 @@ impl WebPages {
             .children(sides)
             .child(self.show_widths(open.width.as_ref(), cx))
             .children(same)
+            .children(self.show_way_to_new_code(open, cx))
             .child(show_way_to_comment(open, cx))
             .child(show_way_to_browser(cx))
+    }
+
+    /// Null while the pages have the code of the review.
+    fn show_way_to_new_code(&self, open: &OpenPages, cx: &Context<Self>) -> Option<Button> {
+        let is_updating = open.updating.is_some();
+        let text = if is_updating {
+            t!("pages.loading_new_code")
+        } else {
+            t!("pages.load_new_code")
+        };
+        let button = Button::new("load new code").primary().small();
+        let button = button
+            .label(text.to_string())
+            .disabled(is_updating)
+            .on_click(cx.listener(|pages, _, _, cx| pages.load_new_code(cx)));
+        (is_updating || open.code != self.code).then_some(button)
     }
 
     /// Where the marked version is, and how to go somewhere else.

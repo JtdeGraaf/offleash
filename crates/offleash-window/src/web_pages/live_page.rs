@@ -79,6 +79,11 @@ pub(super) enum Did {
 
 impl EventEmitter<Did> for ShownPage {}
 
+/// The user wants to load the page again.
+pub(super) struct NewCodeWanted;
+
+impl EventEmitter<NewCodeWanted> for ShownPage {}
+
 /// The user goes on in this version.
 pub(super) struct Used;
 
@@ -242,10 +247,16 @@ impl ShownPage {
 
     /// Does it here, and tells the other version.
     pub(super) fn do_as_user(&mut self, did: Did, cx: &mut Context<Self>) {
-        if self.question.is_none() {
-            self.follow(did.clone(), cx);
-            cx.emit(did);
+        if self.question.is_some() {
+            return;
         }
+        // First the page needs the code as it is now.
+        if matches!(did, Did::Reload) {
+            cx.emit(NewCodeWanted);
+            return;
+        }
+        self.follow(did.clone(), cx);
+        cx.emit(did);
     }
 
     fn send(&self, input: Input) {

@@ -295,6 +295,27 @@ fn a_server_that_stopped_by_itself_starts_again() {
 }
 
 #[test]
+fn open_pages_get_the_code_as_it_is_now_unless_another_review_runs() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let settings = settings_with(&app_in(root));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    render(&mut apps, root, &settings, allowed).unwrap();
+    let page = root.join("web/page.txt");
+
+    fs::write(&page, "newer").unwrap();
+    apps.update_live(app_in_review(UsedBy(1), root, &settings, allowed))
+        .unwrap();
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
+
+    fs::write(&page, "of another review").unwrap();
+    apps.update_live(app_in_review(UsedBy(2), root, &settings, allowed))
+        .unwrap();
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
+}
+
+#[test]
 fn packages_are_only_installed_again_after_a_change_in_them() {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
