@@ -179,7 +179,7 @@ impl LoadedReview {
     ) -> Vec<BetweenCode> {
         let paths = state.read(cx).files().iter().map(|file| file.path());
         let previewed = paths.filter(|path| {
-            self.live.previewed_paths.contains(path.as_str()) || self.has_page_code(path)
+            self.live.previewed_paths.contains(path.as_str()) || self.pages.has_code(path, cx)
         });
         // The parts tell about the whole change, so they don't fit with only the new lines.
         let previewed = previewed.filter(|path| {
@@ -201,7 +201,7 @@ impl LoadedReview {
     }
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
-        let pages = self.has_page_code(path).then(|| {
+        let pages = self.pages.has_code(path, cx).then(|| {
             Button::new(SharedString::from(format!("pages of {path}")))
                 .link()
                 .xsmall()

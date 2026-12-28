@@ -5,8 +5,8 @@ mod bar;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
+    ParentElement as _, SharedString, Stateful, Styled as _, Window, div,
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
@@ -84,7 +84,7 @@ impl LoadedReview {
         let programs = self.programs.read(cx);
         let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
         let limits = programs.settings.limits();
-        let source = self.live.source.clone();
+        let source = self.pages.source.clone();
         let size = PageSize {
             width: settings.width as f32,
             height: settings.height as f32,
@@ -127,7 +127,7 @@ impl LoadedReview {
                         Some(UsedPages::Open(Self::connect_pages(sides, window, cx)))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
-                        review.pages.forget(cx);
+                        review.pages.forget_pictures(cx);
                         review.pages.shown = Shown::Question(trust);
                         None
                     }
@@ -309,8 +309,8 @@ impl LoadedReview {
         };
         let page = app.page_at(&page.read(cx).address).to_owned();
         let (app, side) = (app.clone(), open.marked);
-        let settings = self.live.settings.rendering.web.clone();
-        let limits = self.live.settings.rendering.limits();
+        let settings = &self.programs.read(cx).settings;
+        let (settings, limits) = (settings.web.clone(), settings.limits());
         let (running, used_by) = (&self.pages.running, self.pages.used_by);
         let opening = running
             .run(move |apps| apps.open_window(&app, used_by, &settings, limits, side, &page));
@@ -325,14 +325,7 @@ impl LoadedReview {
         .detach();
     }
 
-    fn stop_using_pages(&mut self, cx: &mut Context<Self>) {
-        self.pages.used = None;
-        cx.notify();
-    }
-
-    /// Takes the whole place of the start page. Null while the user uses no page.
-    pub(super) fn show_used_pages(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let used = self.pages.used.as_ref()?;
+    pub(super) fn show_used(&self, used: &UsedPages, cx: &Context<Self>) -> Stateful<Div> {
         let bar = div().flex().flex_none().items_center().gap_4();
         let bar = bar.child(Self::show_way_back(cx));
         let shown = match used {
@@ -352,7 +345,7 @@ impl LoadedReview {
             }
         };
         let around = div().id("used pages").size_full();
-        Some(around.text_sm().p_4().child(shown).into_any_element())
+        around.text_sm().p_4().child(shown)
     }
 
     fn show_used_side(&self, side: Side, page: &Entity<ShownPage>, cx: &Context<Self>) -> Div {

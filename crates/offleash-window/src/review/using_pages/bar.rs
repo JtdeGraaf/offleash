@@ -23,7 +23,10 @@ impl LoadedReview {
             .small()
             .icon(IconName::ChevronLeft)
             .label(t!("pages.close").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.stop_using_pages(cx)))
+            .on_click(cx.listener(|review, _, _, cx| {
+                review.pages.stop_using();
+                cx.notify();
+            }))
     }
 
     pub(super) fn fill_bar(&self, bar: Div, open: &OpenPages, cx: &Context<Self>) -> Div {
@@ -85,13 +88,13 @@ impl LoadedReview {
     /// Those in the settings.
     fn show_known_pages(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let pages = self.pages.app.iter().flat_map(|app| app.pages.clone());
-        let (pages, review) = (pages.collect::<Vec<_>>(), cx.weak_entity());
+        let (known, review) = (pages.collect::<Vec<_>>(), cx.weak_entity());
         let button = Button::new("known pages").ghost().small();
         let button = button
             .icon(IconName::ChevronDown)
             .accessibility_label(t!("pages.known").to_string());
         button.dropdown_menu(move |menu, _, _| {
-            pages.iter().fold(menu, |menu, page| {
+            known.iter().fold(menu, |menu, page| {
                 let (review, chosen) = (review.clone(), page.clone());
                 let item = PopupMenuItem::new(page.clone());
                 menu.item(item.on_click(move |_, window, cx| {
@@ -103,7 +106,7 @@ impl LoadedReview {
     }
 
     fn show_widths(&self, chosen: Option<&PageWidth>, cx: &Context<Self>) -> impl IntoElement {
-        let widths = self.live.settings.rendering.web.live_widths.iter();
+        let widths = self.programs.read(cx).settings.web.live_widths.iter();
         let widths = widths.map(|width| {
             let text = format!("{} · {}", width.name, width.width);
             (text, Some(width.clone()))
