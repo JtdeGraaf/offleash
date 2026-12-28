@@ -15,8 +15,8 @@ use crate::rendering::web::connection::{Connection, Event, Running};
 use crate::rendering::web::keys::Key;
 
 const LONGEST_START: Duration = Duration::from_secs(15);
-const LONGEST_SWITCH: Duration = Duration::from_secs(2);
-const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
+pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
+pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
 
 /// In pixels of the page, from its top left.
@@ -259,7 +259,7 @@ impl Answerer {
 }
 
 /// The browser needs a moment before it has a page.
-fn find_page(browser: &Connection) -> Result<String, String> {
+pub(super) fn find_page(browser: &Connection) -> Result<String, String> {
     let started = Instant::now();
     loop {
         let found = browser.ask(None, "Target.getTargets", json!({}))?;

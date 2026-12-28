@@ -149,11 +149,6 @@
       "shownHeight": 180,
       "pageCode": ["*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less"],
       "liveWidths": [{ "name": "Phone", "width": 390 }, { "name": "Tablet", "width": 820 }, { "name": "Desktop", "width": 1280 }],
-      "pictureArguments": [
-        "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--user-data-dir={profile}",
-        "--host-resolver-rules=MAP {site} {server}", "--virtual-time-budget=15000", "--window-size={width},{height}",
-        "--screenshot={picture}", "{address}"
-      ],
       "windowArguments": [
         "--no-first-run", "--disable-background-mode", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--new-window", "{address}"

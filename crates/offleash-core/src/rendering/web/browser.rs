@@ -14,6 +14,7 @@ use crate::rendering::running::{failed, make_command, run};
 use crate::rendering::server::Server;
 use crate::rendering::web::AskedPage;
 use crate::rendering::web::live::{Listener, LivePage, PageSize};
+use crate::rendering::web::pictures::PictureMaker;
 use crate::rendering::web::version::Asked;
 
 /// The folder in which the browser remembers the user.
@@ -28,25 +29,40 @@ pub struct Browser<'a> {
 }
 
 impl Browser<'_> {
-    pub fn make_picture(&self, server: &Server, page: &str) -> Result<Picture, RenderingError> {
-        let picture = self.folder.join("picture.png");
-        // The one before it.
-        let _ = fs::remove_file(&picture);
+    /// One of each page of the app. `version` is as in `open_live`.
+    pub fn make_pictures(
+        &self,
+        server: &Server,
+        version: &str,
+    ) -> Result<Vec<Picture>, RenderingError> {
         let web = &self.asked.all.web;
+        let profile = format!("{PROFILE}-picture-{version}");
+        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+            .map_err(RenderingError::Folder)?;
+        let asked = AskedPage {
+            page: String::new(),
+            sharpness: 1.,
+        };
+        let (name, command) = self.command(server, &asked, &web.live_arguments, &profile)?;
         let longest = Duration::from_secs(self.asked.all.longest_seconds);
-        let (name, said) = self.open(server, page, &web.picture_arguments, longest)?;
-        let content = fs::read(&picture).map_err(|_| failed(&name, &said))?;
-        Ok(Picture {
-            format: "png".to_owned(),
-            content,
-        })
+        let maker = PictureMaker::start(name, command, longest)?;
+        let app = self.asked.app;
+        let pages = app.pages.iter();
+        pages
+            .map(|page| maker.make(&app.address_of(page), web))
+            .collect()
     }
 
     pub fn sign_in(&self, server: &Server) -> Result<(), RenderingError> {
         let web = &self.asked.all.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
-        self.open(server, page, &web.window_arguments, longest)?;
+        let asked = AskedPage {
+            page: page.to_owned(),
+            sharpness: 1.,
+        };
+        let (name, command) = self.command(server, &asked, &web.window_arguments, PROFILE)?;
+        run(&name, command, longest)?;
         Ok(())
     }
 
@@ -113,23 +129,6 @@ impl Browser<'_> {
         Ok(())
     }
 
-    /// The name of the browser, and what it says.
-    fn open(
-        &self,
-        server: &Server,
-        page: &str,
-        arguments: &[String],
-        longest: Duration,
-    ) -> Result<(String, String), RenderingError> {
-        let asked = AskedPage {
-            page: page.to_owned(),
-            sharpness: 1.,
-        };
-        let (name, command) = self.command(server, &asked, arguments, PROFILE)?;
-        let said = run(&name, command, longest)?;
-        Ok((name, said))
-    }
-
     /// With the name of the browser.
     fn command(
         &self,
@@ -143,13 +142,9 @@ impl Browser<'_> {
         let program =
             program.ok_or_else(|| RenderingError::NotInstalled(web.browsers.join(", ")))?;
         let name = program.file_stem().unwrap_or_default().to_string_lossy();
-        let text = |name: &str| {
-            let path = self.folder.join(name);
-            path.to_string_lossy().replace('\\', "/")
-        };
+        let profile = self.folder.join(profile);
         let values = vec![
-            ("{picture}", text("picture.png")),
-            ("{profile}", text(profile)),
+            ("{profile}", profile.to_string_lossy().replace('\\', "/")),
             ("{address}", self.asked.app.address_of(&asked.page)),
             ("{site}", site_of(&self.asked.app.address)),
             ("{server}", server.address.to_string()),

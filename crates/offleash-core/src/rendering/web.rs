@@ -7,6 +7,7 @@ mod connection;
 pub mod elements;
 pub mod keys;
 pub mod live;
+mod pictures;
 mod version;
 
 use std::collections::HashMap;
@@ -136,17 +137,21 @@ impl WebApps {
         running.follow(asked, code)?;
 
         let browser = Browser { folder, asked };
+        let pictures_of = |version: &RunningVersion, name| {
+            let server = version.server.as_ref();
+            let pictures = server.map(|server| browser.make_pictures(server, name));
+            Ok::<_, RenderingError>(pictures.transpose()?.unwrap_or_default().into_iter())
+        };
+        let (before, now) = rayon::join(
+            || pictures_of(&running.before, "before"),
+            || pictures_of(&running.now, "now"),
+        );
+        let (mut before, mut now) = (before?, now?);
         let mut pages = Vec::new();
         for page in &app.pages {
-            let picture_of = |version: &RunningVersion| {
-                let server = version.server.as_ref();
-                server
-                    .map(|server| browser.make_picture(server, page))
-                    .transpose()
-            };
             let rendered = Rendered {
-                before: picture_of(&running.before)?,
-                now: picture_of(&running.now)?,
+                before: before.next(),
+                now: now.next(),
             };
             pages.push(RenderedPage {
                 page: page.clone(),

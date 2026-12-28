@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::process::Command;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use crate::platform::{Family, start_with_pipes};
 /// A page can be busy for a while.
 const LONGEST_ANSWER: Duration = Duration::from_secs(15);
 
-type Answer = Result<Value, String>;
+pub type Answer = Result<Value, String>;
 
 /// Something that happened in the browser.
 pub struct Event {
@@ -93,12 +93,23 @@ impl Connection {
 
     /// Waits for the answer. `session` is the page it is for, or null for the browser itself.
     pub fn ask(&self, session: Option<&str>, method: &str, params: Value) -> Answer {
-        let (sender, answer) = mpsc::channel();
-        self.send(session, method, params, Some(sender))
-            .map_err(|error| error.to_string())?;
+        let answer = self.ask_ahead(session, method, params)?;
         answer
             .recv_timeout(LONGEST_ANSWER)
             .unwrap_or_else(|_| Err(format!("no answer to {method}")))
+    }
+
+    /// For when something else has to happen before the answer comes.
+    pub fn ask_ahead(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Receiver<Answer>, String> {
+        let (sender, answer) = mpsc::channel();
+        self.send(session, method, params, Some(sender))
+            .map_err(|error| error.to_string())?;
+        Ok(answer)
     }
 
     /// Doesn't wait, so nobody hears when it went wrong.

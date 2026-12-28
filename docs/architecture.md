@@ -159,6 +159,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   version each have a browser with a copy of the profile, because one profile can't be open twice.
 - The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
   to start sending pictures again.
+- **Pictures of pages** come from such a browser too, one for each version (`rendering/web/pictures.rs`). The page gets a clock of
+  the browser, because two pictures of the same page have to be exactly the same.
 - A page can also open in a window of the browser. That is another browser with a copy of the profile, for one version, and it
   stops with the server of that version.
 - A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element

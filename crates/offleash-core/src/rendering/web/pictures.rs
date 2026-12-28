@@ -1,0 +1,160 @@
+//! Makes pictures of the pages of an app.
+//!
+//! Two pictures of the same page have to be exactly the same. So the page gets a clock that runs ahead while nothing
+//! happens, and waits for the network.
+
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+
+use crate::previews::Picture;
+use crate::rendering::RenderingError;
+use crate::rendering::running::failed;
+use crate::rendering::web::connection::{Connection, Event, Running};
+use crate::rendering::web::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
+use crate::settings::WebSettings;
+
+/// In milliseconds on the clock of the page.
+const TIME_TO_LOAD: u32 = 15_000;
+const TIME_TO_ACT: u32 = 200;
+/// Before the clock gets started again.
+const LONGEST_DRAWING: Duration = Duration::from_millis(500);
+
+/// One browser, for all pages of a version.
+pub struct PictureMaker {
+    /// What the user calls the browser.
+    name: String,
+    browser: Connection,
+    session: String,
+    time_is_up: Receiver<()>,
+    longest: Duration,
+    _running: Running,
+}
+
+impl PictureMaker {
+    pub fn start(
+        name: String,
+        command: Command,
+        longest: Duration,
+    ) -> Result<Self, RenderingError> {
+        let (sender, time_is_up) = mpsc::channel();
+        let started = Connection::start(command, follow(sender));
+        let (browser, running) = started.map_err(|error| failed(&name, &error.to_string()))?;
+        let session = find_page(&browser).map_err(|reason| failed(&name, &reason))?;
+        let maker = Self {
+            name,
+            browser,
+            session,
+            time_is_up,
+            longest,
+            _running: running,
+        };
+        maker.told(maker.ask("Page.enable", json!({})))?;
+        let hidden = json!({ "hidden": true });
+        maker.told(maker.ask("Emulation.setScrollbarsHidden", hidden))?;
+        // It stops again right away, so the first page starts without a head start.
+        maker.run_clock(TIME_TO_ACT)?;
+        Ok(maker)
+    }
+
+    pub fn make(&self, address: &str, web: &WebSettings) -> Result<Picture, RenderingError> {
+        self.resize(web.width, web.height)?;
+        let opened = self.told(self.ask("Page.navigate", json!({ "url": address })))?;
+        if let Some(reason) = opened["errorText"].as_str() {
+            return Err(failed(&self.name, reason));
+        }
+        self.run_clock(TIME_TO_LOAD)?;
+        Ok(Picture {
+            format: "png".to_owned(),
+            content: self.take_picture(web)?,
+        })
+    }
+
+    fn resize(&self, width: usize, height: usize) -> Result<(), RenderingError> {
+        let size =
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
+        self.told(self.ask("Emulation.setDeviceMetricsOverride", size))?;
+        Ok(())
+    }
+
+    /// It stops by itself. Until then it skips the time in which the page only waits, except for the network.
+    fn run_clock(&self, milliseconds: u32) -> Result<(), RenderingError> {
+        let started = Instant::now();
+        let time = json!({ "policy": "pauseIfNetworkFetchesPending", "budget": milliseconds });
+        loop {
+            match self.ask("Emulation.setVirtualTimePolicy", time.clone()) {
+                // For a moment there is no page, while it goes to another one.
+                Err(_) if started.elapsed() < LONGEST_SWITCH => thread::sleep(TIME_BETWEEN_TRIES),
+                answer => {
+                    self.told(answer)?;
+                    break;
+                }
+            }
+        }
+        let waited = self.time_is_up.recv_timeout(self.longest);
+        waited.map_err(|_| self.too_slow())
+    }
+
+    fn take_picture(&self, web: &WebSettings) -> Result<Vec<u8>, RenderingError> {
+        let part = json!({ "x": 0, "y": 0, "width": web.width, "height": web.height, "scale": 1 });
+        let whole = json!({ "format": "png", "captureBeyondViewport": true, "clip": part });
+        let picture = self.capture(whole)?;
+        let picture = STANDARD.decode(picture["data"].as_str().unwrap_or_default());
+        picture.map_err(|error| failed(&self.name, &error.to_string()))
+    }
+
+    /// The browser only draws while the clock runs, so the clock gets started until the picture is there.
+    fn capture(&self, how: Value) -> Result<Value, RenderingError> {
+        let started = Instant::now();
+        let picture = self
+            .browser
+            .ask_ahead(Some(&self.session), "Page.captureScreenshot", how);
+        let picture = self.told(picture)?;
+        loop {
+            self.run_clock(TIME_TO_ACT)?;
+            if let Ok(picture) = picture.recv_timeout(LONGEST_DRAWING) {
+                return self.told(picture);
+            }
+            if started.elapsed() > self.longest {
+                return Err(self.too_slow());
+            }
+        }
+    }
+
+    fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.browser.ask(Some(&self.session), method, params)
+    }
+
+    fn too_slow(&self) -> RenderingError {
+        RenderingError::TooSlow(self.name.clone(), self.longest.as_secs())
+    }
+
+    fn told<T>(&self, answer: Result<T, String>) -> Result<T, RenderingError> {
+        answer.map_err(|reason| failed(&self.name, &reason))
+    }
+}
+
+fn follow(time_is_up: Sender<()>) -> impl FnMut(&Connection, Option<Event>) + Send {
+    move |browser, event| {
+        let Some(event) = event else {
+            return;
+        };
+        match event.method.as_str() {
+            "Emulation.virtualTimeBudgetExpired" => {
+                // Nobody waits any more after it took too long.
+                let _ = time_is_up.send(());
+            }
+            // The page waits for an answer, and nobody is there to say yes.
+            "Page.javascriptDialogOpening" => {
+                let answer = json!({ "accept": event.params["type"] == "beforeunload" });
+                browser.tell(&event.session, "Page.handleJavaScriptDialog", answer);
+            }
+            _ => {}
+        }
+    }
+}
