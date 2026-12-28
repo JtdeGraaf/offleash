@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
+use crate::comments::Side;
 use crate::git::GitError;
 use crate::rendering::web::browser::Browser;
 use crate::rendering::web::live::{Listener, LivePage};
@@ -218,6 +219,33 @@ impl WebApps {
             Browser { folder, asked }.sign_in(server)?;
         }
         Ok(None)
+    }
+
+    /// Shows a page of one version in the browser itself, such as for its developer tools. The version runs only after a yes
+    /// of the user, so nothing happens without one.
+    pub fn open_window(
+        &mut self,
+        app: &WebApp,
+        settings: &RenderingSettings,
+        side: Side,
+        page: &str,
+    ) -> Result<(), RenderingError> {
+        let asked = Asked {
+            root: &app.repository,
+            app,
+            all: settings,
+        };
+        let folder = self.folder_of(app);
+        let running = self.find_running(app);
+        let (name, version) = match side {
+            Side::Old => ("before", &mut running.before),
+            Side::New => ("now", &mut running.now),
+        };
+        if let Some(server) = &version.server {
+            let browser = Browser { folder, asked };
+            browser.open_window(server, page, name, &mut version.window)?;
+        }
+        Ok(())
     }
 
     pub fn stop(&mut self) {

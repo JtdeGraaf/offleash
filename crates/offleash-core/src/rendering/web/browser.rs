@@ -1,10 +1,12 @@
 //! Opens the browser of the user, for pictures, to sign in, or for pages to use.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use std::{fs, io};
 
+use crate::platform::Family;
 use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::programs::find_first;
@@ -44,7 +46,7 @@ impl Browser<'_> {
         let web = &self.asked.all.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
-        self.open(server, page, &web.sign_in_arguments, longest)?;
+        self.open(server, page, &web.window_arguments, longest)?;
         Ok(())
     }
 
@@ -74,6 +76,41 @@ impl Browser<'_> {
             size,
             listen,
         )
+    }
+
+    /// Shows a page in a window of its own, and doesn't wait for the user. `last` is the window from before.
+    pub fn open_window(
+        &self,
+        server: &Server,
+        page: &str,
+        version: &str,
+        last: &mut Option<BrowserWindow>,
+    ) -> Result<(), RenderingError> {
+        let web = &self.asked.all.web;
+        let asked = AskedPage {
+            page: page.to_owned(),
+            sharpness: 1.,
+        };
+        let profile = format!("{PROFILE}-window-{version}");
+        let arguments = &web.window_arguments;
+        let (name, mut command) = self.command(server, &asked, arguments, &profile)?;
+        if last.as_mut().is_some_and(|last| last.shows(server)) {
+            // The browser that is open takes the page over, and this one stops right away.
+            let longest = Duration::from_secs(self.asked.all.longest_seconds);
+            run(&name, command, longest)?;
+            return Ok(());
+        }
+        *last = None;
+        copy_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
+            .map_err(RenderingError::Folder)?;
+        let started = Family::start(command.stdout(Stdio::null()).stderr(Stdio::null()));
+        let (first, family) = started.map_err(|error| failed(&name, &error.to_string()))?;
+        *last = Some(BrowserWindow {
+            first,
+            _family: family,
+            server: server.address,
+        });
+        Ok(())
     }
 
     /// The name of the browser, and what it says.
@@ -124,6 +161,21 @@ impl Browser<'_> {
         let mut command = make_command(&program, arguments, &environment, &values);
         command.current_dir(&self.folder);
         Ok((name.into_owned(), command))
+    }
+}
+
+/// It closes with the review, because its server stops then.
+pub struct BrowserWindow {
+    first: Child,
+    _family: Family,
+    /// The browser only knows the server it was started for.
+    server: SocketAddr,
+}
+
+impl BrowserWindow {
+    /// False after the user closed it.
+    fn shows(&mut self, server: &Server) -> bool {
+        self.server == server.address && matches!(self.first.try_wait(), Ok(None))
     }
 }
 

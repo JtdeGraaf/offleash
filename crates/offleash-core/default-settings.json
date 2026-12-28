@@ -154,7 +154,7 @@
         "--host-resolver-rules=MAP {site} {server}", "--virtual-time-budget=15000", "--window-size={width},{height}",
         "--screenshot={picture}", "{address}"
       ],
-      "signInArguments": [
+      "windowArguments": [
         "--no-first-run", "--disable-background-mode", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--new-window", "{address}"
       ],

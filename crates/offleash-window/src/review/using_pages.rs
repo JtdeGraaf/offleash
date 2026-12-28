@@ -8,6 +8,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
+use offleash_core::comments::Side;
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::PageSize;
 use offleash_core::rendering::web::{AskedPage, LiveAnswer, Sides};
@@ -42,16 +43,10 @@ pub(super) struct OpenPages {
     width: Option<PageWidth>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Before,
-    Now,
-}
-
 impl OpenPages {
     fn all(&self) -> impl Iterator<Item = (Side, &Entity<ShownPage>)> {
-        let before = self.sides.before.iter().map(|page| (Side::Before, page));
-        before.chain(self.sides.now.iter().map(|page| (Side::Now, page)))
+        let before = self.sides.before.iter().map(|page| (Side::Old, page));
+        before.chain(self.sides.now.iter().map(|page| (Side::New, page)))
     }
 
     fn shown(&self) -> impl Iterator<Item = (Side, &Entity<ShownPage>)> {
@@ -167,9 +162,9 @@ impl LoadedReview {
         })
         .detach();
         let marked = if sides.now.is_some() {
-            Side::Now
+            Side::New
         } else {
-            Side::Before
+            Side::Old
         };
         let mut open = OpenPages {
             sides,
@@ -249,6 +244,30 @@ impl LoadedReview {
         }
     }
 
+    /// The page of the marked version, in the browser of the user.
+    fn open_in_browser(&self, cx: &mut Context<Self>) {
+        let (Some(UsedPages::Open(open)), Some(app)) = (&self.pages.used, &self.pages.app) else {
+            return;
+        };
+        let Some(page) = open.marked_page() else {
+            return;
+        };
+        let page = app.page_at(&page.read(cx).address).to_owned();
+        let (app, side) = (app.clone(), open.marked);
+        let settings = self.live.settings.rendering.clone();
+        let running = &self.pages.running;
+        let opening = running.run(move |apps| apps.open_window(&app, &settings, side, &page));
+        cx.spawn(async move |review, cx| {
+            if let Err(error) = opening.await {
+                let _ = review.update(cx, |review, cx| {
+                    review.notice = Some(error.text().into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn stop_using_pages(&mut self, cx: &mut Context<Self>) {
         self.pages.used = None;
         cx.notify();
@@ -281,8 +300,8 @@ impl LoadedReview {
 
     fn show_used_side(&self, side: Side, page: &Entity<ShownPage>, cx: &Context<Self>) -> Div {
         let title = match side {
-            Side::Before => t!("preview.before"),
-            Side::Now => t!("preview.now"),
+            Side::Old => t!("preview.before"),
+            Side::New => t!("preview.now"),
         };
         let shown = page.read(cx);
         let quiet = cx.theme().muted_foreground;

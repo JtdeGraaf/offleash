@@ -6,12 +6,13 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{Context, Div, IntoElement, ParentElement as _, Styled as _, assets, div, rems};
+use offleash_core::comments::Side;
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
 use crate::review::live_page::Did;
 use crate::review::loaded::LoadedReview;
-use crate::review::using_pages::{OpenPages, Side, UsedPages};
+use crate::review::using_pages::{OpenPages, UsedPages};
 
 const ADDRESS_WIDTH_REMS: f32 = 16.;
 
@@ -45,6 +46,7 @@ impl LoadedReview {
             .children(sides)
             .child(self.show_widths(open.width.as_ref(), cx))
             .children(same)
+            .child(show_way_to_browser(cx))
     }
 
     /// Where the marked version is, and how to go somewhere else.
@@ -135,12 +137,23 @@ impl LoadedReview {
     }
 }
 
+fn show_way_to_browser(cx: &Context<LoadedReview>) -> Button {
+    let text = t!("pages.in_browser").to_string();
+    Button::new("open in browser")
+        .ghost()
+        .small()
+        .icon(assets::IconName::ExternalLink)
+        .tooltip(text.clone())
+        .accessibility_label(text)
+        .on_click(cx.listener(|review, _, _, cx| review.open_in_browser(cx)))
+}
+
 /// Before, both or now.
 fn show_sides(only: Option<Side>, cx: &Context<LoadedReview>) -> ButtonGroup {
     let choices = [
-        ("only before", t!("preview.before"), Some(Side::Before)),
+        ("only before", t!("preview.before"), Some(Side::Old)),
         ("both", t!("pages.both"), None),
-        ("only now", t!("preview.now"), Some(Side::Now)),
+        ("only now", t!("preview.now"), Some(Side::New)),
     ];
     let to_choose = choices.each_ref().map(|(_, _, choice)| *choice);
     let buttons = choices.map(|(id, text, choice)| {

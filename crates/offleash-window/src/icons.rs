@@ -7,7 +7,14 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 icon_assets!(
     ExtraIcons,
-    [Columns2, MessageSquareText, Pilcrow, Radio, RotateCw]
+    [
+        Columns2,
+        ExternalLink,
+        MessageSquareText,
+        Pilcrow,
+        Radio,
+        RotateCw
+    ]
 );
 
 pub struct Icons;

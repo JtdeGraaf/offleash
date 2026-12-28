@@ -12,6 +12,7 @@ use crate::rendering::copies::{Copy, CopyError, Part};
 use crate::rendering::programs::find_first;
 use crate::rendering::running::{Values, make_command, run};
 use crate::rendering::server::{Server, find_free_port};
+use crate::rendering::web::browser::BrowserWindow;
 use crate::settings::{RenderingSettings, WebApp};
 use crate::version::Version;
 
@@ -29,6 +30,8 @@ pub struct RunningVersion {
     /// Null until the first time.
     copy: Option<Copy>,
     pub server: Option<Server>,
+    /// In which the user looks at a page outside of Offleash.
+    pub window: Option<BrowserWindow>,
 }
 
 impl RunningVersion {
@@ -37,6 +40,7 @@ impl RunningVersion {
             folder,
             copy: None,
             server: None,
+            window: None,
         }
     }
 
