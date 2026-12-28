@@ -188,6 +188,10 @@ in the window shows them: `pictures.rs` on the start page, and `using.rs` and `l
   in one line, and never tells what was typed in a field.
 - `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
+- "Same in both" passes on the whole gesture of the mouse (`Gesture` in `web_apps/elements.rs`). Each one has the element
+  under the mouse and the place inside of it. The other version finds its own element first, and uses the same place in
+  that. A press is only done when it is sure which one it is; then a release always follows, and otherwise never.
+  `live_page/pointer.rs` draws the second pointer, which is not a part of the page.
 - An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
   that asks for it stops the servers and pages of the one before.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers

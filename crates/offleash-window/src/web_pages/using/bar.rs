@@ -36,6 +36,7 @@ impl WebPages {
                 .on_click(cx.listener(|pages, is_on: &bool, _, cx| {
                     if let Some(UsedPages::Open(open)) = &mut pages.used {
                         open.does_same = *is_on;
+                        open.share_mouse(cx);
                         cx.notify();
                     }
                 }))

@@ -1,17 +1,70 @@
 //! What the user points at in a page: a button, a list to choose from, or selected text.
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::web_apps::live::{Input, LivePage, Spot};
+use crate::web_apps::connection::lock;
+use crate::web_apps::live::{Input, LivePage, Spot, TIME_BETWEEN_TRIES};
 
 const FUNCTIONS: &str = include_str!("page.js");
+
+/// The other version can still be busy with what came before, such as opening a list.
+const LONGEST_SEARCH: Duration = Duration::from_millis(500);
 
 /// How to find something again, also in the other version. It only means something to `page.js`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Target(Value);
+
+/// What the mouse does, to do on the same thing in the other version.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gesture {
+    /// Whether the button is down.
+    Move(bool),
+    /// The number of clicks right after each other, from one.
+    Press(usize),
+    Release(usize),
+    /// How far, to the right and down.
+    Scroll(f32, f32),
+}
+
+/// Where the button went down in this version, after the user pressed it in the other one.
+#[derive(Debug, Clone)]
+pub struct Pressed {
+    target: Target,
+    start: Spot,
+    last: Spot,
+}
+
+impl Target {
+    /// Where the mouse was in the page that it comes from.
+    fn at(&self) -> Option<Spot> {
+        serde_json::from_value(self.0["at"].clone()).ok()
+    }
+
+    /// It is the same thing, but it moved along with the mouse.
+    fn is_dragged_from(&self, start: &Self) -> bool {
+        self.0["ways"] == start.0["ways"] && self.0["from"] != start.0["from"]
+    }
+}
+
+impl Pressed {
+    /// As far from where it started as in the other version.
+    fn moved_to(&self, target: Option<&Target>) -> Spot {
+        let start = self.target.at();
+        match (start, target.and_then(Target::at)) {
+            (Some(from), Some(to)) => Spot {
+                x: self.start.x + to.x - from.x,
+                y: self.start.y + to.y - from.y,
+            },
+            _ => self.last,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -55,14 +108,83 @@ impl LivePage {
         pointed
     }
 
-    /// Clicks on the same thing. False when it is not here.
-    pub fn click_on(&self, target: &Target) -> bool {
-        let Some(spot) = self.call("spotOf", &[json!(target)]) else {
-            return false;
-        };
-        self.send(&Input::Press(spot, 1));
-        self.send(&Input::Release(spot, 1));
-        true
+    /// What is there, without doing anything.
+    pub fn point_at(&self, spot: Spot) -> Option<Target> {
+        let pointed: Option<Pointed> = self.call("pointAt", &[json!(spot.x), json!(spot.y)]);
+        pointed.map(|pointed| pointed.target)
+    }
+
+    /// Does the same on the same thing, and tells where. Null when it is not surely here, and then nothing is done.
+    /// `target` is null when the other version has nothing there.
+    pub fn follow(&self, gesture: Gesture, target: Option<&Target>) -> Option<Spot> {
+        match gesture {
+            Gesture::Press(clicks) => {
+                let target = target?;
+                let spot = self.search(target)?;
+                // Some lists only open under a mouse that came there.
+                self.send(&Input::Move(spot, false));
+                self.send(&Input::Press(spot, clicks));
+                *lock(&self.pressed) = Some(Box::new(Pressed {
+                    target: target.clone(),
+                    start: spot,
+                    last: spot,
+                }));
+                Some(spot)
+            }
+            // What was pressed always has to be let go, and what was not never.
+            Gesture::Release(clicks) => {
+                let pressed = lock(&self.pressed).take()?;
+                let spot = self.drag_to(&pressed, target);
+                if spot != pressed.last {
+                    self.send(&Input::Move(spot, true));
+                }
+                self.send(&Input::Release(spot, clicks));
+                Some(spot)
+            }
+            Gesture::Move(true) => {
+                let mut pressed = lock(&self.pressed);
+                let pressed = pressed.as_mut()?;
+                pressed.last = self.drag_to(pressed, target);
+                self.send(&Input::Move(pressed.last, true));
+                Some(pressed.last)
+            }
+            Gesture::Move(false) => {
+                let spot = self.find(target?, false)?;
+                self.send(&Input::Move(spot, false));
+                Some(spot)
+            }
+            Gesture::Scroll(right, down) => {
+                let spot = self.find(target?, false)?;
+                self.send(&Input::Scroll(spot, right, down));
+                Some(spot)
+            }
+        }
+    }
+
+    /// Something that moves along with the mouse, such as the knob of a slider, is still where it was in this version.
+    fn drag_to(&self, pressed: &Pressed, target: Option<&Target>) -> Spot {
+        // What opened under a mouse that didn't move is not what the user pointed at.
+        if target.is_some_and(|target| target.at() == pressed.target.at()) {
+            return pressed.last;
+        }
+        let other = target.filter(|one| !one.is_dragged_from(&pressed.target));
+        let found = other.and_then(|target| self.find(target, false));
+        found.unwrap_or_else(|| pressed.moved_to(target))
+    }
+
+    fn search(&self, target: &Target) -> Option<Spot> {
+        let started = Instant::now();
+        loop {
+            let found = self.find(target, true);
+            if found.is_some() || started.elapsed() > LONGEST_SEARCH {
+                return found;
+            }
+            thread::sleep(TIME_BETWEEN_TRIES);
+        }
+    }
+
+    fn find(&self, target: &Target, may_scroll: bool) -> Option<Spot> {
+        self.call("spotOf", &[json!(target), json!(may_scroll)])
     }
 
     /// What is there, to read, such as `<button id="buy">Buy`. Empty for the page itself.

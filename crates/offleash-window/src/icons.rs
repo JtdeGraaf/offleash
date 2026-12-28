@@ -11,6 +11,7 @@ icon_assets!(
         Columns2,
         ExternalLink,
         MessageSquareText,
+        MousePointer2,
         Pilcrow,
         Radio,
         RotateCw

@@ -91,8 +91,11 @@ next to each other. Tell it once how your app starts, in the settings file:
   wide it was, and what you clicked on. What was typed in a field is left out. Escape stops it.
 - The last button opens the page in a window of your browser, such as for its developer tools. It is about the same version as
   the bar. Close the review, and the window closes too.
-- With "Same in both", what you do in one version also happens in the other. Offleash looks for the same button or
-  field there by its name or text, and tells when it is not sure which one it is. Both use the same backend, so something you save is saved twice.
+- With "Same in both", what you do in one version also happens in the other: pointing, clicking, dragging, scrolling and typing.
+  A second pointer shows where. Offleash looks for the same button or field there by its name, label or text, and the pointer
+  says "Not surely here" when it is not sure which one it is. Then nothing is clicked. Both use the same backend, so something you save is saved twice.
+- When a browser doesn't answer, the next one is used, and the pages say so. The gear has a choice of browser. What a browser said
+  is in `web`, in the data folder, in the files that end in `.log`.
 - File uploads, date and colour pickers, and the right mouse button don't work in these pages.
 - For pages behind a sign-in, click "Sign in to the app" beside the title "Pages". A browser window opens. Sign in, and close it. The browser remembers
   you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through

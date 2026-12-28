@@ -75,6 +75,17 @@ impl OpenPages {
             .map(|(_, page)| page)
     }
 
+    /// Only what the user can see does the same, or it would be a surprise.
+    fn share_mouse(&self, cx: &mut Context<WebPages>) {
+        let is_shared = self.does_same && self.only.is_none();
+        for (_, page) in self.all() {
+            page.update(cx, |page, cx| {
+                page.is_shared = is_shared;
+                page.hide_pointer(cx);
+            });
+        }
+    }
+
     fn mark(&mut self, side: Side, cx: &mut Context<WebPages>) {
         self.marked = side;
         let has_both = self.all().count() > 1;
@@ -365,6 +376,7 @@ impl WebPages {
     fn show_only(&mut self, only: Option<Side>, cx: &mut Context<Self>) {
         if let Some(UsedPages::Open(open)) = &mut self.used {
             open.only = only;
+            open.share_mouse(cx);
             open.mark(only.unwrap_or(open.marked), cx);
         }
     }
