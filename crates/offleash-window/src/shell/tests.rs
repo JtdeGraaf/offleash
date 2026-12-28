@@ -653,7 +653,7 @@ fn a_new_comment_keeps_fixes_that_nobody_read_in_sight(cx: &mut TestAppContext) 
     fs::write(worktree.path().join("fixed.txt"), "fixed").unwrap();
     let choice = "since-comments";
     program.wait_for("the choice", |window, _| window.try_find(choice).is_some());
-    let store = run_slow_work(|| {
+    let mut store = run_slow_work(|| {
         let mut store = CommentStore::open(program.data.path()).unwrap();
         let answer = NewAnswer::new("Because", false);
         store.resolve(&key_of(&worktree), 1, &answer).unwrap();
@@ -668,6 +668,26 @@ fn a_new_comment_keeps_fixes_that_nobody_read_in_sight(cx: &mut TestAppContext) 
         run_slow_work(|| store.read(&key_of(&worktree)).unwrap().len()) == 2
     });
 
+    program.click(choice);
+    assert_eq!(program.shown_paths(), ["fixed.txt"]);
+
+    // Also after a comment on that page itself, until the user marks the file.
+    run_slow_work(|| {
+        let answer = NewAnswer::new("Because", false);
+        store.resolve(&key_of(&worktree), 2, &answer).unwrap();
+    });
+    let reply = ("reply-to-comment", 2usize);
+    program.click(choice);
+    program.press("f7");
+    program.wait_for("the answer", |window, _| window.try_find(reply).is_some());
+    program.click(choice);
+    program.press("f7");
+    program.press("alt-c");
+    program.cx.update(|window, cx| window.input("One more", cx));
+    assert!(program.is_writing());
+    program.press("enter");
+    program.wait_until("the closed field", |program| !program.is_writing());
+    program.click(choice);
     program.click(choice);
     assert_eq!(program.shown_paths(), ["fixed.txt"]);
 }
@@ -971,6 +991,7 @@ fn escape_closes_the_search_and_gives_the_keys_back(cx: &mut TestAppContext) {
     program.wait_for("the search", |window, _| {
         window.try_find("close-search").is_some()
     });
+    program.click("overview-row");
     program.press("escape");
     program.wait_for("the closed search", |window, _| {
         window.try_find("close-search").is_none()

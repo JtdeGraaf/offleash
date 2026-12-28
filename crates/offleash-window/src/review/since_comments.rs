@@ -80,10 +80,7 @@ impl LoadedReview {
     pub(super) fn remember_commented(&mut self, cx: &mut Context<Self>) {
         let live = &mut self.live;
         let mut commented = CommentedChanges::new(live.changes.files());
-        // On that page the user sees all of it.
-        if let Some(earlier) = &live.since_comments.commented
-            && !matches!(live.page, Page::SinceComments(_))
-        {
+        if let Some(earlier) = &live.since_comments.commented {
             let unread = live.since_comments.files.keys().filter(|path| {
                 let change = live.find_change(path);
                 change.is_some_and(|change| live.reviewed.state_of(change) != ReviewState::Reviewed)

@@ -253,7 +253,9 @@ impl LoadedReview {
         let groups = || live.listed_groups.iter();
         let is_finished = groups().all(|group| group.reviewed() == group.count());
         let can_tell = is_finished && groups().next().is_some() && self.is_live();
-        let can_tell = can_tell && self.comments.read(cx).pull_request().is_none();
+        let comments = self.comments.read(cx);
+        let has_question = comments.counts().needs_user > 0;
+        let can_tell = can_tell && !has_question && comments.pull_request().is_none();
         let tell = can_tell.then(|| {
             Button::new("tell-agent-finished")
                 .link()

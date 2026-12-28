@@ -116,7 +116,7 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
 When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
-When you send a new comment, only the files that you marked as reviewed or saw on that page leave it.
+When you send a new comment, only the files that you marked as reviewed leave it.
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
 

@@ -182,11 +182,14 @@ impl LoadedReview {
                 return;
             }
             // Escape is for the comment first.
-            let comments = review.comments.read(cx);
-            if comments.is_typing(window, cx) || review.peek.is_none() {
+            if review.comments.read(cx).is_typing(window, cx) {
                 cx.propagate();
-            } else {
+            } else if review.peek.is_some() {
                 review.close_opened(cx);
+            } else if review.search.is_some() {
+                review.close_search(cx);
+            } else {
+                cx.propagate();
             }
         }))
         .on_action(cx.listener(|review, _: &GoBack, _, cx| review.go_back(cx)))

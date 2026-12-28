@@ -16,6 +16,8 @@ pub(super) struct AnswerPlace {
     answer: usize,
     saved: CommentPlace,
     line: CommentedLine,
+    /// Whether the window had the code that the agent named. It can answer sooner than the window reads its edit.
+    is_known: bool,
 }
 
 /// `shown` is what is on screen already, which knows where edits moved the lines.
@@ -34,11 +36,13 @@ pub(super) fn find_places(
                 .find(|one| one.answer == answer && one.saved == *saved);
             known.cloned().unwrap_or_else(|| {
                 let mut line = CommentedLine::from(saved);
+                let is_known = line.has_its_code(files);
                 line.find_again(files);
                 AnswerPlace {
                     answer,
                     saved: saved.clone(),
                     line,
+                    is_known,
                 }
             })
         })
@@ -47,8 +51,10 @@ pub(super) fn find_places(
 
 pub(super) fn follow_code(places: &mut [AnswerPlace], before: &[DiffFile], now: &[DiffFile]) {
     for place in places {
-        // An agent can name a line of code that the window reads only now.
-        if place.line.has_its_code(now) && !place.line.has_its_code(before) {
+        let named = CommentedLine::from(&place.saved);
+        if !place.is_known && named.has_its_code(now) {
+            place.line = named;
+            place.is_known = true;
             continue;
         }
         place.line.follow_code(before, now);
@@ -99,24 +105,29 @@ mod tests {
             side: Side::New,
             line: 3,
             lines_above: 0,
-            code: "fixed".to_owned(),
+            code: "}".to_owned(),
         };
-        let mut places = [AnswerPlace {
-            answer: 0,
-            line: CommentedLine::from(&saved),
-            saved,
-        }];
         let read = |lines: &str, count: usize| {
             let patch = format!("--- a/a\n+++ b/a\n@@ -0,0 +1,{count} @@\n{lines}");
             DiffFile::parse(&patch).unwrap()
         };
-        let before = read("+one\n+two\n+three\n", 3);
-        let edited = read("+one\n+new\n+fixed\n+three\n", 4);
+        // The same text is somewhere else in the old code.
+        let before = read("+}\n+two\n+three\n", 3);
+        let edited = read("+}\n+new\n+}\n+three\n", 4);
+        let line = CommentedLine::from(&saved);
+        let mut places = [AnswerPlace {
+            answer: 0,
+            saved,
+            line,
+            is_known: false,
+        }];
+        places[0].line.find_again(&before);
+        assert_eq!(places[0].line.position.line(), 1);
 
         follow_code(&mut places, &before, &edited);
         assert_eq!(places[0].line.position.line(), 3);
 
-        let later = read("+top\n+one\n+new\n+fixed\n+three\n", 5);
+        let later = read("+top\n+}\n+new\n+}\n+three\n", 5);
         follow_code(&mut places, &edited, &later);
         assert_eq!(places[0].line.position.line(), 4);
     }
