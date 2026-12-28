@@ -18,6 +18,7 @@ const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(300);
 
 /// Of both versions, or of only the one that is worked on.
 pub(super) struct Following {
+    app: WebApp,
     working: Working,
     /// In order. What was done before is skipped.
     steps: Vec<Step>,
@@ -42,6 +43,7 @@ impl Following {
         steps.push(Step::Starting);
         steps.extend(last);
         let mut following = Self {
+            app: app.clone(),
             working,
             steps,
             most_lines,
@@ -57,11 +59,11 @@ impl Following {
     }
 
     fn keep_looking(&mut self, cx: &mut Context<Self>) {
-        let (working, most_lines) = (self.working.clone(), self.most_lines);
         self._looking = cx.spawn(async move |following, cx| {
             loop {
-                let working = working.clone();
-                let looking = run_in_background(cx, move || look_at(&working, most_lines));
+                let Ok(looking) = following.update(cx, |following, cx| following.look(cx)) else {
+                    return;
+                };
                 let seen = looking.await;
                 let is_busy = following.update(cx, |following, cx| {
                     following.seen = seen;
@@ -78,8 +80,9 @@ impl Following {
 
     /// How far it is right now.
     pub(super) fn look(&self, cx: &App) -> Task<Sides<Option<Followed>>> {
-        let (working, most_lines) = (self.working.clone(), self.most_lines);
-        run_in_background(cx, move || look_at(&working, most_lines))
+        let (app, working) = (self.app.clone(), self.working.clone());
+        let most_lines = self.most_lines;
+        run_in_background(cx, move || look_at(&app, &working, most_lines))
     }
 
     /// The step that failed stays, with what was said last.

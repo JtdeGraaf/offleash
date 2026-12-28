@@ -222,7 +222,8 @@ impl LoadedReview {
         cx: &mut Context<Self>,
     ) -> (Entity<OtherPrograms>, Entity<RenderedFiles>) {
         let settings = live.settings.rendering.clone();
-        let programs = cx.new(|cx| OtherPrograms::new(&live.source, settings, cx));
+        let (data_folder, root) = (&live.source.data_folder, live.source.root.clone());
+        let programs = cx.new(|cx| OtherPrograms::new(data_folder, root, settings, cx));
         cx.subscribe(&programs, |review, _, event, cx| {
             if let OtherProgramsEvent::NotRemembered(reason) = event {
                 let text = t!("review.not_remembered", reason = reason).to_string();

@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::comments::WorktreeKey;
 use crate::mcp::{OffleashTools, as_text, ask_for_window, find_key};
-use crate::page_requests::{OpenPages, PageRequest, PageRequests, Versions};
+use crate::page_requests::{PageRequest, PageRequests, Versions, WantedPages};
 use crate::settings::{SettingsFile, WebApp};
 use crate::web_apps::acting::Action;
 use crate::web_apps::setup::{check, with_own_values};
@@ -267,7 +267,7 @@ impl OffleashTools {
                 "The width is from {least} to {most} pixels, or zero."
             ));
         }
-        let open = PageRequest::Open(OpenPages {
+        let open = PageRequest::Open(WantedPages {
             page: asked.page,
             shown: asked.shown.map(Versions::from),
             width: asked.width,

@@ -6,14 +6,19 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::process::{Child, Command};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::platform::{Family, start_with_pipes};
+use crate::running::progress::Working;
+
+/// For something that needs no work.
+const LONGEST_EASY_ANSWER: Duration = Duration::from_secs(3);
+const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
 
 pub type Answer = Result<Value, String>;
 
@@ -110,7 +115,35 @@ impl Connection {
         let answer = self.ask_ahead(session, method, params)?;
         answer
             .recv_timeout(self.shared.longest_answer)
-            .unwrap_or_else(|_| Err(format!("no answer to {method}")))
+            .unwrap_or_else(|_| Err(no_answer(method)))
+    }
+
+    /// The same, until the user doesn't want it any more.
+    pub fn ask_while_wanted(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+        working: &Working,
+    ) -> Answer {
+        let answer = self.ask_ahead(Some(session), method, params)?;
+        let until = Instant::now() + self.shared.longest_answer;
+        loop {
+            match answer.recv_timeout(TIME_BETWEEN_LOOKS) {
+                Ok(answer) => return answer,
+                Err(RecvTimeoutError::Timeout)
+                    if !working.is_cancelled() && Instant::now() < until => {}
+                Err(_) => return Err(no_answer(method)),
+            }
+        }
+    }
+
+    /// Whether the browser itself is the problem, instead of a server that takes long. A page that waits for its server
+    /// answers nothing either, so this doesn't ask the page.
+    pub fn is_silent(&self) -> bool {
+        let asked = self.ask_ahead(None, "Browser.getVersion", json!({}));
+        asked.is_err()
+            || asked.is_ok_and(|answer| answer.recv_timeout(LONGEST_EASY_ANSWER).is_err())
     }
 
     /// For when something else has to happen before the answer comes.
@@ -180,6 +213,10 @@ impl Connection {
     }
 }
 
+fn no_answer(method: &str) -> String {
+    format!("no answer to {method}")
+}
+
 /// Null when the browser stopped.
 fn read_message(reader: &mut impl io::BufRead) -> Option<Value> {
     let mut message = Vec::new();
@@ -209,6 +246,11 @@ mod tests {
                 let event = json!({ "method": "asked", "params": question["sessionId"] });
                 let answer = match question["method"].as_str().unwrap() {
                     "stop" => return,
+                    "hang" => {
+                        // It still reads, but says nothing any more.
+                        while read_message(&mut questions).is_some() {}
+                        return;
+                    }
                     "wrong" => {
                         json!({ "id": question["id"], "error": { "message": "no such thing" } })
                     }
@@ -245,6 +287,21 @@ mod tests {
                 asked("page".into())
             ]
         );
+    }
+
+    #[test]
+    fn a_browser_that_hangs_is_told_apart_from_one_that_waits() {
+        let browser = start_browser(|_| ());
+        assert!(!browser.is_silent());
+
+        browser.tell("page", "hang", json!({}));
+        assert!(browser.is_silent());
+
+        let (working, started) = (Working::default(), Instant::now());
+        working.cancel();
+        let answer = browser.ask_while_wanted("page", "first", json!({}), &working);
+        assert_eq!(answer, Err("no answer to first".to_owned()));
+        assert!(started.elapsed() < LONGEST_ANSWER);
     }
 
     #[test]

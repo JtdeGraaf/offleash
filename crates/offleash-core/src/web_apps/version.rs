@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use globset::GlobSet;
+use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::running::RunningError;
@@ -33,7 +34,9 @@ pub struct Asked<'a> {
 pub struct RunningVersion {
     pub side: Side,
     folder: PathBuf,
-    /// Null until the first time.
+    /// The one it runs with. Null until the first time.
+    setup: Option<WebApp>,
+    /// Null until the first time, and after a change in the setup.
     copy: Option<Copy>,
     pub server: Option<Server>,
     /// In which the user looks at a page outside of Offleash.
@@ -43,15 +46,21 @@ pub struct RunningVersion {
 }
 
 impl RunningVersion {
-    pub fn new(side: Side, folder: PathBuf) -> Self {
+    /// In its own part of the folder of the app.
+    pub fn new(side: Side, app_folder: &Path) -> Self {
         Self {
             side,
-            folder,
+            folder: app_folder.join(name_of(side)),
+            setup: None,
             copy: None,
             server: None,
             window: None,
             live: None,
         }
+    }
+
+    pub fn name(&self) -> &'static str {
+        name_of(self.side)
     }
 
     /// Runs the app as it is in this version. There is no server when this version has no such app, or is null.
@@ -60,7 +69,7 @@ impl RunningVersion {
         if followed.is_err() {
             asked.working.fail(self.side);
         }
-        followed
+        followed.map_err(|error| hide_values_in(error, asked.app))
     }
 
     pub fn start_step(&self, step: Step, asked: Asked) -> Result<(), RunningError> {
@@ -77,6 +86,7 @@ impl RunningVersion {
             return Ok(());
         };
         self.start_step(Step::Copying, asked)?;
+        self.take_over_setup(asked.app);
         let web = asked.web;
         let copy = match self.copy.take() {
             Some(copy) => copy,
@@ -101,8 +111,9 @@ impl RunningVersion {
         };
         copy.update(asked.root, version, everything)?;
         let built = format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             asked.app.build.join("\n"),
+            mark_of_environment(asked.app),
             copy.mark_of(&to_build)
         );
         let app_folder = self.folder.join(&asked.app.folder);
@@ -130,10 +141,26 @@ impl RunningVersion {
             self.build(&app_folder, &built, asked)?;
         }
         if !self.server.as_mut().is_some_and(Server::is_running) {
+            // It only knows the server from before.
+            self.live = None;
             self.start_step(Step::Starting, asked)?;
             self.server = Some(self.start(&app_folder, asked)?);
         }
         Ok(())
+    }
+
+    /// Programs only read their command and environment when they start.
+    fn take_over_setup(&mut self, app: &WebApp) {
+        let last = self.setup.replace(app.clone());
+        let is_same = last.is_none_or(|last| {
+            last.start == app.start
+                && last.environment == app.environment
+                && last.built_folders == app.built_folders
+        });
+        if !is_same {
+            self.server = None;
+            self.copy = None;
+        }
     }
 
     fn is_installed(&self, app_folder: &Path, app: &WebApp) -> bool {
@@ -204,6 +231,33 @@ impl RunningVersion {
     }
 }
 
+fn name_of(side: Side) -> &'static str {
+    match side {
+        Side::Old => "before",
+        Side::New => "now",
+    }
+}
+
+/// An agent can read the error.
+fn hide_values_in(error: RunningError, app: &WebApp) -> RunningError {
+    match error {
+        RunningError::Failed(program, reason) => {
+            RunningError::Failed(program, app.hide_values(&reason))
+        }
+        other => other,
+    }
+}
+
+/// Is another one after a change. The values can be secrets, so they are not written down.
+fn mark_of_environment(app: &WebApp) -> String {
+    let mut hash = Sha256::new();
+    for (name, value) in &app.environment {
+        hash.update(format!("{name}\0{value}\0"));
+    }
+    let hash = hash.finalize();
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn run_step<T>(
     step: &[String],
     app: &WebApp,
@@ -223,7 +277,8 @@ fn run_step<T>(
 
 /// Is another one when something else has to be installed.
 fn what_to_install(app_folder: &Path, app: &WebApp) -> Vec<u8> {
-    let mut all = app.install.join("\n").into_bytes();
+    let command = app.install.join("\n");
+    let mut all = format!("{command}\n{}", mark_of_environment(app)).into_bytes();
     for name in &app.install_when_changed {
         all.push(0);
         // An app doesn't need to have all of them.

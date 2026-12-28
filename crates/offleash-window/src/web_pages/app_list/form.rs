@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, IntoElement,
     ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, rems,
@@ -15,6 +15,7 @@ use offleash_core::web_apps::FoundBrowser;
 use offleash_core::web_apps::setup::{SetupProblem, WrittenApp};
 use rust_i18n::t;
 
+use crate::browser_choice::show_browser_choice;
 use crate::web_pages::app_list::{AfterSaving, WebAppList};
 
 const LABEL_WIDTH_REMS: f32 = 13.;
@@ -123,6 +124,9 @@ pub(super) struct AppForm {
     /// As the settings write it. Empty for the same as the others.
     browser: String,
     problem: Option<SharedString>,
+    /// Before the user changed anything.
+    first: WrittenApp,
+    has_tried_to_cancel: bool,
 }
 
 impl AppForm {
@@ -152,14 +156,19 @@ impl AppForm {
         if let Some((_, input)) = empty.or(fields.first()) {
             input.focus_handle(cx).focus(window, cx);
         }
-        Self {
+        let mut form = Self {
             replaced: replaced.map(|app| (app.repository.clone(), app.folder.clone())),
             proposal,
             fields: fields.into(),
             environment,
             browser: written.browser,
             problem: None,
-        }
+            first: WrittenApp::default(),
+            has_tried_to_cancel: false,
+        };
+        // A field can show a text in another way than it got it.
+        form.first = form.written(cx);
+        form
     }
 
     pub(super) fn written(&self, cx: &App) -> WrittenApp {
@@ -177,7 +186,19 @@ impl AppForm {
     /// A new one that the user did not start with.
     pub(super) fn is_untouched(&self, cx: &App) -> bool {
         let is_new = self.replaced.is_none() && self.proposal.is_none();
-        is_new && self.written(cx).start.is_empty()
+        is_new && !self.has_changes(cx)
+    }
+
+    /// Whether the user would lose something without it.
+    pub(super) fn has_changes(&self, cx: &App) -> bool {
+        self.written(cx) != self.first
+    }
+
+    /// The first time it only warns, when there is something to lose.
+    pub(super) fn try_to_cancel(&mut self, cx: &App) -> bool {
+        let may_cancel = self.has_tried_to_cancel || !self.has_changes(cx);
+        self.has_tried_to_cancel = true;
+        may_cancel
     }
 
     pub(super) fn tell(&mut self, problem: SharedString) {
@@ -219,8 +240,16 @@ impl AppForm {
             cx,
         );
         let browser = (browsers.len() > 1).then(|| {
-            let choice = self.show_browsers(browsers, cx).into_any_element();
-            show_row(t!("web_apps.browser").to_string(), choice, cx)
+            let any = t!("web_apps.any_browser").to_string();
+            let choose = cx.listener(|list: &mut WebAppList, browser: &String, _, cx| {
+                if let Some(form) = &mut list.form {
+                    form.browser.clone_from(browser);
+                    cx.notify();
+                }
+            });
+            let choice = show_browser_choice("app ", browsers, &self.browser, any, choose);
+            let name = t!("web_apps.browser").to_string();
+            show_row(name, choice.into_any_element(), cx)
         });
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
@@ -236,37 +265,38 @@ impl AppForm {
             .children(after.into_iter().map(|(row, _)| row))
             .children(browser)
             .children(problem)
-            .child(show_ways_out(cx))
+            .child(self.show_ways_out(cx))
     }
 
-    fn show_browsers(
-        &self,
-        browsers: &[FoundBrowser],
-        cx: &Context<WebAppList>,
-    ) -> impl IntoElement + use<> {
-        let written: Vec<_> = browsers.iter().map(|one| one.written.clone()).collect();
-        let is_known = written.contains(&self.browser);
-        let any = Button::new("app any browser").label(t!("web_apps.any_browser").to_string());
-        let buttons = browsers.iter().map(|browser| {
-            let button = Button::new(SharedString::from(format!("app browser {}", browser.name)));
-            let button = button.label(browser.name.clone());
-            button.selected(browser.written == self.browser)
-        });
-        let choice = ButtonGroup::new("app browsers")
+    fn show_ways_out(&self, cx: &Context<WebAppList>) -> Div {
+        let save = |after: AfterSaving| {
+            cx.listener(move |list: &mut WebAppList, _, _, cx| list.save_form(after, cx))
+        };
+        let and_test = Button::new("save and test app")
+            .primary()
+            .small()
+            .label(t!("web_apps.save_and_test").to_string())
+            .on_click(save(AfterSaving::Test));
+        let only_save = Button::new("save app")
             .outline()
             .small()
-            .child(any.selected(!is_known))
-            .children(buttons)
-            .on_click(cx.listener(move |list, clicked: &Vec<usize>, _, cx| {
-                let (Some(place), Some(form)) = (clicked.first(), &mut list.form) else {
-                    return;
-                };
-                // The first button is for any of them.
-                let browser = place.checked_sub(1).map(|place| written[place].clone());
-                form.browser = browser.unwrap_or_default();
-                cx.notify();
-            }));
-        div().flex().child(choice)
+            .label(t!("web_apps.save").to_string())
+            .on_click(save(AfterSaving::Nothing));
+        let cancel = Button::new("close app form").small();
+        let cancel = if self.has_tried_to_cancel {
+            cancel
+                .danger()
+                .label(t!("web_apps.surely_cancel").to_string())
+        } else {
+            cancel.ghost().label(t!("web_apps.cancel").to_string())
+        };
+        let cancel = cancel.on_click(cx.listener(|list, _, _, cx| list.close_form(cx)));
+        div()
+            .flex()
+            .gap_2()
+            .child(and_test)
+            .child(only_save)
+            .child(cancel)
     }
 }
 
@@ -279,33 +309,6 @@ fn show_row(name: String, field: AnyElement, cx: &App) -> Div {
         .child(name);
     let field = div().flex_1().min_w_0().child(field);
     div().flex().gap_3().child(name).child(field)
-}
-
-fn show_ways_out(cx: &Context<WebAppList>) -> Div {
-    let save = |after: AfterSaving| {
-        cx.listener(move |list: &mut WebAppList, _, _, cx| list.save_form(after, cx))
-    };
-    let and_test = Button::new("save and test app")
-        .primary()
-        .small()
-        .label(t!("web_apps.save_and_test").to_string())
-        .on_click(save(AfterSaving::Test));
-    let only_save = Button::new("save app")
-        .outline()
-        .small()
-        .label(t!("web_apps.save").to_string())
-        .on_click(save(AfterSaving::Nothing));
-    let cancel = Button::new("close app form")
-        .ghost()
-        .small()
-        .label(t!("web_apps.cancel").to_string())
-        .on_click(cx.listener(|list, _, _, cx| list.close_form(cx)));
-    div()
-        .flex()
-        .gap_2()
-        .child(and_test)
-        .child(only_save)
-        .child(cancel)
 }
 
 impl WebAppList {

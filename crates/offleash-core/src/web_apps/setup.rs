@@ -38,7 +38,7 @@ pub struct WrittenApp {
     pub build_when_changed: String,
     pub built_folders: String,
     pub start: String,
-    /// `NAME=value` on each line.
+    /// `NAME=value` on each line. A value with several lines is between double quotes.
     pub environment: String,
     pub address: String,
     pub pages: String,
@@ -48,7 +48,7 @@ pub struct WrittenApp {
 impl From<&WebApp> for WrittenApp {
     fn from(app: &WebApp) -> Self {
         let environment = app.environment.iter();
-        let environment = environment.map(|(name, value)| format!("{name}={value}"));
+        let environment = environment.map(|(name, value)| format!("{name}={}", write_value(value)));
         Self {
             repository: app.repository.display().to_string(),
             folder: app.folder.clone(),
@@ -69,17 +69,6 @@ impl From<&WebApp> for WrittenApp {
 impl WrittenApp {
     /// The first page is `/` when none is given.
     pub fn read(&self) -> Result<WebApp, SetupProblem> {
-        let mut environment = BTreeMap::new();
-        for line in self.environment.lines().map(str::trim) {
-            if line.is_empty() {
-                continue;
-            }
-            let (name, value) = line
-                .split_once('=')
-                .filter(|(name, _)| !name.trim().is_empty())
-                .ok_or_else(|| SetupProblem::NoValue(line.to_owned()))?;
-            environment.insert(name.trim().to_owned(), value.trim().to_owned());
-        }
         let mut pages = read_list(&self.pages);
         if pages.is_empty() {
             pages.push("/".to_owned());
@@ -94,7 +83,7 @@ impl WrittenApp {
             build_when_changed: read_list(&self.build_when_changed),
             built_folders: read_list(&self.built_folders),
             start: read_command(&self.start)?,
-            environment,
+            environment: read_environment(&self.environment)?,
             address: self.address.trim().trim_end_matches('/').to_owned(),
             pages,
             browser: self.browser.clone(),
@@ -141,6 +130,67 @@ pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
     make_file_patterns(&app.build_when_changed)
         .map(drop)
         .map_err(|error| SetupProblem::Pattern(error.to_string()))
+}
+
+fn read_environment(text: &str) -> Result<BTreeMap<String, String>, SetupProblem> {
+    let mut environment = BTreeMap::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (line, after) = split_line(rest);
+        if line.trim().is_empty() {
+            rest = after;
+            continue;
+        }
+        let no_value = || SetupProblem::NoValue(line.trim().to_owned());
+        let (name, value) = line.split_once('=').ok_or_else(no_value)?;
+        if name.trim().is_empty() {
+            return Err(no_value());
+        }
+        let is_quoted = value.trim_start().starts_with('"');
+        let (value, after) = if is_quoted {
+            // The rest of it can be on the next lines.
+            let quoted = rest[name.len() + 1..].trim_start();
+            let (value, after) = read_quoted(quoted)
+                .ok_or_else(|| SetupProblem::OpenQuote(line.trim().to_owned()))?;
+            let (more, after) = split_line(after);
+            if !more.trim().is_empty() {
+                return Err(no_value());
+            }
+            (value, after)
+        } else {
+            (value.trim().to_owned(), after)
+        };
+        environment.insert(name.trim().to_owned(), value);
+        rest = after;
+    }
+    Ok(environment)
+}
+
+fn split_line(text: &str) -> (&str, &str) {
+    text.split_once('\n').unwrap_or((text, ""))
+}
+
+/// What is between the quotes, and what comes after them. Null when they are not closed.
+fn read_quoted(text: &str) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut letters = text.strip_prefix('"')?.chars();
+    loop {
+        match letters.next()? {
+            '"' => return Some((value, letters.as_str())),
+            '\\' if letters.as_str().starts_with(['"', '\\']) => value.extend(letters.next()),
+            letter => value.push(letter),
+        }
+    }
+}
+
+/// Only with quotes when it would be read as something else without them.
+fn write_value(value: &str) -> String {
+    let is_plain = value.trim() == value && !value.contains('\n') && !value.starts_with('"');
+    if is_plain {
+        return value.to_owned();
+    }
+    let value = value.replace('\\', r"\\").replace('"', r#"\""#);
+    format!("\"{value}\"")
 }
 
 /// Separated by commas or lines. A comma between braces is a part of a pattern, such as `{web,shared}/**`.
@@ -231,6 +281,30 @@ mod tests {
     }
 
     #[test]
+    fn a_value_stays_as_it_is() {
+        let repository = TempDir::new().unwrap();
+        let mut app = written(&repository).read().unwrap();
+        for value in [
+            "-----BEGIN\nabc=\n\nEND=",
+            " spaces around ",
+            "\"quoted\"",
+            "--a=\"b c\"",
+            r"C:\new\",
+            "two\nlines with \\ and \"",
+            "",
+        ] {
+            app.environment.insert("KEY".to_owned(), value.to_owned());
+            assert_eq!(WrittenApp::from(&app).read().unwrap(), app, "{value}");
+        }
+
+        let mut typed = written(&repository);
+        typed.environment = "A = \"C:\\my dir\\file\nlast\"\nB=2".to_owned();
+        let environment = typed.read().unwrap().environment;
+        assert_eq!(environment["A"], "C:\\my dir\\file\nlast");
+        assert_eq!(environment["B"], "2");
+    }
+
+    #[test]
     fn a_mistake_is_told_before_anything_runs() {
         let repository = TempDir::new().unwrap();
         let problem_with = |change: fn(&mut WrittenApp)| {
@@ -252,6 +326,10 @@ mod tests {
         assert_eq!(open, SetupProblem::OpenQuote("sh -c 'yarn".to_owned()));
         let no_value = problem_with(|app| app.environment = "KEY".to_owned());
         assert_eq!(no_value, SetupProblem::NoValue("KEY".to_owned()));
+        let open = problem_with(|app| app.environment = "KEY=\"a\nB=2".to_owned());
+        assert_eq!(open, SetupProblem::OpenQuote("KEY=\"a".to_owned()));
+        let more = problem_with(|app| app.environment = "KEY=\"a\" b".to_owned());
+        assert_eq!(more, SetupProblem::NoValue("KEY=\"a\" b".to_owned()));
     }
 
     #[test]

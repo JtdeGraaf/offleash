@@ -7,13 +7,13 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{Context, Div, Entity, ParentElement as _, Styled as _, Window, div, rems};
 use offleash_core::page_requests::PageRequests;
 use offleash_core::settings::WebApp;
-use offleash_core::web_apps::setup::{WrittenApp, with_own_values, write_command};
+use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values, write_command};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::web_pages::app_list::form::AppForm;
 use crate::web_pages::app_list::{
-    AfterSaving, ListedApps, Test, TestEnded, WebAppList, name_of, place_of,
+    AfterSaving, Proposed, Test, TestEnded, ToSave, WebAppList, name_of, place_of,
 };
 use crate::web_pages::following::Following;
 use crate::web_pages::using::agents::TestEnd;
@@ -77,6 +77,7 @@ impl WebAppList {
     ) -> Option<(Option<Entity<Following>>, Option<TestEnd>)> {
         Some(match self.tests.get(self.last_tested.as_ref()?)? {
             Test::Busy(following) => (Some(following.clone()), None),
+            Test::Question(..) => (None, Some(TestEnd::NeedsYes)),
             Test::Works(problem) => (None, Some(TestEnd::Works(problem.clone()))),
             Test::Failed(reason, following) => {
                 let failed = TestEnd::Failed(reason.to_string());
@@ -85,19 +86,33 @@ impl WebAppList {
         })
     }
 
+    fn proposals(&self) -> &[Proposed] {
+        self.read.as_ref().map_or(&[], |read| &read.proposals)
+    }
+
+    /// Null when the proposal is for a new app.
     fn own_app_of(&self, proposal: &WebApp) -> Option<&WebApp> {
-        let mut apps = self.apps();
-        apps.find(|app| place_of(app) == place_of(proposal))
+        let mut proposals = self.proposals().iter();
+        proposals.find(|one| one.app == *proposal)?.own.as_ref()
     }
 
     /// Exactly as the user sees it.
     fn save_proposal(&self, proposal: WebApp, after: AfterSaving, cx: &mut Context<Self>) {
         let own = self.own_app_of(&proposal);
-        let written = WrittenApp::from(&with_own_values(proposal.clone(), own));
-        self.save(written, own.map(place_of), Some(proposal), after, cx);
+        let app = with_own_values(proposal.clone(), own);
+        let to_save = ToSave {
+            replaced: own.map(place_of),
+            proposal: Some(proposal),
+            is_from_form: false,
+            after,
+        };
+        self.save(move || check(&app).map(|()| app), to_save, cx);
     }
 
     fn edit_proposal(&mut self, proposal: WebApp, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_open_form(cx) {
+            return;
+        }
         let own = self.own_app_of(&proposal).cloned();
         let written = WrittenApp::from(&with_own_values(proposal.clone(), own.as_ref()));
         let form = AppForm::new(written, own.as_ref(), Some(proposal), window, cx);
@@ -106,7 +121,9 @@ impl WebAppList {
     }
 
     fn decline(&mut self, proposal: WebApp, cx: &mut Context<Self>) {
-        self.proposals.retain(|one| *one != proposal);
+        if let Some(read) = &mut self.read {
+            read.proposals.retain(|one| one.app != proposal);
+        }
         let is_open = |form: &AppForm| form.proposal.as_ref() == Some(&proposal);
         if self.form.as_ref().is_some_and(is_open) {
             self.form = None;
@@ -117,21 +134,18 @@ impl WebAppList {
     }
 
     pub(super) fn show_proposals(&self, cx: &Context<Self>) -> Vec<Div> {
-        let is_listed = |app: &&WebApp| match &self.listed {
-            ListedApps::All => true,
-            ListedApps::Of { repository, .. } => app.repository == *repository,
-        };
         // One that the user changes is in the form.
         let form = self.form.as_ref();
         let edited = form.and_then(|form| form.proposal.as_ref());
-        let shown = self.proposals.iter().filter(is_listed).enumerate();
+        let shown = self.proposals().iter().enumerate();
         shown
-            .filter(|(_, proposal)| Some(*proposal) != edited)
+            .filter(|(_, proposal)| Some(&proposal.app) != edited)
             .map(|(number, proposal)| self.show_proposal(number, proposal, cx))
             .collect()
     }
 
-    fn show_proposal(&self, number: usize, proposal: &WebApp, cx: &Context<Self>) -> Div {
+    fn show_proposal(&self, number: usize, proposed: &Proposed, cx: &Context<Self>) -> Div {
+        let Proposed { app: proposal, own } = proposed;
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
         let rows = what_runs(proposal).into_iter().map(|(name, text)| {
@@ -144,7 +158,7 @@ impl WebAppList {
                 .child(name.text_color(quiet))
                 .child(text)
         });
-        let changes = self.own_app_of(proposal).map(|_| {
+        let changes = own.as_ref().map(|_| {
             let text = div().text_color(theme.warning).whitespace_normal();
             text.child(t!("web_apps.proposed_changes").to_string())
         });

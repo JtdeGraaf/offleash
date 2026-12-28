@@ -72,6 +72,24 @@ pub(super) fn tell_problem(problem: &PageProblem) -> String {
     .to_string()
 }
 
+/// Everything that runs after a yes.
+pub(super) fn commands_of(app: &WebApp) -> String {
+    let commands = [&app.install, &app.build, &app.start];
+    let commands = commands.map(|command| write_command(command));
+    let commands = commands.into_iter().filter(|command| !command.is_empty());
+    commands.collect::<Vec<_>>().join(" · ")
+}
+
+/// What the user says yes to in a review.
+pub(super) fn tell_question(app: &WebApp, trust: Trust) -> String {
+    let commands = commands_of(app);
+    match trust {
+        Trust::WorkOfOthers => t!("pages.work_of_others", commands = commands),
+        Trust::NotGiven | Trust::Given => t!("pages.not_trusted", commands = commands),
+    }
+    .to_string()
+}
+
 /// One line when it was the same before.
 fn tell_problems(problems: &Sides<Option<PageProblem>>) -> Vec<String> {
     let before = problems.before.as_ref().map(tell_problem);
@@ -100,7 +118,7 @@ impl WebPages {
                 let back = back.icon(IconName::ChevronLeft);
                 let back = back.label(t!("pages.title").to_string());
                 let back = back.on_click(cx.listener(|pages, _, _, cx| {
-                    pages.setting_up = None;
+                    pages.leave_setup(cx);
                     cx.notify();
                 }));
                 div().flex().px_4().pt_2().child(back)
@@ -232,20 +250,13 @@ impl WebPages {
                 div().flex().flex_col().gap_1().children(pages)
             }
             Shown::Question(trust) => {
-                let commands = [&app.install, &app.build, &app.start];
-                let commands = commands.map(|command| write_command(command));
-                let commands = commands.into_iter().filter(|command| !command.is_empty());
-                let commands = commands.collect::<Vec<_>>().join(" · ");
-                let text = match trust {
-                    Trust::WorkOfOthers => t!("pages.work_of_others", commands = commands),
-                    Trust::NotGiven | Trust::Given => t!("pages.not_trusted", commands = commands),
-                };
+                let text = tell_question(app, *trust);
                 let no = cx.listener(|pages, _, _, cx| {
                     pages.shown = Shown::Nothing;
                     pages.wanted_after_yes = None;
                     cx.notify();
                 });
-                show_choices(&self.programs, "pages", text.to_string(), *trust, no)
+                show_choices(&self.programs, "pages", text, *trust, no)
             }
             Shown::Problem(reason) => div()
                 .text_color(cx.theme().danger)

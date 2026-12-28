@@ -403,7 +403,7 @@ rendering:
   work_of_others:
     en: "Others worked on this code. %{program} opens this file on your PC to make a picture, and that can run their code. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
   only_now:
-    en: "Yes, in this review"
+    en: "Yes, for now"
   always:
     en: "Yes, always in this repository"
   no:
@@ -1004,6 +1004,12 @@ web_apps:
     en: "Failed"
   test:
     en: "Test"
+  asks:
+    en: "Needs your yes"
+  not_trusted:
+    en: "This runs on your PC: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes for now counts while this list is open."
+  work_of_others:
+    en: "Others worked on this app. This runs on your PC: %{commands}. Bad code can harm your PC, so read it first. A yes only counts while this list is open."
   test_hint:
     en: "Runs its commands on your PC: installs, builds and starts the app, and opens its first page"
   edit:
@@ -1049,7 +1055,7 @@ web_apps:
   environment:
     en: "Environment"
   environment_example:
-    en: "NAME=value on each line. These stay on this PC, and agents never see the values"
+    en: "NAME=value on each line, with double quotes around a value of more lines. These stay on this PC, and agents never see the values"
   address:
     en: "Address"
   address_example:
@@ -1070,6 +1076,10 @@ web_apps:
     en: "Save and test"
   cancel:
     en: "Cancel"
+  surely_cancel:
+    en: "Really throw away"
+  unsaved:
+    en: "Save or cancel what you filled in below first"
   no_repository:
     en: "This is not a folder on this PC: %{folder}"
   no_start:
