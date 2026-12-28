@@ -13,11 +13,9 @@ use offleash_core::web_apps::elements::{Gesture, Target};
 use offleash_core::web_apps::live::Input;
 use rust_i18n::t;
 
+use crate::side_by_side::{RING_OPACITY, show_ring};
 use crate::web_pages::live_page::{Did, News, ShownPage};
 
-/// Around the tip, in pixels of the screen. It stands out on light and dark pages.
-const RING: f32 = 30.;
-const RING_OPACITY: f32 = 0.25;
 const OUTLINE_OPACITY: f32 = 0.15;
 const PRESSED_OPACITY: f32 = 0.6;
 
@@ -196,15 +194,7 @@ impl ShownPage {
         } else {
             RING_OPACITY
         };
-        let ring = div()
-            .absolute()
-            .left(px(-RING / 2.))
-            .top(px(-RING / 2.))
-            .size(px(RING))
-            .rounded_full()
-            .border_2()
-            .border_color(color)
-            .bg(color.opacity(opacity));
+        let ring = show_ring(color, opacity);
         let lost = pointer.is_lost.then(|| {
             div()
                 .absolute()

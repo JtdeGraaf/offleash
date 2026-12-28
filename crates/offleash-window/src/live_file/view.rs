@@ -1,0 +1,257 @@
+//! How both versions of a file look while the user tries them.
+
+use std::mem::take;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
+use gpui_kit::{
+    AnyElement, Context, CursorStyle, Div, InteractiveElement as _, IntoElement, MouseButton,
+    ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, assets, canvas, div, img, prelude::FluentBuilder as _,
+    px, rems,
+};
+use offleash_core::comments::Side;
+use offleash_core::trust::Trust;
+use rust_i18n::t;
+
+use crate::live_file::input::KEY_CONTEXT;
+use crate::live_file::{Closed, LiveFileView, State};
+use crate::other_programs::show_choices;
+use crate::side_by_side::{RING_OPACITY, show_ring};
+
+const PRESSED_OPACITY: f32 = 0.6;
+const LOG_HEIGHT_REMS: f32 = 12.;
+
+impl LiveFileView {
+    fn show_bar(&self, cx: &Context<Self>) -> Div {
+        let pause = if self.is_paused {
+            t!("live_file.go_on")
+        } else {
+            t!("live_file.pause")
+        };
+        let is_paused = self.is_paused;
+        let pause = Button::new("pause")
+            .outline()
+            .small()
+            .label(pause.to_string())
+            .on_click(cx.listener(move |view, _, _, cx| view.pause(!is_paused, cx)));
+        let again = Button::new("start again")
+            .ghost()
+            .small()
+            .icon(assets::IconName::RotateCw)
+            .label(t!("live_file.again").to_string())
+            .tooltip(t!("live_file.again_with").to_string())
+            .on_click(cx.listener(|view, _, _, cx| view.open(cx)));
+        let is_picking = self.is_picking;
+        let comment = if is_picking {
+            t!("pages.pick")
+        } else {
+            t!("pages.comment")
+        };
+        let comment = Button::new("comment on what is there")
+            .ghost()
+            .small()
+            .icon(assets::IconName::MessageSquareText)
+            .label(comment.to_string())
+            .selected(is_picking)
+            .on_click(cx.listener(move |view, _, _, cx| view.pick(!is_picking, cx)));
+        let has_logs = self.reading_logs.is_some();
+        let logs = Button::new("show logs")
+            .ghost()
+            .small()
+            .label(t!("live_file.log").to_string())
+            .selected(has_logs)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.wants_focus = true;
+                view.show_logs(!has_logs, cx);
+            }));
+        let bar = div().flex().flex_none().items_center().gap_2();
+        bar.child(pause).child(again).child(comment).child(logs)
+    }
+
+    fn show_version(&self, side: Side, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let version = self.version(side);
+        let title = match side {
+            Side::Old => t!("preview.before"),
+            Side::New => t!("preview.now"),
+        };
+        let stopped = version.why_stopped.as_ref().map(|reason| {
+            let text = t!("live_file.stopped", reason = reason).to_string();
+            let line = div().text_color(theme.danger).whitespace_normal();
+            line.child(text)
+        });
+        let log = version.log.as_ref().map(|log| {
+            div()
+                .id(name_of(side, "log"))
+                .flex_none()
+                .h(rems(LOG_HEIGHT_REMS))
+                .p_2()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.sidebar)
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .overflow_y_scroll()
+                .track_scroll(&version.log_scroll)
+                .whitespace_normal()
+                .child(log.clone())
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child(title.to_string()),
+            )
+            .children(stopped)
+            .child(self.show_picture(side, cx))
+            .children(log)
+    }
+
+    fn show_picture(&self, side: Side, cx: &Context<Self>) -> AnyElement {
+        let version = self.version(side);
+        let picture = version.picture.clone();
+        let is_missing = picture.is_none() && version.why_stopped.is_none();
+        // Both versions send their first picture together.
+        let has_other = self.before.picture.is_some() || self.now.picture.is_some();
+        let missing = (is_missing && has_other).then(|| {
+            let text = t!("pages.picture_missing").to_string();
+            div().p_2().child(text)
+        });
+        let view = cx.entity();
+        let place = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, cx| {
+                view.update(cx, |view, _| view.version_mut(side).bounds = bounds);
+            },
+        );
+        let picture =
+            picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain));
+        div()
+            .id(name_of(side, "picture"))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .when(self.is_picking, |shown| {
+                shown.cursor(CursorStyle::Crosshair)
+            })
+            .on_any_mouse_down(cx.listener(move |view, event, window, cx| {
+                view.press(side, event, window, cx);
+            }))
+            .map(|shown| {
+                let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+                buttons.into_iter().fold(shown, |shown, button| {
+                    shown
+                        .on_mouse_up(
+                            button,
+                            cx.listener(move |view, event, _, cx| view.release(side, event, cx)),
+                        )
+                        .on_mouse_up_out(
+                            button,
+                            cx.listener(move |view, event, _, cx| {
+                                // Else the other version would hear it as well.
+                                if view.pointer.is_some_and(|(at, _)| at == side) {
+                                    view.release(side, event, cx);
+                                }
+                            }),
+                        )
+                })
+            })
+            .on_mouse_move(cx.listener(move |view, event, _, cx| view.move_to(side, event, cx)))
+            .on_scroll(cx.listener(move |view, event, window, cx| {
+                view.scroll(side, event, window, cx);
+            }))
+            .on_hover(cx.listener(|view, is_over: &bool, _, cx| {
+                if !is_over && !view.is_button_down() {
+                    view.pointer = None;
+                    cx.notify();
+                }
+            }))
+            .children(picture)
+            .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
+            .children(missing)
+            .children(self.show_pointer(side, cx))
+            .into_any_element()
+    }
+
+    /// Where the mouse is in the other version.
+    fn show_pointer(&self, side: Side, cx: &Context<Self>) -> Option<Div> {
+        let (_, spot) = self.pointer.filter(|(at, _)| *at != side)?;
+        let position = self.version(side).position_of(spot)?;
+        let opacity = if self.is_button_down() {
+            PRESSED_OPACITY
+        } else {
+            RING_OPACITY
+        };
+        let ring = show_ring(cx.theme().primary, opacity);
+        let place = div().absolute().left(position.x).top(position.y);
+        Some(place.child(ring))
+    }
+
+    fn show_question(&self, trust: Trust, cx: &Context<Self>) -> Div {
+        let text = match trust {
+            Trust::WorkOfOthers => t!("live_file.work_of_others"),
+            Trust::NotGiven | Trust::Given => t!("live_file.not_trusted"),
+        };
+        let no = cx.listener(|_, _, _, cx| cx.emit(Closed));
+        show_choices(&self.programs, "try", text.to_string(), trust, no)
+    }
+}
+
+fn name_of(side: Side, part: &str) -> SharedString {
+    let version = match side {
+        Side::Old => "before",
+        Side::New => "now",
+    };
+    format!("live {part} {version}").into()
+}
+
+impl Render for LiveFileView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.steps_unseen = 0;
+        if take(&mut self.wants_focus) {
+            self.focus.focus(window, cx);
+        }
+        if !(self.focus.is_focused(window) && window.is_window_active()) {
+            self.let_go();
+        }
+        if let Some(text) = self.wants_comment.take() {
+            cx.defer_in(window, move |view, window, cx| {
+                (view.on_comment)(text, window, cx);
+            });
+        }
+        let all = div().flex().flex_col().size_full().gap_2();
+        match &self.state {
+            State::Opening { following, .. } => all
+                .child(t!("live_file.opening").to_string())
+                .child(following.clone())
+                .into_any_element(),
+            State::Question(trust) => all.child(self.show_question(*trust, cx)).into_any_element(),
+            State::Problem(reason) => all
+                .child(div().text_color(cx.theme().danger).child(reason.clone()))
+                .into_any_element(),
+            State::Open { .. } => {
+                let sides = [Side::Old, Side::New].map(|side| self.show_version(side, cx));
+                let sides = div().flex().flex_1().min_h_0().gap_4().children(sides);
+                all.key_context(KEY_CONTEXT)
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::press_key))
+                    .on_key_up(cx.listener(Self::release_key))
+                    .on_modifiers_changed(cx.listener(Self::change_modifiers))
+                    .child(self.show_bar(cx))
+                    .child(sides)
+                    .into_any_element()
+            }
+        }
+    }
+}

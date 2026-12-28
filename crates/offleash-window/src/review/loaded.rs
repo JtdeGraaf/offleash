@@ -32,7 +32,7 @@ use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
-use crate::rendering::{Enlarged, RenderedFiles};
+use crate::rendering::{Enlarged, RenderedFiles, Tried};
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
@@ -237,6 +237,10 @@ impl LoadedReview {
         cx.observe(&rendered, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&rendered, |review, _, Enlarged(path), cx| {
             review.enlarge(LargePicture::Rendering(path.clone()), cx);
+        })
+        .detach();
+        cx.subscribe(&rendered, |review, _, Tried(view), cx| {
+            review.try_file(view, cx)
         })
         .detach();
         (programs, rendered)

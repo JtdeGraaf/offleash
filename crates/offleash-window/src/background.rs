@@ -1,6 +1,7 @@
 //! Keeps slow work away from the thread that draws the window.
 
 use std::future::{Future, pending};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Sender, bounded, unbounded};
@@ -17,6 +18,34 @@ pub fn run_in_background<T: Send + 'static>(
 ) -> Task<T> {
     #[expect(clippy::disallowed_methods, reason = "this is what to use instead")]
     cx.background_spawn(async move { run_slow_work(work) })
+}
+
+/// How much the stores still have to do.
+static WORK_LEFT: Mutex<usize> = Mutex::new(0);
+static WORK_DONE: Condvar = Condvar::new();
+
+/// Counts one piece of work, until it is done or can't be done any more.
+struct CountedWork;
+
+impl CountedWork {
+    fn new() -> Self {
+        *WORK_LEFT.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Self
+    }
+}
+
+impl Drop for CountedWork {
+    fn drop(&mut self) {
+        *WORK_LEFT.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        WORK_DONE.notify_all();
+    }
+}
+
+/// The window library only waits for a moment when it stops. Stopping a game and deleting its copy takes longer.
+pub fn finish_last_work(longest: Duration) {
+    let left = WORK_LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+    // What is not done by then stays behind, and is deleted after a while.
+    drop(WORK_DONE.wait_timeout_while(left, longest, |left| *left > 0));
 }
 
 type Work<S> = Box<dyn FnOnce(&mut S) + Send>;
@@ -70,7 +99,9 @@ where
     W: FnOnce(&mut S) -> T + Send + 'static,
 {
     let (answer, answered) = bounded(1);
+    let counted = CountedWork::new();
     let work = move |store: &mut S| {
+        let _counted = counted;
         // Nobody has to wait for the answer.
         let _ = answer.try_send(work(store));
     };

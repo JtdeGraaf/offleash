@@ -414,6 +414,27 @@ rendering:
     en: Make it again
   same:
     en: Looks the same as before
+live_file:
+  try:
+    en: Try both versions
+  opening:
+    en: "Opening the file before and now. The first time takes longer."
+  pause:
+    en: Pause
+  go_on:
+    en: Go on
+  again:
+    en: Start again
+  again_with:
+    en: "Open both versions again, with the code as it is now"
+  log:
+    en: Log
+  stopped:
+    en: "This version stopped: %{reason}"
+  not_trusted:
+    en: "This runs code from the repository on your PC, as it was and as it is now. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+  work_of_others:
+    en: "Others worked on this code. This runs it on your PC, as it was and as it is now. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
 pages:
   again:
     en: "Make the pictures again"

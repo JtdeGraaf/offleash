@@ -12,11 +12,11 @@ use gpui_kit::{
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
-use offleash_core::running::progress::{Step, Working};
+use offleash_core::running::progress::{Sides, Step, Working};
 use offleash_core::settings::PageWidth;
 use offleash_core::web_apps::live::PageSize;
 use offleash_core::web_apps::shots::ShotPart;
-use offleash_core::web_apps::{AskedPage, LiveAnswer, Sides};
+use offleash_core::web_apps::{AskedPage, LiveAnswer};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;

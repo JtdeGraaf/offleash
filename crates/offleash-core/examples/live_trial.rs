@@ -10,8 +10,11 @@ use std::process::{Command, exit};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use offleash_core::live_programs::{Input, LiveProgram, Start, Step, step_together};
+use offleash_core::live_programs::{
+    Input, LiveProgram, Moment, MouseButton, Start, Step, step_together,
+};
 use offleash_core::platform::run_own_command;
+use offleash_core::running::RunningError;
 use offleash_core::running::progress::Working;
 use offleash_core::spot::Spot;
 
@@ -32,11 +35,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     for folder in folders {
         games.push(start(godot, Path::new(folder))?);
     }
-    step_together(&mut games, &Step::default())?;
+    step(&mut games, &Step::default())?;
     println!("started in {:?}", started.elapsed());
 
     let (button, field) = (Spot { x: 100., y: 55. }, Spot { x: 100., y: 90. });
-    let click = |at| [true, false].map(|is_down| Input::Button { at, is_down });
+    let click = |at| {
+        [true, false].map(|is_down| Input::Button {
+            at,
+            button: MouseButton::Left,
+            is_down,
+        })
+    };
     let key = |name: &str, text: &str, is_down| Input::Key {
         name: name.to_owned(),
         text: text.to_owned(),
@@ -51,41 +60,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     ];
     for inputs in steps {
         let point_at = Some(button);
-        step_together(&mut games, &Step { inputs, point_at })?;
+        step(&mut games, &Step { inputs, point_at })?;
         for _ in 0..30 {
-            step_together(&mut games, &Step::default())?;
+            step(&mut games, &Step::default())?;
         }
     }
 
     let playing = Instant::now();
     for _ in 0..STEPS {
-        step_together(&mut games, &Step::default())?;
+        step(&mut games, &Step::default())?;
     }
     println!("{:?} for a step of all", playing.elapsed() / STEPS);
     for at in [button, Spot { x: 700., y: 400. }] {
-        // What is under the mouse is known one step later.
-        let inputs = vec![Input::Move { to: at }];
-        step_together(
-            &mut games,
-            &Step {
-                inputs,
-                point_at: None,
-            },
-        )?;
-        let point_at = Some(at);
-        let found = step_together(
-            &mut games,
-            &Step {
-                inputs: Vec::new(),
-                point_at,
-            },
-        )?;
+        let pointing = Step {
+            inputs: Vec::new(),
+            point_at: Some(at),
+        };
+        let found = step(&mut games, &pointing)?;
         for (folder, moment) in folders.iter().zip(found) {
             println!("{folder}: {:?} at {at:?}", moment.pointed_at);
             fs::write(Path::new(folder).join("last.jpg"), moment.picture)?;
         }
     }
     Ok(())
+}
+
+fn step(games: &mut [LiveProgram], step: &Step) -> Result<Vec<Moment>, RunningError> {
+    step_together(games, step).into_iter().collect()
 }
 
 fn start(godot: &str, folder: &Path) -> Result<LiveProgram, Box<dyn Error>> {

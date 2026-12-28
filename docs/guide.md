@@ -49,6 +49,9 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - A Godot scene is shown with its scripts and autoloads, after a few frames. C# is built first, so the first picture takes
   longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
   scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.
+- **"Try both versions"** under the pictures of a Godot scene plays it, as it was and as it is now, next to each other. What you
+  do with the mouse and keys happens in both. You can pause, start again with the newest code, and see the log of each version.
+  To comment, click "Comment" and then what it is about; the name it has in the scene is filled in. There is no sound.
 - An HTML page gets no network.
 - With `isOn` you turn one off. You can also add your own program there. When it opens a window, set `opensWindow`, so that it
   doesn't take your keyboard on Windows.

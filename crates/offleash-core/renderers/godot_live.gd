@@ -6,6 +6,7 @@ extends Node
 const LONGEST_CONNECT = 5000
 const PICTURE_QUALITY = 0.85
 const FAR = 10000.0
+const BUTTONS = {"left": MOUSE_BUTTON_LEFT, "right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE}
 
 var line = StreamPeerTCP.new()
 var point_at = null
@@ -44,17 +45,21 @@ func take_step():
 	point_at = step.pointAt
 	for input in step.inputs:
 		do_input(input)
+	if point_at != null:
+		move_to(in_window(point_at))
+	# So what is under the mouse is known in this step already.
+	Input.flush_buffered_events()
 
 
 func do_input(input):
 	match input.kind:
 		"move":
-			move_to(as_spot(input.to))
+			move_to(in_window(input.to))
 		"button":
-			move_to(as_spot(input.at))
-			press_button(MOUSE_BUTTON_LEFT, input.isDown)
+			move_to(in_window(input.at))
+			press_button(BUTTONS[input.button], input.isDown)
 		"scroll":
-			move_to(as_spot(input.at))
+			move_to(in_window(input.at))
 			for one in [[input.down, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP], [input.right, MOUSE_BUTTON_WHEEL_RIGHT, MOUSE_BUTTON_WHEEL_LEFT]]:
 				if one[0] != 0:
 					press_button(one[1] if one[0] > 0 else one[2], true)
@@ -63,6 +68,10 @@ func do_input(input):
 			var key = InputEventKey.new()
 			key.keycode = OS.find_keycode_from_string(input.name)
 			key.physical_keycode = key.keycode
+			key.echo = input.isDown and Input.is_key_pressed(key.keycode)
+			key.shift_pressed = Input.is_key_pressed(KEY_SHIFT)
+			key.ctrl_pressed = Input.is_key_pressed(KEY_CTRL)
+			key.alt_pressed = Input.is_key_pressed(KEY_ALT)
 			key.unicode = input.text.unicode_at(0) if input.text else 0
 			key.pressed = input.isDown
 			Input.parse_input_event(key)
@@ -86,12 +95,19 @@ func press_button(button, is_down):
 	Input.parse_input_event(press)
 
 
-func as_spot(place):
-	return Vector2(place.x, place.y)
+# A game can draw smaller or larger than its window.
+func in_window(place):
+	var root = get_tree().root
+	return Vector2(place.x, place.y) * Vector2(root.size) / root.get_texture().get_size()
+
+
+func in_view(place):
+	var root = get_tree().root
+	return Vector2(place.x, place.y) * root.get_visible_rect().size / root.get_texture().get_size()
 
 
 func show_moment():
-	var found = null if point_at == null else find_under(as_spot(point_at))
+	var found = null if point_at == null else find_under(in_view(point_at))
 	say(JSON.stringify({"pointedAt": found}).to_utf8_buffer())
 	say(get_tree().root.get_texture().get_image().save_jpg_to_buffer(PICTURE_QUALITY))
 
@@ -107,6 +123,9 @@ func find_under(spot):
 	var control = root.gui_get_hovered_control()
 	if control:
 		return name_of(control)
+	var sprite = find_sprite(get_tree().current_scene, spot)
+	if sprite:
+		return name_of(sprite)
 	var camera = root.get_camera_3d()
 	if camera == null:
 		return null
@@ -121,6 +140,22 @@ func find_under(spot):
 			least = distance
 			closest = node
 	return name_of(closest) if closest else null
+
+
+# The last one is drawn over the others.
+func find_sprite(node, spot):
+	if node is CanvasItem and not node.visible:
+		return null
+	var children = node.get_children()
+	children.reverse()
+	for child in children:
+		var found = find_sprite(child, spot)
+		if found:
+			return found
+	if not (node is Node2D and node.has_method("get_rect")):
+		return null
+	var inside = node.get_global_transform_with_canvas().affine_inverse() * spot
+	return node if node.get_rect().has_point(inside) else null
 
 
 func name_of(node):

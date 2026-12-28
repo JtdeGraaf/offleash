@@ -52,7 +52,16 @@ pub struct LiveProgram {
     _family: Family,
 }
 
-/// What the user does with a program. Keys are named as in GPUI, such as `right` and `a`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// What the user does with a program. Places are in pixels of its picture. Keys are named as in GPUI, such as `right` and
+/// `a`, with `shift`, `ctrl` and `alt` as keys of their own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
@@ -65,6 +74,7 @@ pub enum Input {
     },
     Button {
         at: Spot,
+        button: MouseButton,
         is_down: bool,
     },
     /// How far, to the right and down.
@@ -184,16 +194,22 @@ impl LiveProgram {
     }
 }
 
-/// All of them do the same step at the same time.
-pub fn step_together(
-    programs: &mut [LiveProgram],
+/// All of them do the same step at the same time. One that fails doesn't stop the others.
+pub fn step_together<'a>(
+    programs: impl IntoIterator<Item = &'a mut LiveProgram>,
     step: &Step,
-) -> Result<Vec<Moment>, RunningError> {
+) -> Vec<Result<Moment, RunningError>> {
     let step = serde_json::to_string(step).expect("a step only has text and numbers");
-    for program in &mut *programs {
-        program.send(&step)?;
-    }
-    programs.iter_mut().map(LiveProgram::receive).collect()
+    let programs = programs.into_iter().map(|program| {
+        let sent = program.send(&step);
+        (program, sent)
+    });
+    // All of them are at work before the first one is waited for.
+    let programs: Vec<_> = programs.collect();
+    let moments = programs
+        .into_iter()
+        .map(|(program, sent)| sent.and_then(|()| program.receive()));
+    moments.collect()
 }
 
 /// Each `RandomState` starts from numbers of the system that nobody can guess.

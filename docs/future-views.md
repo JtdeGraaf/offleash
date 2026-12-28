@@ -15,7 +15,8 @@ Then each kind of program only adds how it starts and a short script. Issue: [#1
 
 ## Godot: play both versions
 
-A small script goes into the copy of the game, and the game itself stays as it is. Tried with Godot 4.6.2 and GDScript:
+Built: "Try both versions" under the pictures of a scene. A small script goes into the copy of the game, and the game itself
+stays as it is. Tried with Godot 4.6.2 and 4.7.2, with GDScript and C#:
 
 | Question | Result |
 | --- | --- |
@@ -25,7 +26,8 @@ A small script goes into the copy of the game, and the game itself stays as it i
 | Do both show the same moment? | Yes, when both take the same steps and start with the same seed. Only a blinking cursor differed |
 | Does it get in the way? | Not on a hidden desktop. A normal start takes the keyboard from the user |
 
-Not tried: a C# game, Linux, a gamepad, and games that make their own seed. Those will differ in what is random. Issues: [#133](https://github.com/JtdeGraaf/offleash/issues/133), and [#131](https://github.com/JtdeGraaf/offleash/issues/131) for the keyboard focus.
+Not tried: Linux, a gamepad, and games that hold on to the mouse. A game that makes its own seed, or uses the random numbers
+of .NET, differs in what is random. Issues: [#133](https://github.com/JtdeGraaf/offleash/issues/133), and [#131](https://github.com/JtdeGraaf/offleash/issues/131) for the keyboard focus.
 On Linux the window still opens as always: [#152](https://github.com/JtdeGraaf/offleash/issues/152).
 
 ## 3D models: turn both at once

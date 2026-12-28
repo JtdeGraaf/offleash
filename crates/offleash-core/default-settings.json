@@ -123,6 +123,26 @@
           "XDG_CACHE_HOME": "{emptyFolder}",
           "MSBUILDDISABLENODEREUSE": "1",
           "UseSharedCompilation": "false"
+        },
+        "live": {
+          "arguments": [
+            "--path",
+            ".",
+            "--windowed",
+            "--audio-driver",
+            "Dummy",
+            "--fixed-fps",
+            "{stepsPerSecond}",
+            "--disable-vsync",
+            "res://{fileInProject}"
+          ],
+          "addedFiles": [
+            { "from": "{work}/godot_live.gd", "to": "offleash_live.gd" },
+            { "from": "{work}/godot_live.cfg", "to": "override.cfg" }
+          ],
+          "stepsPerSecond": 60,
+          "longestStepSeconds": 10,
+          "shownLogLines": 12
         }
       },
       "Browser": {

@@ -269,7 +269,7 @@ impl LoadedReview {
                 .on_click(cx.listener(|review, _, window, cx| {
                     review.comments.update(cx, |comments, cx| {
                         let text = t!("overview.reviewed_everything").to_string();
-                        comments.start_with_text(text, window, cx);
+                        comments.start_with_text(None, text, window, cx);
                     });
                 }))
         });

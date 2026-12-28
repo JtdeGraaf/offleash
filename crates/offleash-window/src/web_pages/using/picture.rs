@@ -14,7 +14,7 @@ use gpui_kit::{
     ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     SharedString, Styled as _, Task, Window, assets, div, rems,
 };
-use offleash_core::web_apps::Sides;
+use offleash_core::running::progress::Sides;
 use offleash_core::web_apps::shots::{
     Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart, pictures_folder,
     save_picture, save_picture_for_agent,

@@ -5,15 +5,19 @@ use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, ClickEvent, Div, Image, ImageFormat, Img, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Window, div, img,
+    App, ClickEvent, Div, Hsla, Image, ImageFormat, Img, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, px,
 };
 use offleash_core::previews::{Picture, Rendered};
 use rust_i18n::t;
 
 /// How strong the background of a picture is. Both dark and light pictures stand out on it.
 const BACKGROUND_STRENGTH: f32 = 0.35;
+/// In pixels of the screen. It stands out on light and dark pictures.
+const RING: f32 = 30.;
+/// Of its inside, while no button is down.
+pub const RING_OPACITY: f32 = 0.25;
 
 pub struct Pictures {
     before: Option<Arc<Image>>,
@@ -76,6 +80,19 @@ pub fn show_side(title: String, picture: Div, cx: &App) -> Div {
         .gap_1()
         .child(title)
         .child(picture.flex_1().min_h_0())
+}
+
+/// Where the mouse is, or would be in the other version. Its middle is the spot itself.
+pub fn show_ring(color: Hsla, opacity: f32) -> Div {
+    div()
+        .absolute()
+        .left(px(-RING / 2.))
+        .top(px(-RING / 2.))
+        .size(px(RING))
+        .rounded_full()
+        .border_2()
+        .border_color(color)
+        .bg(color.opacity(opacity))
 }
 
 /// Makes a small picture one to click on. `id` tells it from the others.

@@ -1,5 +1,6 @@
-//! Shows how far a web app is, while the user waits for it.
+//! Shows how far the programs of both versions are, while the user waits for them.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::Button;
@@ -7,50 +8,40 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
 };
-use offleash_core::running::progress::{Step, Working};
-use offleash_core::settings::WebApp;
-use offleash_core::web_apps::{Followed, Sides, look_at};
+use offleash_core::running::progress::{Followed, Sides, Step, Working};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
 
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(300);
 
+/// Reads a log, so never on the thread that draws.
+type Look = dyn Fn() -> Sides<Option<Followed>> + Send + Sync;
+
 /// Of both versions, or of only the one that is worked on.
-pub(super) struct Following {
-    app: WebApp,
+pub struct Following {
+    look: Arc<Look>,
     working: Working,
     /// In order. What was done before is skipped.
     steps: Vec<Step>,
-    most_lines: usize,
     seen: Sides<Option<Followed>>,
     is_busy: bool,
     _looking: Task<()>,
 }
 
 impl Following {
-    /// `last` is what comes after starting the app.
-    pub(super) fn new(
+    /// `steps` are in order, and `look` tells which one each version is at.
+    pub fn new(
         working: Working,
-        app: &WebApp,
-        last: &[Step],
-        most_lines: usize,
+        steps: Vec<Step>,
+        look: impl Fn() -> Sides<Option<Followed>> + Send + Sync + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut steps = vec![Step::Copying];
-        steps.extend((!app.install.is_empty()).then_some(Step::Installing));
-        steps.extend((!app.build.is_empty()).then_some(Step::Building));
-        steps.push(Step::Starting);
-        steps.extend(last);
         let mut following = Self {
-            app: app.clone(),
+            look: Arc::new(look),
             working,
             steps,
-            most_lines,
-            seen: Sides {
-                before: None,
-                now: None,
-            },
+            seen: Sides::default(),
             is_busy: true,
             _looking: Task::ready(()),
         };
@@ -79,14 +70,13 @@ impl Following {
     }
 
     /// How far it is right now.
-    pub(super) fn look(&self, cx: &App) -> Task<Sides<Option<Followed>>> {
-        let (app, working) = (self.app.clone(), self.working.clone());
-        let most_lines = self.most_lines;
-        run_in_background(cx, move || look_at(&app, &working, most_lines))
+    pub fn look(&self, cx: &App) -> Task<Sides<Option<Followed>>> {
+        let look = self.look.clone();
+        run_in_background(cx, move || look())
     }
 
     /// The step that failed stays, with what was said last.
-    pub(super) fn finish(&mut self, cx: &mut Context<Self>) {
+    pub fn finish(&mut self, cx: &mut Context<Self>) {
         self.is_busy = false;
         self.keep_looking(cx);
     }

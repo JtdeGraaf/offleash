@@ -11,11 +11,11 @@ use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values, write_c
 use rust_i18n::t;
 
 use crate::background::run_in_background;
+use crate::following::Following;
 use crate::web_pages::app_list::form::AppForm;
 use crate::web_pages::app_list::{
     AfterSaving, Proposed, Test, TestEnded, ToSave, WebAppList, name_of, place_of,
 };
-use crate::web_pages::following::Following;
 use crate::web_pages::using::agents::TestEnd;
 
 const LABEL_WIDTH_REMS: f32 = 13.;
