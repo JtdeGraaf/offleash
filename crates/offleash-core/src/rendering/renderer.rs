@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
+use crate::platform::out_of_sight;
 use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
@@ -99,6 +100,10 @@ impl<'a> Renderer<'a> {
         let environment = &self.settings.environment;
         let mut command = make_command(&self.program, arguments, environment, &job.values);
         command.current_dir(&job.project);
+        if self.settings.opens_window {
+            command =
+                out_of_sight(command).map_err(|error| failed(self.name, &error.to_string()))?;
+        }
         run(
             self.name,
             command,

@@ -362,6 +362,9 @@ pub struct RendererSettings {
     #[serde(deserialize_with = "read_file_patterns")]
     pub files: GlobSet,
     pub copies: CopiedPart,
+    /// Its window then never comes on screen, and never takes the keyboard from the user. Linux can't do that yet.
+    #[serde(default)]
+    pub opens_window: bool,
     /// Files the program doesn't get, such as scripts.
     #[serde(deserialize_with = "read_file_patterns")]
     pub leave_out: GlobSet,

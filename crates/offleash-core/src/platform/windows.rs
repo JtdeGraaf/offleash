@@ -1,18 +1,24 @@
 use std::fs::File;
-use std::io::{self, PipeReader, PipeWriter, Seek as _, SeekFrom, Stdout, Write as _, pipe};
+use std::io::{
+    self, ErrorKind, PipeReader, PipeWriter, Seek as _, SeekFrom, Stdout, Write as _, pipe,
+};
 use std::os::windows::io::{AsHandle as _, AsRawHandle};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{self, Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::{env, thread};
 
 use win32job::{ExtendedLimitInfo, Job};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-use winsafe::co::{CLSCTX, CLSID, COINIT, HRESULT};
+use winsafe::co::{CLSCTX, CLSID, COINIT, CREATE, DESKTOP_RIGHTS, HRESULT, STARTF};
 use winsafe::prelude::*;
-use winsafe::{CoCreateInstance, CoInitializeEx, IPersistFile, IShellLink, IUnknown};
+use winsafe::{
+    CoCreateInstance, CoInitializeEx, CreateProcess, GetCommandLine, HDESK, HPIPE, IPersistFile,
+    IShellLink, IUnknown, STARTUPINFO, WString,
+};
 
+const OUT_OF_SIGHT: &str = "out-of-sight";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// In the folder for app data.
 pub(crate) const START_MENU_FOLDER: &str = "Microsoft/Windows/Start Menu/Programs";
@@ -156,6 +162,75 @@ pub fn check_screen() -> io::Result<()> {
 /// place in the taskbar.
 pub fn app_id(program: &Path) -> String {
     program.to_string_lossy().into_owned()
+}
+
+/// The same command, for a program that opens a window. That window is never on screen, and never takes the keyboard from
+/// the user. Only who starts a program can put it on another desktop, and Rust can't, so this program does it in between.
+pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
+    let mut between = Command::new(env::current_exe()?);
+    hide_console(&mut between);
+    between
+        .arg(OUT_OF_SIGHT)
+        .arg(command.get_program())
+        .args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => between.env(name, value),
+            None => between.env_remove(name),
+        };
+    }
+    if let Some(folder) = command.get_current_dir() {
+        between.current_dir(folder);
+    }
+    Ok(between)
+}
+
+/// A command that Offleash only gives to itself, and how it ended. Null when it is not one.
+pub fn run_own_command(name: &str) -> Option<io::Result<u32>> {
+    (name == OUT_OF_SIGHT).then(run_out_of_sight)
+}
+
+/// Runs the program after the command on a desktop that is never on screen. That is gone when nothing on it runs any more.
+fn run_out_of_sight() -> io::Result<u32> {
+    // As it was written, so nothing in it gets other quotes.
+    let own = GetCommandLine();
+    let (_, asked) = own
+        .split_once(&format!(" {OUT_OF_SIGHT} "))
+        .ok_or(ErrorKind::InvalidInput)?;
+    let name = format!("offleash-{}", process::id());
+    let _desktop = HDESK::CreateDesktop(&name, None, DESKTOP_RIGHTS::GENERIC_ALL, None)
+        .map_err(io::Error::other)?;
+
+    let mut name = WString::from_str(&name);
+    let mut start = STARTUPINFO::default();
+    start.set_lpDesktop(Some(&mut name));
+    start.dwFlags = STARTF::USESTDHANDLES;
+    start.hStdInput = as_pipe(&io::stdin());
+    start.hStdOutput = as_pipe(&io::stdout());
+    start.hStdError = as_pipe(&io::stderr());
+    let started = CreateProcess(
+        None,
+        Some(asked),
+        None,
+        None,
+        true,
+        CREATE::NO_WINDOW,
+        &[],
+        None,
+        &mut start,
+    );
+    let started = started.map_err(io::Error::other)?;
+    let process = &started.hProcess;
+    process
+        .WaitForSingleObject(None)
+        .map_err(io::Error::other)?;
+    process.GetExitCodeProcess().map_err(io::Error::other)
+}
+
+#[expect(unsafe_code, reason = "both libraries have a type of their own for it")]
+fn as_pipe(own: &impl AsRawHandle) -> HPIPE {
+    // Safe, because this only copies the number, and what the program got at its start stays open until it ends.
+    unsafe { HPIPE::from_ptr(own.as_raw_handle()) }
 }
 
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
