@@ -164,6 +164,23 @@ fn a_choice_in_a_group_keeps_the_rest_of_the_group() {
 }
 
 #[test]
+fn the_browser_that_the_user_chose_is_tried_first() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "rendering": { "longestSeconds": 9, "web": { "browsers": ["a", "b", "c"], "width": 900 } } }"#;
+    std::fs::write(folder.path().join("settings.json"), own).unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+
+    file.set_first_browser("b").unwrap();
+
+    let rendering = file.read().unwrap().rendering;
+    assert_eq!(rendering.web.browsers_in_order(), ["b", "a", "c"]);
+    assert_eq!((rendering.longest_seconds, rendering.web.width), (9, 900));
+    file.set_first_browser("").unwrap();
+    let web = file.read().unwrap().rendering.web;
+    assert_eq!(web.browsers_in_order(), ["a", "b", "c"]);
+}
+
+#[test]
 fn a_file_is_made_once_and_never_emptied() {
     let folder = TempDir::new().unwrap();
     let file = SettingsFile::in_folder(folder.path());

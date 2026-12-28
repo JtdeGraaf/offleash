@@ -1,6 +1,5 @@
 //! A page of a web app that the user can use. It runs in a browser that nobody sees, and its pictures are shown elsewhere.
 
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,8 +13,8 @@ use crate::running::failed;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::keys::Key;
 use crate::web_apps::pictures::read_error;
+use crate::web_apps::starting::{Start, Started};
 
-const LONGEST_START: Duration = Duration::from_secs(15);
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
@@ -88,32 +87,26 @@ pub struct Answerer {
 }
 
 impl LivePage {
-    /// `name` is what the user calls the browser. `listen` is called on another thread, and the next picture waits for it.
+    /// `listen` is called on another thread, and the next picture waits for it.
     pub fn open(
-        name: &str,
-        command: Command,
+        start: Start,
         address: &str,
         size: PageSize,
-        longest_answer: Duration,
         listen: Listener,
     ) -> Result<Self, RunningError> {
-        let started = Connection::start(command, longest_answer, follow(listen));
-        let (browser, running) = started.map_err(|error| failed(name, &error.to_string()))?;
-        // The first one is the page itself, see `follow`.
-        let pages = browser.ask(
-            None,
-            "Target.setDiscoverTargets",
-            json!({ "discover": true }),
-        );
-        pages.map_err(|reason| failed(name, &reason))?;
-        let session = find_page(&browser).map_err(|reason| failed(name, &reason))?;
+        let Started {
+            name,
+            browser,
+            session,
+            running,
+        } = start.open(follow(listen))?;
         let page = Self {
             browser,
             session,
             running,
         };
         page.show(address, size)
-            .map_err(|reason| failed(name, &reason))?;
+            .map_err(|reason| failed(&name, &reason))?;
         Ok(page)
     }
 
@@ -270,27 +263,6 @@ impl Answerer {
     }
 }
 
-/// The browser needs a moment before it has a page.
-pub(super) fn find_page(browser: &Connection) -> Result<String, String> {
-    let started = Instant::now();
-    loop {
-        let found = browser.ask(None, "Target.getTargets", json!({}))?;
-        let mut targets = found["targetInfos"].as_array().into_iter().flatten();
-        if let Some(page) = targets.find(|target| target["type"] == "page") {
-            let page = json!({ "targetId": page["targetId"], "flatten": true });
-            let attached = browser.ask(None, "Target.attachToTarget", page)?;
-            let session = attached["sessionId"].as_str();
-            return session
-                .map(str::to_owned)
-                .ok_or_else(|| "it has no page".to_owned());
-        }
-        if started.elapsed() > LONGEST_START {
-            return Err("it opened no page".to_owned());
-        }
-        thread::sleep(TIME_BETWEEN_TRIES);
-    }
-}
-
 fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
     let mut own_page = None;
     move |browser, event| {
@@ -392,6 +364,7 @@ mod tests {
     static ONE_TEST: Mutex<()> = Mutex::new(());
 
     /// A test can have more than one browser.
+    const LONGEST_START: Duration = Duration::from_secs(15);
     type Turn = Rc<MutexGuard<'static, ()>>;
 
     fn wait_for_turn() -> Turn {
@@ -463,15 +436,14 @@ mod tests {
             let (sender, events) = mpsc::channel();
             // The test can be over.
             let listen = Box::new(move |event| sender.send(event).unwrap_or_default());
-            let page = LivePage::open(
-                "browser",
+            let start = Start {
+                name: "browser".to_owned(),
                 command,
-                &address,
-                size(800., 600.),
-                LONGEST_START,
-                listen,
-            )
-            .unwrap();
+                log: profile.path().join("browser.log"),
+                longest_start: LONGEST_START,
+                longest_answer: LONGEST_START,
+            };
+            let page = LivePage::open(start, &address, size(800., 600.), listen).unwrap();
             let opened = Self {
                 page,
                 events,

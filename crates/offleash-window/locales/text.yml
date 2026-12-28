@@ -188,6 +188,12 @@ settings:
     en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
   take_back:
     en: Take back
+  browser:
+    en: Browser for web pages
+  browser_hint:
+    en: Shows the pages of web apps in reviews. The next one is used when it doesn't answer.
+  any_browser:
+    en: Automatic
   open_file:
     en: All settings
   open_file_hint:
@@ -479,6 +485,10 @@ pages:
     en: "Cancel"
   stopped:
     en: "This page stopped, such as because another review of this repository opened its pages. Go back to the review, and open the page again."
+  other_browser:
+    en: "%{wanted} did not answer, so this is %{used}. You may have to sign in again. %{wanted}: %{reason}"
+  try_again_with:
+    en: "Try %{browser} again"
   sign_in:
     en: "Sign in to the app…"
   signing_in:
@@ -796,6 +806,8 @@ review:
 error:
   no_renderer:
     en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
+  no_browser:
+    en: "%{program} did not answer: %{reason}. No other browser did either. The gear has a choice of browser."
   no_project:
     en: "There is no %{name} in a folder above this file."
   copy_too_large:

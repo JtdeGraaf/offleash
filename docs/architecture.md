@@ -171,6 +171,11 @@ in the window shows them: `pictures.rs` on the start page, and `using.rs` and `l
 - **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
+- `web_apps/starting.rs` starts the browser, and keeps what it says in a `.log` beside its profile, with its process and
+  how it stopped. A browser that stopped is noticed right away, not after the longest wait.
+- `web_apps/trying.rs` goes on with the next browser of the settings when one doesn't answer. Both versions always get the
+  same one, because two browsers draw a page differently. The window tells which one was skipped and why.
+- The settings of an app are read again each time its pages are made or opened (`web_pages/asked_app.rs`).
 - The pictures of a page are as sharp as the screen only when the browser starts with that sharpness. After another size it has
   to start sending pictures again.
 - **Pictures of pages** come from such a browser too, one for each version (`web_apps/pictures.rs`). The page gets a clock of

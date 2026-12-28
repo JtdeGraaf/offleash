@@ -2,16 +2,17 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::{
     Anchor, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
     div,
 };
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
+use offleash_core::web_apps::{FoundBrowser, find_browsers};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -22,6 +23,8 @@ use crate::setup::Setup;
 pub(super) struct Menu {
     /// Null until the menu is open.
     settings: Option<Settings>,
+    /// Those on this PC.
+    browsers: Vec<FoundBrowser>,
     /// Why they can't be read or saved.
     problem: Option<SharedString>,
 }
@@ -111,16 +114,22 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> Task<bool> {
         let file = self.settings.clone();
-        let changing = run_in_background(cx, move || change(&file).and_then(|()| file.read()));
+        let changing = run_in_background(cx, move || {
+            change(&file)?;
+            let settings = file.read()?;
+            let browsers = find_browsers(&settings.rendering.web);
+            Ok::<_, SettingsError>((settings, browsers))
+        });
         cx.spawn(async move |setup, cx| {
             let changed = changing.await;
             let is_changed = changed.is_ok();
             // The window can be closed in the meantime.
             let _ = setup.update(cx, |setup, cx| {
                 match changed {
-                    Ok(settings) => {
+                    Ok((settings, browsers)) => {
                         setup.menu = Menu {
                             settings: Some(settings),
+                            browsers,
                             problem: None,
                         }
                     }
@@ -173,6 +182,11 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
     let trusted = settings.map(|settings| settings.rendering.trusted_repositories.as_slice());
     let trusted = trusted.filter(|folders| !folders.is_empty());
     let trusted = trusted.map(|folders| show_trusted(folders, setup, cx));
+    let browsers = settings.filter(|_| menu.browsers.len() > 1);
+    let browsers = browsers.map(|settings| {
+        let chosen = &settings.rendering.web.first_browser;
+        show_browsers(&menu.browsers, chosen, setup, cx)
+    });
     let problem = menu.problem.clone();
     let problem = problem.map(|text| Label::new(text).text_color(cx.theme().danger));
     let setup = setup.clone();
@@ -188,8 +202,54 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
         .gap_3()
         .children(problem)
         .children(choices.into_iter().flatten())
+        .children(browsers)
         .children(trusted)
         .child(div().flex().child(all))
+}
+
+/// Which one shows the pages of web apps. `chosen` is as in the settings.
+fn show_browsers(
+    browsers: &[FoundBrowser],
+    chosen: &str,
+    setup: &Entity<Setup>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let written: Vec<_> = browsers.iter().map(|one| one.written.clone()).collect();
+    let is_known = written.iter().any(|one| one == chosen);
+    let any = Button::new("any browser").label(t!("settings.any_browser").to_string());
+    let buttons = browsers.iter().map(|browser| {
+        let button = Button::new(SharedString::from(format!("browser {}", browser.name)));
+        let button = button.label(browser.name.clone());
+        button.selected(browser.written == chosen)
+    });
+    let setup = setup.clone();
+    let choose = ButtonGroup::new("browsers")
+        .outline()
+        .small()
+        .child(any.selected(!is_known))
+        .children(buttons)
+        .on_click(move |clicked: &Vec<usize>, _, cx| {
+            let Some(place) = clicked.first() else {
+                return;
+            };
+            // The first button is for any of them.
+            let browser = place.checked_sub(1).map(|place| written[place].clone());
+            let browser = browser.unwrap_or_default();
+            setup.update(cx, |setup, cx| {
+                let change = move |file: &SettingsFile| file.set_first_browser(&browser);
+                setup.change_settings(change, cx).detach();
+            });
+        });
+    let hint = div()
+        .text_color(cx.theme().muted_foreground)
+        .child(t!("settings.browser_hint").to_string());
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(t!("settings.browser").to_string())
+        .child(hint)
+        .child(div().flex().child(choose))
 }
 
 /// The repositories whose files other programs may open.

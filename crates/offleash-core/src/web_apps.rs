@@ -9,6 +9,8 @@ pub mod elements;
 pub mod keys;
 pub mod live;
 mod pictures;
+mod starting;
+mod trying;
 mod version;
 
 use std::collections::HashMap;
@@ -29,6 +31,8 @@ use crate::web_apps::compare::find_change;
 use crate::web_apps::live::{Listener, LivePage};
 use crate::web_apps::pictures::PageOnPicture;
 pub use crate::web_apps::pictures::PageProblem;
+use crate::web_apps::trying::{Browsers, Tries, Try};
+pub use crate::web_apps::trying::{FoundBrowser, OtherBrowser, find_browsers};
 use crate::web_apps::version::{Asked, RunningVersion};
 
 const FOLDER: &str = "web";
@@ -140,6 +144,7 @@ impl<'a> AppInReview<'a> {
 pub struct WebApps {
     data_folder: PathBuf,
     running: HashMap<PathBuf, RunningApp>,
+    browsers: Browsers,
 }
 
 struct RunningApp {
@@ -166,6 +171,7 @@ impl WebApps {
         Self {
             data_folder,
             running: HashMap::new(),
+            browsers: Browsers::default(),
         }
     }
 
@@ -175,20 +181,27 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.follow(asked, review.code)?;
 
-        let browser = Browser { folder, asked };
-        let pictures_of = |version: &RunningVersion, name| {
-            let server = version.server.as_ref();
-            let pictures = server.map(|server| browser.make_pictures(server, name));
-            Ok::<_, RunningError>(pictures.transpose()?.unwrap_or_default().into_iter())
-        };
-        let (before, now) = rayon::join(
-            || pictures_of(&running.before, "before"),
-            || pictures_of(&running.now, "now"),
-        );
-        let (mut before, mut now) = (before?, now?);
+        let (before, now) = self.browsers.try_each(review.settings, |program| {
+            let browser = Browser {
+                program: program.to_owned(),
+                folder: folder.clone(),
+                asked,
+            };
+            let pictures_of = |version: &RunningVersion, name| {
+                let server = version.server.as_ref();
+                let pictures = server.map(|server| browser.make_pictures(server, name));
+                Ok::<_, RunningError>(pictures.transpose()?.unwrap_or_default())
+            };
+            let (before, now) = rayon::join(
+                || pictures_of(&running.before, "before"),
+                || pictures_of(&running.now, "now"),
+            );
+            Ok((before?, now?))
+        })?;
+        let (mut before, mut now) = (before.into_iter(), now.into_iter());
         let mut pages = Vec::new();
         for page in &review.app.pages {
             let (before, now) = (before.next(), now.next());
@@ -223,27 +236,49 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.follow(asked, review.code)?;
-        let browser = Browser { folder, asked };
-        let open = |version: &mut RunningVersion, name, listen| {
-            // The next one uses the same profile.
-            version.live = None;
-            let Some(server) = &version.server else {
-                return Ok(None);
+        let (to_before, to_now) = (Tries::new(listeners.before), Tries::new(listeners.now));
+        let sides = self.browsers.try_each(review.settings, |program| {
+            let browser = Browser {
+                program: program.to_owned(),
+                folder: folder.clone(),
+                asked,
             };
-            let page = browser.open_live(server, page, name, listen)?;
-            version.live = Some(page.running());
-            Ok::<_, RunningError>(Some(page))
-        };
-        let (before, now) = rayon::join(
-            || open(&mut running.before, "before", listeners.before),
-            || open(&mut running.now, "now", listeners.now),
-        );
-        Ok(LiveAnswer::Opened(Sides {
-            before: before?,
-            now: now?,
-        }))
+            let open = |version: &mut RunningVersion, name, listen| {
+                // The next one uses the same profile.
+                version.live = None;
+                let Some(server) = &version.server else {
+                    return Ok(None);
+                };
+                let page = browser.open_live(server, page, name, listen)?;
+                version.live = Some(page.running());
+                Ok::<_, RunningError>(Some(page))
+            };
+            let (try_before, try_now) = (Try::default(), Try::default());
+            let (before, now) = rayon::join(
+                || open(&mut running.before, "before", to_before.listen(&try_before)),
+                || open(&mut running.now, "now", to_now.listen(&try_now)),
+            );
+            let sides = Sides {
+                before: before?,
+                now: now?,
+            };
+            to_before.keep(&try_before);
+            to_now.keep(&try_now);
+            Ok(sides)
+        })?;
+        Ok(LiveAnswer::Opened(sides))
+    }
+
+    /// Null when the first browser of the settings works.
+    pub fn browser_used_instead(&self) -> Option<OtherBrowser> {
+        self.browsers.used_instead()
+    }
+
+    /// Also those that didn't answer before.
+    pub fn try_all_browsers_again(&mut self) {
+        self.browsers = Browsers::default();
     }
 
     /// Gives the open pages the code as it is now. They have to be loaded again to show it. Does nothing when these pages
@@ -267,10 +302,16 @@ impl WebApps {
         }
         let asked = review.asked();
         let folder = self.folder_of(review.app);
-        let running = self.take_over(review.app, review.used_by);
+        let program = self.browsers.choose(review.settings)?;
+        let running = take_over(&mut self.running, &folder, review.used_by);
         running.now.follow(Some(review.code.version), asked)?;
         if let Some(server) = &running.now.server {
-            Browser { folder, asked }.sign_in(server)?;
+            let browser = Browser {
+                program,
+                folder,
+                asked,
+            };
+            browser.sign_in(server)?;
         }
         Ok(None)
     }
@@ -293,13 +334,18 @@ impl WebApps {
             limits,
         };
         let folder = self.folder_of(app);
-        let running = self.take_over(app, used_by);
+        let program = self.browsers.choose(settings)?;
+        let running = take_over(&mut self.running, &folder, used_by);
         let (name, version) = match side {
             Side::Old => ("before", &mut running.before),
             Side::New => ("now", &mut running.now),
         };
         if let Some(server) = &version.server {
-            let browser = Browser { folder, asked };
+            let browser = Browser {
+                program,
+                folder,
+                asked,
+            };
             browser.open_window(server, page, name, &mut version.window)?;
         }
         Ok(())
@@ -308,28 +354,6 @@ impl WebApps {
     /// Only what still runs for this review.
     pub fn stop(&mut self, used_by: UsedBy) {
         self.running.retain(|_, app| app.used_by != used_by);
-    }
-
-    /// What runs for another review stops first, also the pages that its user has open.
-    fn take_over(&mut self, app: &WebApp, used_by: UsedBy) -> &mut BothVersions {
-        let folder = self.folder_of(app);
-        if self
-            .running
-            .get(&folder)
-            .is_some_and(|app| app.used_by != used_by)
-        {
-            self.running.remove(&folder);
-        }
-        let version = |name: &str| RunningVersion::new(folder.join(name));
-        let running = self.running.entry(folder.clone());
-        let running = running.or_insert_with(|| RunningApp {
-            used_by,
-            versions: BothVersions {
-                before: version("before"),
-                now: version("now"),
-            },
-        });
-        &mut running.versions
     }
 
     fn folder_of(&self, app: &WebApp) -> PathBuf {
@@ -342,6 +366,26 @@ impl WebApps {
         let name = hash[..6].iter().map(|byte| format!("{byte:02x}"));
         self.data_folder.join(FOLDER).join(name.collect::<String>())
     }
+}
+
+/// What runs for another review stops first, also the pages that its user has open.
+fn take_over<'a>(
+    all: &'a mut HashMap<PathBuf, RunningApp>,
+    folder: &Path,
+    used_by: UsedBy,
+) -> &'a mut BothVersions {
+    if all.get(folder).is_some_and(|app| app.used_by != used_by) {
+        all.remove(folder);
+    }
+    let version = |name: &str| RunningVersion::new(folder.join(name));
+    let running = all.entry(folder.to_owned()).or_insert_with(|| RunningApp {
+        used_by,
+        versions: BothVersions {
+            before: version("before"),
+            now: version("now"),
+        },
+    });
+    &mut running.versions
 }
 
 #[cfg(test)]

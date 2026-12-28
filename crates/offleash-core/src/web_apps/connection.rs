@@ -3,8 +3,9 @@
 //! The messages are those of the Chrome DevTools Protocol: JSON, with a zero after each one.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -58,17 +59,19 @@ impl Drop for Running {
 }
 
 impl Connection {
-    /// Starts a browser without a window. `listen` is as in `new`.
+    /// Starts a browser without a window. `log` gets what it says. `listen` is as in `new`.
     pub fn start(
         command: Command,
+        log: File,
         longest_answer: Duration,
         listen: impl FnMut(&Self, Option<Event>) + Send + 'static,
-    ) -> io::Result<(Self, Running)> {
-        let (family, reader, writer) = start_with_pipes(command)?;
+    ) -> io::Result<(Self, Running, Child)> {
+        let (first, family, reader, writer) = start_with_pipes(command, log)?;
         let running = Running {
             family: Arc::new(Mutex::new(Some(family))),
         };
-        Ok((Self::new(reader, writer, longest_answer, listen), running))
+        let connection = Self::new(reader, writer, longest_answer, listen);
+        Ok((connection, running, first))
     }
 
     /// `listen` is called on a thread of its own, one event at a time. It gets null after the last one.

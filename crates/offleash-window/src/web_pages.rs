@@ -1,5 +1,6 @@
 //! The pages of a web app, before and now. The user looks at pictures of them, or uses the pages themselves.
 
+mod asked_app;
 mod live_page;
 mod pictures;
 mod using;
@@ -13,7 +14,7 @@ use offleash_core::changes::Changes;
 use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
 use offleash_core::settings::WebApp;
-use offleash_core::web_apps::{UsedBy, WebApps, find_web_app};
+use offleash_core::web_apps::{OtherBrowser, UsedBy, WebApps, find_web_app};
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
@@ -44,6 +45,8 @@ pub struct WebPages {
     /// Null when the user set up no app for this repository, or until that is known.
     app: Option<WebApp>,
     running: Rc<BackgroundStore<WebApps>>,
+    /// Null when the first browser works.
+    other_browser: Option<OtherBrowser>,
     /// How the apps know these pages.
     used_by: UsedBy,
     /// Is another one when the code is.
@@ -90,6 +93,7 @@ impl WebPages {
             programs,
             app: None,
             running,
+            other_browser: None,
             used_by: UsedBy(cx.entity_id().as_u64()),
             code: mark_of(changes),
             busy_with: None,

@@ -150,6 +150,7 @@
         "${ProgramFiles}/Google/Chrome/Application/chrome.exe",
         "google-chrome", "chromium", "chromium-browser", "microsoft-edge"
       ],
+      "firstBrowser": "",
       "width": 1280,
       "height": 800,
       "comparedHeight": 12000,
@@ -161,9 +162,10 @@
         "--host-resolver-rules=MAP {site} {server}", "--new-window", "{address}"
       ],
       "liveArguments": [
-        "--headless=new", "--disable-gpu", "--no-first-run", "--user-data-dir={profile}",
+        "--headless=new", "--disable-gpu", "--no-first-run", "--enable-logging=stderr", "--log-level=1", "--user-data-dir={profile}",
         "--host-resolver-rules=MAP {site} {server}", "--force-device-scale-factor={sharpness}", "about:blank"
       ],
+      "longestBrowserStartSeconds": 30,
       "longestSignInSeconds": 900,
       "longestInstallSeconds": 600,
       "keptFolders": ["node_modules"],

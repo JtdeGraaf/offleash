@@ -245,8 +245,10 @@ impl RenderingSettings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebSettings {
-    /// Written like the programs of a renderer.
+    /// Written like the programs of a renderer. The next one is used when one doesn't answer.
     pub browsers: Vec<String>,
+    /// The one of `browsers` to use before the others. Empty for their own order.
+    pub first_browser: String,
     /// Of a page, in pixels.
     pub width: usize,
     pub height: usize,
@@ -265,11 +267,28 @@ pub struct WebSettings {
     /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
     pub live_arguments: Vec<String>,
+    /// Until it has a page. Then the next browser is used.
+    pub longest_browser_start_seconds: u64,
     pub longest_sign_in_seconds: u64,
     pub longest_install_seconds: u64,
     /// They stay when a copy is used again.
     pub kept_folders: Vec<String>,
     pub apps: Vec<WebApp>,
+}
+
+impl WebSettings {
+    /// As they are tried.
+    pub fn browsers_in_order(&self) -> Vec<String> {
+        let first = self
+            .browsers
+            .iter()
+            .filter(|one| **one == self.first_browser);
+        let others = self
+            .browsers
+            .iter()
+            .filter(|one| **one != self.first_browser);
+        first.chain(others).cloned().collect()
+    }
 }
 
 /// How wide a page can be, such as on a phone.
@@ -470,6 +489,12 @@ impl SettingsFile {
         self.save_in("explanations", "ask", Value::Bool(is_on))
     }
 
+    /// As in `browsers`, or empty for their own order.
+    pub fn set_first_browser(&self, browser: &str) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in_web("firstBrowser", json!(browser))
+    }
+
     /// Makes an empty one when there is none yet, so an editor has something to open.
     pub fn make_file(&self) -> Result<&Path, SettingsError> {
         let _lock = self.lock()?;
@@ -502,6 +527,15 @@ impl SettingsFile {
         let own_group = own_values.entry(group).or_insert_with(|| json!({}));
         own_group[name] = value;
         self.write(&own_values)
+    }
+
+    /// Only while it is locked. The rest of what the user set for pages stays.
+    fn write_in_web(&self, name: &str, value: Value) -> Result<(), SettingsError> {
+        self.read()?;
+        let own_values = Value::Object(self.read_own_values()?);
+        let mut web = own_values["rendering"]["web"].clone();
+        web[name] = value;
+        self.write_in("rendering", "web", web)
     }
 
     /// The window and an AI tool can both change a setting. Without this, one of the two could be lost.

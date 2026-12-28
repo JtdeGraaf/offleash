@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use offleash_core::running::RunningError;
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{AppInReview, PageProblem, PagesAnswer, RenderedPage, Sides};
+use offleash_core::web_apps::{PageProblem, PagesAnswer, RenderedPage, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -115,6 +115,9 @@ impl WebPages {
                 }
             },
         };
+        let first_browser = self.busy_with.is_none();
+        let first_browser = first_browser.then(|| self.show_way_to_first_browser(cx));
+        let links = links.children(first_browser.flatten());
         let shown = match &self.shown {
             Shown::Nothing => div(),
             Shown::Question(trust) => {
@@ -141,7 +144,8 @@ impl WebPages {
                 div().flex().flex_col().gap_3().children(pages)
             }
         };
-        section.child(div().flex().flex_col().gap_2().child(shown).child(links))
+        let shown = div().flex().flex_col().gap_2().child(shown);
+        section.child(shown.children(self.tell_other_browser(cx)).child(links))
     }
 
     /// One line when nothing changed, except when the pictures may show something else than the page. A click on the pictures opens the page too.
@@ -203,38 +207,31 @@ impl WebPages {
         }
     }
 
-    fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
-        let Some(app) = self.app.clone() else {
+    pub(super) fn work_on_pages(&mut self, work: PageWork, cx: &mut Context<Self>) {
+        let Some(asked) = self.ask_app(cx) else {
             return;
         };
         self.busy_with = Some(work);
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let source = self.source.clone();
         let code = self.code;
-        let used_by = self.used_by;
         let working = self.running.run(move |apps| {
-            let review = AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
+            let asked = asked.read_settings_again();
+            let mut work_on = || {
+                if work == PageWork::SignIn
+                    && let Some(trust) = apps.sign_in(asked.review())?
+                {
+                    return Ok(PagesAnswer::NeedsTrust(trust));
+                }
+                apps.render(asked.review())
             };
-            if work == PageWork::SignIn
-                && let Some(trust) = apps.sign_in(review)?
-            {
-                return Ok(PagesAnswer::NeedsTrust(trust));
-            }
-            apps.render(review)
+            let answer: Result<PagesAnswer, RunningError> = work_on();
+            (answer, asked, apps.browser_used_instead())
         });
         cx.spawn(async move |pages, cx| {
-            let answer: Result<PagesAnswer, RunningError> = working.await;
+            let (answer, asked, other_browser) = working.await;
             let _ = pages.update(cx, |pages, cx| {
                 pages.forget_pictures(cx);
                 pages.busy_with = None;
+                pages.remember_app(asked, other_browser, cx);
                 pages.shown = match answer {
                     Ok(PagesAnswer::Rendered(pages)) => {
                         let pages = pages.into_iter().map(PageInPictures::from);

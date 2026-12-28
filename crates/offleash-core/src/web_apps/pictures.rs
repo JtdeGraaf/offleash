@@ -3,7 +3,6 @@
 //! Two pictures of the same page have to be exactly the same. So the page gets a clock that runs ahead while nothing
 //! happens and waits for the network, and its animations are stopped.
 
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,7 +18,8 @@ use crate::running::failed;
 use crate::settings::WebSettings;
 use crate::web_apps::connection::{Answer, Connection, Event, Running, lock};
 use crate::web_apps::elements::script_for;
-use crate::web_apps::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES, find_page};
+use crate::web_apps::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES};
+use crate::web_apps::starting::{Start, Started};
 
 /// In milliseconds on the clock of the page.
 const TIME_TO_LOAD: u32 = 15_000;
@@ -92,20 +92,19 @@ pub struct PictureMaker {
 }
 
 impl PictureMaker {
-    pub fn start(
-        name: String,
-        mut command: Command,
-        drawing: Drawing,
-        longest: Duration,
-    ) -> Result<Self, RunningError> {
+    pub fn start(mut start: Start, drawing: Drawing) -> Result<Self, RunningError> {
         if drawing == Drawing::Everything {
-            command.arg(DRAW_EVERYTHING_FIRST);
+            start.command.arg(DRAW_EVERYTHING_FIRST);
         }
         let (sender, time_is_up) = mpsc::channel();
         let page = Arc::default();
-        let started = Connection::start(command, longest, follow(sender, Arc::clone(&page)));
-        let (browser, running) = started.map_err(|error| failed(&name, &error.to_string()))?;
-        let session = find_page(&browser).map_err(|reason| failed(&name, &reason))?;
+        let longest = start.longest_answer;
+        let Started {
+            name,
+            browser,
+            session,
+            running,
+        } = start.open(follow(sender, Arc::clone(&page)))?;
         let maker = Self {
             name,
             browser,

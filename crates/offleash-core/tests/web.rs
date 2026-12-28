@@ -363,6 +363,55 @@ fn an_app_starts_only_after_a_yes_and_tells_why_it_stopped() {
 }
 
 #[test]
+fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut settings = settings_with(&app_in(root));
+    let web = &mut settings.rendering.web;
+    // It stops right away, because it knows nothing of what a browser is asked.
+    web.browsers.insert(0, "git".to_owned());
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    let page = AskedPage {
+        page: "/".to_owned(),
+        sharpness: 1.,
+    };
+    let (sender, events) = mpsc::channel();
+    let listen = || -> Listener {
+        let sender = sender.clone();
+        // The test can be over.
+        Box::new(move |event| sender.send(event).unwrap_or_default())
+    };
+    let listeners = Sides {
+        before: listen(),
+        now: listen(),
+    };
+
+    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let review = app_in_review(UsedBy(1), root, &settings, allowed);
+    let opened = apps.open_live(review, &page, listeners);
+    drop(turn);
+
+    let Ok(LiveAnswer::Opened(sides)) = opened else {
+        panic!("the next browser works");
+    };
+    assert!(sides.before.is_some() && sides.now.is_some());
+    let has_ended = |event| matches!(event, LiveEvent::Ended);
+    assert!(!events.try_iter().any(has_ended));
+    let instead = apps.browser_used_instead().unwrap();
+    assert_eq!(instead.wanted, "git");
+    assert!(
+        instead.reason.contains("stopped by itself"),
+        "{}",
+        instead.reason
+    );
+    drop(sides);
+
+    let pages = render(&mut apps, root, &settings, allowed).unwrap();
+    assert!(matches!(pages, PagesAnswer::Rendered(pages) if pages.len() == 2));
+}
+
+#[test]
 fn an_app_belongs_to_its_repository() {
     let (worktree, other) = (worktree_with_an_app(), worktree_with_one_commit());
     let settings = settings_with(&app_in(worktree.path()));

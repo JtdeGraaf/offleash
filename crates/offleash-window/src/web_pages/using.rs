@@ -12,7 +12,7 @@ use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
 use offleash_core::settings::PageWidth;
 use offleash_core::web_apps::live::PageSize;
-use offleash_core::web_apps::{AppInReview, AskedPage, LiveAnswer, Sides};
+use offleash_core::web_apps::{AskedPage, LiveAnswer, Sides};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
@@ -91,43 +91,35 @@ impl OpenPages {
 
 impl WebPages {
     pub(super) fn use_page(&mut self, page: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(app) = self.app.clone() else {
+        let Some(app) = self.ask_app(cx) else {
             return;
         };
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let (source, code) = (self.source.clone(), self.code);
-        let size = PageSize {
-            width: settings.width as f32,
-            height: settings.height as f32,
-        };
+        let code = self.code;
         let asked = AskedPage {
             page,
             sharpness: window.scale_factor(),
         };
         let (before, news_before) = listen(cx.svg_renderer());
         let (now, news_now) = listen(cx.svg_renderer());
-        let used_by = self.used_by;
         let opening = self.running.run(move |apps| {
             let listeners = Sides { before, now };
-            let review = AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
-            };
-            apps.open_live(review, &asked, listeners)
+            let app = app.read_settings_again();
+            let answer = apps.open_live(app.review(), &asked, listeners);
+            (answer, app, apps.browser_used_instead())
         });
         let task = cx.spawn_in(window, async move |pages, cx| {
-            let answer: Result<LiveAnswer, RunningError> = opening.await;
+            let (answer, app, other_browser) = opening.await;
             let _ = pages.update_in(cx, |pages, window, cx| {
                 // The user can have closed it again.
                 if !matches!(pages.used, Some(UsedPages::Opening { .. })) {
                     return;
                 }
+                let web = &app.settings.web;
+                let size = PageSize {
+                    width: web.width as f32,
+                    height: web.height as f32,
+                };
+                pages.remember_app(app, other_browser, cx);
                 pages.used = match answer {
                     Ok(LiveAnswer::Opened(sides)) => {
                         let mut show = |page: Option<_>, news| {
@@ -265,23 +257,12 @@ impl WebPages {
 
     /// Many apps show it by themselves then, and what the user typed stays.
     pub(super) fn bring_new_code(&mut self, show: ShowNewCode, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, self.app.clone()) else {
+        let app = self.ask_app(cx);
+        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, app) else {
             return;
         };
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.web.clone(), programs.allowed);
-        let limits = programs.settings.limits();
-        let (source, used_by, code) = (self.source.clone(), self.used_by, self.code);
-        let updating = self.running.run(move |apps| {
-            apps.update_live(AppInReview {
-                code: source.compared(),
-                app: &app,
-                used_by,
-                settings: &settings,
-                limits,
-                allowed,
-            })
-        });
+        let code = self.code;
+        let updating = self.running.run(move |apps| apps.update_live(app.review()));
         open.updating = Some(cx.spawn(async move |pages, cx| {
             let updated: Result<(), RunningError> = updating.await;
             let _ = pages.update(cx, |pages, cx| pages.show_new_code(updated, code, show, cx));
@@ -427,7 +408,9 @@ impl WebPages {
                 let sides = sides.map(|(side, page)| self.show_used_side(side, page, cx));
                 let sides = div().flex().flex_1().min_h_0().gap_4().children(sides);
                 let page = div().flex().flex_col().size_full().gap_3();
-                page.child(self.fill_bar(bar, open, cx)).child(sides)
+                page.child(self.fill_bar(bar, open, cx))
+                    .children(self.tell_other_browser(cx))
+                    .child(sides)
             }
         };
         let around = div().id("used pages").size_full();

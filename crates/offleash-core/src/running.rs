@@ -33,6 +33,9 @@ pub enum RunningError {
     Folder(#[source] io::Error),
     #[error("{0} failed: {1}")]
     Failed(String, String),
+    /// Another browser can still work.
+    #[error("{0} could not be used: {1}")]
+    NoBrowser(String, String),
     #[error("{0} was not ready after {1} seconds")]
     TooSlow(String, u64),
 }

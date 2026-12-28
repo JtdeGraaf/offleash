@@ -1656,6 +1656,57 @@ fn the_user_can_go_to_a_page_and_back_to_the_review(cx: &mut TestAppContext) {
     assert!(program.shows("make pages") && !program.shows("close pages"));
 }
 
+/// The other settings of the test stay. Git is no browser, so it never answers.
+#[gpui_kit::test]
+fn settings_that_change_during_a_review_count_right_away(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["git", "daemon", "--listen=127.0.0.1", "--port={port}"], "environment": {},
+        "address": "data:text/html,shop", "pages": ["/"],
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    program.wait_until("the pages", |program| program.shows("make pages"));
+    let file = SettingsFile::in_folder(program.data.path());
+    let mut browsers = run_slow_work(|| file.read().unwrap().rendering.web.browsers);
+    browsers.insert(0, "git".to_owned());
+    settings["rendering"]["web"]["browsers"] = json!(browsers);
+    fs::write(
+        program.data.path().join("settings.json"),
+        settings.to_string(),
+    )
+    .unwrap();
+
+    program.click("make pages");
+    program.wait_until("the question", |program| program.shows("render once pages"));
+    assert!(!program.shows("try first browser"));
+    program.click("render once pages");
+
+    program.wait_until("the picture", |program| program.shows("use page /"));
+    assert!(program.shows("try first browser"));
+}
+
+#[gpui_kit::test]
+fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    // Any two programs will do.
+    let own = json!({ "rendering": { "web": { "browsers": ["git", "cargo"] } } });
+    fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
+    let first = || run_slow_work(|| settings.read().unwrap().rendering.web.first_browser);
+
+    program.click("settings");
+    program.wait_until("the browsers", |program| program.shows("browser cargo"));
+    program.click("browser cargo");
+    program.wait_until("the choice", |_| first() == "cargo");
+    program.click("any browser");
+    program.wait_until("no choice", |_| first().is_empty());
+}
+
 fn worktree_with_a_model() -> TempDir {
     let worktree = worktree_on_branch("first");
     // As if the user made the commits.
