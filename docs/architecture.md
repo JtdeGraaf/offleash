@@ -169,6 +169,8 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   in one line, and never tells what was typed in a field.
 - `rendering/web/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
   in the other version.
+- An app runs for one review at a time (`AppInReview`), because all worktrees of a repository share its copies. The next review
+  that asks for it stops the servers and pages of the one before.
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
 - One picture is made at a time, only for what is on screen. What came from git is made once.

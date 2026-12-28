@@ -94,10 +94,41 @@ pub fn find_web_app(root: &Path, settings: &RenderingSettings) -> Result<Option<
         .cloned())
 }
 
-/// The apps that run now.
+/// Tells the reviews apart that can use an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsedBy(pub u64);
+
+/// The app of a review, and what the user said about it.
+#[derive(Clone, Copy)]
+pub struct AppInReview<'a> {
+    pub code: Compared<'a>,
+    pub app: &'a WebApp,
+    pub used_by: UsedBy,
+    pub settings: &'a RenderingSettings,
+    /// What the user said yes to for this review.
+    pub allowed: Option<Trust>,
+}
+
+impl<'a> AppInReview<'a> {
+    fn asked(&self) -> Asked<'a> {
+        Asked {
+            root: self.code.root,
+            app: self.app,
+            all: self.settings,
+        }
+    }
+}
+
+/// The apps that run now. Each one runs for one review at a time, because its packages are only installed once for all
+/// worktrees of a repository. The next review that asks for it takes it over.
 pub struct WebApps {
     data_folder: PathBuf,
-    running: HashMap<PathBuf, BothVersions>,
+    running: HashMap<PathBuf, RunningApp>,
+}
+
+struct RunningApp {
+    used_by: UsedBy,
+    versions: BothVersions,
 }
 
 type BothVersions = Sides<RunningVersion>;
@@ -122,25 +153,14 @@ impl WebApps {
         }
     }
 
-    /// `allowed` is what the user said yes to for this review.
-    pub fn render(
-        &mut self,
-        code: Compared,
-        app: &WebApp,
-        settings: &RenderingSettings,
-        allowed: Option<Trust>,
-    ) -> Result<PagesAnswer, RenderingError> {
-        if let Some(trust) = find_missing_trust(code, &self.data_folder, allowed)? {
+    pub fn render(&mut self, review: AppInReview) -> Result<PagesAnswer, RenderingError> {
+        if let Some(trust) = find_missing_trust(review.code, &self.data_folder, review.allowed)? {
             return Ok(PagesAnswer::NeedsTrust(trust));
         }
-        let asked = Asked {
-            root: code.root,
-            app,
-            all: settings,
-        };
-        let folder = self.folder_of(app);
-        let running = self.find_running(app);
-        running.follow(asked, code)?;
+        let asked = review.asked();
+        let folder = self.folder_of(review.app);
+        let running = self.take_over(review.app, review.used_by);
+        running.follow(asked, review.code)?;
 
         let browser = Browser { folder, asked };
         let pictures_of = |version: &RunningVersion, name| {
@@ -154,8 +174,8 @@ impl WebApps {
         );
         let (mut before, mut now) = (before?, now?);
         let mut pages = Vec::new();
-        for page in &app.pages {
-            let part = find_change(before.next(), now.next(), settings.web.height);
+        for page in &review.app.pages {
+            let part = find_change(before.next(), now.next(), review.settings.web.height);
             let part = part.map_err(|error| failed(page, &error.to_string()))?;
             pages.push(RenderedPage {
                 page: page.clone(),
@@ -169,34 +189,31 @@ impl WebApps {
     /// Opens a page of both versions for the user to use.
     pub fn open_live(
         &mut self,
-        code: Compared,
-        app: &WebApp,
-        settings: &RenderingSettings,
-        allowed: Option<Trust>,
+        review: AppInReview,
         page: &AskedPage,
         listeners: Sides<Listener>,
     ) -> Result<LiveAnswer, RenderingError> {
-        if let Some(trust) = find_missing_trust(code, &self.data_folder, allowed)? {
+        if let Some(trust) = find_missing_trust(review.code, &self.data_folder, review.allowed)? {
             return Ok(LiveAnswer::NeedsTrust(trust));
         }
-        let asked = Asked {
-            root: code.root,
-            app,
-            all: settings,
-        };
-        let folder = self.folder_of(app);
-        let running = self.find_running(app);
-        running.follow(asked, code)?;
+        let asked = review.asked();
+        let folder = self.folder_of(review.app);
+        let running = self.take_over(review.app, review.used_by);
+        running.follow(asked, review.code)?;
         let browser = Browser { folder, asked };
-        let open = |version: &RunningVersion, name, listen| {
-            let server = version.server.as_ref();
-            server
-                .map(|server| browser.open_live(server, page, name, listen))
-                .transpose()
+        let open = |version: &mut RunningVersion, name, listen| {
+            // The next one uses the same profile.
+            version.live = None;
+            let Some(server) = &version.server else {
+                return Ok(None);
+            };
+            let page = browser.open_live(server, page, name, listen)?;
+            version.live = Some(page.running());
+            Ok::<_, RenderingError>(Some(page))
         };
         let (before, now) = rayon::join(
-            || open(&running.before, "before", listeners.before),
-            || open(&running.now, "now", listeners.now),
+            || open(&mut running.before, "before", listeners.before),
+            || open(&mut running.now, "now", listeners.now),
         );
         Ok(LiveAnswer::Opened(Sides {
             before: before?,
@@ -206,25 +223,15 @@ impl WebApps {
 
     /// Opens the app in a window, and waits until the user closes it. The browser remembers the user, and Offleash never
     /// sees a password. Gives back what the user has to say yes to first.
-    pub fn sign_in(
-        &mut self,
-        code: Compared,
-        app: &WebApp,
-        settings: &RenderingSettings,
-        allowed: Option<Trust>,
-    ) -> Result<Option<Trust>, RenderingError> {
-        let missing = find_missing_trust(code, &self.data_folder, allowed)?;
+    pub fn sign_in(&mut self, review: AppInReview) -> Result<Option<Trust>, RenderingError> {
+        let missing = find_missing_trust(review.code, &self.data_folder, review.allowed)?;
         if missing.is_some() {
             return Ok(missing);
         }
-        let asked = Asked {
-            root: code.root,
-            app,
-            all: settings,
-        };
-        let folder = self.folder_of(app);
-        let running = self.find_running(app);
-        running.now.follow(Some(code.version), asked)?;
+        let asked = review.asked();
+        let folder = self.folder_of(review.app);
+        let running = self.take_over(review.app, review.used_by);
+        running.now.follow(Some(review.code.version), asked)?;
         if let Some(server) = &running.now.server {
             Browser { folder, asked }.sign_in(server)?;
         }
@@ -236,6 +243,7 @@ impl WebApps {
     pub fn open_window(
         &mut self,
         app: &WebApp,
+        used_by: UsedBy,
         settings: &RenderingSettings,
         side: Side,
         page: &str,
@@ -246,7 +254,7 @@ impl WebApps {
             all: settings,
         };
         let folder = self.folder_of(app);
-        let running = self.find_running(app);
+        let running = self.take_over(app, used_by);
         let (name, version) = match side {
             Side::Old => ("before", &mut running.before),
             Side::New => ("now", &mut running.now),
@@ -258,18 +266,31 @@ impl WebApps {
         Ok(())
     }
 
-    pub fn stop(&mut self) {
-        self.running.clear();
+    /// Only what still runs for this review.
+    pub fn stop(&mut self, used_by: UsedBy) {
+        self.running.retain(|_, app| app.used_by != used_by);
     }
 
-    fn find_running(&mut self, app: &WebApp) -> &mut BothVersions {
+    /// What runs for another review stops first, also the pages that its user has open.
+    fn take_over(&mut self, app: &WebApp, used_by: UsedBy) -> &mut BothVersions {
         let folder = self.folder_of(app);
+        if self
+            .running
+            .get(&folder)
+            .is_some_and(|app| app.used_by != used_by)
+        {
+            self.running.remove(&folder);
+        }
         let version = |name: &str| RunningVersion::new(folder.join(name));
         let running = self.running.entry(folder.clone());
-        running.or_insert_with(|| BothVersions {
-            before: version("before"),
-            now: version("now"),
-        })
+        let running = running.or_insert_with(|| RunningApp {
+            used_by,
+            versions: BothVersions {
+                before: version("before"),
+                now: version("now"),
+            },
+        });
+        &mut running.versions
     }
 
     fn folder_of(&self, app: &WebApp) -> PathBuf {

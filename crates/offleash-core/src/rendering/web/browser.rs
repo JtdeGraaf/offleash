@@ -3,16 +3,16 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
-use std::{fs, io, thread};
+use std::time::Duration;
+use std::{fs, io};
 
 use crate::platform::Family;
 use crate::rendering::RenderingError;
 use crate::rendering::programs::find_first;
-use crate::rendering::running::{failed, make_command, run};
+use crate::rendering::running::{delete_after_stop, failed, make_command, run};
 use crate::rendering::server::Server;
 use crate::rendering::web::AskedPage;
-use crate::rendering::web::live::{Listener, LivePage, PageSize, TIME_BETWEEN_TRIES};
+use crate::rendering::web::live::{Listener, LivePage, PageSize};
 use crate::rendering::web::pictures::PictureMaker;
 use crate::rendering::web::version::Asked;
 
@@ -20,8 +20,6 @@ use crate::rendering::web::version::Asked;
 const PROFILE: &str = "browser";
 /// The browser makes them again. The last one belongs to a browser that runs.
 const NOT_COPIED: [&str; 4] = ["Cache", "Code Cache", "GPUCache", "lockfile"];
-
-const LONGEST_STOP: Duration = Duration::from_secs(10);
 
 /// The one of the user, with a memory of its own for each app.
 pub struct Browser<'a> {
@@ -178,13 +176,8 @@ impl BrowserWindow {
 
 /// Without a first one, the browser starts with an empty memory.
 fn replace_profile(from: &Path, to: &Path) -> io::Result<()> {
-    let started = Instant::now();
-    while to.exists() {
-        match fs::remove_dir_all(to) {
-            // The last browser that used it can still be stopping.
-            Err(_) if started.elapsed() < LONGEST_STOP => thread::sleep(TIME_BETWEEN_TRIES),
-            deleted => deleted?,
-        }
+    if to.exists() {
+        delete_after_stop(|| fs::remove_dir_all(to))?;
     }
     if from.exists() {
         copy_profile(from, to)?;

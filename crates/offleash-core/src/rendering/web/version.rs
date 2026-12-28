@@ -13,6 +13,7 @@ use crate::rendering::programs::find_first;
 use crate::rendering::running::{Values, make_command, run};
 use crate::rendering::server::{Server, find_free_port};
 use crate::rendering::web::browser::BrowserWindow;
+use crate::rendering::web::connection::Running;
 use crate::settings::{RenderingSettings, WebApp};
 use crate::version::Version;
 
@@ -32,6 +33,8 @@ pub struct RunningVersion {
     pub server: Option<Server>,
     /// In which the user looks at a page outside of Offleash.
     pub window: Option<BrowserWindow>,
+    /// The page that the user uses. It can be closed already.
+    pub live: Option<Running>,
 }
 
 impl RunningVersion {
@@ -41,6 +44,7 @@ impl RunningVersion {
             copy: None,
             server: None,
             window: None,
+            live: None,
         }
     }
 

@@ -11,7 +11,7 @@ use gpui_kit::{
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::web::live::PageSize;
-use offleash_core::rendering::web::{AskedPage, LiveAnswer, Sides};
+use offleash_core::rendering::web::{AppInReview, AskedPage, LiveAnswer, Sides};
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
@@ -93,10 +93,17 @@ impl LoadedReview {
         };
         let (before, news_before) = listen(cx.svg_renderer());
         let (now, news_now) = listen(cx.svg_renderer());
+        let used_by = self.pages.used_by;
         let opening = self.pages.running.run(move |apps| {
             let listeners = Sides { before, now };
-            let code = source.compared();
-            apps.open_live(code, &app, &settings, allowed, &asked, listeners)
+            let review = AppInReview {
+                code: source.compared(),
+                app: &app,
+                used_by,
+                settings: &settings,
+                allowed,
+            };
+            apps.open_live(review, &asked, listeners)
         });
         cx.spawn_in(window, async move |review, cx| {
             let answer: Result<LiveAnswer, RenderingError> = opening.await;
@@ -300,8 +307,9 @@ impl LoadedReview {
         let page = app.page_at(&page.read(cx).address).to_owned();
         let (app, side) = (app.clone(), open.marked);
         let settings = self.live.settings.rendering.clone();
-        let running = &self.pages.running;
-        let opening = running.run(move |apps| apps.open_window(&app, &settings, side, &page));
+        let (running, used_by) = (&self.pages.running, self.pages.used_by);
+        let opening =
+            running.run(move |apps| apps.open_window(&app, used_by, &settings, side, &page));
         cx.spawn(async move |review, cx| {
             if let Err(error) = opening.await {
                 let _ = review.update(cx, |review, cx| {
