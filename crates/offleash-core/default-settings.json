@@ -13,6 +13,7 @@
   "largestNewFile": 2000000,
   "linesToUnfold": 20,
   "mostSearchHits": 2000,
+  "mostLinesFound": 200,
   "refreshMilliseconds": 500,
   "longestHookText": 8000,
   "sideBySide": false,

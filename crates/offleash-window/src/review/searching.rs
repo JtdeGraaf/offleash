@@ -133,7 +133,7 @@ impl LoadedReview {
         if text.is_empty() {
             return;
         }
-        let most = self.live.settings.most_search_hits;
+        let most = self.live.settings.most_lines_found;
         let read = move |source: &Source| ReadCode::search(source, &text, most);
         self.read_and_open(read, 0, None, cx);
     }

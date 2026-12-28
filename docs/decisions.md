@@ -11,7 +11,7 @@ there go to the branch that was on screen last.
 
 ## 2026-12-28 · Search all files is a list, not a page
 
-Ctrl+Shift+F shows every line with the text in a list below the changes, up to `mostSearchHits`. A click shows the code there.
+Ctrl+Shift+F shows every line with the text in a list below the changes, up to `mostLinesFound`. A click shows the code there.
 Ctrl+F stays about the changes.
 **Why:** "does this exist already?" is a question reviewers of agent code ask all day, and the answer is never in the
 changes. A list keeps their place in the review.
