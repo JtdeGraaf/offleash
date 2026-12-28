@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-28 · A branch below that goes on is still the one below
+
+A branch stays compared with the one it was made on, when that one gets newer commits. The changes start at the commit where
+they split. Git does not write down which branch a branch was made on, so this counts only when that commit was once the
+last one of the branch below, in git's own history of it on this PC.
+**Why:** the review went on to the branch below that one, and showed its work a second time without a word.
+
 ## 2026-12-28 · The groups of an agent belong to a branch
 
 Groups are saved for a worktree and its branch, as the summary and the comments are. After an update, groups that were
