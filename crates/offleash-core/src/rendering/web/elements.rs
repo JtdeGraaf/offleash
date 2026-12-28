@@ -59,6 +59,12 @@ impl LivePage {
         true
     }
 
+    /// What is there, to read, such as `<button id="buy">Buy`. Empty for the page itself.
+    pub fn describe(&self, spot: Spot) -> String {
+        self.call("describeAt", &[json!(spot.x), json!(spot.y)])
+            .unwrap_or_default()
+    }
+
     /// False when there is no such choice here.
     pub fn choose(&self, target: &Target, text: &str) -> bool {
         self.call("choose", &[json!(target), json!(text)])

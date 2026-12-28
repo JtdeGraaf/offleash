@@ -70,6 +70,15 @@
       const { left, top, width, height } = element.getBoundingClientRect()
       return { x: left + width / 2, y: top + height / 2 }
     },
+    // For people and AI tools to read. What is typed in a field is left out.
+    describeAt(x, y) {
+      const element = at(x, y)
+      if (!element || element === document.body || element === document.documentElement) return ''
+      const told = ['id', 'class', 'name', 'type', 'href', 'aria-label', 'placeholder', 'data-testid']
+      const attributes = told.filter((name) => element.hasAttribute(name))
+        .map((name) => ` ${name}="${element.getAttribute(name).slice(0, 80)}"`)
+      return `<${element.localName}${attributes.join('')}>${textOf(element).split('\n')[0].slice(0, 80)}`
+    },
     choose(target, text) {
       const list = find(target)
       const place = [...(list?.options ?? [])].findIndex((option) => option.label === text && !option.disabled)

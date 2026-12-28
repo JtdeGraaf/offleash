@@ -203,8 +203,10 @@ impl LoadedReview {
             return false;
         };
         let Some(path) = about.path() else {
-            // Without changes there is no start page.
-            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
+            // Without changes there is no start page, and a page that is used takes its place.
+            return !matches!(live.page, Page::Overview)
+                || live.changes.files().is_empty()
+                || self.pages.used.is_some();
         };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);

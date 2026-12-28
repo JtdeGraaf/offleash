@@ -10,11 +10,12 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EventEmitter, FocusHandle, Focusable,
-    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, NoAction, ObjectFit,
-    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString, Styled as _,
-    StyledImage as _, SvgRenderer, Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EventEmitter,
+    FocusHandle, Focusable, Image, ImageFormat, InteractiveElement as _, IntoElement, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, NoAction,
+    ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, SharedString,
+    Styled as _, StyledImage as _, SvgRenderer, Task, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use offleash_core::rendering::web::elements::{Pointed, Target};
 use offleash_core::rendering::web::live::{
@@ -55,6 +56,7 @@ pub(super) enum News {
     /// What the page did with what the user did, in the same order.
     Did(Did),
     Pointed(Pointed),
+    Picked(String),
     Copied(String),
     Resized(PageSize),
     /// Whether what the user clicked in the other version is here too.
@@ -81,6 +83,11 @@ pub(super) struct Used;
 
 impl EventEmitter<Used> for ShownPage {}
 
+/// What the user clicked on to write about it. Null when they changed their mind.
+pub(super) struct Picked(pub(super) Option<String>);
+
+impl EventEmitter<Picked> for ShownPage {}
+
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
     answerer: BackgroundStore<Answerer>,
@@ -99,6 +106,8 @@ pub(super) struct ShownPage {
     pub(super) can_go_back: bool,
     /// The bar above the pages is about this version.
     pub(super) is_marked: bool,
+    /// The next click is to write about something, so the page doesn't get it.
+    pub(super) picks: bool,
     has_ended: bool,
     size: PageSize,
     /// What the page was asked to be. The same as `size` soon after.
@@ -177,6 +186,7 @@ impl ShownPage {
             address: SharedString::default(),
             can_go_back: false,
             is_marked: false,
+            picks: false,
             has_ended: false,
             size,
             wanted: size,
@@ -205,6 +215,7 @@ impl ShownPage {
                 Some(choices) => self.choosing = Some(OpenList::new(pointed.target, choices)),
                 None => cx.emit(Did::Click(pointed.target)),
             },
+            News::Picked(element) => cx.emit(Picked(Some(element))),
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             News::Resized(size) => self.size = size,
@@ -315,6 +326,10 @@ impl ShownPage {
         }));
     }
 
+    pub(super) fn page_width(&self) -> usize {
+        self.size.width.round() as usize
+    }
+
     /// The page is drawn smaller than it is when it is wider than its place.
     fn scale(&self) -> f32 {
         let width = f32::from(self.bounds.size.width).max(1.);
@@ -338,9 +353,13 @@ impl ShownPage {
             return;
         }
         self.choosing = None;
+        let (spot, clicks) = (self.spot(event.position), event.click_count);
+        if self.picks {
+            self.do_next(move |page| Some(News::Picked(page.describe(spot))));
+            return;
+        }
         self.is_lost = false;
         self.is_pressed = true;
-        let (spot, clicks) = (self.spot(event.position), event.click_count);
         self.do_next(move |page| page.press(spot, clicks).map(News::Pointed));
     }
 
@@ -415,6 +434,7 @@ impl Render for ShownPage {
                 cx.theme().border
             })
             .overflow_hidden()
+            .when(self.picks, |page| page.cursor(CursorStyle::Crosshair))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))

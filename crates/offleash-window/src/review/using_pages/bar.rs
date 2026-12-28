@@ -46,6 +46,7 @@ impl LoadedReview {
             .children(sides)
             .child(self.show_widths(open.width.as_ref(), cx))
             .children(same)
+            .child(show_way_to_comment(open, cx))
             .child(show_way_to_browser(cx))
     }
 
@@ -135,6 +136,22 @@ impl LoadedReview {
             .child(title)
             .child(choose)
     }
+}
+
+fn show_way_to_comment(open: &OpenPages, cx: &Context<LoadedReview>) -> Button {
+    let picks = open.all().any(|(_, page)| page.read(cx).picks);
+    let text = if picks {
+        t!("pages.pick")
+    } else {
+        t!("pages.comment")
+    };
+    Button::new("comment on page")
+        .ghost()
+        .small()
+        .icon(assets::IconName::MessageSquareText)
+        .label(text.to_string())
+        .selected(picks)
+        .on_click(cx.listener(move |review, _, window, cx| review.pick(!picks, window, cx)))
 }
 
 fn show_way_to_browser(cx: &Context<LoadedReview>) -> Button {
