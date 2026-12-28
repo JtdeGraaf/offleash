@@ -1,6 +1,7 @@
 mod arranging;
 mod bar;
 mod comparing;
+mod enlarging;
 mod groups;
 mod links;
 mod live;

@@ -1,5 +1,6 @@
 //! What a file looks like, in a picture that another program made of it.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::replace;
 use std::sync::Arc;
@@ -17,8 +18,9 @@ use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
+use crate::review::enlarging::LargePicture;
 use crate::review::loaded::LoadedReview;
-use crate::review::previews::show_box;
+use crate::review::previews::{show_box, show_side};
 
 /// The pictures of the files that were on screen, by path.
 pub(super) struct RenderedFiles {
@@ -59,6 +61,14 @@ impl RenderedFiles {
             allowed: None,
             renderings: BackgroundStore::new(Renderings::default(), cx),
             is_open: Arc::new(()),
+        }
+    }
+
+    /// Before and now, with a title. Empty when there are no pictures.
+    pub(super) fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
+        match self.files.get(path).and_then(|file| file.shown.as_ref()) {
+            Some(Shown::Pictures(pictures)) => pictures.sides(),
+            _ => Vec::new(),
         }
     }
 
@@ -110,14 +120,23 @@ impl Pictures {
 
     /// Next to each other, or only one when nothing changed.
     pub(super) fn show(&self, height: Pixels, cx: &App) -> Div {
-        let row = div().flex().gap_4().w_full().h(height);
-        let now = self.now.as_ref();
-        if self.looks_the_same {
-            return row.children(now.map(|image| show_side(&t!("rendering.same"), image, cx)));
-        }
-        let before = self.before.as_ref();
-        row.children(before.map(|image| show_side(&t!("preview.before"), image, cx)))
-            .children(now.map(|image| show_side(&t!("preview.now"), image, cx)))
+        let sides = self.sides().into_iter();
+        let sides = sides.map(|(title, image)| show_side(title, show_box(Some(image), cx), cx));
+        div().flex().gap_4().w_full().h(height).children(sides)
+    }
+
+    /// With their titles.
+    fn sides(&self) -> Vec<(String, Arc<Image>)> {
+        let title = |title: Cow<str>, image: &Option<Arc<Image>>| {
+            image.clone().map(|image| (title.into_owned(), image))
+        };
+        let sides = if self.looks_the_same {
+            [None, title(t!("rendering.same"), &self.now)]
+        } else {
+            let before = title(t!("preview.before"), &self.before);
+            [before, title(t!("preview.now"), &self.now)]
+        };
+        sides.into_iter().flatten().collect()
     }
 }
 
@@ -146,7 +165,10 @@ impl LoadedReview {
             Some(Shown::Problem(reason)) => {
                 div().text_color(cx.theme().danger).child(reason.clone())
             }
-            Some(Shown::Pictures(pictures)) => pictures.show(height, cx),
+            Some(Shown::Pictures(pictures)) => {
+                let large = LargePicture::Rendering(path.clone());
+                div().child(self.show_clickable(pictures.show(height, cx), large, cx))
+            }
         };
         let again = if file.is_busy {
             let text = t!("rendering.busy", program = renderer).to_string();
@@ -346,18 +368,4 @@ impl LoadedReview {
         }
         cx.notify();
     }
-}
-
-fn show_side(title: &str, image: &Arc<Image>, cx: &App) -> Div {
-    let title = div()
-        .text_color(cx.theme().muted_foreground)
-        .child(title.to_owned());
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .child(title)
-        .child(show_box(Some(image.clone()), cx).flex_1().min_h_0())
 }
