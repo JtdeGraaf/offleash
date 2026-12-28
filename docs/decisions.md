@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-28 · GPL-3.0 instead of Apache 2.0
+
+Offleash is under version 3 of the GPL. What was published before stays under Apache 2.0, because that can't be taken back.
+**Why:** anyone may use and change it, also at work, but nobody can sell a closed version of it. A licence that forbids
+competing isn't open source, and trust matters more now. Jan can still sell it under another licence, as long as others who
+add code agree to that.
+
 ## 2026-12-28 · An agent uses the pages in Offleash, and never approves for the user
 
 An agent can fill in how a web app runs, and open, use and close its pages. The user reads the commands and saves them, and

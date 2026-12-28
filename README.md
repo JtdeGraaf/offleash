@@ -67,4 +67,4 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 ## More
 
 [Guide](docs/guide.md) · [Idea](docs/idea.md) · [Architecture](docs/architecture.md) · [Decisions](docs/decisions.md) ·
-[Roadmap](ROADMAP.md) · [Apache License 2.0](LICENSE)
+[Roadmap](ROADMAP.md) · [GPL-3.0](LICENSE)
