@@ -81,6 +81,13 @@ fn the_reader_is_told_why_there_is_no_picture() {
             RenderingError::Running(RunningError::Failed(..))
         ));
     }
+    let stop = "alias.stop=!f() { printf 'warning,old\\nerror,Main.cs,first\\nerror,Main.cs,second\\n' > \"$1/issues.csv\"; exit 1; }; f";
+    let mut explained = with("prepare", json!(["-c", stop, "stop", "{emptyFolder}"]));
+    explained["errorsIn"] = json!("{emptyFolder}/*.csv");
+    let explained = render(explained);
+    assert!(
+        matches!(explained, RenderingError::Running(RunningError::Failed(_, said)) if said == "error,Main.cs,first")
+    );
     let failed = render(with("arguments", json!(["not-a-command"])));
     assert!(matches!(
         failed,

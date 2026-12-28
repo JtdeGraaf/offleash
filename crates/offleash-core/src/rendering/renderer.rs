@@ -1,6 +1,6 @@
 //! Runs a program that makes a picture of a file.
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use std::{fs, io};
@@ -143,10 +143,15 @@ impl<'a> Renderer<'a> {
         };
         let files = find_fitting(&fill_in(files, &job.values)).into_iter();
         let mut said = files.filter_map(|file| fs::read_to_string(file).ok());
-        match said.find(|said| !said.trim().is_empty()) {
-            Some(said) => failed(self.name, &said),
-            None => error,
-        }
+        let Some(said) = said.find(|said| !said.trim().is_empty()) else {
+            return error;
+        };
+        // The first mistake often causes the others.
+        let is_error = |line: &&str| line.to_lowercase().starts_with("error");
+        let reason = said.lines().find(is_error).unwrap_or(&said);
+        // Where the copy is tells the user nothing.
+        let copy = format!("{}{MAIN_SEPARATOR}", job.project.display());
+        failed(self.name, &reason.replace(&copy, ""))
     }
 
     pub fn make_command(&self, arguments: &[String], job: &Job) -> Result<Command, RunningError> {
