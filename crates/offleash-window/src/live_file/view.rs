@@ -76,6 +76,10 @@ impl LiveFileView {
             Side::Old => t!("preview.before"),
             Side::New => t!("preview.now"),
         };
+        let title = match &version.made_with {
+            Some(made_with) => format!("{title}, {made_with}"),
+            None => title.to_string(),
+        };
         let stopped = version.why_stopped.as_ref().map(|reason| {
             let text = t!("live_file.stopped", reason = reason).to_string();
             let line = div().text_color(theme.danger).whitespace_normal();
@@ -104,11 +108,7 @@ impl LiveFileView {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(title.to_string()),
-            )
+            .child(div().text_color(theme.muted_foreground).child(title))
             .children(stopped)
             .child(self.show_picture(side, cx))
             .children(log)

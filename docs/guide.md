@@ -41,8 +41,13 @@ Pictures show how they were and how they are now. Of other files without text yo
 **How a file looks:** Blender, Godot and Edge or Chrome can make a picture of 3D models, Godot scenes and HTML pages, as they
 were and as they are now. Click "Show how it looks" under the name of the file.
 
-- They have to be on your PC. Offleash looks in the usual places. For another place, such as a Godot you unpacked, set
-  `rendering.renderers.Godot.programs` in the settings file.
+- They have to be on your PC. Offleash looks in the usual places. For another place, such as a Godot you unpacked, add its
+  folder to `rendering.renderers.Godot.programs` in the settings file: `["godot", "C:/Users/you/tools"]`. Every Godot in it is
+  found.
+- **More than one Godot:** a project says which version it needs, and Offleash uses that one, for before and for now apart. So you
+  can also review a change to another version. Without that version it uses the closest newer one, and tells you. Tried with Godot
+  4.6 and 4.7. Godot 3 doesn't work.
+- **More than one Blender:** the first one it finds is used, because Blender opens older files. Name the one you want first.
 - Offleash asks first, because this can run code from the repository. You can say yes for one review, or for the whole repository.
   Work of others is asked for in every review.
 - To take it back, click the gear at the top right.

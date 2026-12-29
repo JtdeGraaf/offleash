@@ -32,6 +32,7 @@ use crate::error_text::ErrorText as _;
 use crate::following::Following;
 use crate::live_file::input::Held;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
+use crate::used_versions::tell_versions;
 
 pub use crate::live_file::input::bind_keys;
 
@@ -96,6 +97,8 @@ struct ShownVersion {
     /// Null for a version without the file, and until the first one.
     picture: Option<Arc<RenderImage>>,
     why_stopped: Option<SharedString>,
+    /// Null when there is nothing to tell about the version of the program.
+    made_with: Option<String>,
     /// Null when it is not shown.
     log: Option<SharedString>,
     log_scroll: ScrollHandle,
@@ -241,6 +244,8 @@ impl LiveFileView {
         self.state = match answer {
             Ok(LiveAnswer::Opened(file)) => {
                 self.wants_focus = true;
+                let Sides { before, now } = tell_versions(&file.used_versions());
+                (self.before.made_with, self.now.made_with) = (before, now);
                 State::Open {
                     logs: file.logs(),
                     file: BackgroundStore::new(Some(*file), cx),

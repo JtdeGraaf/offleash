@@ -356,9 +356,13 @@ pub struct WebApp {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RendererSettings {
     pub is_on: bool,
-    /// The first one that is on this PC is used. A name to find on `PATH`, or a path. `*` stands for any name in it,
-    /// and `${ProgramFiles}` for that folder.
+    /// The first one that is on this PC is used, unless `versions` tells which one. A name to find on `PATH`, or a path.
+    /// `*` stands for any name in it, and `${ProgramFiles}` for that folder. In a folder, all programs are found that
+    /// start with one of the names.
     pub programs: Vec<String>,
+    /// How to find the version a project needs. Null when any version will do.
+    #[serde(default)]
+    pub versions: Option<VersionSettings>,
     #[serde(deserialize_with = "read_file_patterns")]
     pub files: GlobSet,
     pub copies: CopiedPart,
@@ -378,6 +382,24 @@ pub struct RendererSettings {
     /// How the user can try a file in both versions. Null when the program can only make a picture.
     #[serde(default)]
     pub live: Option<LiveSettings>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct VersionSettings {
+    /// What makes the program tell its version.
+    pub ask: Vec<String>,
+    /// Where a project can have the version it needs. The first one that is there counts.
+    pub written: Vec<WrittenVersion>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WrittenVersion {
+    /// In the folder where the program starts. `*` stands for any name.
+    pub file: String,
+    /// The version comes after this text, on the same line.
+    pub after: String,
 }
 
 /// How to run a program step by step, with a script in it that talks to Offleash. `live_programs.rs` tells what they say.

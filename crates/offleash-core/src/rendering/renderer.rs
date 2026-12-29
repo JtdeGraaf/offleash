@@ -10,7 +10,8 @@ use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
 use crate::running::RunningError;
-use crate::running::programs::find_first;
+use crate::running::programs::{find_all, find_first};
+use crate::running::versions::{Chosen, choose_program};
 use crate::running::{failed, make_command as fill_command, run};
 use crate::settings::{CopiedPart, RendererSettings, RenderingSettings};
 use crate::version::Version;
@@ -18,7 +19,8 @@ use crate::version::Version;
 /// One of the programs in the settings, for one picture or more.
 pub struct Renderer<'a> {
     pub name: &'a str,
-    program: PathBuf,
+    /// At least one.
+    programs: Vec<PathBuf>,
     pub settings: &'a RendererSettings,
     pub all: &'a RenderingSettings,
 }
@@ -31,19 +33,31 @@ pub struct Folders {
 }
 
 impl<'a> Renderer<'a> {
-    /// The first one that is on this PC.
+    /// All versions that are on this PC, or only the first one when any version will do.
     pub fn find(
         name: &'a str,
         settings: &'a RendererSettings,
         all: &'a RenderingSettings,
     ) -> Result<Self, RunningError> {
-        let program = find_first(&settings.programs);
+        let programs = match &settings.versions {
+            Some(_) => find_all(&settings.programs),
+            None => find_first(&settings.programs).into_iter().collect(),
+        };
+        if programs.is_empty() {
+            return Err(RunningError::NotInstalled(name.to_owned()));
+        }
         Ok(Self {
             name,
-            program: program.ok_or_else(|| RunningError::NotInstalled(name.to_owned()))?,
+            programs,
             settings,
             all,
         })
+    }
+
+    /// `project` is its folder in the copy.
+    pub fn choose_program(&self, project: &Path) -> Result<Chosen, RunningError> {
+        let versions = self.settings.versions.as_ref();
+        choose_program(self.name, &self.programs, versions, project)
     }
 
     /// Files often need others, such as a texture.
@@ -98,7 +112,7 @@ impl<'a> Renderer<'a> {
         // What an earlier version saved would show up in the picture of the next.
         make_empty(&job.empty_folder).map_err(RunningError::Folder)?;
         let environment = &self.settings.environment;
-        let mut command = fill_command(&self.program, arguments, environment, &job.values);
+        let mut command = fill_command(&job.program, arguments, environment, &job.values);
         command.current_dir(&job.project);
         Ok(command)
     }

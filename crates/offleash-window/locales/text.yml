@@ -395,6 +395,11 @@ preview:
     en: Moved
   moved_from:
     en: "from %{place}"
+used_version:
+  with:
+    en: "shown with %{program} %{used}"
+  other:
+    en: "made for %{program} %{needed}, shown with %{used}"
 rendering:
   ask:
     en: Show how it looks
@@ -889,6 +894,8 @@ error:
     en: "The repository has no folder %{folder}"
   cancelled:
     en: "Stopped"
+  too_old:
+    en: "This needs %{program} %{needed}, and the newest one Offleash can find is %{newest}. Is it on this PC? Then add its folder to the programs of %{program} in the settings."
   no_renderer:
     en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
   no_browser:

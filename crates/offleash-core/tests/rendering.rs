@@ -131,6 +131,44 @@ fn nothing_is_opened_before_the_user_says_yes() {
     assert!(matches!(answer, Ok(Answer::NoRenderer)));
 }
 
+#[test]
+fn each_version_of_the_code_tells_which_program_it_needs() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/game.txt"), "needs: 1.0").unwrap();
+    fs::write(root.join("game/shop.thing"), "new").unwrap();
+    let mut renderer = renderer(&json!({ "repositoryWithProject": "game.txt" }));
+    renderer["versions"] = json!({
+        "ask": ["--version"],
+        "written": [{ "file": "*.txt", "after": "needs:" }]
+    });
+    let settings = settings_with(renderer);
+    let mut renderings = Renderings::default();
+    let mut ask = || {
+        ask(
+            &mut renderings,
+            root,
+            "game/shop.thing",
+            &settings,
+            Some(Trust::NotGiven),
+        )
+    };
+
+    let Ok(Answer::Rendered(_, versions)) = ask() else {
+        panic!("there is no picture");
+    };
+    assert_eq!(versions.before, None);
+    let now = versions.now.unwrap();
+    assert_eq!(now.needed.to_string(), "1.0");
+    assert!(!now.is_as_needed());
+
+    fs::write(root.join("game/game.txt"), "needs: 99.0").unwrap();
+    assert!(matches!(
+        ask(),
+        Err(RenderingError::Running(RunningError::TooOld { needed, .. })) if needed.to_string() == "99.0"
+    ));
+}
+
 fn worktree_with_a_shop() -> TempDir {
     let worktree = worktree_with_one_commit();
     let root = worktree.path();
@@ -179,7 +217,7 @@ fn render(
     settings: &Settings,
 ) -> Result<Rendered, RenderingError> {
     match ask(renderings, root, path, settings, Some(Trust::NotGiven))? {
-        Answer::Rendered(rendered) => Ok(rendered),
+        Answer::Rendered(rendered, _) => Ok(rendered),
         _ => panic!("{path} was not rendered"),
     }
 }

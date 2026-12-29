@@ -21,6 +21,8 @@ use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
 use crate::running::RunningError;
 use crate::running::copies::{Copy, Part};
+use crate::running::progress::Sides;
+use crate::running::versions::UsedVersion;
 use crate::settings::{RendererSettings, RenderingSettings};
 use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
@@ -47,8 +49,11 @@ impl<E: Into<RunningError>> From<E> for RenderingError {
     }
 }
 
+/// Which version of the program was used. Null when the project or the program doesn't tell.
+pub type UsedVersions = Sides<Option<UsedVersion>>;
+
 pub enum Answer {
-    Rendered(Rendered),
+    Rendered(Rendered, Box<UsedVersions>),
     /// Nothing was opened, because the user has to decide first.
     NeedsTrust(Trust),
     /// No program is set for this file.
@@ -72,7 +77,14 @@ pub struct Renderings {
     folder: Option<TempDir>,
     copies: HashMap<Place, MadeCopy>,
     /// What is in git never changes.
-    pictures: HashMap<(Place, String), Picture>,
+    pictures: HashMap<(Place, String), Made>,
+}
+
+/// A picture, and what it was made with.
+#[derive(Clone)]
+struct Made {
+    picture: Picture,
+    version: Option<UsedVersion>,
 }
 
 /// What a copy is of.
@@ -113,7 +125,16 @@ impl Renderings {
             None => None,
         };
         let now = self.render_one(code.root, code.version, &change.path, &renderer)?;
-        Ok(Answer::Rendered(Rendered { before, now }))
+        let split = |made: Option<Made>| made.map(|made| (made.picture, made.version)).unzip();
+        let ((before, before_version), (now, now_version)) = (split(before), split(now));
+        let versions = Sides {
+            before: before_version.flatten(),
+            now: now_version.flatten(),
+        };
+        Ok(Answer::Rendered(
+            Rendered { before, now },
+            Box::new(versions),
+        ))
     }
 
     /// Null when the file is not in this version.
@@ -123,7 +144,7 @@ impl Renderings {
         version: &Version,
         path: &str,
         renderer: &Renderer,
-    ) -> Result<Option<Picture>, RenderingError> {
+    ) -> Result<Option<Made>, RenderingError> {
         if !version.has_file(root, path) {
             return Ok(None);
         }
@@ -153,16 +174,20 @@ impl Renderings {
         made.needs_preparing |= made.copy.update(root, version, part)?;
         let project = made.copy.folder().join(&place.project);
         let file = made.copy.folder().join(path);
-        let job = Job::new(&work, &project, &file, renderer.all);
+        let chosen = renderer.choose_program(&project)?;
+        let job = Job::new(chosen.program, &work, &project, &file, renderer.all);
         if made.needs_preparing {
             renderer.prepare(&job)?;
             made.needs_preparing = false;
         }
-        let picture = renderer.make_picture(&job)?;
+        let made = Made {
+            picture: renderer.make_picture(&job)?,
+            version: chosen.version,
+        };
         if place.commit.is_some() {
-            self.pictures.insert(key, picture.clone());
+            self.pictures.insert(key, made.clone());
         }
-        Ok(Some(picture))
+        Ok(Some(made))
     }
 
     fn make_folder(&mut self) -> Result<PathBuf, RenderingError> {
