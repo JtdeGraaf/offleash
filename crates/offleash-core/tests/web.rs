@@ -24,7 +24,7 @@ use offleash_core::web_apps::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use repository::{commit, run_git, worktree_with_one_commit};
+use repository::{commit, run_git, run_git_with_input, worktree_with_one_commit};
 
 /// The system stops them just after it was asked.
 const LONGEST_STOP: Duration = Duration::from_secs(5);
@@ -297,8 +297,12 @@ fn a_server_that_stopped_by_itself_starts_again() {
         wait_until(|| TcpStream::connect(server).is_err());
     }
 
+    // At the same address, so pages that are open still find them.
     let second = find_servers();
-    assert!(first.iter().all(|server| !second.contains(server)));
+    assert_eq!(second, first);
+    for server in &second {
+        TcpStream::connect(server).unwrap();
+    }
 }
 
 #[test]
@@ -312,14 +316,91 @@ fn open_pages_get_the_code_as_it_is_now_unless_another_review_runs() {
     let page = root.join("web/page.txt");
 
     fs::write(&page, "newer").unwrap();
-    apps.update_live(app_in_review(UsedBy::Review(1), root, &settings, allowed))
-        .unwrap();
+    let mut update = |number, allowed| {
+        let review = app_in_review(UsedBy::Review(number), root, &settings, allowed);
+        apps.update_live(review, false).unwrap()
+    };
+    assert_eq!(update(1, allowed), None);
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
 
     fs::write(&page, "of another review").unwrap();
-    apps.update_live(app_in_review(UsedBy::Review(2), root, &settings, allowed))
-        .unwrap();
+    assert_eq!(update(2, allowed), None);
     assert_eq!(read_copies(data.path(), "web/page.txt"), ["newer", "old"]);
+}
+
+#[test]
+fn new_code_of_someone_else_does_not_run_before_a_yes() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let settings = settings_with(&app_in(root));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    render(&mut apps, root, &settings, allowed).unwrap();
+
+    fs::write(root.join("web/page.txt"), "of someone else").unwrap();
+    commit(root);
+    let author = "--author=Someone Else <else@example.com>";
+    let amend = ["commit", "--quiet", "--amend", "--no-edit", author];
+    run_git_with_input(root, &amend, "");
+    let review = app_in_review(UsedBy::Review(1), root, &settings, allowed);
+    let missing = apps.update_live(review, true).unwrap();
+
+    assert_eq!(missing, Some(Trust::WorkOfOthers));
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
+}
+
+#[test]
+fn an_app_starts_again_with_new_code_when_the_user_asks_for_it() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let settings = settings_with(&app_in(root));
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    render(&mut apps, root, &settings, allowed).unwrap();
+    // The app writes it when it starts.
+    let port_file = || {
+        let app = fs::read_dir(data.path().join("web")).unwrap().next();
+        app.unwrap()
+            .unwrap()
+            .path()
+            .join("now/web/node_modules/port.txt")
+    };
+    let mut starts_after = |file: &str, may_restart| {
+        fs::write(port_file(), "").unwrap();
+        fs::write(root.join("web").join(file), "newer").unwrap();
+        let review = app_in_review(UsedBy::Review(1), root, &settings, allowed);
+        apps.update_live(review, may_restart).unwrap();
+        !fs::read_to_string(port_file()).unwrap().is_empty()
+    };
+
+    assert!(!starts_after("server.js", false));
+    assert!(starts_after("page.txt", true));
+    // A server for developing reads this one again by itself.
+    assert!(!starts_after("look.css", true));
+}
+
+#[test]
+fn a_stopped_install_is_done_again() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut app = app_in(root);
+    let install = "alias.install=!mkdir -p node_modules && echo installed >> node_modules/log.txt && ! grep -q broken package.json";
+    app["install"] = json!(["git", "-c", install, "install"]);
+    let settings = settings_with(&app);
+    let mut apps = WebApps::new(data.path().to_owned());
+    let allowed = Some(Trust::NotGiven);
+    let mut look = || render(&mut apps, root, &settings, allowed);
+
+    look().unwrap();
+    fs::write(root.join("web/package.json"), "broken").unwrap();
+    assert!(matches!(look(), Err(RunningError::Failed(..))));
+    fs::write(root.join("web/package.json"), "packages").unwrap();
+    look().unwrap();
+
+    assert_eq!(
+        read_copies(data.path(), "web/node_modules/log.txt"),
+        ["installed\n", "installed\ninstalled\ninstalled\n"]
+    );
 }
 
 #[test]
@@ -480,8 +561,7 @@ fn an_agent_uses_a_page_by_the_text_on_it() {
     assert!(now.act(&choose("Paris")).is_err());
     let clicked = now.act(&Action::Click { on: on("greet") }).unwrap();
     assert!(clicked.is_some());
-    assert!(now.read_text(1000).contains("Hi Ada from Rome"));
-    assert_eq!(now.read_text(3).chars().count(), 4);
+    assert!(now.read_text().contains("Hi Ada from Rome"));
 
     let problem = now.act(&Action::Click { on: on("Same") }).unwrap_err();
     assert!(problem.contains("2 of"), "{problem}");
@@ -688,26 +768,36 @@ fn a_changed_setup_counts_for_an_app_that_runs() {
     app["build"] = json!(["git", "-c", build, "build"]);
     app["builtFolders"] = json!(["built"]);
     app["environment"]["NAME"] = json!("first");
+    // It writes its port when it starts, and gets the same one again.
+    let port_files = || {
+        let app = fs::read_dir(data.path().join("web")).ok()?.next()?;
+        let app = app.unwrap().path();
+        Some(["before", "now"].map(|side| app.join(side).join("web/node_modules/port.txt")))
+    };
     let mut look = |app: &Value| {
+        for file in port_files().iter().flatten() {
+            fs::write(file, "").unwrap();
+        }
         render(&mut apps, root, &settings_with(app), ALLOWED).unwrap();
         let built = read_copies(data.path(), "web/built/name.txt");
-        (servers_in(data.path()), built)
+        let files = port_files().unwrap();
+        let started = files.map(|file| !fs::read_to_string(file).unwrap().is_empty());
+        (started, built)
     };
-    let (first, built) = look(&app);
+    let (_, built) = look(&app);
     assert_eq!(built, ["first\n", "first\n"]);
 
     app["environment"]["NAME"] = json!("second");
-    let (second, built) = look(&app);
+    let (started, built) = look(&app);
     assert_eq!(built, ["second\n", "second\n"]);
-    assert!(first.iter().all(|server| !second.contains(server)));
+    assert_eq!(started, [true, true]);
 
     let start = app["start"].as_array_mut().unwrap();
     start.push(json!("--nocapture"));
-    let (third, _) = look(&app);
-    assert!(second.iter().all(|server| !third.contains(server)));
+    assert_eq!(look(&app).0, [true, true]);
 
     app["pages"] = json!(["/"]);
-    assert_eq!(look(&app).0, third);
+    assert_eq!(look(&app).0, [false, false]);
 }
 
 #[test]

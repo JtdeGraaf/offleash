@@ -11,7 +11,6 @@ use offleash_core::spot::Spot;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::elements::{Gesture, Target};
 use offleash_core::web_apps::live::Input;
-use rust_i18n::t;
 
 use crate::side_by_side::{RING_OPACITY, show_ring};
 use crate::web_pages::live_page::{Did, News, ShownPage};
@@ -42,6 +41,13 @@ impl Moves {
     }
 }
 
+/// Where the button went up.
+pub(super) enum LetGo {
+    Here(Gesture, Spot),
+    /// In the other version.
+    There(Gesture, Option<Target>),
+}
+
 fn input_for(gesture: Gesture, spot: Spot) -> Input {
     match gesture {
         Gesture::Move(is_down) => Input::Move(spot, is_down),
@@ -55,6 +61,9 @@ impl ShownPage {
     /// What the mouse does here, for this version and the other one. A press has its own way, because it can open a list.
     pub(super) fn use_mouse(&mut self, gesture: Gesture, spot: Spot) {
         if self.question.is_some() {
+            if matches!(gesture, Gesture::Release(_)) {
+                self.let_go = Some(LetGo::Here(gesture, spot));
+            }
             return;
         }
         self.pointer = None;
@@ -79,6 +88,14 @@ impl ShownPage {
             page.send(&input);
             Some(News::Did(Did::Mouse(gesture, target?)))
         });
+    }
+
+    pub(super) fn let_go_after_answer(&mut self) {
+        match self.let_go.take() {
+            Some(LetGo::Here(gesture, spot)) => self.use_mouse(gesture, spot),
+            Some(LetGo::There(gesture, target)) => self.follow_mouse(gesture, target),
+            None => {}
+        }
     }
 
     fn outline_at(&self, spot: Spot) {
@@ -134,12 +151,9 @@ impl ShownPage {
     }
 
     /// Null while the page waits for an answer of the user, because nothing can be read then.
-    pub(in crate::web_pages) fn read_text(
-        &self,
-        most_letters: usize,
-    ) -> Option<impl Future<Output = String> + use<>> {
+    pub(in crate::web_pages) fn read_text(&self) -> Option<impl Future<Output = String> + use<>> {
         let can_read = self.question.is_none() && !self.has_ended;
-        can_read.then(|| self.page.run(move |page| page.read_text(most_letters)))
+        can_read.then(|| self.page.run(move |page| page.read_text()))
     }
 
     pub(in crate::web_pages) fn describe_for_agent(&self, app: &WebApp, text: String) -> SeenPage {
@@ -179,45 +193,25 @@ impl ShownPage {
     }
 
     pub(super) fn show_pointer(&self, cx: &Context<Self>) -> Option<Div> {
-        let pointer = self.pointer?;
-        let theme = cx.theme();
-        let color = if pointer.is_lost {
-            theme.warning
-        } else {
-            theme.primary
-        };
+        // A line above the page tells when a click was not done here.
+        let pointer = self.pointer.filter(|pointer| !pointer.is_lost)?;
+        let color = cx.theme().primary;
         let scale = self.scale();
-        let place = |spot: Spot| (px(spot.x / scale), px(spot.y / scale));
-        let (left, top) = pointer.spot.map_or((px(0.), px(0.)), place);
+        let spot = pointer.spot?;
         let opacity = if pointer.is_down {
             PRESSED_OPACITY
         } else {
             RING_OPACITY
         };
         let ring = show_ring(color, opacity);
-        let lost = pointer.is_lost.then(|| {
-            div()
-                .absolute()
-                .left_4()
-                .top_4()
-                .px_2()
-                .rounded(theme.radius)
-                .bg(theme.background)
-                .border_1()
-                .border_color(color)
-                .text_color(color)
-                .whitespace_nowrap()
-                .child(t!("pages.no_match").to_string())
-        });
         let arrow = Icon::new(assets::IconName::MousePointer2).small();
         Some(
             div()
                 .absolute()
-                .left(left)
-                .top(top)
+                .left(px(spot.x / scale))
+                .top(px(spot.y / scale))
                 .child(ring)
-                .child(arrow.text_color(theme.background))
-                .children(lost),
+                .child(arrow.text_color(cx.theme().background)),
         )
     }
 }

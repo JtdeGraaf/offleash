@@ -109,13 +109,14 @@
         "versions": {
           "ask": ["--version"],
           "written": [
-            { "file": "*.csproj", "after": "Godot.NET.Sdk/" },
-            { "file": "project.godot", "after": "config/features=" }
+            { "file": "*.csproj", "after": "Godot.NET.Sdk/", "answerHas": "mono" },
+            { "file": "project.godot", "after": "config/features=", "answerHas": "" }
           ]
         },
         "files": ["*.tscn"],
         "copies": { "repositoryWithProject": "project.godot" },
         "opensWindow": true,
+        "errorsIn": "{emptyFolder}/*/mono/build_logs/*/msbuild_issues.csv",
         "leaveOut": [],
         "prepare": ["--headless", "--path", ".", "--build-solutions", "--import"],
         "arguments": [
@@ -184,6 +185,10 @@
       "comparedHeight": 12000,
       "shownHeight": 180,
       "pageCode": ["*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less"],
+      "noRestartAfterChange": [
+        "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less",
+        "*.md", "**/test/**", "**/tests/**", "**/__tests__/**", "*.test.*", "*.spec.*"
+      ],
       "liveWidths": [{ "name": "Phone", "width": 390 }, { "name": "Tablet", "width": 820 }, { "name": "Desktop", "width": 1280 }],
       "windowArguments": [
         "--no-first-run", "--disable-background-mode", "--user-data-dir={profile}",

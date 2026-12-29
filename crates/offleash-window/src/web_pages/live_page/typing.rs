@@ -34,9 +34,12 @@ impl ShownPage {
             "r" if is_shortcut => self.do_as_user(Did::Reload, cx),
             "left" if key.alt => self.do_as_user(Did::GoBack, cx),
             "c" if is_shortcut => self.copy(),
-            "x" if is_shortcut => {
-                self.copy();
-                self.send(Input::Key(Key::new("delete")));
+            "x" if is_shortcut && self.question.is_none() => {
+                self.do_next(|page| {
+                    Some(page.cut())
+                        .filter(|text| !text.is_empty())
+                        .map(News::Cut)
+                });
             }
             "v" if is_shortcut => {
                 let copied = cx.read_from_clipboard().and_then(|copied| copied.text());

@@ -350,6 +350,9 @@ impl WebAppList {
 pub(super) fn tell_setup_problem(problem: &SetupProblem) -> String {
     match problem {
         SetupProblem::NoRepository(folder) => t!("web_apps.no_repository", folder = folder),
+        SetupProblem::NotInGit(folder) => t!("web_apps.not_in_git", folder = folder),
+        SetupProblem::LeadsOut(path) => t!("web_apps.leads_out", path = path),
+        SetupProblem::NoName(path) => t!("web_apps.no_name", path = path),
         SetupProblem::NoStart => t!("web_apps.no_start"),
         SetupProblem::NoPort => t!("web_apps.no_port"),
         SetupProblem::NoAddress => t!("web_apps.no_address"),

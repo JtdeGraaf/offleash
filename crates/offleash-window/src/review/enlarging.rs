@@ -59,6 +59,13 @@ impl LoadedReview {
         self.enlarge(LargePicture::Live(path, view.clone()), cx);
     }
 
+    /// It goes on with the code from before, until the user wants something else.
+    pub(super) fn tell_tried_file(&self, cx: &mut Context<Self>) {
+        if let Some(LargePicture::Live(_, view)) = &self.large {
+            view.update(cx, LiveFileView::tell_code_changed);
+        }
+    }
+
     /// False when there was none.
     pub(super) fn close_large(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();

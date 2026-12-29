@@ -137,7 +137,7 @@ fn name_of(app: &WebApp) -> String {
 }
 
 enum Test {
-    Busy(Entity<Following>),
+    Busy(Working, Entity<Following>),
     /// The user has to say yes to running this code first.
     Question(Trust, Entity<OtherPrograms>),
     Works(Option<PageProblem>),
@@ -202,7 +202,28 @@ impl WebAppList {
             problem: None,
         };
         list.change_settings(|_| Ok(()), cx);
+        cx.on_release(|list, _| list.stop_tests()).detach();
+        cx.on_app_quit(|list, _| {
+            list.stop_tests();
+            async {}
+        })
+        .detach();
         list
+    }
+
+    fn stop_tests(&self) {
+        for test in self.tests.values() {
+            if let Test::Busy(working, _) = test {
+                working.cancel();
+            }
+        }
+    }
+
+    /// It was about the app as it was before.
+    fn forget_test(&mut self, place: &AppPlace) {
+        if let Some(Test::Busy(working, _)) = self.tests.remove(place) {
+            working.cancel();
+        }
     }
 
     /// Reads them again after the change.
@@ -243,8 +264,14 @@ impl WebAppList {
         self.read.as_ref().map_or(&[], |read| &read.browsers)
     }
 
+    /// Whether something would be lost without this list, when the user looks at something else.
+    pub fn must_stay(&self, cx: &App) -> bool {
+        let mut tests = self.tests.values();
+        self.has_unsaved_text(cx) || tests.any(|test| matches!(test, Test::Busy(..)))
+    }
+
     /// Whether the user typed something that isn't saved.
-    pub fn has_unsaved_text(&self, cx: &App) -> bool {
+    fn has_unsaved_text(&self, cx: &App) -> bool {
         let form = self.form.as_ref();
         form.is_some_and(|form| form.has_changes(cx))
     }
@@ -313,6 +340,7 @@ impl WebAppList {
             after,
         } = to_save;
         let root = self.listed.root();
+        let place_before = replaced.clone();
         let (file, data_folder) = (self.settings.clone(), self.data_folder.clone());
         let saving = run_in_background(cx, move || {
             let app = read().map_err(|error| tell_setup_problem(&error))?;
@@ -334,8 +362,10 @@ impl WebAppList {
                         if is_from_form {
                             list.form = None;
                         }
-                        // It was about the app from before.
-                        list.tests.remove(&place_of(&app));
+                        list.forget_test(&place_of(&app));
+                        if let Some(place) = &place_before {
+                            list.forget_test(place);
+                        }
                         cx.set_global(SavedApps);
                         match after {
                             AfterSaving::Nothing => cx.emit(SetUp),
@@ -384,7 +414,8 @@ impl WebAppList {
             let last = [Step::TakingPictures];
             follow_app(working.clone(), &app, &last, most_lines, cx)
         });
-        let busy = Test::Busy(following.clone());
+        self.forget_test(&place);
+        let busy = Test::Busy(working.clone(), following.clone());
         self.tests.insert(place.clone(), busy);
         self.last_tested = Some(place.clone());
         let root = self.listed.root();
@@ -404,6 +435,14 @@ impl WebAppList {
         cx.spawn(async move |list, cx| {
             let tested: Result<Option<TestAnswer>, String> = testing.await;
             let _ = list.update(cx, |list, cx| {
+                // Another test can have taken its place, or the setup changed.
+                let is_current = matches!(
+                    list.tests.get(&place),
+                    Some(Test::Busy(_, current)) if *current == following
+                );
+                if !is_current {
+                    return cx.emit(TestEnded);
+                }
                 match tested {
                     Ok(Some(TestAnswer::Works(problem))) => {
                         list.tests.insert(place, Test::Works(problem));
@@ -501,7 +540,7 @@ impl WebAppList {
         let test = self.tests.get(&place_of(app));
         let (status, color) = match test {
             None => (t!("web_apps.not_tested"), theme.muted_foreground),
-            Some(Test::Busy(_)) => (t!("web_apps.testing"), theme.muted_foreground),
+            Some(Test::Busy(..)) => (t!("web_apps.testing"), theme.muted_foreground),
             Some(Test::Question(..)) => (t!("web_apps.asks"), theme.warning),
             Some(Test::Works(None)) => (t!("web_apps.works"), theme.success),
             Some(Test::Works(Some(_))) => (t!("web_apps.works_with_problem"), theme.warning),
@@ -529,7 +568,7 @@ impl WebAppList {
         ];
         let row = show_columns(cells, self.show_work(number, app, cx));
         let below = match test {
-            Some(Test::Busy(following)) => Some(div().child(following.clone())),
+            Some(Test::Busy(_, following)) => Some(div().child(following.clone())),
             Some(Test::Question(trust, programs)) => {
                 Some(self.show_question(app, *trust, programs, cx))
             }
@@ -558,7 +597,7 @@ impl WebAppList {
 
     fn show_work(&self, number: usize, app: &WebApp, cx: &Context<Self>) -> Div {
         let place = place_of(app);
-        let is_busy = matches!(self.tests.get(&place), Some(Test::Busy(_)));
+        let is_busy = matches!(self.tests.get(&place), Some(Test::Busy(..)));
         let (tested, edited) = (app.clone(), app.clone());
         let test = Button::new(("test app", number))
             .outline()

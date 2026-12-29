@@ -1,6 +1,11 @@
 // Runs inside the page, to find out what the user pointed at. It gives back plain data, or null.
 (() => {
-  const canBeUsed = 'a, button, input, select, textarea, label, summary, [role], [tabindex]'
+  // Other roles, such as `main` or `list`, are of large parts with many things in them.
+  const roles = ['button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'checkbox', 'radio', 'switch',
+    'combobox', 'slider', 'spinbutton', 'searchbox', 'textbox', 'treeitem', 'gridcell']
+  const controls = ['a, button, input, select, textarea, label, summary', ...roles.map((role) => `[role=${role}]`)].join(', ')
+  // One below zero is only there for scripts.
+  const canBeUsed = `${controls}, [tabindex]:not([tabindex^="-"])`
   // Libraries make these up, so another version has other ones.
   const madeUpId = /^(:r|«r|_r_|radix-|headlessui-)/
 
@@ -14,9 +19,25 @@
     }
     return found
   }
-  const at = (x, y) => {
-    const found = topAt(x, y)
-    return found?.closest(canBeUsed) ?? found
+  const hasHand = (element) => getComputedStyle(element).cursor === 'pointer'
+  // What a click there is for.
+  const usedAt = (found) => {
+    const usable = found?.closest(canBeUsed)
+    if (!usable) return found
+    // A part that can have the focus can have other things to click in it, such as rows.
+    return !usable.matches(controls) && hasHand(found) && !hasHand(usable) ? found : usable
+  }
+  const at = (x, y) => usedAt(topAt(x, y))
+
+  // Components can keep their elements in a part of their own.
+  let roots
+  const everywhere = (selector) => {
+    const withParts = (root) => {
+      const hosts = [...root.querySelectorAll('*')].filter((element) => element.shadowRoot)
+      return [root, ...hosts.flatMap((host) => withParts(host.shadowRoot))]
+    }
+    roots ??= withParts(document)
+    return roots.flatMap((root) => [...root.querySelectorAll(selector)])
   }
 
   // Such as a layer behind an open menu, which only catches clicks.
@@ -29,7 +50,7 @@
   const seenAt = (x, y) => {
     const [top, ...below] = document.elementsFromPoint(x, y)
     const found = top && isEmptyLayer(top) ? below.find((element) => !isEmptyLayer(element)) : topAt(x, y)
-    return found?.closest(canBeUsed) ?? found
+    return usedAt(found)
   }
 
   const isShown = (element) => element.checkVisibility({ visibilityProperty: true }) && element.getClientRects().length > 0
@@ -42,7 +63,7 @@
   }
 
   // A click there does nothing by itself, such as beside an open menu to close it.
-  const isPlain = (element) => !element.closest(canBeUsed) && getComputedStyle(element).cursor !== 'pointer'
+  const isPlain = (element) => !element.closest(canBeUsed) && !hasHand(element)
 
   const idOf = (element) => (madeUpId.test(element.id) ? '' : element.id)
   // The names of some libraries change with every small change of a style.
@@ -51,7 +72,7 @@
   // The text that belongs to a field, which stays when the field gets another value or place.
   const labelOf = (element) => {
     const ids = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/)
-    const labels = [...ids.map((id) => id && document.getElementById(id)), ...(element.labels ?? [])]
+    const labels = [...ids.map((id) => id && element.getRootNode().getElementById?.(id)), ...(element.labels ?? [])]
     return labels.filter((label) => label && !label.contains(element)).map(textOf).join(' ').trim()
   }
 
@@ -61,7 +82,9 @@
     const id = idOf(element)
     if (element === document.body || element === document.documentElement) return [['only', 'one']]
     if (isPlain(element)) {
-      const plain = [['id', id], attribute('data-testid'), ['ownText', ownText(element)], ['class', classOf(element)]]
+      const plain = [
+        ['id', id], attribute('data-testid'), ['ownText', ownText(element)], ['class', classOf(element)], attribute('alt'), attribute('src'),
+      ]
       return plain.filter(([, value]) => value)
     }
     return [
@@ -70,8 +93,13 @@
       ['type', isField(element) ? element.type : null],
     ].filter(([, value]) => value)
   }
-  const findAll = (tag, way, value) => [...document.querySelectorAll(tag)].filter((element) => {
-    if (!isShown(element)) return false
+  // The components that it is a part of. Nothing outside of them is ever the same thing.
+  const componentsOf = (element) => {
+    const { host } = element.getRootNode()
+    return host ? `${componentsOf(host)} ${host.localName}` : ''
+  }
+  const findAll = (tag, components, way, value) => everywhere(tag).filter((element) => {
+    if (!isShown(element) || componentsOf(element) !== components) return false
     if (way === 'only') return true
     if (way === 'text') return textOf(element) === value
     if (way === 'ownText') return ownText(element) === value
@@ -100,11 +128,23 @@
     return null
   }
 
+  const orderOf = (element) => {
+    const all = findAll(element.localName, componentsOf(element), 'only', 'one')
+    return { place: all.indexOf(element), count: all.length }
+  }
+  // Only to look at it, because it can be another one.
+  const findByOrder = ({ tag, components, order }) => {
+    const all = findAll(tag, components, 'only', 'one')
+    return order && all.length === order.count ? all[order.place] ?? null : null
+  }
+
   const describe = (element) => ({
     tag: element.localName,
+    components: componentsOf(element),
     isPlain: isPlain(element),
+    order: orderOf(element),
     ways: ways(element).map(([way, value]) => {
-      const all = findAll(element.localName, way, value)
+      const all = findAll(element.localName, componentsOf(element), way, value)
       const around = all.length > 1 ? textAround(element, all) : null
       const isOnlyOne = (field) => all.filter((other) => fieldAround(other, all) === field).length === 1
       const field = all.length > 1 ? [fieldAround(element, all)].filter(isOnlyOne)[0] ?? null : null
@@ -114,15 +154,17 @@
 
   const find = (target) => {
     for (const { way, value, around, field, place, count } of target.ways) {
-      const all = findAll(target.tag, way, value)
+      const all = findAll(target.tag, target.components, way, value)
       if (all.length === 1 && count === 1) return all[0]
       const ofField = field ? all.filter((element) => fieldAround(element, all) === field) : []
       if (ofField.length === 1) return ofField[0]
-      const same = all.filter((element) => textAround(element, all) === around)
+      const same = around ? all.filter((element) => textAround(element, all) === around) : []
       if (same.length === 1) return same[0]
       if (all.length === count && place >= 0 && (target.isPlain || isField(all[place]))) return all[place]
     }
-    return null
+    // They often have no name at all, and a click on a plain one does nothing by itself.
+    const isDrawn = ['canvas', 'img', 'svg', 'video'].includes(target.tag)
+    return isDrawn && target.isPlain ? findByOrder(target) : null
   }
 
   // Whether the mouse gets to the element there, and to nothing else that does something.
@@ -130,11 +172,13 @@
     const top = topAt(x, y)
     if (!top) return false
     const usable = top.closest(canBeUsed)
-    return usable === element || (element.contains(top) && (!usable || usable.contains(element)))
+    if (usedAt(top) === element) return true
+    const isOther = hasHand(top) && !hasHand(element)
+    return element.contains(top) && !isOther && (!usable || usable.contains(element))
   }
 
   // Where the pointer goes on an element that was found: the same place inside of it, or else where nothing covers it.
-  const spotIn = (element, inside) => {
+  const spotIn = (element, inside, isRight = isFree) => {
     const { left, top, width, height } = element.getBoundingClientRect()
     const spot = ([across, down]) => {
       const within = (start, length, part) => start + Math.min(Math.max(length * part, Math.min(1, length / 2)), length - Math.min(1, length / 2))
@@ -142,7 +186,14 @@
     }
     const steps = [0.5, 0.1, 0.9]
     const others = steps.flatMap((down) => steps.map((across) => [across, down]))
-    return [[inside.x, inside.y], ...others].map(spot).find(({ x, y }) => isFree(element, x, y)) ?? null
+    return [[inside.x, inside.y], ...others].map(spot).find(({ x, y }) => isRight(element, x, y)) ?? null
+  }
+
+  const isOnTop = (element, x, y) => element.contains(topAt(x, y))
+  const canScroll = (element) => {
+    const { overflowX, overflowY } = getComputedStyle(element)
+    const [isWider, isHigher] = [element.scrollWidth > element.clientWidth, element.scrollHeight > element.clientHeight]
+    return (isWider && /auto|scroll/.test(overflowX)) || (isHigher && /auto|scroll/.test(overflowY))
   }
 
   const targetAt = (element, x, y) => {
@@ -184,6 +235,17 @@
       if (mayScroll && !target.isPlain) element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return spotIn(element, target.inside)
     },
+    // Null when the element is not here. One that is off screen scrolls with what is around it.
+    scrollSpotOf(target) {
+      const element = find(target)
+      if (!element) return null
+      const spot = spotIn(element, target.inside)
+      if (spot) return spot
+      for (let part = element.parentElement; part && part !== document.body; part = part.parentElement) {
+        if (canScroll(part)) return spotIn(part, { x: 0.5, y: 0.5 }, isOnTop)
+      }
+      return target.at
+    },
     // What an agent calls by the text on it. More than one is no answer, because the wrong button can delete something.
     findNamed(name) {
       const wanted = name.trim().toLowerCase()
@@ -191,7 +253,7 @@
         textOf(element), labelOf(element), element.getAttribute('aria-label'), element.getAttribute('placeholder'),
         element.getAttribute('title'), element.getAttribute('name'), ['button', 'submit', 'reset'].includes(element.type) ? element.value : '',
       ].filter(Boolean).map((one) => one.trim().toLowerCase())
-      const shown = (selector) => [...document.querySelectorAll(selector)].filter(isShown)
+      const shown = (selector) => everywhere(selector).filter(isShown)
       const isInner = (element, _, all) => !all.some((other) => other !== element && element.contains(other))
       const bySelector = () => {
         try {
@@ -211,17 +273,17 @@
         found = look()
         if (found.length) break
       }
-      if (found.length !== 1) return { count: found.length, pointed: null }
+      if (found.length !== 1) return { count: found.length, pointed: null, spot: null }
       const [element] = found
       element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       const { left, top, width, height } = element.getBoundingClientRect()
-      return { count: 1, pointed: { target: targetAt(element, left + width / 2, top + height / 2), choices: choicesOf(element) } }
+      const pointed = { target: targetAt(element, left + width / 2, top + height / 2), choices: choicesOf(element) }
+      return { count: 1, pointed, spot: spotIn(element, { x: 0.5, y: 0.5 }) }
     },
     // Null while the page is loading.
-    readText(mostLetters) {
+    readText() {
       if (document.readyState !== 'complete') return null
-      const text = (document.body?.innerText ?? '').trim()
-      return text.length > mostLetters ? `${text.slice(0, mostLetters)}…` : text
+      return (document.body?.innerText ?? '').trim()
     },
     middle: () => ({ x: innerWidth / 2, y: innerHeight / 2 }),
     pickAt(x, y) {
@@ -232,7 +294,7 @@
     },
     // Where the same element is, from the top left of the page.
     partOf(target) {
-      const element = find(target)
+      const element = find(target) ?? findByOrder(target)
       if (!element) return null
       const { left, top, width, height } = element.getBoundingClientRect()
       return width && height ? { x: left + scrollX, y: top + scrollY, width, height } : null

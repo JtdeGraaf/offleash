@@ -165,9 +165,9 @@ fn show_way_to_comment(open: &OpenPages, cx: &Context<WebPages>) -> Button {
     let picks = open.picks(cx) == Some(PickFor::Comment);
     let next = (!picks).then_some(PickFor::Comment);
     let text = if picks {
-        t!("pages.pick")
+        t!("preview.pick")
     } else {
-        t!("pages.comment")
+        t!("preview.comment")
     };
     Button::new("comment on page")
         .ghost()

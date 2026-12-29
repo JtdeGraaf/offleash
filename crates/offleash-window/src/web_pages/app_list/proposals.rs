@@ -25,22 +25,58 @@ pub(super) fn forget_proposal(data_folder: &Path, proposal: &WebApp) {
     let _ = PageRequests::open(data_folder).and_then(|one| one.forget_proposal(proposal));
 }
 
-/// Everything that runs or that a command gets, in full. A field shows only a part of a long line.
-fn what_runs(proposal: &WebApp) -> Vec<(String, String)> {
-    let commands = [
-        (t!("web_apps.install"), write_command(&proposal.install)),
-        (t!("web_apps.build"), write_command(&proposal.build)),
-        (t!("web_apps.start"), write_command(&proposal.start)),
-        (t!("web_apps.address"), proposal.address.clone()),
-        (t!("web_apps.folder"), proposal.folder.clone()),
-        (t!("web_apps.pages"), proposal.pages.join(", ")),
+/// Everything that is saved after a yes, in full. A field shows only a part of a long line. `own` is what it replaces.
+fn what_is_saved(proposal: &WebApp, own: Option<&WebApp>) -> Vec<(String, String)> {
+    let rows = rows_of(proposal);
+    let own_rows = own.map(rows_of).unwrap_or_default().into_iter();
+    // Taking something away is a change too.
+    let gone = own_rows.filter(|(name, _)| rows.iter().all(|(known, _)| known != name));
+    let gone = gone.map(|(name, now)| {
+        let text = t!("web_apps.proposed_nothing", now = now).to_string();
+        (name, text)
+    });
+    let gone: Vec<_> = gone.collect();
+    // Values that the user has stay.
+    let gone = gone
+        .into_iter()
+        .filter(|(name, _)| *name != t!("web_apps.environment"));
+    rows.iter().cloned().chain(gone).collect()
+}
+
+fn rows_of(app: &WebApp) -> Vec<(String, String)> {
+    // Without `..`, so something new in a setup can't be left out here.
+    let WebApp {
+        repository: _,
+        folder,
+        install,
+        install_when_changed,
+        build,
+        build_when_changed,
+        built_folders,
+        start,
+        environment,
+        address,
+        pages,
+        // An agent can't choose it.
+        browser: _,
+    } = app;
+    let rows = [
+        (t!("web_apps.install"), write_command(install)),
+        (t!("web_apps.install_when"), install_when_changed.join(", ")),
+        (t!("web_apps.build"), write_command(build)),
+        (t!("web_apps.build_when"), build_when_changed.join(", ")),
+        (t!("web_apps.built_folders"), built_folders.join(", ")),
+        (t!("web_apps.start"), write_command(start)),
+        (t!("web_apps.address"), address.clone()),
+        (t!("web_apps.folder"), folder.clone()),
+        (t!("web_apps.pages"), pages.join(", ")),
     ];
-    let commands = commands.map(|(name, text)| (name.to_string(), text));
-    let values = proposal.environment.iter().map(|(name, value)| {
+    let rows = rows.map(|(name, text)| (name.to_string(), text));
+    let values = environment.iter().map(|(name, value)| {
         let text = format!("{name}={value}");
         (t!("web_apps.environment").to_string(), text)
     });
-    let all = commands.into_iter().chain(values);
+    let all = rows.into_iter().chain(values);
     all.filter(|(_, text)| !text.is_empty()).collect()
 }
 
@@ -65,7 +101,7 @@ impl WebAppList {
             cx.emit(TestEnded);
             return;
         };
-        let is_busy = matches!(self.tests.get(&place_of(&app)), Some(Test::Busy(_)));
+        let is_busy = matches!(self.tests.get(&place_of(&app)), Some(Test::Busy(..)));
         if !is_busy {
             self.test(app, cx);
         }
@@ -76,7 +112,7 @@ impl WebAppList {
         &self,
     ) -> Option<(Option<Entity<Following>>, Option<TestEnd>)> {
         Some(match self.tests.get(self.last_tested.as_ref()?)? {
-            Test::Busy(following) => (Some(following.clone()), None),
+            Test::Busy(_, following) => (Some(following.clone()), None),
             Test::Question(..) => (None, Some(TestEnd::NeedsYes)),
             Test::Works(problem) => (None, Some(TestEnd::Works(problem.clone()))),
             Test::Failed(reason, following) => {
@@ -148,16 +184,18 @@ impl WebAppList {
         let Proposed { app: proposal, own } = proposed;
         let theme = cx.theme();
         let quiet = theme.muted_foreground;
-        let rows = what_runs(proposal).into_iter().map(|(name, text)| {
-            let name = div().w(rems(LABEL_WIDTH_REMS)).flex_none().child(name);
-            let text = div().flex_1().min_w_0().whitespace_normal().child(text);
-            let text = text.font_family(theme.mono_font_family.clone());
-            div()
-                .flex()
-                .gap_3()
-                .child(name.text_color(quiet))
-                .child(text)
-        });
+        let rows = what_is_saved(proposal, own.as_ref())
+            .into_iter()
+            .map(|(name, text)| {
+                let name = div().w(rems(LABEL_WIDTH_REMS)).flex_none().child(name);
+                let text = div().flex_1().min_w_0().whitespace_normal().child(text);
+                let text = text.font_family(theme.mono_font_family.clone());
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(name.text_color(quiet))
+                    .child(text)
+            });
         let changes = own.as_ref().map(|_| {
             let text = div().text_color(theme.warning).whitespace_normal();
             text.child(t!("web_apps.proposed_changes").to_string())

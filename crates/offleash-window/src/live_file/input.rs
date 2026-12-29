@@ -11,12 +11,12 @@ use offleash_core::comments::Side;
 use offleash_core::live_programs::{Input, MouseButton};
 use offleash_core::spot::Spot;
 
-use crate::live_file::{LiveFileView, ShownVersion};
+use crate::live_file::{LiveFileView, ShownVersion, start_of_comment};
 
 pub(super) const KEY_CONTEXT: &str = "LiveFile";
 
 /// They mean something else in Offleash, but the program has to get them.
-const KEYS_FOR_THE_PROGRAM: [&str; 16] = [
+const KEYS_FOR_THE_PROGRAM: [&str; 22] = [
     "escape",
     "tab",
     "shift-tab",
@@ -33,6 +33,37 @@ const KEYS_FOR_THE_PROGRAM: [&str; 16] = [
     "alt-up",
     "alt-down",
     "alt-enter",
+    "shift-alt-enter",
+    "alt-c",
+    "ctrl-w",
+    "ctrl-shift-f",
+    "ctrl-shift-s",
+    "ctrl-shift-t",
+];
+
+/// With Shift, a key gets the name of what it types then. The program has to hear about the key itself.
+const WITH_SHIFT: [(&str, &str); 21] = [
+    ("!", "1"),
+    ("@", "2"),
+    ("#", "3"),
+    ("$", "4"),
+    ("%", "5"),
+    ("^", "6"),
+    ("&", "7"),
+    ("*", "8"),
+    ("(", "9"),
+    (")", "0"),
+    ("_", "-"),
+    ("+", "="),
+    ("{", "["),
+    ("}", "]"),
+    ("|", "\\"),
+    (":", ";"),
+    ("\"", "'"),
+    ("<", ","),
+    (">", "."),
+    ("?", "/"),
+    ("~", "`"),
 ];
 
 pub fn bind_keys(cx: &mut App) {
@@ -45,7 +76,13 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) struct Held {
     keys: Vec<String>,
     modifiers: Modifiers,
-    button: Option<MouseButton>,
+    buttons: Vec<MouseButton>,
+}
+
+fn name_of_key(pressed: &Keystroke) -> &str {
+    let mut known = WITH_SHIFT.iter();
+    let known = known.find(|(typed, _)| pressed.modifiers.shift && *typed == pressed.key);
+    known.map_or(&pressed.key, |(_, name)| name)
 }
 
 impl LiveFileView {
@@ -73,12 +110,16 @@ impl LiveFileView {
             self.send_key(&key, None, false);
         }
         self.held.modifiers = Modifiers::default();
-        if let (Some(button), Some((_, at))) = (self.held.button.take(), self.pointer) {
-            self.send(Input::Button {
-                at,
-                button,
-                is_down: false,
-            });
+        let buttons = take(&mut self.held.buttons);
+        if let Some((_, at)) = self.pointer {
+            for button in buttons {
+                self.send(Input::Button {
+                    at,
+                    button,
+                    is_down: false,
+                    clicks: 1,
+                });
+            }
         }
     }
 
@@ -91,8 +132,8 @@ impl LiveFileView {
         if self.is_picking && event.keystroke.key == "escape" {
             self.pick(false, cx);
         }
-        let Keystroke { key, key_char, .. } = &event.keystroke;
-        self.send_key(key, key_char.as_deref(), true);
+        let pressed = &event.keystroke;
+        self.send_key(name_of_key(pressed), pressed.key_char.as_deref(), true);
         cx.stop_propagation();
     }
 
@@ -102,7 +143,7 @@ impl LiveFileView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_key(&event.keystroke.key, None, false);
+        self.send_key(name_of_key(&event.keystroke), None, false);
         cx.stop_propagation();
     }
 
@@ -140,6 +181,13 @@ impl LiveFileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_picking && self.version(side).why_stopped.is_some() {
+            // It can't tell any more what is there.
+            self.is_picking = false;
+            self.wants_comment = Some(start_of_comment(side, None));
+            cx.stop_propagation();
+            return cx.notify();
+        }
         let (Some(button), Some(at)) = (
             button_of(event.button),
             self.version(side).spot_at(event.position),
@@ -154,26 +202,30 @@ impl LiveFileView {
             self.picked = Some((side, at));
             return;
         }
-        self.held.button = Some(button);
+        self.held.buttons.push(button);
         self.send(Input::Button {
             at,
             button,
             is_down: true,
+            clicks: event.click_count,
         });
     }
 
     /// Also outside of the picture, after it was pressed inside.
     pub(super) fn release(&mut self, side: Side, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let button = button_of(event.button);
-        if button.is_none() || self.held.button != button {
+        let Some(button) = button_of(event.button) else {
+            return;
+        };
+        if !self.held.buttons.contains(&button) {
             return;
         }
-        self.held.button = None;
-        if let (Some(button), Some(at)) = (button, self.point(side, event.position)) {
+        self.held.buttons.retain(|held| *held != button);
+        if let Some(at) = self.point(side, event.position) {
             self.send(Input::Button {
                 at,
                 button,
                 is_down: false,
+                clicks: event.click_count,
             });
         }
         cx.notify();
@@ -202,7 +254,7 @@ impl LiveFileView {
     }
 
     pub(super) fn is_button_down(&self) -> bool {
-        self.held.button.is_some()
+        !self.held.buttons.is_empty()
     }
 }
 
@@ -278,6 +330,7 @@ mod tests {
             at: Spot { x: 2., y: 0. },
             button: MouseButton::Left,
             is_down: true,
+            clicks: 1,
         };
         let mut inputs = Vec::new();
 
@@ -286,6 +339,17 @@ mod tests {
         }
 
         assert_eq!(inputs, [to(2.), press, to(4.)]);
+    }
+
+    #[test]
+    fn a_key_keeps_its_name_when_shift_changes() {
+        let name = |text| name_of_key(&Keystroke::parse(text).unwrap()).to_owned();
+
+        assert_eq!(name("shift-!"), "1");
+        assert_eq!(name("1"), "1");
+        // Some keyboards have a key for it.
+        assert_eq!(name("!"), "!");
+        assert_eq!(name("shift-a"), "a");
     }
 
     #[test]

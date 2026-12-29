@@ -18,11 +18,11 @@ use offleash_core::comments::Side;
 use offleash_core::live_programs::{Input, Step};
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
+use offleash_core::rendering::UsedVersions;
 use offleash_core::rendering::find_renderer;
-use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment, Logs};
+use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment, Logs, steps_to_open};
 use offleash_core::running::RunningError;
-use offleash_core::running::progress::{Sides, Step as Doing, Working};
-use offleash_core::settings::LiveSettings;
+use offleash_core::running::progress::{Sides, Working};
 use offleash_core::spot::Spot;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
@@ -57,13 +57,17 @@ pub struct LiveFileView {
     state: State,
     before: ShownVersion,
     now: ShownVersion,
+    /// Null while it is not open. No copy or program stays behind, because this finishes also when Offleash quits.
+    file: BackgroundStore<Option<LiveFile>>,
     focus: FocusHandle,
     wants_focus: bool,
+    /// Since it opened.
+    has_code_changed: bool,
     is_paused: bool,
     /// The next click is to choose what a comment is about.
     is_picking: bool,
     /// What the user clicked on then, until the program tells what is there.
-    picked: Option<(Side, Spot)>,
+    picked: Picked,
     wants_comment: Option<String>,
     on_comment: Box<OnComment>,
     /// What the user did since the last step.
@@ -85,8 +89,6 @@ enum State {
     Question(Trust),
     Problem(SharedString),
     Open {
-        /// Null when the program is quitting.
-        file: BackgroundStore<Option<LiveFile>>,
         logs: Logs,
         _stepping: Task<()>,
     },
@@ -106,11 +108,20 @@ struct ShownVersion {
     bounds: Bounds<Pixels>,
 }
 
+/// The file itself stays with the work in the background.
+enum OpenAnswer {
+    Opened(Box<UsedVersions>, Logs),
+    NeedsTrust(Trust),
+    NoRenderer,
+}
+
 /// A moment that is ready to draw.
 struct Seen {
     picture: Option<Arc<RenderImage>>,
     pointed_at: Option<String>,
 }
+
+type Picked = Option<(Side, Spot)>;
 
 type SeenMoment = Option<Result<Seen, RenderingError>>;
 
@@ -143,8 +154,10 @@ impl LiveFileView {
             state: State::Problem(SharedString::default()),
             before: ShownVersion::default(),
             now: ShownVersion::default(),
+            file: BackgroundStore::new(None, cx),
             focus: cx.focus_handle(),
             wants_focus: false,
+            has_code_changed: false,
             is_paused: false,
             is_picking: false,
             picked: None,
@@ -168,20 +181,17 @@ impl LiveFileView {
         self.on_comment = Box::new(on_comment);
     }
 
+    pub fn tell_code_changed(&mut self, cx: &mut Context<Self>) {
+        self.has_code_changed = true;
+        cx.notify();
+    }
+
     /// The copies are deleted before Offleash is gone.
     fn stop(&self) -> impl Future<Output = ()> + use<> {
         if let State::Opening { working, .. } = &self.state {
             working.cancel();
         }
-        let stopping = match &self.state {
-            State::Open { file, .. } => Some(file.run(|file| *file = None)),
-            State::Opening { .. } | State::Question(_) | State::Problem(_) => None,
-        };
-        async {
-            if let Some(stopping) = stopping {
-                stopping.await;
-            }
-        }
+        self.file.run(|file| *file = None)
     }
 
     fn forget_pictures(&mut self, cx: &mut App) {
@@ -192,35 +202,42 @@ impl LiveFileView {
         }
     }
 
-    fn live_settings(&self, cx: &App) -> Option<LiveSettings> {
-        let settings = &self.programs.read(cx).settings;
-        find_renderer(&self.change.path, settings).and_then(|(_, own)| own.live.clone())
-    }
-
     /// With the code as it is now.
     fn open(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live_settings(cx) else {
+        let settings = self.programs.read(cx).settings.clone();
+        let found = find_renderer(&self.change.path, &settings);
+        let Some((renderer, live)) = found.and_then(|(_, own)| Some((own, own.live.as_ref()?)))
+        else {
             return cx.emit(Closed);
         };
         drop(self.stop());
         self.forget_pictures(cx);
         (self.before, self.now) = Default::default();
         self.inputs.clear();
+        self.has_code_changed = false;
         (self.is_paused, self.is_picking, self.picked) = (false, false, None);
 
         let working = Working::default();
-        let steps = vec![Doing::Copying, Doing::Building, Doing::Starting];
+        let steps = steps_to_open(renderer);
         let (looked_at, lines) = (working.clone(), live.shown_log_lines);
         let look = move || looked_at.look(lines, str::to_owned);
         let following = cx.new(|cx| Following::new(working.clone(), steps, look, cx));
 
-        let programs = self.programs.read(cx);
-        let (settings, allowed) = (programs.settings.clone(), programs.allowed);
+        let allowed = self.programs.read(cx).allowed;
         let (source, change) = (self.source.clone(), self.change.clone());
         let followed = working.clone();
-        let opening = run_in_background(cx, move || {
+        let opening = self.file.run(move |file| {
             let (code, data_folder) = (source.compared(), &source.data_folder);
-            LiveFile::open(code, data_folder, &change, &settings, allowed, &followed)
+            let answer = LiveFile::open(code, data_folder, &change, &settings, allowed, &followed)?;
+            Ok(match answer {
+                LiveAnswer::Opened(opened) => {
+                    let shown = (opened.used_versions(), opened.logs());
+                    *file = Some(*opened);
+                    OpenAnswer::Opened(Box::new(shown.0), shown.1)
+                }
+                LiveAnswer::NeedsTrust(trust) => OpenAnswer::NeedsTrust(trust),
+                LiveAnswer::NoRenderer => OpenAnswer::NoRenderer,
+            })
         });
         let task = cx.spawn(async move |view, cx| {
             let answer = opening.await;
@@ -237,23 +254,22 @@ impl LiveFileView {
 
     fn take_over_answer(
         &mut self,
-        answer: Result<LiveAnswer, RenderingError>,
+        answer: Result<OpenAnswer, RenderingError>,
         cx: &mut Context<Self>,
     ) {
         cx.notify();
         self.state = match answer {
-            Ok(LiveAnswer::Opened(file)) => {
+            Ok(OpenAnswer::Opened(versions, logs)) => {
                 self.wants_focus = true;
-                let Sides { before, now } = tell_versions(&file.used_versions());
+                let Sides { before, now } = tell_versions(&versions);
                 (self.before.made_with, self.now.made_with) = (before, now);
                 State::Open {
-                    logs: file.logs(),
-                    file: BackgroundStore::new(Some(*file), cx),
+                    logs,
                     _stepping: Self::keep_stepping(cx),
                 }
             }
-            Ok(LiveAnswer::NeedsTrust(trust)) => State::Question(trust),
-            Ok(LiveAnswer::NoRenderer) | Err(RenderingError::Running(RunningError::Cancelled)) => {
+            Ok(OpenAnswer::NeedsTrust(trust)) => State::Question(trust),
+            Ok(OpenAnswer::NoRenderer) | Err(RenderingError::Running(RunningError::Cancelled)) => {
                 return cx.emit(Closed);
             }
             Err(error) => State::Problem(error.text().into()),
@@ -275,7 +291,7 @@ impl LiveFileView {
                 };
                 waiting.await;
                 let stepping = view.update(cx, |view, _| view.take_step());
-                let Ok(Some(stepping)) = stepping else {
+                let Ok(Some((picked, stepping))) = stepping else {
                     continue;
                 };
                 let Sides { before, now } = stepping.await;
@@ -290,7 +306,7 @@ impl LiveFileView {
                     before: before.await,
                     now: now.await,
                 };
-                let goes_on = view.update(cx, |view, cx| view.take_over(seen, cx));
+                let goes_on = view.update(cx, |view, cx| view.take_over(seen, picked, cx));
                 if !goes_on.unwrap_or_default() {
                     return;
                 }
@@ -301,11 +317,11 @@ impl LiveFileView {
     /// Null while both versions stand still.
     fn wait_for_next_step(&self) -> Option<impl Future<Output = ()> + use<>> {
         let stands_still = self.is_paused || self.steps_unseen > MOST_STEPS_UNSEEN;
-        let State::Open { file, .. } = &self.state else {
+        let State::Open { .. } = &self.state else {
             return None;
         };
         (!stands_still || self.picked.is_some()).then(|| {
-            file.run(|file| {
+            self.file.run(|file| {
                 if let Some(file) = file {
                     file.wait_for_next_step();
                 }
@@ -313,9 +329,9 @@ impl LiveFileView {
         })
     }
 
-    /// Null when it is not open any more.
-    fn take_step(&mut self) -> Option<impl Future<Output = Sides<LiveMoment>> + use<>> {
-        let State::Open { file, .. } = &self.state else {
+    /// With what the user picked, which the answer is about. Null when it is not open any more.
+    fn take_step(&mut self) -> Option<(Picked, impl Future<Output = Sides<LiveMoment>> + use<>)> {
+        let State::Open { .. } = &self.state else {
             return None;
         };
         self.steps_unseen += 1;
@@ -323,16 +339,21 @@ impl LiveFileView {
             inputs: take(&mut self.inputs),
             point_at: self.picked.map(|(_, spot)| spot),
         };
-        Some(file.run(move |file| {
+        let stepping = self.file.run(move |file| {
             let moments = file.as_mut().map(|file| file.step(&step));
             moments.unwrap_or_default()
-        }))
+        });
+        Some((self.picked.take(), stepping))
     }
 
     /// False when no version goes on.
-    fn take_over(&mut self, seen: Sides<SeenMoment>, cx: &mut Context<Self>) -> bool {
+    fn take_over(
+        &mut self,
+        seen: Sides<SeenMoment>,
+        picked: Picked,
+        cx: &mut Context<Self>,
+    ) -> bool {
         cx.notify();
-        let picked = self.picked.take();
         let mut goes_on = false;
         for (side, seen) in [(Side::Old, seen.before), (Side::New, seen.now)] {
             let version = self.version_mut(side);
@@ -348,6 +369,9 @@ impl LiveFileView {
                 }
                 Some(Err(error)) => {
                     version.why_stopped = Some(error.text().into());
+                    if picked.is_some_and(|(picked, _)| picked == side) {
+                        self.wants_comment = Some(start_of_comment(side, None));
+                    }
                     // They tell more than the last line.
                     self.show_logs(true, cx);
                 }

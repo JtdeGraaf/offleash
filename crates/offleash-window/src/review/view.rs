@@ -181,12 +181,11 @@ impl LoadedReview {
                 review.close_search(cx);
                 return;
             }
-            if review.close_large(cx) {
-                return;
-            }
-            // Escape is for the comment first.
+            // Escape is for the comment first. It can be about the picture that is large.
             if review.comments.read(cx).is_typing(window, cx) {
                 cx.propagate();
+            } else if review.close_large(cx) {
+                // One thing at a time.
             } else if review.peek.is_some() {
                 review.close_opened(cx);
             } else if review.search.is_some() {

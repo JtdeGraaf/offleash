@@ -73,6 +73,10 @@ pub(crate) fn start_with_pipes(
     Ok((first, family, reader, writer))
 }
 
+pub(crate) fn add_arguments(command: &mut Command, arguments: impl Iterator<Item = String>) {
+    command.args(arguments);
+}
+
 /// How the file of a program can be called.
 pub(crate) fn file_names(program: &str) -> Vec<String> {
     vec![program.to_owned()]

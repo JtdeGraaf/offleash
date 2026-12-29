@@ -5,7 +5,7 @@ use std::{env, fs};
 
 use globset::Glob;
 
-use crate::platform::is_program;
+use crate::platform::{file_names, is_program};
 use crate::program::find_program;
 
 /// How far a folder is searched. An unpacked program is mostly in a folder of its own.
@@ -61,10 +61,7 @@ fn is_name(program: &str) -> bool {
 fn find_in_folder(folder: &Path, names: &[String], deepest: usize) -> Vec<PathBuf> {
     let mut inside = list_names(&folder.to_string_lossy());
     inside.sort_by(|one, other| other.cmp(one));
-    let has_name = |inside: &&String| {
-        let inside = inside.to_lowercase();
-        names.iter().any(|name| inside.starts_with(name))
-    };
+    let has_name = |inside: &&String| names.iter().any(|name| is_version_of(name, inside));
     let programs = inside.iter().filter(has_name).map(|name| folder.join(name));
     let mut programs: Vec<_> = programs.filter(|path| is_program(path)).collect();
     let is_unpacked_program = !programs.is_empty() && deepest < DEEPEST;
@@ -72,9 +69,22 @@ fn find_in_folder(folder: &Path, names: &[String], deepest: usize) -> Vec<PathBu
         return programs;
     }
     let folders = inside.iter().map(|name| folder.join(name));
-    let folders = folders.filter(|path| path.is_dir());
+    // Code that an agent works on can have programs in it, and those are not the ones of the user.
+    let folders = folders.filter(|path| path.is_dir() && !path.join(".git").exists());
     programs.extend(folders.flat_map(|folder| find_in_folder(&folder, names, deepest - 1)));
     programs
+}
+
+/// Such as `Godot_v4.7-stable` for `godot`, and not `godot-tools`.
+fn is_version_of(name: &str, file: &str) -> bool {
+    let file = file.to_lowercase();
+    let is_name_itself = file_names(name).contains(&file);
+    let after = file.strip_prefix(name).map(|after| {
+        let after = after.trim_start_matches(['_', '-', ' ', '.']);
+        after.strip_prefix('v').unwrap_or(after)
+    });
+    is_name_itself
+        || after.is_some_and(|after| after.starts_with(|first: char| first.is_ascii_digit()))
 }
 
 /// Null when this PC has no such folder, as on another system.
@@ -88,7 +98,7 @@ fn fill_in_folders(path: &str) -> Option<String> {
 }
 
 /// The last names first, because those are mostly the newest versions.
-fn find_fitting(pattern: &str) -> Vec<String> {
+pub fn find_fitting(pattern: &str) -> Vec<String> {
     let pattern = pattern.replace('\\', "/");
     let mut found = vec![String::new()];
     for (number, part) in pattern.split('/').enumerate() {
@@ -157,12 +167,17 @@ mod tests {
             "two/inside/parts/paint_part",
             "other",
             "paint_0",
+            "paint-tools",
+            "worktree/paint_3",
         ];
         let copies = copies.map(|name| folder.path().join(format!("{name}{ending}")));
         for copy in &copies {
             fs::create_dir_all(copy.parent().unwrap()).unwrap();
             fs::copy(&git, copy).unwrap();
         }
+        fs::write(folder.path().join("paint_4.txt"), "").unwrap();
+        // How git marks a worktree.
+        fs::write(folder.path().join("worktree/.git"), "").unwrap();
         let programs = [
             "paint".to_owned(),
             folder.path().to_str().unwrap().to_owned(),

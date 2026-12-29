@@ -71,6 +71,11 @@ struct State {
 }
 
 impl Working {
+    /// Whether someone else is still at work with it, or looks at it.
+    pub fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
     fn of(&self, side: Side) -> MutexGuard<'_, Option<StepSoFar>> {
         let steps = match side {
             Side::Old => &self.0.before,

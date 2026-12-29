@@ -15,7 +15,7 @@ use std::{io, thread};
 use thiserror::Error;
 
 use crate::git::GitError;
-use crate::platform::Family;
+use crate::platform::{Family, add_arguments};
 use crate::program::{ProgramError, hidden_command, take_answer_within};
 use crate::running::copies::CopyError;
 use crate::running::progress::{Log, Working};
@@ -37,17 +37,26 @@ pub enum RunningError {
         needed: ProgramVersion,
         newest: ProgramVersion,
     },
+    #[error("the project needs {name} {needed} with {kind} in its version, and this PC has none")]
+    OtherKind {
+        name: String,
+        needed: ProgramVersion,
+        kind: String,
+    },
     #[error(transparent)]
     Copy(#[from] CopyError),
     #[error("the folder for it could not be made: {0}")]
     Folder(#[source] io::Error),
     #[error("{0} failed: {1}")]
     Failed(String, String),
-    /// Another browser can still work.
+    /// Another one can still work.
     #[error("{0} could not be used: {1}")]
-    NoBrowser(String, String),
+    NotUsable(String, String),
     #[error("{0} was not ready after {1} seconds")]
     TooSlow(String, u64),
+    /// Such as after another review took it over.
+    #[error("it does not run any more")]
+    NotRunning,
     #[error("the repository has no folder {0}")]
     NoFolder(String),
     #[error("it was stopped")]
@@ -79,8 +88,11 @@ pub fn make_command(
 ) -> Command {
     let mut command = hidden_command(program);
     let filled = |(name, text): (_, &String)| (name, fill_in(text, values));
+    add_arguments(
+        &mut command,
+        arguments.iter().map(|text| fill_in(text, values)),
+    );
     command
-        .args(arguments.iter().map(|text| fill_in(text, values)))
         .envs(environment.iter().map(filled))
         .stdin(Stdio::null());
     command
@@ -88,7 +100,7 @@ pub fn make_command(
 
 /// What the program says. `name` is what the user calls it.
 pub fn run(name: &str, mut command: Command, longest: Duration) -> Result<String, RunningError> {
-    // Godot and many others only start another program, which has to stop too when it takes too long.
+    // Many only start another program, which has to stop too when it takes too long.
     let (running, _family) = Family::start(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|error| failed(name, &error.to_string()))?;
     match take_answer_within(running, longest) {

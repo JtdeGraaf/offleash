@@ -1,16 +1,24 @@
 //! What the user or an agent fills in to set up a web app, and what is wrong with it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::running::copies::find_inside;
 use crate::settings::{WebApp, make_file_patterns};
+use crate::web_apps::repository_of;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SetupProblem {
     #[error("{0} is not a folder on this PC")]
     NoRepository(String),
+    #[error("{0} is not in a git repository")]
+    NotInGit(String),
+    #[error("this leads out of the repository: {0}")]
+    LeadsOut(String),
+    #[error("this has to be only the name of a folder: {0}")]
+    NoName(String),
     #[error("the command to start the app is missing")]
     NoStart,
     #[error("the start command has no {{port}}, and no environment value has it")]
@@ -69,13 +77,13 @@ impl From<&WebApp> for WrittenApp {
 impl WrittenApp {
     /// The first page is `/` when none is given.
     pub fn read(&self) -> Result<WebApp, SetupProblem> {
-        let mut pages = read_list(&self.pages);
+        let mut pages = read_pages(&self.pages);
         if pages.is_empty() {
             pages.push("/".to_owned());
         }
         let folder = self.folder.trim().replace('\\', "/");
         let app = WebApp {
-            repository: PathBuf::from(self.repository.trim()),
+            repository: read_repository(self.repository.trim())?,
             folder: folder.trim_matches('/').to_owned(),
             install: read_command(&self.install)?,
             install_when_changed: read_list(&self.install_when_changed),
@@ -91,6 +99,15 @@ impl WrittenApp {
         check(&app)?;
         Ok(app)
     }
+}
+
+/// A folder in it and another worktree of it stand for the repository itself, because that is how an app is found.
+fn read_repository(written: &str) -> Result<PathBuf, SetupProblem> {
+    let folder = Path::new(written);
+    if !folder.is_dir() {
+        return Err(SetupProblem::NoRepository(written.to_owned()));
+    }
+    repository_of(folder).map_err(|_| SetupProblem::NotInGit(written.to_owned()))
 }
 
 /// An agent doesn't know the values of the user, so those that it left out stay. The browser is up to the user.
@@ -112,6 +129,17 @@ pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
     if !app.repository.is_dir() {
         let repository = app.repository.display().to_string();
         return Err(SetupProblem::NoRepository(repository));
+    }
+    if find_inside("", &app.folder).is_none() {
+        return Err(SetupProblem::LeadsOut(app.folder.clone()));
+    }
+    let mut read = app.install_when_changed.iter();
+    if let Some(out) = read.find(|file| find_inside(&app.folder, file).is_none()) {
+        return Err(SetupProblem::LeadsOut(out.clone()));
+    }
+    let mut built = app.built_folders.iter();
+    if let Some(path) = built.find(|name| name.contains(['/', '\\'])) {
+        return Err(SetupProblem::NoName(path.clone()));
     }
     if app.start.is_empty() {
         return Err(SetupProblem::NoStart);
@@ -209,6 +237,25 @@ fn read_list(text: &str) -> Vec<String> {
     parts.map(ToOwned::to_owned).collect()
 }
 
+/// A page can have a comma in it. The next one starts with a slash, or after a space.
+fn read_pages(text: &str) -> Vec<String> {
+    let mut pages: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut is_first = true;
+        for part in line.split(',') {
+            let is_next = is_first || part.is_empty() || part.starts_with(['/', ' ']);
+            match pages.last_mut() {
+                Some(page) if !is_next => *page = format!("{page},{part}"),
+                _ => pages.push(part.to_owned()),
+            }
+            is_first = false;
+        }
+    }
+    let pages = pages.iter().map(|page| page.trim());
+    let pages = pages.filter(|page| !page.is_empty());
+    pages.map(ToOwned::to_owned).collect()
+}
+
 /// Words with a space in them have quotes around them. A backslash is only a part of a path.
 fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
     let mut words = Vec::new();
@@ -234,7 +281,8 @@ fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
 
 pub fn write_command(words: &[String]) -> String {
     let write = |word: &String| {
-        let needs_quotes = word.is_empty() || word.contains([' ', '\'', '"', '\t']);
+        let is_special = |letter: char| letter.is_whitespace() || matches!(letter, '\'' | '"');
+        let needs_quotes = word.is_empty() || word.contains(is_special);
         match (needs_quotes, word.contains('"')) {
             (false, _) => word.clone(),
             // A single quote can't be between single quotes, so it gets double ones.
@@ -247,9 +295,37 @@ pub fn write_command(words: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use std::process::Command;
+
     use tempfile::TempDir;
 
     use super::*;
+
+    fn repository() -> TempDir {
+        let folder = TempDir::new().unwrap();
+        let mut git = Command::new("git");
+        git.args(["init", "--quiet"]).current_dir(folder.path());
+        assert!(git.status().unwrap().success());
+        fs::create_dir(folder.path().join("inside")).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_folder_in_a_repository_stands_for_the_repository() {
+        let repository = repository();
+        let mut inside = written(&repository);
+        inside.repository = repository.path().join("inside").display().to_string();
+
+        assert_eq!(inside.read(), written(&repository).read());
+        let elsewhere = TempDir::new().unwrap();
+        inside.repository = elsewhere.path().display().to_string();
+        assert_eq!(
+            inside.read(),
+            Err(SetupProblem::NotInGit(inside.repository.clone()))
+        );
+    }
 
     fn written(repository: &TempDir) -> WrittenApp {
         WrittenApp {
@@ -261,14 +337,14 @@ mod tests {
             start: "yarn dev --port {port}".to_owned(),
             environment: "API=https://test/?a=b\n\nKEY = secret".to_owned(),
             address: "http://localhost:5173/".to_owned(),
-            pages: "/, /settings".to_owned(),
+            pages: "/, /map?at=1,2,/settings".to_owned(),
             ..Default::default()
         }
     }
 
     #[test]
     fn what_the_user_types_becomes_an_app_and_back() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let app = written(&repository).read().unwrap();
 
         assert_eq!(app.folder, "packages/web");
@@ -276,13 +352,13 @@ mod tests {
         assert_eq!(app.environment["API"], "https://test/?a=b");
         assert_eq!(app.environment["KEY"], "secret");
         assert_eq!(app.address, "http://localhost:5173");
-        assert_eq!(app.pages, ["/", "/settings"]);
+        assert_eq!(app.pages, ["/", "/map?at=1,2", "/settings"]);
         assert_eq!(WrittenApp::from(&app).read().unwrap(), app);
     }
 
     #[test]
     fn a_value_stays_as_it_is() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let mut app = written(&repository).read().unwrap();
         for value in [
             "-----BEGIN\nabc=\n\nEND=",
@@ -306,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_mistake_is_told_before_anything_runs() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let problem_with = |change: fn(&mut WrittenApp)| {
             let mut written = written(&repository);
             change(&mut written);
@@ -315,6 +391,15 @@ mod tests {
 
         let missing = problem_with(|app| app.repository = "/not/here".to_owned());
         assert_eq!(missing, SetupProblem::NoRepository("/not/here".to_owned()));
+        let elsewhere = problem_with(|app| app.folder = "web/../../other".to_owned());
+        assert_eq!(
+            elsewhere,
+            SetupProblem::LeadsOut("web/../../other".to_owned())
+        );
+        let out = problem_with(|app| app.install_when_changed = "../../../a".to_owned());
+        assert_eq!(out, SetupProblem::LeadsOut("../../../a".to_owned()));
+        let path = problem_with(|app| app.built_folders = "web/dist".to_owned());
+        assert_eq!(path, SetupProblem::NoName("web/dist".to_owned()));
         assert_eq!(problem_with(|app| app.start.clear()), SetupProblem::NoStart);
         let no_port = problem_with(|app| app.start = "yarn dev".to_owned());
         assert_eq!(no_port, SetupProblem::NoPort);
@@ -334,7 +419,7 @@ mod tests {
 
     #[test]
     fn an_agent_does_not_take_away_the_values_of_the_user() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let mut own = written(&repository).read().unwrap();
         own.browser = "chrome".to_owned();
         let mut proposed = own.clone();
@@ -359,6 +444,7 @@ mod tests {
         for words in [
             vec!["sh", "-c", "a && b"],
             vec!["say", "it's"],
+            vec!["say", "two\nlines"],
             vec!["say", "a \"b\" c"],
             vec!["sh", "-c", "echo 'a b' \"c d\" && it's"],
             vec![r"C:\My Tools\node.exe", ""],

@@ -11,6 +11,8 @@ use crate::running::progress::{Log, Working};
 use crate::running::{failed, show_command};
 
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(100);
+/// Of a server that was asked to.
+const LONGEST_STOP: Duration = Duration::from_secs(3);
 const LONGEST_TRY: Duration = Duration::from_millis(500);
 
 pub struct Server {
@@ -63,6 +65,27 @@ impl Server {
 
     pub fn is_running(&mut self) -> bool {
         matches!(self.first.try_wait(), Ok(None))
+    }
+}
+
+/// Also the one of a server that stops at this moment, because the system needs a while for that.
+pub fn is_soon_free(port: u16) -> bool {
+    let is_free = |place: SocketAddr| match TcpListener::bind(place) {
+        Ok(_) => true,
+        // Not every PC has both.
+        Err(error) => error.kind() == io::ErrorKind::AddrNotAvailable,
+    };
+    let started = Instant::now();
+    loop {
+        if is_free((Ipv4Addr::LOCALHOST, port).into())
+            && is_free((Ipv6Addr::LOCALHOST, port).into())
+        {
+            return true;
+        }
+        if started.elapsed() > LONGEST_STOP {
+            return false;
+        }
+        thread::sleep(TIME_BETWEEN_TRIES);
     }
 }
 

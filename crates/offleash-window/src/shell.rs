@@ -442,7 +442,7 @@ impl Shell {
     /// Null for the inbox.
     fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
         if let Some(left) = self.web_apps.take() {
-            self.left_web_apps = Some(left).filter(|list| list.read(cx).has_unsaved_text(cx));
+            self.left_web_apps = Some(left).filter(|list| list.read(cx).must_stay(cx));
         }
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {

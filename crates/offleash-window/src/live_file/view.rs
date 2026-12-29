@@ -35,18 +35,27 @@ impl LiveFileView {
             .small()
             .label(pause.to_string())
             .on_click(cx.listener(move |view, _, _, cx| view.pause(!is_paused, cx)));
-        let again = Button::new("start again")
-            .ghost()
-            .small()
+        let text = if self.has_code_changed {
+            t!("live_file.changed")
+        } else {
+            t!("live_file.again")
+        };
+        let again = Button::new("start again").small();
+        let again = if self.has_code_changed {
+            again.primary()
+        } else {
+            again.ghost()
+        };
+        let again = again
             .icon(assets::IconName::RotateCw)
-            .label(t!("live_file.again").to_string())
+            .label(text.to_string())
             .tooltip(t!("live_file.again_with").to_string())
             .on_click(cx.listener(|view, _, _, cx| view.open(cx)));
         let is_picking = self.is_picking;
         let comment = if is_picking {
-            t!("pages.pick")
+            t!("preview.pick")
         } else {
-            t!("pages.comment")
+            t!("preview.comment")
         };
         let comment = Button::new("comment on what is there")
             .ghost()
@@ -121,7 +130,7 @@ impl LiveFileView {
         // Both versions send their first picture together.
         let has_other = self.before.picture.is_some() || self.now.picture.is_some();
         let missing = (is_missing && has_other).then(|| {
-            let text = t!("pages.picture_missing").to_string();
+            let text = t!("preview.not_here").to_string();
             div().p_2().child(text)
         });
         let view = cx.entity();
@@ -186,7 +195,9 @@ impl LiveFileView {
 
     /// Where the mouse is in the other version.
     fn show_pointer(&self, side: Side, cx: &Context<Self>) -> Option<Div> {
-        let (_, spot) = self.pointer.filter(|(at, _)| *at != side)?;
+        // Nothing happens there while they stand still.
+        let pointer = self.pointer.filter(|_| !self.is_paused);
+        let (_, spot) = pointer.filter(|(at, _)| *at != side)?;
         let position = self.version(side).position_of(spot)?;
         let opacity = if self.is_button_down() {
             PRESSED_OPACITY

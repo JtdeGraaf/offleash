@@ -2,6 +2,7 @@ mod grouping;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -259,6 +260,10 @@ pub struct WebSettings {
     /// Files that change how a page looks. Above them is a link to the pages.
     #[serde(deserialize_with = "read_file_patterns")]
     pub page_code: GlobSet,
+    /// Files that a server for developing reads again by itself, or doesn't need. After a change in another one the app
+    /// starts again, as soon as the user asks for the new code.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub no_restart_after_change: GlobSet,
     /// To choose from, for pages that the user can use.
     pub live_widths: Vec<PageWidth>,
     /// For a window, to sign in or to look at a page. `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The
@@ -369,6 +374,10 @@ pub struct RendererSettings {
     /// Its window then never comes on screen, and never takes the keyboard from the user. Linux can't do that yet.
     #[serde(default)]
     pub opens_window: bool,
+    /// A file in which it writes what is wrong with the code, filled in like the arguments, with `*` for any name. Null when
+    /// it only says so.
+    #[serde(default)]
+    pub errors_in: Option<String>,
     /// Files the program doesn't get, such as scripts.
     #[serde(deserialize_with = "read_file_patterns")]
     pub leave_out: GlobSet,
@@ -400,6 +409,8 @@ pub struct WrittenVersion {
     pub file: String,
     /// The version comes after this text, on the same line.
     pub after: String,
+    /// What a program that can open such a project also says about its version. Empty when each one can.
+    pub answer_has: String,
 }
 
 /// How to run a program step by step, with a script in it that talks to Offleash. `live_programs.rs` tells what they say.
@@ -410,7 +421,7 @@ pub struct LiveSettings {
     pub arguments: Vec<String>,
     /// What the copy gets besides the files of the repository, such as the script.
     pub added_files: Vec<AddedFile>,
-    pub steps_per_second: u32,
+    pub steps_per_second: NonZeroU32,
     /// A program that takes longer for one step is stopped.
     pub longest_step_seconds: u64,
     pub shown_log_lines: usize,

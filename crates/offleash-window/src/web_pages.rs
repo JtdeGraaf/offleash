@@ -18,6 +18,7 @@ use gpui_kit::{
 use offleash_core::changes::Changes;
 use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
+use offleash_core::running::progress::Working;
 use offleash_core::settings::{SettingsFile, WebApp};
 use offleash_core::web_apps::{
     OtherBrowser, UsedBy, WebApps, find_web_apps, first_to_look_at, repository_of,
@@ -28,8 +29,8 @@ use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::web_pages::app_list::{SavedApps, SetUp, TestEnded};
 use crate::web_pages::pictures::{PageWork, Shown};
+use crate::web_pages::using::UsedPages;
 use crate::web_pages::using::agents::AgentRequests;
-use crate::web_pages::using::{ShowNewCode, UsedPages};
 
 pub use crate::web_pages::app_list::{ListedApps, WebAppList};
 pub use crate::web_pages::live_page::bind_keys;
@@ -62,7 +63,7 @@ pub struct WebPages {
     paths: Vec<String>,
     /// To set up the app, or to change that.
     setting_up: Option<Entity<WebAppList>>,
-    /// One that the user left with something in it that isn't saved. It comes back like that.
+    /// One that the user left while it was testing or had something that isn't saved. It comes back like that.
     left_setup: Option<Entity<WebAppList>>,
     running: Rc<BackgroundStore<WebApps>>,
     /// Null when the first browser works.
@@ -72,6 +73,8 @@ pub struct WebPages {
     /// Is another one when the code is.
     code: u64,
     busy_with: Option<PageWork>,
+    /// Everything that can still be busy, to stop it when the review closes.
+    works: Vec<Working>,
     /// How far the app is. It stays after something went wrong.
     following: Option<Entity<Following>>,
     /// Opens as soon as the window can.
@@ -110,6 +113,7 @@ impl WebPages {
         // The servers would go on after the review.
         cx.on_release(|pages, cx| {
             pages.forget_pictures(cx);
+            pages.set_used(None, cx);
             drop(pages.stop());
         })
         .detach();
@@ -130,6 +134,7 @@ impl WebPages {
             used_by: UsedBy::Review(cx.entity_id().as_u64()),
             code: mark_of(changes),
             busy_with: None,
+            works: Vec::new(),
             following: None,
             wants_page: None,
             wanted_after_yes: None,
@@ -191,7 +196,7 @@ impl WebPages {
 
     fn leave_setup(&mut self, cx: &App) {
         if let Some(left) = self.setting_up.take() {
-            self.left_setup = Some(left).filter(|list| list.read(cx).has_unsaved_text(cx));
+            self.left_setup = Some(left).filter(|list| list.read(cx).must_stay(cx));
         }
     }
 
@@ -213,13 +218,16 @@ impl WebPages {
             cx.notify();
         })
         .detach();
-        cx.subscribe(&list, |pages, _, _: &TestEnded, cx| pages.tell_tested(cx))
-            .detach();
+        cx.subscribe(&list, |pages, list, _: &TestEnded, cx| {
+            pages.tell_tested(&list, cx)
+        })
+        .detach();
         self.setting_up = Some(list);
         cx.notify();
     }
 
     fn stop(&self) -> impl Future<Output = ()> + use<> {
+        self.works.iter().for_each(Working::cancel);
         let used_by = self.used_by;
         self.running.run(move |apps| apps.stop(used_by))
     }
@@ -250,9 +258,16 @@ impl WebPages {
         if code != self.code {
             self.code = code;
             self.paths = paths_of(changes);
-            self.bring_new_code(ShowNewCode::WhenAsked, cx);
+            self.bring_new_code(cx);
         }
         cx.notify();
+    }
+
+    fn set_used(&mut self, used: Option<UsedPages>, cx: &mut App) {
+        if let Some(UsedPages::Open(open)) = &mut self.used {
+            open.forget_picture(cx);
+        }
+        self.used = used;
     }
 
     /// Back to the pictures.
@@ -260,9 +275,9 @@ impl WebPages {
         if let Some(UsedPages::Opening { working, .. }) = &self.used {
             working.cancel();
         }
-        self.used = None;
+        self.set_used(None, cx);
         self.following = None;
-        self.tell_stopped();
+        self.tell_stopped(cx);
         cx.notify();
     }
 }

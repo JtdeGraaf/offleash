@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             at,
             button: MouseButton::Left,
             is_down,
+            clicks: 1,
         })
     };
     let key = |name: &str, text: &str, is_down| Input::Key {

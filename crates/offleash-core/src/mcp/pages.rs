@@ -45,7 +45,8 @@ struct ProposeWebApp {
     app_folder: String,
     /// The command to install packages, as a program and its arguments. It runs in the folder of the app. Empty for none.
     install: Vec<String>,
-    /// Files, from the top of the repository. After a change in one, the packages are installed again, such as the lock file.
+    /// Files, from the folder of the app. After a change in one, the packages are installed again. Such as the lock file,
+    /// which can also be ../../yarn.lock.
     install_when_changed: Vec<String>,
     /// A command that runs after installing, such as to build packages of the same repository that the app uses. Leave out
     /// when there is nothing to build.

@@ -3,6 +3,23 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-29 · An app starts again when the user asks for its new code
+
+"The code changed" and F5 start the server again when a file changed that it doesn't read again by itself. Which files those are
+is in the settings. It keeps its port. While the user works on a page, nothing restarts without asking.
+**Why:** an app without its own reloading kept showing the old code, and nothing told.
+
+## 2026-12-28 · A project chooses the version of the program
+
+A project file says which Godot it needs, and Offleash uses that one, or the closest newer one with a line that tells so. Before and
+now each choose. Where the version is written is in the settings, not in code.
+**Why:** a newer Godot changes how a scene looks, and that would seem to be a change of the agent.
+
+## 2026-12-28 · Two versions of a game go on in steps
+
+Offleash sends both what the user did, and each goes on by the same amount and answers with a picture.
+**Why:** two games that run by themselves drift apart, so a difference would say nothing about the code.
+
 ## 2026-12-28 · An agent uses the pages in Offleash, and never approves for the user
 
 An agent can fill in how a web app runs, and open, use and close its pages. The user reads the commands and saves them, and
@@ -126,7 +143,7 @@ The browser of the user runs without a window. Offleash shows its pictures and p
 finds the same button in the other version by its name or text, not by its place.
 **Why:** Chrome and Edge are there already, so the app stays small, and one way works for Windows and Linux. An embedded engine
 such as WebView2 would be Edge only, and Linux needs another one. The layouts of two versions differ, so the same place can be
-another button. Windows needs one unsafe call for a pipe that only the browser gets, because no library offers it.
+another button. Windows needs two unsafe calls for a pipe that only the browser gets, because no library offers it.
 
 ## 2026-12-27 · Pages of a web app are shown before and now, with one backend
 

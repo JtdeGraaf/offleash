@@ -1,6 +1,6 @@
 //! Runs a program that makes a picture of a file.
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use std::{fs, io};
@@ -10,9 +10,10 @@ use crate::previews::Picture;
 use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
 use crate::running::RunningError;
-use crate::running::programs::{find_all, find_first};
-use crate::running::versions::{Chosen, choose_program};
-use crate::running::{failed, make_command as fill_command, run};
+use crate::running::copies::{Copy, Part};
+use crate::running::programs::{find_all, find_first, find_fitting};
+use crate::running::versions::{UsedVersion, choose_program};
+use crate::running::{failed, fill_in, make_command as fill_command, run};
 use crate::settings::{CopiedPart, RendererSettings, RenderingSettings};
 use crate::version::Version;
 
@@ -54,10 +55,36 @@ impl<'a> Renderer<'a> {
         })
     }
 
-    /// `project` is its folder in the copy.
-    pub fn choose_program(&self, project: &Path) -> Result<Chosen, RunningError> {
+    /// True when something is not as it was in the copy.
+    pub fn update_copy(
+        &self,
+        copy: &mut Copy,
+        root: &Path,
+        version: &Version,
+        folders: &Folders,
+    ) -> Result<bool, RenderingError> {
+        let part = Part {
+            folder: &folders.copied,
+            leave_out: &self.settings.leave_out,
+            largest: self.all.largest_copy,
+        };
+        Ok(copy.update(root, version, part)?)
+    }
+
+    /// With the version of the program that the project in the copy needs.
+    pub fn make_job(
+        &self,
+        copy: &Copy,
+        folders: &Folders,
+        path: &str,
+        work: &Path,
+    ) -> Result<(Job, Option<UsedVersion>), RunningError> {
+        let project = copy.folder().join(&folders.project);
         let versions = self.settings.versions.as_ref();
-        choose_program(self.name, &self.programs, versions, project)
+        let chosen = choose_program(self.name, &self.programs, versions, &project)?;
+        let file = copy.folder().join(path);
+        let job = Job::new(chosen.program, work, &project, &file, self.all);
+        Ok((job, chosen.version))
     }
 
     /// Files often need others, such as a texture.
@@ -103,9 +130,32 @@ impl<'a> Renderer<'a> {
     /// Such as reading a whole project once.
     pub fn prepare(&self, job: &Job) -> Result<(), RunningError> {
         if !self.settings.prepare.is_empty() {
-            self.run(&self.settings.prepare, job)?;
+            let prepared = self.run(&self.settings.prepare, job);
+            prepared.map_err(|error| self.explain(error, job))?;
         }
         Ok(())
+    }
+
+    /// With the reason that the program wrote down, when it did.
+    pub fn explain(&self, error: RunningError, job: &Job) -> RunningError {
+        let (RunningError::Failed(..), Some(files)) = (&error, &self.settings.errors_in) else {
+            return error;
+        };
+        let files = find_fitting(&fill_in(files, &job.values)).into_iter();
+        let mut said = files.filter_map(|file| fs::read_to_string(file).ok());
+        let Some(said) = said.find(|said| !said.trim().is_empty()) else {
+            return error;
+        };
+        // The first mistake often causes the others.
+        let is_error = |line: &&str| line.to_lowercase().starts_with("error");
+        let reason = said.lines().find(is_error).unwrap_or(&said);
+        // Where the copy is tells the user nothing. Programs write it with either kind of slash.
+        let project: PathBuf = job.project.components().collect();
+        let own = format!("{}{MAIN_SEPARATOR}", project.display());
+        let reason = reason
+            .replace(&own, "")
+            .replace(&own.replace(MAIN_SEPARATOR, "/"), "");
+        failed(self.name, &reason)
     }
 
     pub fn make_command(&self, arguments: &[String], job: &Job) -> Result<Command, RunningError> {

@@ -373,6 +373,12 @@ group:
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
 preview:
+  comment:
+    en: "Comment"
+  pick:
+    en: "Click on what it is about"
+  not_here:
+    en: "Not in this version"
   before:
     en: Before
   now:
@@ -422,6 +428,8 @@ rendering:
 live_file:
   try:
     en: Try both versions
+  changed:
+    en: "The code changed. Start again"
   opening:
     en: "Opening the file before and now. The first time takes longer."
   pause:
@@ -493,10 +501,6 @@ pages:
     en: "Loading the new code…"
   address:
     en: "Page to open in both versions"
-  comment:
-    en: "Comment"
-  pick:
-    en: "Click on what it is about"
   take_picture:
     en: "Take a picture of both versions as they are now (Ctrl+Shift+S)"
   taking_picture:
@@ -535,8 +539,6 @@ pages:
     en: "Not saved: %{reason}"
   picture_file:
     en: "before-and-now.png"
-  picture_missing:
-    en: "Not in this version"
   no_picture:
     en: "The browser gave no picture: %{reason}"
   in_browser:
@@ -554,9 +556,7 @@ pages:
   same:
     en: "Same in both"
   not_here:
-    en: "Your last click was not done here"
-  no_match:
-    en: "Not surely here"
+    en: "This version has no such thing to click on. Click here yourself"
   loading:
     en: "Loading…"
   went_wrong:
@@ -894,10 +894,14 @@ error:
     en: "The repository has no folder %{folder}"
   cancelled:
     en: "Stopped"
+  other_kind:
+    en: "This needs %{program} %{needed} with \"%{kind}\" in its version, and Offleash can't find one. Is it on this PC? Then add its folder to the programs of %{program} in the settings."
   too_old:
     en: "This needs %{program} %{needed}, and the newest one Offleash can find is %{newest}. Is it on this PC? Then add its folder to the programs of %{program} in the settings."
   no_renderer:
     en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
+  not_running:
+    en: "The app does not run any more. Another review took it over, or it was closed. Open the page again."
   no_browser:
     en: "%{program} did not answer: %{reason}. No other browser did either. The gear has a choice of browser."
   no_project:
@@ -1000,6 +1004,8 @@ web_apps:
     en: "An agent filled in how to run %{name}"
   proposed_hint:
     en: "Read this first. After you save it, Offleash runs these commands on your PC to show the pages, and an agent can ask for that. Nothing runs before."
+  proposed_nothing:
+    en: "Nothing any more. Now it is: %{now}"
   proposed_changes:
     en: "It changes the setup you have. Values that you filled in stay."
   edit_proposal:
@@ -1067,7 +1073,7 @@ web_apps:
   build:
     en: "Build"
   build_example:
-    en: "Empty, or cmd /c \"yarn build-package\""
+    en: "Empty, or npm run build:shared"
   build_when:
     en: "Build again after changes in"
   build_when_example:
@@ -1091,7 +1097,7 @@ web_apps:
   pages:
     en: "Pages"
   pages_example:
-    en: "/, /settings"
+    en: "/, /settings, with a comma between them"
   browser:
     en: "Browser"
   any_browser:
@@ -1110,12 +1116,18 @@ web_apps:
     en: "Save or cancel what you filled in below first"
   no_repository:
     en: "This is not a folder on this PC: %{folder}"
+  not_in_git:
+    en: "This folder is not in a git repository: %{folder}"
+  leads_out:
+    en: "This leads out of the repository: %{path}"
+  no_name:
+    en: "Give only the name of the folder, without slashes: %{path}"
   no_start:
     en: "Fill in the command to start the app"
   no_port:
     en: "Put {port} in the start command, or in a value of the environment"
   no_address:
-    en: "The address has to start with http:// or https://"
+    en: "Fill in the address that you open the app at. It has to start with http:// or https://"
   no_page:
     en: "A page has to start with a slash: %{page}"
   open_quote:
