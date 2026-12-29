@@ -29,6 +29,7 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
 | Pictures by other programs and pages of web apps don't know each other, in the core and in the window | `tests/architecture.rs` |
+| Programs the user can use are all the same to `live_programs.rs` | `tests/architecture.rs` |
 | No new file adds to the review itself; something new is a part of its own | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
@@ -222,6 +223,20 @@ that the user uses, and `app_list.rs` how the apps are set up.
   the environment are taken out of everything it gets (`WebApp::hide_values`).
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
+
+## Programs the user can use
+
+`live_programs.rs` runs any other program, such as a game, in more than one version at once. The window doesn't show it yet.
+
+- **It knows no kind of program.** What is different for each kind is a script in `renderers/` and how it is started. A test
+  keeps it so.
+- **Everything goes in steps.** Offleash sends all versions what the user did, and each goes on a little and answers with a
+  picture. So they show the same moment, also when one is slower.
+- The script talks over a port on this PC, and has to send a secret that only it was given. A game can't use the pipes of a
+  browser. Both systems have ports, so this part is the same on Windows and Linux.
+- `godot_live.gd` is the script for Godot. It is added to the copy of a game with `godot_live.cfg`, and the game stays as it is.
+
+`cargo run -p offleash-core --release --example live_trial -- <godot program> <copy of a game> <another copy>` plays one.
 
 ## Comments and AI tools
 

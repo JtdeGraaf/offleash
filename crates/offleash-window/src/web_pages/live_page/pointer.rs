@@ -7,9 +7,10 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _, assets, div, px};
 use offleash_core::page_requests::SeenPage;
 use offleash_core::settings::WebApp;
+use offleash_core::spot::Spot;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::elements::{Gesture, Target};
-use offleash_core::web_apps::live::{Input, Spot};
+use offleash_core::web_apps::live::Input;
 use rust_i18n::t;
 
 use crate::web_pages::live_page::{Did, News, ShownPage};

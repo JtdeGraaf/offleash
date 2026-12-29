@@ -19,10 +19,11 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
     canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use offleash_core::spot::Spot;
 use offleash_core::web_apps::Sides;
 use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
 use offleash_core::web_apps::live::{
-    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
+    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question,
 };
 use offleash_core::web_apps::shots::{Comparison, ComparisonTexts, Sharpness, Shot, ShotPart};
 use rust_i18n::t;

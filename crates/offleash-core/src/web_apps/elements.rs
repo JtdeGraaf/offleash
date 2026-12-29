@@ -7,8 +7,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::spot::Spot;
 use crate::web_apps::connection::lock;
-use crate::web_apps::live::{Input, LivePage, Spot, TIME_BETWEEN_TRIES};
+use crate::web_apps::live::{Input, LivePage, TIME_BETWEEN_TRIES};
 
 const FUNCTIONS: &str = include_str!("page.js");
 
