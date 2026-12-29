@@ -24,7 +24,7 @@ use offleash_core::web_apps::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use repository::{commit, run_git, worktree_with_one_commit};
+use repository::{commit, run_git, run_git_with_input, worktree_with_one_commit};
 
 /// The system stops them just after it was asked.
 const LONGEST_STOP: Duration = Duration::from_secs(5);
@@ -338,9 +338,10 @@ fn new_code_of_someone_else_does_not_run_before_a_yes() {
     render(&mut apps, root, &settings, allowed).unwrap();
 
     fs::write(root.join("web/page.txt"), "of someone else").unwrap();
-    run_git(root, &["add", "."]);
+    commit(root);
     let author = "--author=Someone Else <else@example.com>";
-    run_git(root, &["commit", "--quiet", "--message=theirs", author]);
+    let amend = ["commit", "--quiet", "--amend", "--no-edit", author];
+    run_git_with_input(root, &amend, "");
     let review = app_in_review(UsedBy::Review(1), root, &settings, allowed);
     let missing = apps.update_live(review, true).unwrap();
 
