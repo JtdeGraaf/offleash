@@ -373,6 +373,8 @@ group:
   missing_reason:
     en: "%{path} changed in %{times} of the %{count} commits that changed %{companion}"
 preview:
+  both:
+    en: "Both"
   comment:
     en: "Comment"
   pick:
@@ -551,8 +553,6 @@ pages:
     en: "Width"
   fit:
     en: "Fit"
-  both:
-    en: "Both"
   same:
     en: "Same in both"
   not_here:
@@ -613,6 +613,8 @@ origin:
   other_path:
     en: "It was in %{path} then"
 overview:
+  see_looks:
+    en: "See how it looks"
   see_pages:
     en: "See the pages"
   comment:
@@ -1041,9 +1043,9 @@ web_apps:
   asks:
     en: "Needs your yes"
   not_trusted:
-    en: "This runs on your PC: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes for now counts while this list is open."
+    en: "This runs on your PC: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes for now counts while this list is on screen."
   work_of_others:
-    en: "Others worked on this app. This runs on your PC: %{commands}. Bad code can harm your PC, so read it first. A yes only counts while this list is open."
+    en: "Others worked on this app. This runs on your PC: %{commands}. Bad code can harm your PC, so read it first. A yes only counts while this list is on screen."
   test_hint:
     en: "Runs its commands on your PC: installs, builds and starts the app, and opens its first page"
   edit:
@@ -1055,55 +1057,85 @@ web_apps:
   repository:
     en: "Repository"
   repository_example:
-    en: "The folder of the repository"
+    en: "C:/code/shop"
+  repository_hint:
+    en: "The folder of the repository on this PC"
   choose_folder:
     en: "Choose…"
   folder:
     en: "Folder of the app"
   folder_example:
-    en: "Empty for the top of the repository, or packages/web"
+    en: "packages/web"
+  folder_hint:
+    en: "Where the app is in the repository. Empty for the top"
   install:
     en: "Install"
   install_example:
     en: "npm ci"
+  install_hint:
+    en: "Runs once for each version. Empty when there is nothing to install"
   install_when:
     en: "Install again after changes in"
   install_when_example:
     en: "package-lock.json"
+  install_when_hint:
+    en: "Files in the folder of the app. After a change in one, it installs again"
   build:
     en: "Build"
   build_example:
-    en: "Empty, or npm run build:shared"
+    en: "npm run build:shared"
+  build_hint:
+    en: "Only for an app that needs other packages of the same repository"
   build_when:
     en: "Build again after changes in"
   build_when_example:
-    en: "Empty for all files, or packages/shared/**"
+    en: "packages/shared/**"
+  build_when_hint:
+    en: "Empty for after every change"
   built_folders:
     en: "Folders that it builds"
   built_folders_example:
     en: "dist"
+  built_folders_hint:
+    en: "Only their names. When one is missing, it builds again"
   start:
     en: "Start"
   start_example:
     en: "npm run dev -- --port {port}"
+  start_hint:
+    en: "Write {port} where the port goes. Offleash fills it in. When your app reads its port from the environment, do that under \"More\""
   environment:
     en: "Environment"
   environment_example:
-    en: "NAME=value on each line, with double quotes around a value of more lines. These stay on this PC, and agents never see the values"
+    en: "NAME=value"
+  environment_hint:
+    en: "One on each line, with double quotes around a value of more lines. They stay on this PC, and agents only get the names"
   address:
     en: "Address"
   address_example:
-    en: "http://localhost:5173, as you open it yourself"
+    en: "http://localhost:5173"
+  address_hint:
+    en: "As you open it yourself, also when the port is another one here"
   pages:
     en: "Pages"
   pages_example:
-    en: "/, /settings, with a comma between them"
+    en: "/, /settings"
+  pages_hint:
+    en: "The pages to compare, with a comma between them"
   browser:
     en: "Browser"
   any_browser:
     en: "Any"
   form_hint:
-    en: "Offleash runs a copy of the app as it was and as it is now, each on its own port. It fills in {port} in the start command or in a value."
+    en: "Offleash runs a copy of the app as it was and as it is now. It needs the fields with a star. Your agent can also fill this in: ask it to set up this app in Offleash."
+  needed:
+    en: "%{name} *"
+  more:
+    en: "More: environment, building, folder and browser"
+  mistakes:
+    en: "Not saved yet. Look at the red lines above"
+  back:
+    en: "Back"
   save:
     en: "Save"
   save_and_test:

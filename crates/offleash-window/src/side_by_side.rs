@@ -3,12 +3,14 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::button::{Button, ButtonGroup};
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Div, Hsla, Image, ImageFormat, Img, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Window, div, img, px,
+    App, ClickEvent, DevicePixels, Div, Hsla, Image, ImageFormat, Img, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, SharedString, Size, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
+use offleash_core::comments::Side;
 use offleash_core::previews::{Picture, Rendered};
 use rust_i18n::t;
 
@@ -82,6 +84,40 @@ pub fn show_side(title: String, picture: Div, cx: &App) -> Div {
         .child(picture.flex_1().min_h_0())
 }
 
+/// To choose which version to see. Null stands for both.
+pub fn show_sides(
+    only: Option<Side>,
+    on_choose: impl Fn(&Option<Side>, &mut Window, &mut App) + 'static,
+) -> ButtonGroup {
+    let choices = [
+        ("only before", t!("preview.before"), Some(Side::Old)),
+        ("both", t!("preview.both"), None),
+        ("only now", t!("preview.now"), Some(Side::New)),
+    ];
+    let to_choose = choices.each_ref().map(|(_, _, choice)| *choice);
+    let buttons = choices.map(|(id, text, choice)| {
+        let button = Button::new(id).label(text.to_string());
+        button.selected(choice == only)
+    });
+    ButtonGroup::new("sides")
+        .outline()
+        .xsmall()
+        .children(buttons)
+        .on_click(move |clicked: &Vec<usize>, window, cx| {
+            if let Some(choice) = clicked.first() {
+                on_choose(&to_choose[*choice], window, cx);
+            }
+        })
+}
+
+/// Whether two pictures of this size are larger below each other than beside each other.
+pub fn is_larger_below(place: Size<Pixels>, picture: Size<DevicePixels>) -> bool {
+    let (wide, high) = (f32::from(place.width), f32::from(place.height));
+    let (width, height) = (i32::from(picture.width), i32::from(picture.height));
+    let scale = |wide: f32, high: f32| (wide / width as f32).min(high / height as f32);
+    scale(wide, high / 2.) > scale(wide / 2., high)
+}
+
 /// Where the mouse is, or would be in the other version. Its middle is the spot itself.
 pub fn show_ring(color: Hsla, opacity: f32) -> Div {
     div()
@@ -147,4 +183,23 @@ fn show_picture(image: Arc<Image>) -> Img {
             let text = t!("preview.not_a_picture").to_string();
             div().child(text).into_any_element()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::size;
+
+    use super::*;
+
+    #[test]
+    fn wide_pictures_go_below_each_other_when_there_is_height() {
+        let wide = size(DevicePixels(1280), DevicePixels(720));
+        let high = size(DevicePixels(400), DevicePixels(800));
+
+        assert!(is_larger_below(size(px(1140.), px(940.)), wide));
+        assert!(!is_larger_below(size(px(1900.), px(700.)), wide));
+        assert!(!is_larger_below(size(px(1140.), px(940.)), high));
+        // Before it is drawn.
+        assert!(!is_larger_below(Size::default(), wide));
+    }
 }

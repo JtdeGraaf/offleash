@@ -17,7 +17,7 @@ use rust_i18n::t;
 use crate::live_file::input::KEY_CONTEXT;
 use crate::live_file::{Closed, LiveFileView, State};
 use crate::other_programs::show_choices;
-use crate::side_by_side::{RING_OPACITY, show_ring};
+use crate::side_by_side::{RING_OPACITY, show_ring, show_sides};
 
 const PRESSED_OPACITY: f32 = 0.6;
 const LOG_HEIGHT_REMS: f32 = 12.;
@@ -74,8 +74,17 @@ impl LiveFileView {
                 view.wants_focus = true;
                 view.show_logs(!has_logs, cx);
             }));
+        let has_both = self.before.picture.is_some() && self.now.picture.is_some();
+        let sides = has_both.then(|| {
+            let choose = cx.listener(|view, only: &Option<Side>, _, cx| view.show_only(*only, cx));
+            show_sides(self.only, choose)
+        });
         let bar = div().flex().flex_none().items_center().gap_2();
-        bar.child(pause).child(again).child(comment).child(logs)
+        bar.children(sides)
+            .child(pause)
+            .child(again)
+            .child(comment)
+            .child(logs)
     }
 
     fn show_version(&self, side: Side, cx: &Context<Self>) -> Div {
@@ -116,6 +125,7 @@ impl LiveFileView {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .gap_1()
             .child(div().text_color(theme.muted_foreground).child(title))
             .children(stopped)
@@ -140,8 +150,11 @@ impl LiveFileView {
                 view.update(cx, |view, _| view.version_mut(side).bounds = bounds);
             },
         );
-        let picture =
-            picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain));
+        // Exactly as large as its place, or a wide one would be cut off below.
+        let picture = picture.map(|picture| {
+            let picture = img(picture).absolute().inset_0().size_full();
+            picture.object_fit(ObjectFit::Contain)
+        });
         div()
             .id(name_of(side, "picture"))
             .relative()
@@ -252,8 +265,23 @@ impl Render for LiveFileView {
                 .child(div().text_color(cx.theme().danger).child(reason.clone()))
                 .into_any_element(),
             State::Open { .. } => {
-                let sides = [Side::Old, Side::New].map(|side| self.show_version(side, cx));
-                let sides = div().flex().flex_1().min_h_0().gap_4().children(sides);
+                let shown = [Side::Old, Side::New].into_iter();
+                let shown = shown.filter(|side| self.only.is_none_or(|only| only == *side));
+                let shown: Vec<Div> = shown.map(|side| self.show_version(side, cx)).collect();
+                let view = cx.entity();
+                let place = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), _, cx| view.update(cx, |view, _| view.place = bounds),
+                );
+                let sides = div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_4()
+                    .when(self.is_stacked(), |sides| sides.flex_col().gap_2())
+                    .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
+                    .children(shown);
                 all.key_context(KEY_CONTEXT)
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::press_key))

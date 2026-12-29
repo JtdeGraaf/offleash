@@ -1,11 +1,10 @@
 //! Opens a file in both versions for the user to try, such as a scene of a game.
 
-use std::fs::{self, File};
-use std::io::{self, Write as _};
 use std::mem::replace;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{fs, io};
 
 use crate::changes::FileChange;
 use crate::comments::Side;
@@ -48,7 +47,64 @@ pub struct LiveFile {
     /// When the next step starts, so a game is not faster than it should be.
     next_step: Instant,
     /// The last one, because the programs hold on to their files.
-    _folder: WorkFolder,
+    copies: Copies,
+}
+
+/// What the programs opened. Opening a file again goes faster with them, because only what changed is built.
+pub struct Copies {
+    folder: WorkFolder,
+    versions: Sides<KeptCopy>,
+}
+
+struct KeptCopy {
+    copy: Copy,
+    /// The program that built it. Null while it has to be built.
+    built_with: Option<PathBuf>,
+    /// The files that something was added to, as they were. Null for one that was not there.
+    added_to: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Copies {
+    fn new() -> Result<Self, RunningError> {
+        let folder = WorkFolder::new()?;
+        let copy_of = |side| KeptCopy {
+            copy: Copy::new(folder.path().join(folder_name(side)).join("code")),
+            built_with: None,
+            added_to: Vec::new(),
+        };
+        let versions = Sides {
+            before: copy_of(Side::Old),
+            now: copy_of(Side::New),
+        };
+        Ok(Self { folder, versions })
+    }
+}
+
+impl KeptCopy {
+    /// Without what was added to it, or it would be added twice.
+    fn clean(&mut self) -> io::Result<()> {
+        while let Some((file, before)) = self.added_to.last() {
+            match before {
+                Some(before) => fs::write(file, before)?,
+                None => fs::remove_file(file)?,
+            }
+            self.added_to.pop();
+        }
+        Ok(())
+    }
+
+    /// The project can have such a file of its own, which still counts.
+    fn add(&mut self, file: PathBuf, from: &Path) -> io::Result<()> {
+        let added = fs::read(from)?;
+        let before = match fs::read(&file) {
+            Ok(before) => Some(before),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let all = [before.as_deref().unwrap_or_default(), b"\n", &added].concat();
+        self.added_to.push((file.clone(), before));
+        fs::write(file, all)
+    }
 }
 
 enum LiveVersion {
@@ -70,13 +126,15 @@ pub struct Logs {
 pub type LiveMoment = Option<Result<Moment, RenderingError>>;
 
 impl LiveFile {
-    /// One version can fail while the other one works. `allowed` is what the user said yes to for this review.
+    /// One version can fail while the other one works. `allowed` is what the user said yes to for this review. `kept` is
+    /// from the last time this same file was open.
     pub fn open(
         code: Compared,
         data_folder: &Path,
         change: &FileChange,
         settings: &RenderingSettings,
         allowed: Option<Trust>,
+        kept: Option<Copies>,
         working: &Working,
     ) -> Result<LiveAnswer, RenderingError> {
         let found = find_renderer(&change.path, settings);
@@ -88,8 +146,9 @@ impl LiveFile {
             return Ok(LiveAnswer::NeedsTrust(trust));
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
-        let folder = WorkFolder::new()?;
-        let open = |side, version: Option<&Version>, path: &str| {
+        let mut copies = kept.map_or_else(Copies::new, Ok)?;
+        let folder = copies.folder.path();
+        let open = |side, version: Option<&Version>, path: &str, kept: &mut KeptCopy| {
             let version = version.filter(|version| version.has_file(code.root, path))?;
             let opening = Opening {
                 root: code.root,
@@ -98,17 +157,21 @@ impl LiveFile {
                 side,
                 renderer: &renderer,
                 live,
-                work: folder.path().join(folder_name(side)),
+                work: folder.join(folder_name(side)),
                 working,
             };
-            Some((opening.log_file(), opening.open()))
+            Some((opening.log_file(), opening.open(kept)))
         };
 
         let start = code.find_before()?;
         let old_path = change.old_path();
+        let Sides {
+            before: kept_before,
+            now: kept_now,
+        } = &mut copies.versions;
         let (before, now) = thread::scope(|scope| {
-            let before = scope.spawn(|| open(Side::Old, start.as_ref(), &old_path));
-            let now = open(Side::New, Some(code.version), &change.path);
+            let before = scope.spawn(|| open(Side::Old, start.as_ref(), &old_path, kept_before));
+            let now = open(Side::New, Some(code.version), &change.path, kept_now);
             (before.join().expect("opening never panics"), now)
         });
         working.check()?;
@@ -136,9 +199,15 @@ impl LiveFile {
             },
             time_for_step: Duration::from_secs(1) / live.steps_per_second.get(),
             next_step: Instant::now(),
-            _folder: folder,
+            copies,
         };
         Ok(LiveAnswer::Opened(Box::new(opened)))
+    }
+
+    /// Stops both, and keeps what they opened for the next time.
+    pub fn close(self) -> Copies {
+        drop(self.versions);
+        self.copies
     }
 
     pub fn used_versions(&self) -> UsedVersions {
@@ -244,38 +313,48 @@ impl Opening<'_> {
         self.work.join("said.log")
     }
 
-    fn open(&self) -> Result<Opened, RenderingError> {
-        let opened = self.go_through_steps();
+    fn open(&self, kept: &mut KeptCopy) -> Result<Opened, RenderingError> {
+        let opened = self.go_through_steps(kept);
         if opened.is_err() {
             self.working.fail(self.side);
         }
         opened
     }
 
-    fn go_through_steps(&self) -> Result<Opened, RenderingError> {
+    fn go_through_steps(&self, kept: &mut KeptCopy) -> Result<Opened, RenderingError> {
         let (renderer, log) = (self.renderer, self.log_file());
         let extracted = fs::create_dir_all(&self.work).and_then(|()| SCRIPTS.extract(&self.work));
         extracted.map_err(RunningError::Folder)?;
+        // What was said the last time is no longer about this.
+        let _ = fs::remove_file(&log);
         self.working.start(self.side, Doing::Copying, &log)?;
+        kept.clean().map_err(RunningError::Folder)?;
         let folders = renderer.find_folders(self.root, self.version, self.path)?;
-        let mut copy = Copy::new(self.work.join("code"));
-        renderer.update_copy(&mut copy, self.root, self.version, &folders)?;
-        let (mut job, used) = renderer.make_job(&copy, &folders, self.path, &self.work)?;
+        let updated = renderer.update_copy(&mut kept.copy, self.root, self.version, &folders);
+        // Also when it stopped halfway.
+        if !matches!(updated, Ok(false)) {
+            kept.built_with = None;
+        }
+        updated?;
+        let (mut job, used) = renderer.make_job(&kept.copy, &folders, self.path, &self.work)?;
         let steps_per_second = self.live.steps_per_second.to_string();
         job.values.push(("{stepsPerSecond}", steps_per_second));
 
         let longest = Duration::from_secs(renderer.all.longest_seconds);
-        if !renderer.settings.prepare.is_empty() {
+        let is_built = kept.built_with.as_ref() == Some(&job.program);
+        if !is_built && !renderer.settings.prepare.is_empty() {
             self.working.start(self.side, Doing::Building, &log)?;
             let command = renderer.make_command(&renderer.settings.prepare, &job)?;
             let command = renderer.keep_out_of_sight(command)?;
             let built = run_and_log(renderer.name, command, Log(&log), longest, self.working);
             built.map_err(|error| renderer.explain(error, &job))?;
+            kept.built_with = Some(job.program.clone());
         }
         self.working.start(self.side, Doing::Starting, &log)?;
         for added in &self.live.added_files {
             let from = PathBuf::from(fill_in(&added.from, &job.values));
-            add_to(&job.project.join(&added.to), &from).map_err(RunningError::Folder)?;
+            let file = job.project.join(&added.to);
+            kept.add(file, &from).map_err(RunningError::Folder)?;
         }
         let start = Start {
             name: renderer.name.to_owned(),
@@ -290,12 +369,4 @@ impl Opening<'_> {
             version: used,
         })
     }
-}
-
-/// The project can have such a file of its own, which still counts.
-fn add_to(file: &Path, from: &Path) -> io::Result<()> {
-    let added = fs::read(from)?;
-    let mut file = File::options().append(true).create(true).open(file)?;
-    file.write_all(b"\n")?;
-    file.write_all(&added)
 }

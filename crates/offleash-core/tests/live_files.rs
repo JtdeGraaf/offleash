@@ -10,7 +10,7 @@ use std::{env, fs};
 use offleash_core::changes::read_changes;
 use offleash_core::live_programs::{Input, Step};
 use offleash_core::rendering::RenderingError;
-use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment};
+use offleash_core::rendering::live::{Copies, LiveAnswer, LiveFile, LiveMoment};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Working};
 use offleash_core::settings::{Settings, SettingsFile};
@@ -113,6 +113,45 @@ fn opening_stops_when_the_user_does_not_want_it_any_more() {
     ));
 }
 
+#[test]
+fn opening_it_again_only_builds_what_changed() {
+    let worktree = worktree_with_a_game();
+    let root = worktree.path();
+    let level = root.join("game/level.thing");
+    fs::write(&level, "new level").unwrap();
+    let open_with = |kept| {
+        let path = "game/level.thing";
+        let working = Working::default();
+        match open_again(root, path, Some(Trust::NotGiven), kept, &working) {
+            Ok(LiveAnswer::Opened(file)) => file,
+            _ => panic!("it was not opened"),
+        }
+    };
+    let look = |file: &mut LiveFile| {
+        let [before, now] = pictures(file.step(&Step::default())).map(Option::unwrap);
+        let said = file.logs().read();
+        let builds = [said.before, said.now].map(|said| {
+            let said = said.unwrap();
+            said.lines().filter(|line| *line == "built").count()
+        });
+        (before, now, builds)
+    };
+
+    let mut file = open_with(None);
+    let first = look(&mut file);
+    assert_eq!(first.2, [1, 1]);
+    let mut file = open_with(Some(file.close()));
+    // Also what was added to the project is there only once.
+    assert_eq!(look(&mut file), first);
+
+    fs::write(&level, "newer level").unwrap();
+    let mut file = open_with(Some(file.close()));
+    let (before, now, builds) = look(&mut file);
+    assert_eq!(before, first.0);
+    assert!(now.starts_with("newer level, "));
+    assert_eq!(builds, [1, 2]);
+}
+
 fn worktree_with_a_game() -> TempDir {
     let worktree = worktree_with_one_commit();
     let game = worktree.path().join("game");
@@ -133,7 +172,8 @@ fn settings() -> Settings {
         "files": ["*.thing"],
         "copies": { "repositoryWithProject": "game.txt" },
         "leaveOut": [],
-        "prepare": [],
+        // An own copy keeps what it built.
+        "prepare": ["--ignored", "--exact", "the_build_itself", "--nocapture"],
         "arguments": [],
         "environment": { "OFFLEASH_TEST": "{fileInProject}" },
         "live": {
@@ -156,6 +196,16 @@ fn open(
     allowed: Option<Trust>,
     working: &Working,
 ) -> Result<LiveAnswer, RenderingError> {
+    open_again(root, path, allowed, None, working)
+}
+
+fn open_again(
+    root: &Path,
+    path: &str,
+    allowed: Option<Trust>,
+    kept: Option<Copies>,
+    working: &Working,
+) -> Result<LiveAnswer, RenderingError> {
     let data = TempDir::new().unwrap();
     let (settings, version) = (settings(), Version::Worktree);
     let code = Compared {
@@ -171,6 +221,7 @@ fn open(
         change,
         &settings.rendering,
         allowed,
+        kept,
         working,
     )
 }
@@ -190,6 +241,18 @@ fn pictures(moments: Sides<LiveMoment>) -> [Option<String>; 2] {
     })
 }
 
+/// Tells in its copy that it was built once more.
+#[test]
+#[ignore = "only the other tests start it"]
+fn the_build_itself() {
+    if env::var("OFFLEASH_TEST").is_err() {
+        return;
+    }
+    let mut built = fs::File::options();
+    let mut built = built.append(true).create(true).open("built.txt").unwrap();
+    writeln!(built, "built").unwrap();
+}
+
 /// Its picture is what is in the file, how much the user did, and what is in the settings.
 #[test]
 #[ignore = "only the other tests start it"]
@@ -203,6 +266,7 @@ fn the_program_itself() {
         std::process::exit(1);
     }
     println!("playing {level}");
+    println!("{}", fs::read_to_string("built.txt").unwrap());
     let settings = fs::read_to_string("settings.txt").unwrap();
     let mut line = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     let secret = env::var("OFFLEASH_SECRET").unwrap();

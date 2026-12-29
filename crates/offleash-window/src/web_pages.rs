@@ -27,12 +27,12 @@ use offleash_core::web_apps::{
 use crate::background::{BackgroundStore, run_in_background};
 use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
-use crate::web_pages::app_list::{SavedApps, SetUp, TestEnded};
+use crate::web_pages::app_list::{SavedApps, TestEnded};
 use crate::web_pages::pictures::{PageWork, Shown};
 use crate::web_pages::using::UsedPages;
 use crate::web_pages::using::agents::AgentRequests;
 
-pub use crate::web_pages::app_list::{ListedApps, WebAppList};
+pub use crate::web_pages::app_list::{Left, ListedApps, WebAppList};
 pub use crate::web_pages::live_page::bind_keys;
 pub use crate::web_pages::using::agents::AgentShows;
 
@@ -63,7 +63,7 @@ pub struct WebPages {
     paths: Vec<String>,
     /// To set up the app, or to change that.
     setting_up: Option<Entity<WebAppList>>,
-    /// One that the user left while it was testing or had something that isn't saved. It comes back like that.
+    /// It comes back as the user left it, with how the tests ended.
     left_setup: Option<Entity<WebAppList>>,
     running: Rc<BackgroundStore<WebApps>>,
     /// Null when the first browser works.
@@ -194,9 +194,10 @@ impl WebPages {
         }
     }
 
-    fn leave_setup(&mut self, cx: &App) {
-        if let Some(left) = self.setting_up.take() {
-            self.left_setup = Some(left).filter(|list| list.read(cx).must_stay(cx));
+    fn leave_setup(&mut self, cx: &mut App) {
+        if let Some(list) = self.setting_up.take() {
+            list.update(cx, |list, cx| list.leave(cx));
+            self.left_setup = Some(list);
         }
     }
 
@@ -213,7 +214,7 @@ impl WebPages {
         };
         let data_folder = self.source.data_folder.clone();
         let list = cx.new(|cx| WebAppList::new(&data_folder, listed, cx));
-        cx.subscribe(&list, |pages, _, _: &SetUp, cx| {
+        cx.subscribe(&list, |pages, _, _: &Left, cx| {
             pages.leave_setup(cx);
             cx.notify();
         })

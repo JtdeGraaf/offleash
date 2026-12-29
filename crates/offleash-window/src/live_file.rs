@@ -32,6 +32,7 @@ use crate::error_text::ErrorText as _;
 use crate::following::Following;
 use crate::live_file::input::Held;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
+use crate::side_by_side::is_larger_below;
 use crate::used_versions::tell_versions;
 
 pub use crate::live_file::input::bind_keys;
@@ -64,6 +65,10 @@ pub struct LiveFileView {
     /// Since it opened.
     has_code_changed: bool,
     is_paused: bool,
+    /// Null for both. The other one still goes on, so they stay the same.
+    only: Option<Side>,
+    /// Where both are drawn.
+    place: Bounds<Pixels>,
     /// The next click is to choose what a comment is about.
     is_picking: bool,
     /// What the user clicked on then, until the program tells what is there.
@@ -159,6 +164,8 @@ impl LiveFileView {
             wants_focus: false,
             has_code_changed: false,
             is_paused: false,
+            only: None,
+            place: Bounds::default(),
             is_picking: false,
             picked: None,
             wants_comment: None,
@@ -210,7 +217,9 @@ impl LiveFileView {
         else {
             return cx.emit(Closed);
         };
-        drop(self.stop());
+        if let State::Opening { working, .. } = &self.state {
+            working.cancel();
+        }
         self.forget_pictures(cx);
         (self.before, self.now) = Default::default();
         self.inputs.clear();
@@ -228,7 +237,17 @@ impl LiveFileView {
         let followed = working.clone();
         let opening = self.file.run(move |file| {
             let (code, data_folder) = (source.compared(), &source.data_folder);
-            let answer = LiveFile::open(code, data_folder, &change, &settings, allowed, &followed)?;
+            // Only what changed is built again.
+            let kept = file.take().map(LiveFile::close);
+            let answer = LiveFile::open(
+                code,
+                data_folder,
+                &change,
+                &settings,
+                allowed,
+                kept,
+                &followed,
+            )?;
             Ok(match answer {
                 LiveAnswer::Opened(opened) => {
                     let shown = (opened.used_versions(), opened.logs());
@@ -393,6 +412,24 @@ impl LiveFileView {
             Side::Old => &mut self.before,
             Side::New => &mut self.now,
         }
+    }
+
+    fn show_only(&mut self, only: Option<Side>, cx: &mut Context<Self>) {
+        self.only = only;
+        self.wants_focus = true;
+        // It can be in the one that is not drawn any more.
+        self.pointer = None;
+        self.let_go();
+        cx.notify();
+    }
+
+    /// Whether the pictures are larger with one above the other.
+    fn is_stacked(&self) -> bool {
+        let mut pictures = [&self.before, &self.now].into_iter();
+        let picture = pictures.find_map(|version| version.picture.as_ref());
+        // A log needs the height too.
+        let has_room = self.only.is_none() && self.reading_logs.is_none();
+        has_room && picture.is_some_and(|picture| is_larger_below(self.place.size, picture.size(0)))
     }
 
     fn pause(&mut self, is_paused: bool, cx: &mut Context<Self>) {

@@ -183,7 +183,7 @@
       "width": 1280,
       "height": 800,
       "comparedHeight": 12000,
-      "shownHeight": 180,
+      "shownHeight": 320,
       "pageCode": ["*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less"],
       "noRestartAfterChange": [
         "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less",

@@ -219,7 +219,10 @@ impl OffleashTools {
         };
         refuse_hidden_letters(&proposed)?;
         let own = apps.iter().find(|app| app.folder == proposed.folder);
-        check(&with_own_values(proposed.clone(), own)).map_err(|problem| format!("{problem}."))?;
+        check(&with_own_values(proposed.clone(), own)).map_err(|mistakes| {
+            let texts = mistakes.iter().map(|mistake| format!("{mistake}."));
+            texts.collect::<Vec<_>>().join(" ")
+        })?;
         PageRequests::open(&self.data_folder)
             .and_then(|requests| requests.propose(&proposed))
             .map_err(as_text)?;
