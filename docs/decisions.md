@@ -7,7 +7,7 @@ replaces it instead of editing the old one.
 
 Jan starts the Release pipeline and chooses patch, minor or major. The pipeline sets the version itself, and pushes it to
 `main` together with the tag, only after the tests and the packing. It is the only thing that pushes to `main` without a
-pull request. Pushing a tag by hand no longer makes a release.
+pull request. Pushing a tag by hand no longer makes a release. For major, Jan also types the new version.
 **Why:** changing the version, merging, waiting and then tagging took four steps, and 0.3.0 was lost to a mistake in them.
 
 ## 2026-12-28 · GPL-3.0 instead of Apache 2.0

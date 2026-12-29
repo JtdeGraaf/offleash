@@ -307,7 +307,7 @@ On GitHub, open **Actions > Release > Run workflow** and choose which number goe
 
 - `patch`: 0.4.0 becomes 0.4.1. For fixes.
 - `minor`: 0.4.0 becomes 0.5.0. For new things.
-- `major`: 0.4.0 becomes 1.0.0.
+- `major`: 0.4.0 becomes 1.0.0. Also type the new version, or it stops. So a wrong choice can't release it.
 
 GitHub tests and packs the program for Windows and Linux. Only when that worked, it puts the new version on `main`, tags
 it and makes the release. When it fails earlier, nothing has changed and you can start it again. When only the last job

@@ -10,6 +10,10 @@ on:
         type: choice
         options: [patch, minor, major]
         default: patch
+      confirm:
+        description: Only for major, type the new version, such as 1.0.0
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -40,8 +44,14 @@ jobs:
         id: version
         env:
           INCREASE: ${{ inputs.increase }}
+          CONFIRM: ${{ inputs.confirm }}
         run: |
           version=$(bash scripts/increase-version.sh "$INCREASE")
+          # A release can't be undone, so a wrong choice in the list must not be enough.
+          if [ "$INCREASE" = major ] && [ "$CONFIRM" != "$version" ]; then
+            echo "::error title=Release::A major release makes version $version. Start again and type $version to confirm."
+            exit 1
+          fi
           released=$(git ls-remote --tags origin "refs/tags/$version")
           if [ "$released" != "" ]; then
             echo "::error title=Release::Version $version was already released."
