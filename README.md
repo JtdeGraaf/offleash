@@ -65,7 +65,18 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 - Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
 - It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
+## Fork it, change it, make it yours
+
+Please do. Use Offleash at home or at work, and change whatever you like. As long as you keep your version to yourself, you
+don't have to share or ask anything.
+
+I chose the GPL for one reason: I don't want someone to take Offleash, close it and sell it as their own. If you give your
+version to others, give them its source too, under the same licence. Please also give it another name, so nobody mixes
+them up.
+
+This only explains why. The [licence](LICENSE) has the actual rules.
+
 ## More
 
 [Guide](docs/guide.md) · [Idea](docs/idea.md) · [Architecture](docs/architecture.md) · [Decisions](docs/decisions.md) ·
-[Roadmap](ROADMAP.md) · [Apache License 2.0](LICENSE)
+[Roadmap](ROADMAP.md) · [GPL-3.0](LICENSE)
