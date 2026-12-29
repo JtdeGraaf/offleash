@@ -50,7 +50,8 @@ were and as they are now. Click "Show how it looks" under the name of the file.
   longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
   scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.
 - An HTML page gets no network.
-- With `isOn` you turn one off. You can also add your own program there.
+- With `isOn` you turn one off. You can also add your own program there. When it opens a window, set `opensWindow`, so that it
+  doesn't take your keyboard on Windows.
 
 **Pages of a web app:** Offleash can start the old and the new version of a React app, or another web app, and show their pages
 next to each other. A review of web code has "Pages" at the top of the list on the left. There you tell it once how your app

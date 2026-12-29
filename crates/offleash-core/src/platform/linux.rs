@@ -137,6 +137,16 @@ pub fn app_id(_: &Path) -> String {
     "offleash".to_owned()
 }
 
+/// Linux has no place for a window that is never on screen, so it opens as always.
+pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
+    Ok(command)
+}
+
+/// None is needed here.
+pub fn run_own_command(_: &str) -> Option<io::Result<u32>> {
+    None
+}
+
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.
 pub fn start_alone(program: &Path) -> io::Result<()> {
     let mut started = Command::new(program)

@@ -158,6 +158,9 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
   version don't see each other's saves, and those of the user stay as they are.
+- **A program that opens a window never takes the keyboard**, when its settings say so with `opensWindow`. `out_of_sight` in
+  `platform/` changes the command for it. On Windows the program then runs on a desktop that is never on screen. Rust can't
+  start a program there, so Offleash starts itself in between. On Linux the window still opens as always.
 - One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Pages of web apps

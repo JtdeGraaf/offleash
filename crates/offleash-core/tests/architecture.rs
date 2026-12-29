@@ -77,7 +77,9 @@ fn only_one_module_opens_the_database() {
 
 #[test]
 fn only_one_module_starts_programs() {
-    assert_only_in(CORE, r"Command::new", &["platform/linux.rs", "program.rs"]);
+    let platform = ["platform/linux.rs", "platform/windows.rs"];
+    let allowed = [&platform[..], &["program.rs"]].concat();
+    assert_only_in(CORE, r"Command::new", &allowed);
     assert_only_in(WINDOW, r"Command::new", &[]);
 }
 

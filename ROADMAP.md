@@ -121,3 +121,6 @@ One ticket reads from database script to screen.
 ## Later
 
 Posting comments to a pull request and approving it.
+
+Looking at more than code, such as games, 3D models and APIs in both versions: [docs/future-views.md](docs/future-views.md),
+with the issues in [#130](https://github.com/JtdeGraaf/offleash/issues/130).

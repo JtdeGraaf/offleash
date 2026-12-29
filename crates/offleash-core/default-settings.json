@@ -108,6 +108,7 @@
         "programs": ["godot", "godot4", "godot-mono"],
         "files": ["*.tscn"],
         "copies": { "repositoryWithProject": "project.godot" },
+        "opensWindow": true,
         "leaveOut": [],
         "prepare": ["--headless", "--path", ".", "--build-solutions", "--import"],
         "arguments": [
