@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-29 · One button makes a release
+
+Jan starts the Release pipeline and chooses patch, minor or major. The pipeline sets the version itself, and pushes it to
+`main` together with the tag, only after the tests and the packing. It is the only thing that pushes to `main` without a
+pull request. Pushing a tag by hand no longer makes a release.
+**Why:** changing the version, merging, waiting and then tagging took four steps, and 0.3.0 was lost to a mistake in them.
+
 ## 2026-12-28 · GPL-3.0 instead of Apache 2.0
 
 Offleash is under version 3 of the GPL. What was published before stays under Apache 2.0, because that can't be taken back.

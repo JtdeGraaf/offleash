@@ -1,12 +1,22 @@
 name: Release
 
-# A version tag such as 0.1.0 makes a release with the program for Windows and Linux in it.
+# Started by hand: Actions > Release > Run workflow. It chooses the next version, tests and packs the program, and only
+# then puts the version on main, tags it and makes the release. When something fails before that, nothing has changed.
 on:
-  push:
-    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      increase:
+        description: Which number of the version goes up
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: read
+
+# Two releases at once would choose the same version.
+concurrency:
+  group: release
 
 jobs:
   version:
@@ -15,12 +25,30 @@ jobs:
       actions: read
       contents: read
     outputs:
+      version: ${{ steps.version.outputs.version }}
       tested: ${{ steps.tests.outputs.tested }}
     steps:
+      - name: Check that this is main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Release::Releases are made from main, not from $GITHUB_REF_NAME."
+          exit 1
+
       - uses: actions/checkout@v7
 
-      - name: Check that the tag is the version in Cargo.toml
-        run: grep -qx "version = \"$GITHUB_REF_NAME\"" Cargo.toml
+      - name: Choose the version
+        id: version
+        env:
+          INCREASE: ${{ inputs.increase }}
+        run: |
+          version=$(bash scripts/increase-version.sh "$INCREASE")
+          released=$(git ls-remote --tags origin "refs/tags/$version")
+          if [ "$released" != "" ]; then
+            echo "::error title=Release::Version $version was already released."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release::The new version is $version."
 
       - name: Find out whether this commit was tested already
         id: tests
@@ -40,13 +68,45 @@ jobs:
   pack:
     needs: version
     uses: ./.github/workflows/pack.yml
+    with:
+      increase: ${{ inputs.increase }}
 
-  release:
+  tag:
     needs: [version, check, pack]
     # Without this, a check that was not needed would stop it too.
     if: >-
       ${{ !cancelled() && needs.pack.result == 'success' && needs.version.result == 'success'
       && (needs.check.result == 'success' || needs.version.outputs.tested == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Put the version on main and tag it
+        env:
+          INCREASE: ${{ inputs.increase }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/increase-version.sh "$INCREASE"
+          git commit --all --message "chore: set the version to $VERSION"
+          git tag "$VERSION"
+
+          # Something can be merged during the tests. The tag stays on what was tested, and main gets both.
+          git fetch origin main
+          git switch --detach origin/main
+          git merge --message "chore: merge the release of $VERSION" "$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+
+  # Apart from the tag, so that it can run again on its own.
+  release:
+    needs: [version, tag]
+    # Without this, a check that was not needed would stop it too.
+    if: ${{ !cancelled() && needs.tag.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,4 +120,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Offleash $GITHUB_REF_NAME" --generate-notes
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release create "$VERSION" dist/* --verify-tag --title "Offleash $VERSION" --generate-notes
