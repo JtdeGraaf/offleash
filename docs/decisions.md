@@ -3,6 +3,16 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-29 · A scene that starts again only builds what changed
+
+Offleash keeps the copies and what was built in them until the scene is closed. Files that it added to a copy are put back first.
+**Why:** "Start again" built a whole game again to show the same code, so nobody would use it to try something twice.
+
+## 2026-12-29 · The setup of a web app asks five things
+
+The other fields are under "More". Every mistake is told at its own field, all at once.
+**Why:** eleven empty fields scared people away, and most apps need only a command and an address.
+
 ## 2026-12-29 · An app starts again when the user asks for its new code
 
 "The code changed" and F5 start the server again when a file changed that it doesn't read again by itself. Which files those are

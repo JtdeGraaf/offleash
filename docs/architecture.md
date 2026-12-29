@@ -244,6 +244,8 @@ that the user uses, and `app_list.rs` how the apps are set up.
 - **A renderer can also be used live**, with `live` in its settings: how to start it, and which files to add to the copy.
   `rendering/live.rs` opens both versions of a file with it, each in its own copy, after the same yes as for a picture. When one
   version stops, the other goes on.
+- "Start again" keeps the copies (`Copies` in `rendering/live.rs`), and only builds a version when its files or the program are
+  others. What was added to a copy is taken out first, or it would be in there twice.
 - `live_file.rs` in the window shows both, and `live_file/input.rs` passes on the mouse and the keys to both. Keys that mean
   something in Offleash go to the program while it has the focus.
 - Both stand still while nobody sees them, such as when another tab is open.

@@ -82,6 +82,11 @@ impl RenderedFiles {
         }
     }
 
+    /// Whether a program is set that can show how it looks.
+    pub fn can_show(&self, path: &str, cx: &App) -> bool {
+        find_renderer(path, &self.programs.read(cx).settings).is_some()
+    }
+
     /// Before and now, with a title. Empty when there are no pictures.
     pub fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
         match self.files.get(path).and_then(|file| file.shown.as_ref()) {

@@ -35,7 +35,7 @@ use crate::review::{
 use crate::setup::{RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
-use crate::web_pages::{AgentShows, ListedApps, WebAppList};
+use crate::web_pages::{AgentShows, Left, ListedApps, WebAppList};
 
 actions!(
     shell,
@@ -432,17 +432,29 @@ impl Shell {
     }
 
     fn show_web_apps(&mut self, cx: &mut Context<Self>) {
-        let data_folder = self.data_folder.clone();
-        let left = self.left_web_apps.take();
-        let open = || cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
-        self.web_apps = Some(left.unwrap_or_else(open));
         cx.notify();
+        if self.web_apps.is_some() {
+            return;
+        }
+        if let Some(list) = self.left_web_apps.take() {
+            list.update(cx, |list, cx| list.read_again(cx));
+            self.web_apps = Some(list);
+            return;
+        }
+        let data_folder = self.data_folder.clone();
+        let list = cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
+        cx.subscribe(&list, |shell, _, _: &Left, cx| {
+            shell.show(shell.tabs.shown(), cx);
+        })
+        .detach();
+        self.web_apps = Some(list);
     }
 
     /// Null for the inbox.
     fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(left) = self.web_apps.take() {
-            self.left_web_apps = Some(left).filter(|list| list.read(cx).must_stay(cx));
+        if let Some(list) = self.web_apps.take() {
+            list.update(cx, |list, cx| list.leave(cx));
+            self.left_web_apps = Some(list);
         }
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {

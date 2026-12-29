@@ -55,7 +55,7 @@ were and as they are now. Click "Show how it looks" under the name of the file.
   longer. The game starts without saved games, and can't change yours in the usual places. For pictures without
   scripts, add `"*.gd"` and `"*.cs"` to `rendering.renderers.Godot.leaveOut`.
 - **"Try both versions"** under the pictures of a Godot scene plays it, as it was and as it is now, next to each other. What you
-  do with the mouse and keys happens in both. You can pause, start again with the newest code, and see the log of each version.
+  do with the mouse and keys happens in both. "Before", "Both" and "Now" choose which one you see, larger when it is alone. You can pause, start again with the newest code, and see the log of each version.
   To comment, click "Comment" and then what it is about; the name it has in the scene is filled in. There is no sound.
 - When the code changes while it plays, "The code changed. Start again" appears above it.
 - A scene of a whole game has the picture of the whole window. Of a loose part, such as a button, the empty edges are cut off.

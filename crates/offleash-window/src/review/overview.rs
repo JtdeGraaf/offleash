@@ -2,6 +2,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -159,6 +160,44 @@ impl LoadedReview {
         self.pages.read(cx).is_useful(cx).then_some(button)
     }
 
+    /// To the files that another program can show, such as a scene. Null without any.
+    fn show_way_to_looks(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let rendered = self.rendered.read(cx);
+        let paths = self.live.changes.files().iter().map(|change| &change.path);
+        let paths = paths.filter(|path| rendered.can_show(path, cx));
+        let paths: Vec<String> = paths.cloned().collect();
+        let button = Button::new("see looks").outline().small();
+        let button = button.label(t!("overview.see_looks").to_string());
+        match &*paths {
+            [] => None,
+            [only] => {
+                let path = only.clone();
+                let show =
+                    cx.listener(move |review, _, _, cx| review.show_file_in_group(&path, cx));
+                Some(button.on_click(show).into_any_element())
+            }
+            _ => {
+                let review = cx.weak_entity();
+                let menu = button
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |menu, _, _| {
+                        let menu = menu.scrollable(true);
+                        paths.iter().fold(menu, |menu, path| {
+                            let (review, chosen) = (review.clone(), path.clone());
+                            let item = PopupMenuItem::new(path.clone());
+                            menu.item(item.on_click(move |_, _, cx| {
+                                // The review can be closed by now.
+                                let _ = review.update(cx, |review, cx| {
+                                    review.show_file_in_group(&chosen, cx);
+                                });
+                            }))
+                        })
+                    });
+                Some(menu.into_any_element())
+            }
+        }
+    }
+
     /// How much is reviewed, with the buttons to go on.
     fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
         let groups = || live.listed_groups.iter();
@@ -223,6 +262,7 @@ impl LoadedReview {
             .gap_y_1()
             .children((reviewed < count).then_some(start))
             .children(self.show_way_to_pages(cx))
+            .children(self.show_way_to_looks(cx))
             .child(div().text_color(color).child(progress))
             .children(next)
             .children(next_review)

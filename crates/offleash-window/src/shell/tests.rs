@@ -1641,17 +1641,28 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
     let apps = || run_slow_work(|| settings.read().unwrap().rendering.web.apps);
     program.wait_until("the way to the pages", |program| program.shows("see pages"));
 
+    // The whole form has to be on screen to click on it.
+    program.cx.simulate_resize(size(px(1300.), px(1200.)));
     program.click("see pages");
     program.wait_until("the form", |program| program.shows("save app"));
-    program.click("app start");
+    program.click("app Start");
     program
         .cx
         .update(|window, cx| window.input("npm run dev -- --port {port}", cx));
+    program.click("more app fields");
+    program.click("app Folder");
+    program.cx.update(|window, cx| window.input("../other", cx));
+    program.click("more app fields");
+    assert!(!program.shows("app Folder"));
     program.click("save app");
-    // The address is missing.
-    program.wait_until("the problem", |program| program.shows("save app"));
+    // The address is missing too.
+    program.wait_until("the field with the mistake", |program| {
+        program.shows("app Folder")
+    });
     assert!(apps().is_empty());
-    program.click("app address");
+    program.click("app Folder");
+    program.cx.simulate_keystrokes("ctrl-a backspace");
+    program.click("app Address");
     program
         .cx
         .update(|window, cx| window.input("http://localhost:5173", cx));
@@ -1660,6 +1671,22 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
     program.wait_until("the app", |_| apps().len() == 1);
     assert_eq!(apps()[0].start.last().unwrap(), "{port}");
     program.wait_until("the pages", |program| program.shows("make pages"));
+}
+
+#[gpui_kit::test]
+fn the_list_of_all_apps_leads_back_to_the_review(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program
+        .shell
+        .update(program.cx, |shell, cx| shell.show_web_apps(cx));
+    program.wait_until("the list", |program| program.shows("add app"));
+
+    program.click("leave web apps");
+
+    assert!(!program.shows("add app"));
+    assert!(!program.shows("leave web apps"));
 }
 
 #[gpui_kit::test]
@@ -1799,10 +1826,10 @@ fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
     program.click("change setup");
     program.wait_until("the list", |program| program.shows("add app"));
     program.click("add app");
-    program.click("app install");
+    program.click("app Install");
     program.cx.update(|window, cx| window.input("npm ci", cx));
 
-    program.click("close setup");
+    program.click("leave web apps");
     assert!(program.shows("make pages"));
     program.click("change setup");
     program.wait_until("the form", |program| program.shows("save app"));

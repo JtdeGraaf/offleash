@@ -82,7 +82,7 @@ fn rows_of(app: &WebApp) -> Vec<(String, String)> {
 
 impl WebAppList {
     /// An agent can have added something.
-    pub(in crate::web_pages) fn read_again(&self, cx: &mut Context<Self>) {
+    pub fn read_again(&self, cx: &mut Context<Self>) {
         self.change_settings(|_| Ok(()), cx);
     }
 

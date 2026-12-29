@@ -3,9 +3,7 @@
 use std::mem::replace;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     App, AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, rems,
@@ -113,17 +111,7 @@ impl WebPages {
     pub(super) fn show_page_list(&self, cx: &Context<Self>) -> Div {
         let page = div().flex().flex_col().gap_4().w_full();
         if let Some(list) = &self.setting_up {
-            let back = self.app.is_some().then(|| {
-                let back = Button::new("close setup").ghost().small();
-                let back = back.icon(IconName::ChevronLeft);
-                let back = back.label(t!("pages.title").to_string());
-                let back = back.on_click(cx.listener(|pages, _, _, cx| {
-                    pages.leave_setup(cx);
-                    cx.notify();
-                }));
-                div().flex().px_4().pt_2().child(back)
-            });
-            return page.children(back).child(list.clone());
+            return page.child(list.clone());
         }
         let Some(app) = &self.app else {
             return page;
