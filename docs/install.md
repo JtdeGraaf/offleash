@@ -6,6 +6,8 @@ For a 64-bit Intel or AMD PC with git and an AI tool that supports MCP. Only Cla
 - **Linux** with a desktop: Ubuntu 22.04, Red Hat 9, or newer. It needs `libxkbcommon-x11` and a graphics driver with
   Vulkan or OpenGL, which most desktops have. **Linux support is new and was not tried on a real PC yet.**
 
+**WSL:** not supported yet. An AI tool that runs inside WSL can't use the Offleash on Windows.
+
 ## Do this yourself
 
 1. Download `offleash-<version>-windows-x64.zip`, or `offleash-<version>-linux-x64.tar.gz`, from the
@@ -35,6 +37,7 @@ This guide, `hooks.json` and `skills` are in `~/.offleash`.
 2. Add an MCP server with the name `offleash` to your own settings, for all projects. Its command is the full path of the
    program, with the argument `mcp`. In Claude Code:
    `claude mcp add --scope user offleash -- C:/Users/<you>/.offleash/offleash.exe mcp`.
+   Examples for other tools are in the [guide](https://github.com/JtdeGraaf/offleash/blob/main/docs/guide.md#other-ai-tools).
    When `claude` is not a command here, give the user this line to run in a terminal.
 3. When you support skills, copy the folder `skills/offleash-pr` to where yours are. In Claude Code that is
    `~/.claude/skills/offleash-pr`.
@@ -51,8 +54,8 @@ This guide, `hooks.json` and `skills` are in `~/.offleash`.
 
 ## Good to know
 
-- Offleash never changes your code, and sends nothing about you or your code over the internet. Once a day it asks GitHub
-  for the newest version of Offleash. When the [GitHub CLI](https://cli.github.com) is installed, it also asks that for the
+- Offleash never changes your code, and sends nothing about you or your code over the internet. At the start and once a day
+  it asks GitHub for the newest version of Offleash. When the [GitHub CLI](https://cli.github.com) is installed, it also asks that for the
   status of pull requests. Comments go to your
   AI tool, which sends them to its maker like everything else you ask it.
 - Your comments and settings are in `%APPDATA%\Offleash`, or on Linux in `~/.local/share/Offleash`.

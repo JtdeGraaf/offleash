@@ -1,8 +1,8 @@
 # Roadmap
 
-The order comes from [docs/idea.md](docs/idea.md).
+The first order came from [docs/idea.md](docs/idea.md).
 
-## 0. Feasibility test (next)
+## 0. Feasibility test
 
 Prove the two least proven parts before building features: the light index and the GPUI window.
 

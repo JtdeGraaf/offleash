@@ -4,6 +4,8 @@ Dec 22, 2026 · @Jan
 
 ## The idea
 
+This was the first plan. Some of it was built in another way: a review now has groups of whole files instead of the order the code runs. The [decisions](decisions.md) are newer than this page.
+
 Offleash is a light desktop app that shows code changes in the order the code runs, live while they are being built and again when they are ready for review. It opens local worktrees and existing pull requests from Bitbucket and GitHub.
 
 The name says how it works: the AI runs free, and you keep watching. The app never holds it back or changes its work.
