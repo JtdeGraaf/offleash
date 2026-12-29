@@ -9,15 +9,16 @@ use offleash_core::look::Source;
 use offleash_core::page_requests::{
     PageAnswer, PageRequest, PageRequests, SeenPage, Versions, WantedPages,
 };
+use offleash_core::running::progress::{Followed, Sides};
 use offleash_core::settings::{PageWidth, SettingsFile, WebApp};
 use offleash_core::version::Version;
+use offleash_core::web_apps::PageProblem;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::shots::ShotPart;
-use offleash_core::web_apps::{Followed, PageProblem, Sides};
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
+use crate::following::Following;
 use crate::web_pages::WebPages;
-use crate::web_pages::following::Following;
 use crate::web_pages::live_page::ShownPage;
 use crate::web_pages::pictures::Shown;
 use crate::web_pages::using::{OpenPages, UsedPages};

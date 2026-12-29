@@ -7,7 +7,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use offleash_core::live_programs::{Input, LiveProgram, Moment, Start, Step, step_together};
+use offleash_core::live_programs::{
+    Input, LiveProgram, Moment, MouseButton, Start, Step, step_together,
+};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::Working;
 use offleash_core::spot::Spot;
@@ -25,6 +27,7 @@ fn both_versions_take_the_same_steps() {
             Input::Move { to: SPOT },
             Input::Button {
                 at: SPOT,
+                button: MouseButton::Right,
                 is_down: true,
             },
             Input::Key {
@@ -36,14 +39,17 @@ fn both_versions_take_the_same_steps() {
         point_at: Some(SPOT),
     };
 
-    let first = step_together(&mut programs, &press).unwrap();
-    let second = step_together(&mut programs, &Step::default()).unwrap();
+    let mut step = |step| -> Vec<Moment> {
+        let moments = step_together(&mut programs, step).into_iter();
+        moments.map(Result::unwrap).collect()
+    };
+    let (first, second) = (step(&press), step(&Step::default()));
 
     let moment = |count: usize, step: &str, pointed_at: Option<&str>| Moment {
         picture: format!("{count} {step}").into_bytes(),
         pointed_at: pointed_at.map(str::to_owned),
     };
-    let pressed = r#"{"inputs":[{"kind":"move","to":{"x":10.5,"y":20.0}},{"kind":"button","at":{"x":10.5,"y":20.0},"isDown":true},{"kind":"key","name":"right","text":"","isDown":true}],"pointAt":{"x":10.5,"y":20.0}}"#;
+    let pressed = r#"{"inputs":[{"kind":"move","to":{"x":10.5,"y":20.0}},{"kind":"button","at":{"x":10.5,"y":20.0},"button":"right","isDown":true},{"kind":"key","name":"right","text":"","isDown":true}],"pointAt":{"x":10.5,"y":20.0}}"#;
     let nothing = r#"{"inputs":[],"pointAt":null}"#;
     assert_eq!(first, vec![moment(1, pressed, Some("Menu/Play")); 2]);
     assert_eq!(second, vec![moment(2, nothing, None); 2]);
@@ -59,8 +65,10 @@ fn the_reader_is_told_why_a_program_stopped() {
     };
 
     let never_connects = start("stop").err();
-    let mut stops_later = [start("stop later").unwrap()];
-    let later = step_together(&mut stops_later, &Step::default()).err();
+    let mut programs = [start("stop later").unwrap(), start("go on").unwrap()];
+    let mut moments = step_together(&mut programs, &Step::default()).into_iter();
+    let later = moments.next().unwrap().err();
+    assert!(moments.next().unwrap().is_ok());
 
     for failed in [never_connects, later] {
         assert!(

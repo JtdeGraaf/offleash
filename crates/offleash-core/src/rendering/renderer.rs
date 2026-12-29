@@ -1,6 +1,7 @@
 //! Runs a program that makes a picture of a file.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 use std::{fs, io};
 
@@ -10,7 +11,7 @@ use crate::rendering::RenderingError;
 use crate::rendering::job::Job;
 use crate::running::RunningError;
 use crate::running::programs::find_first;
-use crate::running::{failed, make_command, run};
+use crate::running::{failed, make_command as fill_command, run};
 use crate::settings::{CopiedPart, RendererSettings, RenderingSettings};
 use crate::version::Version;
 
@@ -93,22 +94,27 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// What the program says.
-    fn run(&self, arguments: &[String], job: &Job) -> Result<String, RunningError> {
+    pub fn make_command(&self, arguments: &[String], job: &Job) -> Result<Command, RunningError> {
         // What an earlier version saved would show up in the picture of the next.
         make_empty(&job.empty_folder).map_err(RunningError::Folder)?;
         let environment = &self.settings.environment;
-        let mut command = make_command(&self.program, arguments, environment, &job.values);
+        let mut command = fill_command(&self.program, arguments, environment, &job.values);
         command.current_dir(&job.project);
-        if self.settings.opens_window {
-            command =
-                out_of_sight(command).map_err(|error| failed(self.name, &error.to_string()))?;
+        Ok(command)
+    }
+
+    pub fn keep_out_of_sight(&self, command: Command) -> Result<Command, RunningError> {
+        if !self.settings.opens_window {
+            return Ok(command);
         }
-        run(
-            self.name,
-            command,
-            Duration::from_secs(self.all.longest_seconds),
-        )
+        out_of_sight(command).map_err(|error| failed(self.name, &error.to_string()))
+    }
+
+    /// What the program says.
+    fn run(&self, arguments: &[String], job: &Job) -> Result<String, RunningError> {
+        let command = self.make_command(arguments, job)?;
+        let longest = Duration::from_secs(self.all.longest_seconds);
+        run(self.name, self.keep_out_of_sight(command)?, longest)
     }
 }
 

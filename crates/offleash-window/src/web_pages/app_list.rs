@@ -28,11 +28,12 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::web_pages::SharedWebApps;
 use crate::web_pages::app_list::form::{AppForm, tell_setup_problem};
 use crate::web_pages::app_list::proposals::forget_proposal;
-use crate::web_pages::following::Following;
+use crate::web_pages::asked_app::follow_app;
 use crate::web_pages::pictures::{commands_of, tell_problem, tell_question};
 
 /// Changes when the user saved a web app, so reviews that are open look again.
@@ -381,7 +382,7 @@ impl WebAppList {
         let allowed = programs.read(cx).allowed;
         let following = cx.new(|cx| {
             let last = [Step::TakingPictures];
-            Following::new(working.clone(), &app, &last, most_lines, cx)
+            follow_app(working.clone(), &app, &last, most_lines, cx)
         });
         let busy = Test::Busy(following.clone());
         self.tests.insert(place.clone(), busy);

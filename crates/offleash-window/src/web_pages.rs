@@ -2,7 +2,6 @@
 
 mod app_list;
 mod asked_app;
-mod following;
 mod live_page;
 mod pictures;
 mod using;
@@ -25,9 +24,9 @@ use offleash_core::web_apps::{
 };
 
 use crate::background::{BackgroundStore, run_in_background};
+use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::web_pages::app_list::{SavedApps, SetUp, TestEnded};
-use crate::web_pages::following::Following;
 use crate::web_pages::pictures::{PageWork, Shown};
 use crate::web_pages::using::agents::AgentRequests;
 use crate::web_pages::using::{ShowNewCode, UsedPages};

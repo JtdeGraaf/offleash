@@ -4,9 +4,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::comments::Side;
-use crate::running::progress::Step;
+use crate::running::progress::{Followed, Sides, Step};
 use crate::settings::WebApp;
-use crate::web_apps::{Followed, PageProblem, Sides};
+use crate::web_apps::PageProblem;
 
 /// How one version of a page is now.
 #[derive(Debug, Clone)]

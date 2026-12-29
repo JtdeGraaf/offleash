@@ -375,6 +375,32 @@ pub struct RendererSettings {
     pub arguments: Vec<String>,
     /// Environment variables, filled in like the arguments. Such as another place for what the program saves.
     pub environment: BTreeMap<String, String>,
+    /// How the user can try a file in both versions. Null when the program can only make a picture.
+    #[serde(default)]
+    pub live: Option<LiveSettings>,
+}
+
+/// How to run a program step by step, with a script in it that talks to Offleash. `live_programs.rs` tells what they say.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LiveSettings {
+    /// Filled in like those for a picture, and also `{stepsPerSecond}`. Without `{picture}`.
+    pub arguments: Vec<String>,
+    /// What the copy gets besides the files of the repository, such as the script.
+    pub added_files: Vec<AddedFile>,
+    pub steps_per_second: u32,
+    /// A program that takes longer for one step is stopped.
+    pub longest_step_seconds: u64,
+    pub shown_log_lines: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AddedFile {
+    /// Filled in like the arguments.
+    pub from: String,
+    /// In the folder where the program starts. It is added at the end of a file that is there already.
+    pub to: String,
 }
 
 /// What a program needs besides the file.

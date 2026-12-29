@@ -226,7 +226,7 @@ that the user uses, and `app_list.rs` how the apps are set up.
 
 ## Programs the user can use
 
-`live_programs.rs` runs any other program, such as a game, in more than one version at once. The window doesn't show it yet.
+`live_programs.rs` runs any other program, such as a game, in more than one version at once.
 
 - **It knows no kind of program.** What is different for each kind is a script in `renderers/` and how it is started. A test
   keeps it so.
@@ -234,6 +234,13 @@ that the user uses, and `app_list.rs` how the apps are set up.
   picture. So they show the same moment, also when one is slower.
 - The script talks over a port on this PC, and has to send a secret that only it was given. A game can't use the pipes of a
   browser. Both systems have ports, so this part is the same on Windows and Linux.
+- **A renderer can also be used live**, with `live` in its settings: how to start it, and which files to add to the copy.
+  `rendering/live.rs` opens both versions of a file with it, each in its own copy, after the same yes as for a picture. When one
+  version stops, the other goes on.
+- `live_file.rs` in the window shows both, and `live_file/input.rs` passes on the mouse and the keys to both. Keys that mean
+  something in Offleash go to the program while it has the focus.
+- Both stand still while nobody sees them, such as when another tab is open.
+- `finish_last_work` in `background.rs` waits when Offleash closes, so the programs are stopped and their copies deleted.
 - `godot_live.gd` is the script for Godot. It is added to the copy of a game with `godot_live.cfg`, and the game stays as it is.
 
 `cargo run -p offleash-core --release --example live_trial -- <godot program> <copy of a game> <another copy>` plays one.

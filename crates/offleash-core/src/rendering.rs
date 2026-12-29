@@ -3,12 +3,13 @@
 //! A renderer is only data: a program and what to ask it, under `rendering` in the settings.
 
 mod job;
+pub mod live;
 mod renderer;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use std::{env, fs, io};
+use std::{env, fs};
 
 use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
@@ -168,15 +169,16 @@ impl Renderings {
         if let Some(folder) = &self.folder {
             return Ok(folder.path().to_owned());
         }
-        delete_left_behind(&env::temp_dir(), SystemTime::now());
-        let make = || -> io::Result<TempDir> {
-            let folder = TempDir::with_prefix(FOLDER_START)?;
-            SCRIPTS.extract(folder.path())?;
-            Ok(folder)
-        };
-        let folder = self.folder.insert(make().map_err(RunningError::Folder)?);
-        Ok(folder.path().to_owned())
+        let folder = make_work_folder()?;
+        let extracted = SCRIPTS.extract(folder.path());
+        extracted.map_err(RunningError::Folder)?;
+        Ok(self.folder.insert(folder).path().to_owned())
     }
+}
+
+fn make_work_folder() -> Result<TempDir, RunningError> {
+    delete_left_behind(&env::temp_dir(), SystemTime::now());
+    TempDir::with_prefix(FOLDER_START).map_err(RunningError::Folder)
 }
 
 /// Copies stay behind when Offleash was stopped by force.

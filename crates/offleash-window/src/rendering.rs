@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Entity, EventEmitter, Image, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, Image,
+    ParentElement as _, SharedString, Styled as _, div, px,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::look::Source;
@@ -18,6 +18,7 @@ use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
+use crate::live_file::LiveFileView;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::side_by_side::{Pictures, show_clickable};
 
@@ -36,6 +37,11 @@ pub struct RenderedFiles {
 pub struct Enlarged(pub SharedString);
 
 impl EventEmitter<Enlarged> for RenderedFiles {}
+
+/// The user wants to try both versions of a file.
+pub struct Tried(pub Entity<LiveFileView>);
+
+impl EventEmitter<Tried> for RenderedFiles {}
 
 struct RenderedFile {
     /// The change it was made for.
@@ -111,7 +117,8 @@ impl RenderedFiles {
         let path = &SharedString::from(&change.path);
         let programs = self.programs.read(cx);
         let settings = &programs.settings;
-        let (renderer, _) = find_renderer(path, settings)?;
+        let (renderer, own_settings) = find_renderer(path, settings)?;
+        let can_try = own_settings.live.is_some();
         let expects_pictures = programs.expects_yes();
         let (renderer, height) = (renderer.to_owned(), px(settings.shown_height as f32));
         let file = self.files.get(path.as_str())?;
@@ -139,12 +146,13 @@ impl RenderedFiles {
             div().text_color(quiet).child(text)
         } else {
             let shown = change.clone();
+            let tried = can_try.then(|| self.show_way_to_try(change, cx));
             let again = Button::new(SharedString::from(format!("render {path}")))
                 .link()
                 .xsmall()
                 .label(t!("rendering.again").to_string())
                 .on_click(cx.listener(move |files, _, _, cx| files.render(&shown, cx)));
-            div().flex().child(again)
+            div().flex().gap_3().child(again).children(tried)
         };
         Some(
             div()
@@ -154,6 +162,20 @@ impl RenderedFiles {
                 .child(shown.w_full())
                 .child(again),
         )
+    }
+
+    fn show_way_to_try(&self, change: &FileChange, cx: &Context<Self>) -> Button {
+        let change = change.clone();
+        Button::new(SharedString::from(format!("try {}", change.path)))
+            .link()
+            .xsmall()
+            .label(t!("live_file.try").to_string())
+            .on_click(cx.listener(move |files, _, _, cx| {
+                let (source, programs) = (files.source.clone(), files.programs.clone());
+                let change = change.clone();
+                let view = cx.new(|cx| LiveFileView::new(source, programs, change, cx));
+                cx.emit(Tried(view));
+            }))
     }
 
     /// First only a quiet link. What it means comes when the reader is interested.

@@ -27,7 +27,7 @@ use crate::comments::Side;
 use crate::git::GitError;
 use crate::platform::without_path_mark;
 use crate::previews::Rendered;
-use crate::running::progress::{Doing, Log, Step, Working};
+use crate::running::progress::{Followed, Log, Sides, Step, Working};
 use crate::running::{RunningError, failed};
 use crate::settings::{Limits, WebApp, WebSettings};
 use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
@@ -57,12 +57,6 @@ pub struct RenderedPage {
     /// How far down that part starts, in pixels.
     pub top: usize,
     pub problems: Sides<Option<PageProblem>>,
-}
-
-/// Something for each of the two versions.
-pub struct Sides<T> {
-    pub before: T,
-    pub now: T,
 }
 
 /// What to open for the user to use.
@@ -189,24 +183,9 @@ pub fn first_to_look_at(apps: &[WebApp], changed: &[&str]) -> Option<WebApp> {
     apps.iter().find(is_changed).or(apps.first()).cloned()
 }
 
-/// Where a version of the app is, with the last lines of its log. Null before it starts.
+/// Where each version of the app is, with the last lines of its log.
 pub fn look_at(app: &WebApp, working: &Working, most_lines: usize) -> Sides<Option<Followed>> {
-    let look = |side| {
-        let doing = working.step(side)?;
-        let said = app.hide_values(&Log(&doing.log).read_end(most_lines));
-        Some(Followed { doing, said })
-    };
-    Sides {
-        before: look(Side::Old),
-        now: look(Side::New),
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Followed {
-    pub doing: Doing,
-    /// Empty when no program said anything.
-    pub said: String,
+    working.look(most_lines, |said| app.hide_values(said))
 }
 
 /// In letters.

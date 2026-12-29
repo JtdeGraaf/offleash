@@ -507,14 +507,24 @@ impl Comments {
         self.start(ShownAbout::Everything, Purpose::New, window, cx);
     }
 
-    /// With text that the user can still change.
-    pub fn start_with_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// With text that the user can still change. Without a path it is about everything.
+    pub fn start_with_text(
+        &mut self,
+        path: Option<SharedString>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let is_writing = self.is_writing(cx);
-        self.start_on_everything(window, cx);
+        let about = path.map_or(ShownAbout::Everything, ShownAbout::File);
+        self.start(about, Purpose::New, window, cx);
         if let Some(draft) = self.draft.as_ref().filter(|_| !is_writing) {
-            draft
-                .input
-                .update(cx, |input, cx| input.set_value(text, window, cx));
+            draft.input.update(cx, |input, cx| {
+                let end = text.len();
+                input.set_value(text, window, cx);
+                // The user goes on writing after it.
+                input.set_selected_range(end..end, cx);
+            });
         }
     }
 
