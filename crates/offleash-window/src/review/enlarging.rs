@@ -3,11 +3,12 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    div,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, div,
 };
 use rust_i18n::t;
 
+use crate::live_file::{Closed, LiveFileView};
 use crate::review::loaded::LoadedReview;
 use crate::side_by_side::{show_large_box, show_side};
 
@@ -18,12 +19,14 @@ pub(super) enum LargePicture {
     File(SharedString),
     /// What another program made of it.
     Rendering(SharedString),
+    /// The programs themselves, for the user to try. They stop when this is gone.
+    Live(SharedString, Entity<LiveFileView>),
 }
 
 impl LargePicture {
     fn path(&self) -> &SharedString {
         match self {
-            Self::File(path) | Self::Rendering(path) => path,
+            Self::File(path) | Self::Rendering(path) | Self::Live(path, _) => path,
         }
     }
 }
@@ -32,6 +35,35 @@ impl LoadedReview {
     pub(super) fn enlarge(&mut self, picture: LargePicture, cx: &mut Context<Self>) {
         self.large = Some(picture);
         cx.notify();
+    }
+
+    /// Whether the user tries a file, so what is under it doesn't have to be drawn.
+    pub(super) fn is_trying(&self) -> bool {
+        matches!(self.large, Some(LargePicture::Live(..)))
+    }
+
+    pub(super) fn try_file(&mut self, view: &Entity<LiveFileView>, cx: &mut Context<Self>) {
+        let path = view.read(cx).path();
+        let (comments, about) = (self.comments().clone(), path.clone());
+        view.update(cx, |view, _| {
+            view.set_on_comment(move |text, window, cx| {
+                comments.update(cx, |comments, cx| {
+                    comments.start_with_text(Some(about.clone()), text, window, cx);
+                });
+            });
+        });
+        cx.subscribe(view, |review, _, _: &Closed, cx| {
+            review.close_large(cx);
+        })
+        .detach();
+        self.enlarge(LargePicture::Live(path, view.clone()), cx);
+    }
+
+    /// It goes on with the code from before, until the user wants something else.
+    pub(super) fn tell_tried_file(&self, cx: &mut Context<Self>) {
+        if let Some(LargePicture::Live(_, view)) = &self.large {
+            view.update(cx, LiveFileView::tell_code_changed);
+        }
     }
 
     /// False when there was none.
@@ -46,13 +78,19 @@ impl LoadedReview {
         let sides = match large {
             LargePicture::File(path) => self.previews.sides_of(path),
             LargePicture::Rendering(path) => self.rendered.read(cx).sides_of(path),
+            LargePicture::Live(..) => Vec::new(),
         };
-        if sides.is_empty() {
-            return None;
-        }
-        let sides = sides
-            .into_iter()
-            .map(|(title, image)| show_side(title, show_large_box(image, cx), cx));
+        let content = div().flex().flex_1().min_h_0().gap_4();
+        let content = match large {
+            LargePicture::Live(_, view) => content.child(view.clone()),
+            _ if sides.is_empty() => return None,
+            _ => {
+                let sides = sides.into_iter();
+                content.children(
+                    sides.map(|(title, image)| show_side(title, show_large_box(image, cx), cx)),
+                )
+            }
+        };
         let close = Button::new("close large picture")
             .ghost()
             .small()
@@ -72,7 +110,7 @@ impl LoadedReview {
                 .text_sm()
                 .bg(cx.theme().background)
                 .child(heading.child(name).child(close))
-                .child(div().flex().flex_1().min_h_0().gap_4().children(sides)),
+                .child(content),
         )
     }
 }

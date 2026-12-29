@@ -3,24 +3,25 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{AsyncApp, Context, Entity, EventEmitter, Window};
+use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Window};
 use offleash_core::comments::{Side, WorktreeKey};
 use offleash_core::look::Source;
 use offleash_core::page_requests::{
     PageAnswer, PageRequest, PageRequests, SeenPage, Versions, WantedPages,
 };
+use offleash_core::running::progress::{Followed, Sides};
 use offleash_core::settings::{PageWidth, SettingsFile, WebApp};
 use offleash_core::version::Version;
+use offleash_core::web_apps::PageProblem;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::shots::ShotPart;
-use offleash_core::web_apps::{Followed, PageProblem, Sides};
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
-use crate::web_pages::WebPages;
-use crate::web_pages::following::Following;
+use crate::following::Following;
 use crate::web_pages::live_page::ShownPage;
 use crate::web_pages::pictures::Shown;
 use crate::web_pages::using::{OpenPages, UsedPages};
+use crate::web_pages::{WebAppList, WebPages};
 
 /// An agent shows something here. Whether the user was reading something in Offleash, which should stay then.
 pub struct AgentShows {
@@ -59,11 +60,10 @@ fn no_steps() -> Sides<Option<Followed>> {
 async fn see(
     page: &Option<Entity<ShownPage>>,
     app: &WebApp,
-    most_letters: usize,
     cx: &mut AsyncApp,
 ) -> Option<SeenPage> {
     let page = page.as_ref()?;
-    let reading = page.read_with(cx, |page, _| page.read_text(most_letters));
+    let reading = page.read_with(cx, |page, _| page.read_text());
     let text = match reading {
         Some(reading) => reading.await,
         // Nothing can be read then.
@@ -146,7 +146,7 @@ impl WebPages {
             PageRequest::Look => self.look_for_agent(id, cx),
             PageRequest::Close => {
                 self.stop_using(cx);
-                self.tell(id, &PageAnswer::Closed);
+                self.tell(id, &PageAnswer::Closed, cx);
             }
             PageRequest::ShowProposal => {
                 self.show_to_user(window, cx);
@@ -155,7 +155,7 @@ impl WebPages {
                     (None, Some(app)) => self.set_up(app.repository.clone(), cx),
                     (None, None) => {}
                 }
-                self.tell(id, &PageAnswer::Told);
+                self.tell(id, &PageAnswer::Told, cx);
             }
             PageRequest::Open(wanted) => self.open_for_agent(id, wanted, window, cx),
             PageRequest::Act(versions, action) => self.act_for_agent(id, versions, action, cx),
@@ -175,8 +175,9 @@ impl WebPages {
         cx.emit(AgentShows { is_reading });
     }
 
-    fn tell(&self, id: i64, answer: &PageAnswer) {
-        let text = answer.describe(self.apps.iter().flatten().chain(&self.app));
+    fn tell(&self, id: i64, answer: &PageAnswer, cx: &App) {
+        let apps = self.apps.iter().flatten().chain(&self.app);
+        let text = answer.describe(apps, self.programs.read(cx).settings.web.longest_page_text);
         if let Some(requests) = &self.agents.requests {
             // The agent stops waiting by itself when this fails.
             drop(requests.run(move |requests| requests.answer(id, &text)));
@@ -185,6 +186,9 @@ impl WebPages {
 
     fn look_for_agent(&self, id: i64, cx: &mut Context<Self>) {
         match &self.used {
+            Some(UsedPages::Open(open)) if open.has_ended(cx) => {
+                return self.tell(id, &PageAnswer::Closed, cx);
+            }
             Some(UsedPages::Open(open)) => return self.see_for_agent(id, open, Vec::new(), cx),
             Some(UsedPages::Opening { .. }) => return self.tell_steps(id, None, cx),
             Some(UsedPages::Problem(reason)) => {
@@ -192,7 +196,7 @@ impl WebPages {
             }
             None => {}
         }
-        let list = self.setting_up.as_ref();
+        let list = self.setting_up.as_ref().or(self.left_setup.as_ref());
         let tested = list.and_then(|list| list.read(cx).last_test());
         if let Some((following, ended)) = tested {
             return self.tell_test(id, following, ended, cx);
@@ -203,7 +207,7 @@ impl WebPages {
             (_, None) => PageAnswer::NoSetup,
             _ => PageAnswer::Closed,
         };
-        self.tell(id, &answer);
+        self.tell(id, &answer, cx);
     }
 
     /// `reason` is null while it is still busy.
@@ -229,7 +233,7 @@ impl WebPages {
                 None => PageAnswer::Busy(steps),
             };
             // The review can be closed by now.
-            let _ = pages.update(cx, |pages, _| pages.tell(id, &answer));
+            let _ = pages.update(cx, |pages, cx| pages.tell(id, &answer, cx));
         })
         .detach();
     }
@@ -244,20 +248,19 @@ impl WebPages {
         let Some(app) = self.app.clone() else {
             return;
         };
-        let most_letters = self.programs.read(cx).settings.web.longest_page_text;
         let Sides { before, now } = &open.sides;
         let (before, now) = (before.clone(), now.clone());
         cx.spawn(async move |pages, cx| {
             let seen = Sides {
-                before: see(&before, &app, most_letters, cx).await,
-                now: see(&now, &app, most_letters, cx).await,
+                before: see(&before, &app, cx).await,
+                now: see(&now, &app, cx).await,
             };
             let answer = if problems.is_empty() {
                 PageAnswer::Open(seen)
             } else {
                 PageAnswer::NotDone(problems, seen)
             };
-            let _ = pages.update(cx, |pages, _| pages.tell(id, &answer));
+            let _ = pages.update(cx, |pages, cx| pages.tell(id, &answer, cx));
         })
         .detach();
     }
@@ -270,11 +273,21 @@ impl WebPages {
         cx: &mut Context<Self>,
     ) {
         let Some(app) = &self.app else {
-            return self.tell(id, &PageAnswer::NoSetup);
+            return self.tell(id, &PageAnswer::NoSetup, cx);
         };
         let first = app.pages.first().cloned().unwrap_or_default();
         self.show_to_user(window, cx);
-        if let Some(UsedPages::Open(_)) = &self.used {
+        if let Some(UsedPages::Opening { .. }) = &self.used {
+            // Asking for it again would start all over.
+            self.leave_setup(cx);
+            self.agents.waiting_for_pages.push(id);
+            let earlier = self.agents.wanted.take().unwrap_or_default();
+            self.agents.wanted = Some(wanted.or(earlier));
+            return cx.notify();
+        }
+        if let Some(UsedPages::Open(open)) = &self.used
+            && !open.has_ended(cx)
+        {
             self.leave_setup(cx);
             if let Some(page) = &wanted.page {
                 self.go_to_in_both(page, cx);
@@ -283,7 +296,8 @@ impl WebPages {
             return self.look_for_agent(id, cx);
         }
         self.agents.waiting_for_pages.push(id);
-        let page = wanted.page.clone().unwrap_or(first);
+        let mut wanted = wanted;
+        let page = wanted.page.take().unwrap_or(first);
         self.agents.wanted = Some(wanted);
         self.use_page(page, window, cx);
     }
@@ -292,23 +306,26 @@ impl WebPages {
     pub(super) fn tell_opened(&mut self, cx: &mut Context<Self>) {
         let is_open = matches!(self.used, Some(UsedPages::Open(_)));
         if let Some(wanted) = self.agents.wanted.take_if(|_| is_open) {
+            if let Some(page) = &wanted.page {
+                self.go_to_in_both(page, cx);
+            }
             self.show_as_wanted(&wanted, cx);
         }
         let needs_yes = matches!(self.shown, Shown::Question(_));
         for id in std::mem::take(&mut self.agents.waiting_for_pages) {
             match &self.used {
                 Some(_) => self.look_for_agent(id, cx),
-                None if needs_yes => self.tell(id, &PageAnswer::NeedsYes),
-                None => self.tell(id, &PageAnswer::Stopped),
+                None if needs_yes => self.tell(id, &PageAnswer::NeedsYes, cx),
+                None => self.tell(id, &PageAnswer::Stopped, cx),
             }
         }
     }
 
     /// The user went away from the pages.
-    pub(in crate::web_pages) fn tell_stopped(&mut self) {
+    pub(in crate::web_pages) fn tell_stopped(&mut self, cx: &App) {
         self.agents.wanted = None;
         for id in std::mem::take(&mut self.agents.waiting_for_pages) {
-            self.tell(id, &PageAnswer::Stopped);
+            self.tell(id, &PageAnswer::Stopped, cx);
         }
     }
 
@@ -340,8 +357,9 @@ impl WebPages {
     }
 
     fn act_for_agent(&self, id: i64, versions: Versions, action: Action, cx: &mut Context<Self>) {
-        let Some(UsedPages::Open(open)) = &self.used else {
-            return self.look_for_agent(id, cx);
+        let open = match &self.used {
+            Some(UsedPages::Open(open)) if !open.has_ended(cx) => open,
+            _ => return self.look_for_agent(id, cx),
         };
         let is_wanted = |side| match versions {
             Versions::Both => true,
@@ -387,7 +405,7 @@ impl WebPages {
                 Ok(file) => PageAnswer::Picture(file),
                 Err(reason) => PageAnswer::Failed(reason, no_steps()),
             };
-            let _ = pages.update(cx, |pages, _| pages.tell(id, &answer));
+            let _ = pages.update(cx, |pages, cx| pages.tell(id, &answer, cx));
         })
         .detach();
     }
@@ -396,7 +414,7 @@ impl WebPages {
     fn test_for_agent(&mut self, id: i64, folder: String, window: &Window, cx: &mut Context<Self>) {
         let mut apps = self.apps.iter().flatten();
         let Some(app) = apps.find(|app| app.folder == folder) else {
-            return self.tell(id, &PageAnswer::NoSetup);
+            return self.tell(id, &PageAnswer::NoSetup, cx);
         };
         let repository = app.repository.clone();
         self.show_to_user(window, cx);
@@ -409,12 +427,15 @@ impl WebPages {
         }
     }
 
-    pub(in crate::web_pages) fn tell_tested(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::web_pages) fn tell_tested(
+        &mut self,
+        list: &Entity<WebAppList>,
+        cx: &mut Context<Self>,
+    ) {
         for id in std::mem::take(&mut self.agents.waiting_for_test) {
-            let list = self.setting_up.as_ref();
-            match list.and_then(|list| list.read(cx).last_test()) {
+            match list.read(cx).last_test() {
                 Some((following, ended)) => self.tell_test(id, following, ended, cx),
-                None => self.tell(id, &PageAnswer::Stopped),
+                None => self.tell(id, &PageAnswer::Stopped, cx),
             }
         }
     }
@@ -427,8 +448,8 @@ impl WebPages {
         cx: &mut Context<Self>,
     ) {
         match ended {
-            Some(TestEnd::NeedsYes) => self.tell(id, &PageAnswer::NeedsYes),
-            Some(TestEnd::Works(problem)) => self.tell(id, &PageAnswer::Tested(problem)),
+            Some(TestEnd::NeedsYes) => self.tell(id, &PageAnswer::NeedsYes, cx),
+            Some(TestEnd::Works(problem)) => self.tell(id, &PageAnswer::Tested(problem), cx),
             Some(TestEnd::Failed(reason)) => self.tell_steps_of(id, following, Some(reason), cx),
             None => self.tell_steps_of(id, following, None, cx),
         }

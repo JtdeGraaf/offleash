@@ -7,19 +7,23 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, Entity, EventEmitter, Image, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, Image,
+    ParentElement as _, SharedString, Styled as _, div, px,
 };
 use offleash_core::changes::FileChange;
 use offleash_core::look::Source;
-use offleash_core::rendering::{Answer, RenderingError, Renderings, find_renderer};
+use offleash_core::rendering::{
+    Answer, RenderedFile as RenderedSides, RenderingError, Renderings, find_renderer,
+};
 use offleash_core::trust::Trust;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
+use crate::live_file::LiveFileView;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::side_by_side::{Pictures, show_clickable};
+use crate::used_versions::tell_versions;
 
 /// The pictures of the files that were on screen, by path.
 pub struct RenderedFiles {
@@ -37,6 +41,11 @@ pub struct Enlarged(pub SharedString);
 
 impl EventEmitter<Enlarged> for RenderedFiles {}
 
+/// The user wants to try both versions of a file.
+pub struct Tried(pub Entity<LiveFileView>);
+
+impl EventEmitter<Tried> for RenderedFiles {}
+
 struct RenderedFile {
     /// The change it was made for.
     patch: String,
@@ -46,7 +55,8 @@ struct RenderedFile {
 }
 
 enum Shown {
-    Pictures(Pictures),
+    /// With a line for each side that needs one, such as about the version of the program.
+    Pictures(Pictures, Vec<String>),
     /// Whether the reader wants to know more before they decide.
     Question(Trust, bool),
     Problem(SharedString),
@@ -72,10 +82,15 @@ impl RenderedFiles {
         }
     }
 
+    /// Whether a program is set that can show how it looks.
+    pub fn can_show(&self, path: &str, cx: &App) -> bool {
+        find_renderer(path, &self.programs.read(cx).settings).is_some()
+    }
+
     /// Before and now, with a title. Empty when there are no pictures.
     pub fn sides_of(&self, path: &str) -> Vec<(String, Arc<Image>)> {
         match self.files.get(path).and_then(|file| file.shown.as_ref()) {
-            Some(Shown::Pictures(pictures)) => pictures.sides(),
+            Some(Shown::Pictures(pictures, _)) => pictures.sides(),
             _ => Vec::new(),
         }
     }
@@ -98,7 +113,7 @@ impl RenderedFiles {
 
 impl Shown {
     fn forget(self, cx: &mut App) {
-        if let Self::Pictures(pictures) = self {
+        if let Self::Pictures(pictures, _) = self {
             pictures.forget(cx);
         }
     }
@@ -111,7 +126,8 @@ impl RenderedFiles {
         let path = &SharedString::from(&change.path);
         let programs = self.programs.read(cx);
         let settings = &programs.settings;
-        let (renderer, _) = find_renderer(path, settings)?;
+        let (renderer, own_settings) = find_renderer(path, settings)?;
+        let can_try = own_settings.live.is_some();
         let expects_pictures = programs.expects_yes();
         let (renderer, height) = (renderer.to_owned(), px(settings.shown_height as f32));
         let file = self.files.get(path.as_str())?;
@@ -126,12 +142,16 @@ impl RenderedFiles {
             Some(Shown::Problem(reason)) => {
                 div().text_color(cx.theme().danger).child(reason.clone())
             }
-            Some(Shown::Pictures(pictures)) => {
+            Some(Shown::Pictures(pictures, versions)) => {
                 let (id, clicked) = (format!("rendering {path}"), path.clone());
                 let enlarge = cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.emit(Enlarged(clicked.clone()));
                 });
-                div().child(show_clickable(&id, pictures.show(height, cx), enlarge))
+                let versions = versions.iter().cloned();
+                let versions = versions.map(|line| div().text_color(quiet).child(line));
+                div()
+                    .child(show_clickable(&id, pictures.show(height, cx), enlarge))
+                    .children(versions)
             }
         };
         let again = if file.is_busy {
@@ -139,12 +159,13 @@ impl RenderedFiles {
             div().text_color(quiet).child(text)
         } else {
             let shown = change.clone();
+            let tried = can_try.then(|| self.show_way_to_try(change, cx));
             let again = Button::new(SharedString::from(format!("render {path}")))
                 .link()
                 .xsmall()
                 .label(t!("rendering.again").to_string())
                 .on_click(cx.listener(move |files, _, _, cx| files.render(&shown, cx)));
-            div().flex().child(again)
+            div().flex().gap_3().child(again).children(tried)
         };
         Some(
             div()
@@ -154,6 +175,20 @@ impl RenderedFiles {
                 .child(shown.w_full())
                 .child(again),
         )
+    }
+
+    fn show_way_to_try(&self, change: &FileChange, cx: &Context<Self>) -> Button {
+        let change = change.clone();
+        Button::new(SharedString::from(format!("try {}", change.path)))
+            .link()
+            .xsmall()
+            .label(t!("live_file.try").to_string())
+            .on_click(cx.listener(move |files, _, _, cx| {
+                let (source, programs) = (files.source.clone(), files.programs.clone());
+                let change = change.clone();
+                let view = cx.new(|cx| LiveFileView::new(source, programs, change, cx));
+                cx.emit(Tried(view));
+            }))
     }
 
     /// First only a quiet link. What it means comes when the reader is interested.
@@ -249,7 +284,22 @@ impl RenderedFiles {
         };
         file.is_busy = false;
         let shown = match answer {
-            Ok(Answer::Rendered(rendered)) => Some(Shown::Pictures(rendered.into())),
+            Ok(Answer::Rendered(rendered)) => {
+                let RenderedSides {
+                    pictures,
+                    versions,
+                    problems,
+                } = *rendered;
+                let versions = tell_versions(&versions);
+                let line = |title, version: Option<String>, problem: Option<RenderingError>| {
+                    let text = problem.map(|problem| problem.text()).or(version)?;
+                    Some(format!("{title}: {text}"))
+                };
+                let before = line(t!("preview.before"), versions.before, problems.before);
+                let now = line(t!("preview.now"), versions.now, problems.now);
+                let lines = before.into_iter().chain(now).collect();
+                Some(Shown::Pictures(pictures.into(), lines))
+            }
             Ok(Answer::NeedsTrust(trust)) => Some(Shown::Question(trust, false)),
             Ok(Answer::NoRenderer) => None,
             Err(error) => Some(Shown::Problem(error.text().into())),

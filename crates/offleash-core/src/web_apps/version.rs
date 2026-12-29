@@ -10,10 +10,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::comments::Side;
 use crate::running::RunningError;
-use crate::running::copies::{Copy, CopyError, Part};
+use crate::running::copies::{Copy, CopyError, Part, find_inside, has_folder};
 use crate::running::programs::find_first;
 use crate::running::progress::{Log, Step, Working};
-use crate::running::server::{Server, find_free_port};
+use crate::running::server::{Server, find_free_port, is_soon_free};
 use crate::running::{Values, failed, make_command, run_and_log};
 use crate::settings::{Limits, WebApp, WebSettings, make_file_patterns};
 use crate::version::Version;
@@ -28,6 +28,8 @@ pub struct Asked<'a> {
     pub web: &'a WebSettings,
     pub limits: Limits,
     pub working: &'a Working,
+    /// Whether the user wants to see the new code. Otherwise a server goes on, because pages can be open.
+    pub may_restart: bool,
 }
 
 /// Its copy stays in the folder, because installing everything again takes long.
@@ -39,6 +41,10 @@ pub struct RunningVersion {
     /// Null until the first time, and after a change in the setup.
     copy: Option<Copy>,
     pub server: Option<Server>,
+    /// The next server gets the same one, so pages that are open still find it.
+    port: Option<u16>,
+    /// The code that the server started with.
+    started_with: String,
     /// In which the user looks at a page outside of Offleash.
     pub window: Option<BrowserWindow>,
     /// The page that the user uses. It can be closed already.
@@ -54,6 +60,8 @@ impl RunningVersion {
             setup: None,
             copy: None,
             server: None,
+            port: None,
+            started_with: String::new(),
             window: None,
             live: None,
         }
@@ -85,6 +93,8 @@ impl RunningVersion {
             self.server = None;
             return Ok(());
         };
+        let app_folder = find_inside("", &asked.app.folder)
+            .ok_or_else(|| RunningError::NoFolder(asked.app.folder.clone()))?;
         self.start_step(Step::Copying, asked)?;
         self.take_over_setup(asked.app);
         let web = asked.web;
@@ -111,12 +121,14 @@ impl RunningVersion {
         };
         copy.update(asked.root, version, everything)?;
         let built = format!(
-            "{}\n{}\n{}",
+            "{}\n{:?}\n{}\n{}",
             asked.app.build.join("\n"),
+            asked.app.built_folders,
             mark_of_environment(asked.app),
-            copy.mark_of(&to_build)
+            copy.mark_of(|path| to_build.is_empty() || to_build.is_match(path))
         );
-        let app_folder = self.folder.join(&asked.app.folder);
+        let code = copy.mark_of(|path| !web.no_restart_after_change.is_match(path));
+        let app_folder = self.folder.join(app_folder);
         if !app_folder.is_dir() {
             self.server = None;
             return Ok(());
@@ -127,24 +139,34 @@ impl RunningVersion {
                 .clear()
                 .map_err(RunningError::Folder)?;
         }
-        let is_installed = self.is_installed(&app_folder, asked.app);
+        let is_installed = self.is_installed(asked.app);
         if !is_installed {
             // It can hold on to the files that are replaced.
             self.server = None;
             self.start_step(Step::Installing, asked)?;
             self.install(&app_folder, asked)?;
         }
-        if !(is_installed && self.is_built(&built, asked.app)) && !asked.app.build.is_empty() {
+        if !(is_installed && self.is_built(&built, asked)) && !asked.app.build.is_empty() {
             // One that fails halfway leaves something that fits no code.
             let _ = fs::remove_file(self.built_file());
             self.start_step(Step::Building, asked)?;
             self.build(&app_folder, &built, asked)?;
         }
-        if !self.server.as_mut().is_some_and(Server::is_running) {
-            // It only knows the server from before.
-            self.live = None;
+        let knows_code = !asked.may_restart || self.started_with == code;
+        if !(knows_code && self.server.as_mut().is_some_and(Server::is_running)) {
+            self.server = None;
             self.start_step(Step::Starting, asked)?;
-            self.server = Some(self.start(&app_folder, asked)?);
+            let port = match self.port.filter(|port| is_soon_free(*port)) {
+                Some(port) => port,
+                None => {
+                    // They only know the server from before.
+                    self.live = None;
+                    find_free_port().map_err(RunningError::Folder)?
+                }
+            };
+            self.port = Some(port);
+            self.server = Some(self.start(port, &app_folder, asked)?);
+            self.started_with = code;
         }
         Ok(())
     }
@@ -163,15 +185,17 @@ impl RunningVersion {
         }
     }
 
-    fn is_installed(&self, app_folder: &Path, app: &WebApp) -> bool {
+    fn is_installed(&self, app: &WebApp) -> bool {
         app.install.is_empty()
             || fs::read(self.installed_file())
-                .is_ok_and(|installed| installed == what_to_install(app_folder, app))
+                .is_ok_and(|installed| installed == what_to_install(&self.folder, app))
     }
 
     fn install(&self, app_folder: &Path, asked: Asked) -> Result<(), RunningError> {
         let app = asked.app;
         let longest = Duration::from_secs(asked.web.longest_install_seconds);
+        // One that stops halfway has to be done again.
+        let _ = fs::remove_file(self.installed_file());
         run_step(
             &app.install,
             app,
@@ -181,13 +205,16 @@ impl RunningVersion {
                 run_and_log(name, command, Log(&self.log_file()), longest, asked.working)
             },
         )?;
-        let installed = what_to_install(app_folder, app);
+        let installed = what_to_install(&self.folder, app);
         fs::write(self.installed_file(), installed).map_err(RunningError::Folder)
     }
 
-    fn is_built(&self, built: &str, app: &WebApp) -> bool {
-        app.build.is_empty()
+    fn is_built(&self, built: &str, asked: Asked) -> bool {
+        let mut folders = asked.app.built_folders.iter();
+        let is_there = |name: &String| has_folder(&self.folder, name, &asked.web.kept_folders);
+        asked.app.build.is_empty()
             || fs::read_to_string(self.built_file()).is_ok_and(|last| last == built)
+                && folders.all(is_there)
     }
 
     fn build(&self, app_folder: &Path, built: &str, asked: Asked) -> Result<(), RunningError> {
@@ -205,9 +232,8 @@ impl RunningVersion {
         fs::write(self.built_file(), built).map_err(RunningError::Folder)
     }
 
-    fn start(&self, app_folder: &Path, asked: Asked) -> Result<Server, RunningError> {
+    fn start(&self, port: u16, app_folder: &Path, asked: Asked) -> Result<Server, RunningError> {
         let app = asked.app;
-        let port = find_free_port().map_err(RunningError::Folder)?;
         let longest = Duration::from_secs(asked.limits.longest_seconds);
         let values = vec![("{port}", port.to_string())];
         run_step(&app.start, app, app_folder, &values, |name, command| {
@@ -276,13 +302,14 @@ fn run_step<T>(
 }
 
 /// Is another one when something else has to be installed.
-fn what_to_install(app_folder: &Path, app: &WebApp) -> Vec<u8> {
+fn what_to_install(copy: &Path, app: &WebApp) -> Vec<u8> {
     let command = app.install.join("\n");
     let mut all = format!("{command}\n{}", mark_of_environment(app)).into_bytes();
     for name in &app.install_when_changed {
         all.push(0);
         // An app doesn't need to have all of them.
-        all.extend(fs::read(app_folder.join(name)).unwrap_or_default());
+        let file = find_inside(&app.folder, name).map(|file| fs::read(copy.join(file)));
+        all.extend(file.and_then(Result::ok).unwrap_or_default());
     }
     all
 }

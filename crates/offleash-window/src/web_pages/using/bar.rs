@@ -1,6 +1,6 @@
 //! The bar above the pages that the user uses.
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -10,6 +10,7 @@ use offleash_core::comments::Side;
 use offleash_core::settings::PageWidth;
 use rust_i18n::t;
 
+use crate::side_by_side::show_sides;
 use crate::web_pages::WebPages;
 use crate::web_pages::live_page::{Did, PickFor};
 use crate::web_pages::using::picture::show_way_to_picture;
@@ -42,7 +43,11 @@ impl WebPages {
                     }
                 }))
         });
-        let sides = has_both.then(|| show_sides(open.only, cx));
+        let sides = has_both.then(|| {
+            let choose =
+                cx.listener(|pages, only: &Option<Side>, _, cx| pages.show_only(*only, cx));
+            show_sides(open.only, choose)
+        });
         bar.flex_wrap()
             .child(self.show_address(open, cx))
             .children(sides)
@@ -165,9 +170,9 @@ fn show_way_to_comment(open: &OpenPages, cx: &Context<WebPages>) -> Button {
     let picks = open.picks(cx) == Some(PickFor::Comment);
     let next = (!picks).then_some(PickFor::Comment);
     let text = if picks {
-        t!("pages.pick")
+        t!("preview.pick")
     } else {
-        t!("pages.comment")
+        t!("preview.comment")
     };
     Button::new("comment on page")
         .ghost()
@@ -187,27 +192,4 @@ fn show_way_to_browser(cx: &Context<WebPages>) -> Button {
         .tooltip(text.clone())
         .accessibility_label(text)
         .on_click(cx.listener(|pages, _, _, cx| pages.open_in_browser(cx)))
-}
-
-/// Before, both or now.
-fn show_sides(only: Option<Side>, cx: &Context<WebPages>) -> ButtonGroup {
-    let choices = [
-        ("only before", t!("preview.before"), Some(Side::Old)),
-        ("both", t!("pages.both"), None),
-        ("only now", t!("preview.now"), Some(Side::New)),
-    ];
-    let to_choose = choices.each_ref().map(|(_, _, choice)| *choice);
-    let buttons = choices.map(|(id, text, choice)| {
-        let button = Button::new(id).label(text.to_string());
-        button.selected(choice == only)
-    });
-    ButtonGroup::new("sides")
-        .outline()
-        .xsmall()
-        .children(buttons)
-        .on_click(cx.listener(move |pages, clicked: &Vec<usize>, _, cx| {
-            if let Some(choice) = clicked.first() {
-                pages.show_only(to_choose[*choice], cx);
-            }
-        }))
 }

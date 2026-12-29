@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
@@ -19,7 +19,7 @@ use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{RenderingSettings, Settings, SettingsError, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::setup::{SetupProblem, WrittenApp, write_command};
+use offleash_core::web_apps::setup::{Mistake, WrittenApp, write_command};
 use offleash_core::web_apps::{
     FoundBrowser, PageProblem, TestAnswer, WebApps, find_browsers, find_same_app,
     only_of_repository,
@@ -28,11 +28,12 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::web_pages::SharedWebApps;
 use crate::web_pages::app_list::form::{AppForm, tell_setup_problem};
 use crate::web_pages::app_list::proposals::forget_proposal;
-use crate::web_pages::following::Following;
+use crate::web_pages::asked_app::follow_app;
 use crate::web_pages::pictures::{commands_of, tell_problem, tell_question};
 
 /// Changes when the user saved a web app, so reviews that are open look again.
@@ -106,6 +107,12 @@ fn read_apps(
     })
 }
 
+/// Why an app was not saved.
+enum NotSaved {
+    Mistakes(Vec<Mistake>),
+    Problem(String),
+}
+
 /// What the user wants to save.
 struct ToSave {
     /// Null for a new app.
@@ -136,7 +143,7 @@ fn name_of(app: &WebApp) -> String {
 }
 
 enum Test {
-    Busy(Entity<Following>),
+    Busy(Working, Entity<Following>),
     /// The user has to say yes to running this code first.
     Question(Trust, Entity<OtherPrograms>),
     Works(Option<PageProblem>),
@@ -149,10 +156,10 @@ enum AfterSaving {
     Test,
 }
 
-/// The user saved an app, and has nothing more to see in the list.
-pub(super) struct SetUp;
+/// The user wants to go back to where they were.
+pub struct Left;
 
-impl EventEmitter<SetUp> for WebAppList {}
+impl EventEmitter<Left> for WebAppList {}
 
 /// Also when the user stopped it.
 pub(super) struct TestEnded;
@@ -201,7 +208,37 @@ impl WebAppList {
             problem: None,
         };
         list.change_settings(|_| Ok(()), cx);
+        cx.on_release(|list, _| list.stop_tests()).detach();
+        cx.on_app_quit(|list, _| {
+            list.stop_tests();
+            async {}
+        })
+        .detach();
         list
+    }
+
+    fn stop_tests(&self) {
+        for test in self.tests.values() {
+            if let Test::Busy(working, _) = test {
+                working.cancel();
+            }
+        }
+    }
+
+    /// It was about the app as it was before.
+    fn forget_test(&mut self, place: &AppPlace) {
+        if let Some(Test::Busy(working, _)) = self.tests.remove(place) {
+            working.cancel();
+        }
+    }
+
+    /// They were about another setup.
+    fn forget_changed_tests(&mut self, now: &[WebApp]) {
+        let changed = self.apps().filter(|app| !now.contains(app));
+        let changed: Vec<AppPlace> = changed.map(place_of).collect();
+        for place in &changed {
+            self.forget_test(place);
+        }
     }
 
     /// Reads them again after the change.
@@ -222,6 +259,7 @@ impl WebAppList {
             let _ = list.update(cx, |list, cx| {
                 match changed {
                     Ok(read) => {
+                        list.forget_changed_tests(&read.apps);
                         list.read = Some(read);
                         list.problem = None;
                         list.start_wanted_test(cx);
@@ -234,6 +272,10 @@ impl WebAppList {
         .detach();
     }
 
+    fn is_of_review(&self) -> bool {
+        matches!(self.listed, ListedApps::Of { .. })
+    }
+
     fn apps(&self) -> impl Iterator<Item = &WebApp> {
         self.read.iter().flat_map(|read| &read.apps)
     }
@@ -242,8 +284,23 @@ impl WebAppList {
         self.read.as_ref().map_or(&[], |read| &read.browsers)
     }
 
+    /// The user looks at something else. How the tests ended stays, and so does what they typed.
+    pub fn leave(&mut self, cx: &App) {
+        if !self.has_unsaved_text(cx) {
+            self.form = None;
+        }
+        (self.removing, self.problem) = (None, None);
+        self.tests
+            .retain(|_, test| !matches!(test, Test::Question(..)));
+        let is_busy = |test: &Test| matches!(test, Test::Busy(..));
+        if !self.tests.values().any(is_busy) {
+            // A yes only counts while the list is on screen.
+            self.programs.clear();
+        }
+    }
+
     /// Whether the user typed something that isn't saved.
-    pub fn has_unsaved_text(&self, cx: &App) -> bool {
+    fn has_unsaved_text(&self, cx: &App) -> bool {
         let form = self.form.as_ref();
         form.is_some_and(|form| form.has_changes(cx))
     }
@@ -301,7 +358,7 @@ impl WebAppList {
 
     fn save(
         &self,
-        read: impl FnOnce() -> Result<WebApp, SetupProblem> + Send + 'static,
+        read: impl FnOnce() -> Result<WebApp, Vec<Mistake>> + Send + 'static,
         to_save: ToSave,
         cx: &mut Context<Self>,
     ) {
@@ -312,20 +369,22 @@ impl WebAppList {
             after,
         } = to_save;
         let root = self.listed.root();
+        let place_before = replaced.clone();
         let (file, data_folder) = (self.settings.clone(), self.data_folder.clone());
         let saving = run_in_background(cx, move || {
-            let app = read().map_err(|error| tell_setup_problem(&error))?;
+            let app = read().map_err(NotSaved::Mistakes)?;
             let replaced = replaced.as_ref();
             let replaced = replaced.map(|(repository, folder)| (&**repository, &**folder));
             file.save_web_app(&app, replaced)
-                .map_err(|error| error.text())?;
+                .map_err(|error| NotSaved::Problem(error.text()))?;
             if let Some(proposal) = &proposal {
                 forget_proposal(&data_folder, proposal);
             }
-            Ok((app, read_apps(&file, &data_folder, root.as_deref())?))
+            let read = read_apps(&file, &data_folder, root.as_deref());
+            Ok((app, read.map_err(NotSaved::Problem)?))
         });
         cx.spawn(async move |list, cx| {
-            let saved: Result<_, String> = saving.await;
+            let saved: Result<_, NotSaved> = saving.await;
             let _ = list.update(cx, |list, cx| {
                 match saved {
                     Ok((app, read)) => {
@@ -333,23 +392,38 @@ impl WebAppList {
                         if is_from_form {
                             list.form = None;
                         }
-                        // It was about the app from before.
-                        list.tests.remove(&place_of(&app));
+                        list.forget_test(&place_of(&app));
+                        if let Some(place) = &place_before {
+                            list.forget_test(place);
+                        }
                         cx.set_global(SavedApps);
                         match after {
-                            AfterSaving::Nothing => cx.emit(SetUp),
+                            // There is nothing more to do here for a review.
+                            AfterSaving::Nothing if list.is_of_review() => cx.emit(Left),
+                            AfterSaving::Nothing => {}
                             AfterSaving::Test => list.test(app, cx),
                         }
                     }
-                    Err(problem) => match &mut list.form {
-                        Some(form) if is_from_form => form.tell(problem.into()),
-                        _ => list.problem = Some(problem.into()),
-                    },
+                    Err(reason) => list.tell_not_saved(reason, is_from_form),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn tell_not_saved(&mut self, reason: NotSaved, is_from_form: bool) {
+        let form = self.form.as_mut().filter(|_| is_from_form);
+        match (form, reason) {
+            (Some(form), NotSaved::Mistakes(mistakes)) => form.tell_mistakes(mistakes),
+            (Some(form), NotSaved::Problem(problem)) => form.tell(problem.into()),
+            (None, NotSaved::Mistakes(mistakes)) => {
+                let texts = mistakes.iter();
+                let texts = texts.map(|mistake| tell_setup_problem(&mistake.problem));
+                self.problem = Some(texts.collect::<Vec<_>>().join(". ").into());
+            }
+            (None, NotSaved::Problem(problem)) => self.problem = Some(problem.into()),
+        }
     }
 
     fn remove(&mut self, (repository, folder): AppPlace, cx: &mut Context<Self>) {
@@ -381,9 +455,10 @@ impl WebAppList {
         let allowed = programs.read(cx).allowed;
         let following = cx.new(|cx| {
             let last = [Step::TakingPictures];
-            Following::new(working.clone(), &app, &last, most_lines, cx)
+            follow_app(working.clone(), &app, &last, most_lines, cx)
         });
-        let busy = Test::Busy(following.clone());
+        self.forget_test(&place);
+        let busy = Test::Busy(working.clone(), following.clone());
         self.tests.insert(place.clone(), busy);
         self.last_tested = Some(place.clone());
         let root = self.listed.root();
@@ -403,6 +478,14 @@ impl WebAppList {
         cx.spawn(async move |list, cx| {
             let tested: Result<Option<TestAnswer>, String> = testing.await;
             let _ = list.update(cx, |list, cx| {
+                // Another test can have taken its place, or the setup changed.
+                let is_current = matches!(
+                    list.tests.get(&place),
+                    Some(Test::Busy(_, current)) if *current == following
+                );
+                if !is_current {
+                    return cx.emit(TestEnded);
+                }
                 match tested {
                     Ok(Some(TestAnswer::Works(problem))) => {
                         list.tests.insert(place, Test::Works(problem));
@@ -500,7 +583,7 @@ impl WebAppList {
         let test = self.tests.get(&place_of(app));
         let (status, color) = match test {
             None => (t!("web_apps.not_tested"), theme.muted_foreground),
-            Some(Test::Busy(_)) => (t!("web_apps.testing"), theme.muted_foreground),
+            Some(Test::Busy(..)) => (t!("web_apps.testing"), theme.muted_foreground),
             Some(Test::Question(..)) => (t!("web_apps.asks"), theme.warning),
             Some(Test::Works(None)) => (t!("web_apps.works"), theme.success),
             Some(Test::Works(Some(_))) => (t!("web_apps.works_with_problem"), theme.warning),
@@ -528,7 +611,7 @@ impl WebAppList {
         ];
         let row = show_columns(cells, self.show_work(number, app, cx));
         let below = match test {
-            Some(Test::Busy(following)) => Some(div().child(following.clone())),
+            Some(Test::Busy(_, following)) => Some(div().child(following.clone())),
             Some(Test::Question(trust, programs)) => {
                 Some(self.show_question(app, *trust, programs, cx))
             }
@@ -541,6 +624,11 @@ impl WebAppList {
             Some(Test::Works(Some(problem))) => {
                 let text = tell_problem(problem);
                 Some(div().text_color(theme.warning).child(text))
+            }
+            Some(Test::Works(None)) if self.is_of_review() => {
+                let text = t!("overview.see_pages").to_string();
+                let see = show_way_back("see pages after test", text, cx);
+                Some(div().flex().child(see.primary()))
             }
             Some(Test::Works(None)) | None => None,
         };
@@ -557,7 +645,7 @@ impl WebAppList {
 
     fn show_work(&self, number: usize, app: &WebApp, cx: &Context<Self>) -> Div {
         let place = place_of(app);
-        let is_busy = matches!(self.tests.get(&place), Some(Test::Busy(_)));
+        let is_busy = matches!(self.tests.get(&place), Some(Test::Busy(..)));
         let (tested, edited) = (app.clone(), app.clone());
         let test = Button::new(("test app", number))
             .outline()
@@ -599,6 +687,13 @@ impl WebAppList {
     }
 }
 
+fn show_way_back(id: &'static str, text: String, cx: &Context<WebAppList>) -> Button {
+    Button::new(id)
+        .small()
+        .label(text)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(Left)))
+}
+
 /// How wide each column is, next to the buttons.
 const COLUMNS: [f32; 6] = [0.2, 0.26, 0.18, 0.12, 0.1, 0.14];
 
@@ -629,11 +724,21 @@ fn show_heading(cx: &App) -> Div {
 impl Render for WebAppList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_apps = self.apps().next().is_some();
-        let is_of_review = matches!(self.listed, ListedApps::Of { .. });
+        let is_of_review = self.is_of_review();
         // There is nothing else to do here then.
         if is_of_review && self.read.is_some() && !has_apps && self.form.is_none() {
             self.open_form(None, window, cx);
         }
+        // Without an app there are no pages to go back to.
+        let back = (has_apps || !is_of_review).then(|| {
+            let text = if is_of_review {
+                t!("pages.title")
+            } else {
+                t!("web_apps.back")
+            };
+            let back = show_way_back("leave web apps", text.to_string(), cx).ghost();
+            back.icon(IconName::ChevronLeft)
+        });
         let title = if is_of_review && !has_apps {
             t!("web_apps.set_up")
         } else {
@@ -676,7 +781,14 @@ impl Render for WebAppList {
                     .gap_4()
                     .w_full()
                     .p_4()
-                    .child(div().text_base().child(title.to_string()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(back)
+                            .child(div().text_base().child(title.to_string())),
+                    )
                     .children(problem)
                     .children(proposals)
                     .children(nothing)

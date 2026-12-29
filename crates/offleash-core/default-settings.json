@@ -105,9 +105,18 @@
       },
       "Godot": {
         "isOn": true,
-        "programs": ["godot", "godot4", "godot-mono"],
+        "programs": ["godot", "godot4", "godot-mono", "${ProgramFiles}/Godot*"],
+        "versions": {
+          "ask": ["--version"],
+          "written": [
+            { "file": "*.csproj", "after": "Godot.NET.Sdk/", "answerHas": "mono" },
+            { "file": "project.godot", "after": "config/features=", "answerHas": "" }
+          ]
+        },
         "files": ["*.tscn"],
         "copies": { "repositoryWithProject": "project.godot" },
+        "opensWindow": true,
+        "errorsIn": "{emptyFolder}/*/mono/build_logs/*/msbuild_issues.csv",
         "leaveOut": [],
         "prepare": ["--headless", "--path", ".", "--build-solutions", "--import"],
         "arguments": [
@@ -122,6 +131,26 @@
           "XDG_CACHE_HOME": "{emptyFolder}",
           "MSBUILDDISABLENODEREUSE": "1",
           "UseSharedCompilation": "false"
+        },
+        "live": {
+          "arguments": [
+            "--path",
+            ".",
+            "--windowed",
+            "--audio-driver",
+            "Dummy",
+            "--fixed-fps",
+            "{stepsPerSecond}",
+            "--disable-vsync",
+            "res://{fileInProject}"
+          ],
+          "addedFiles": [
+            { "from": "{work}/godot_live.gd", "to": "offleash_live.gd" },
+            { "from": "{work}/godot_live.cfg", "to": "override.cfg" }
+          ],
+          "stepsPerSecond": 60,
+          "longestStepSeconds": 10,
+          "shownLogLines": 12
         }
       },
       "Browser": {
@@ -154,8 +183,12 @@
       "width": 1280,
       "height": 800,
       "comparedHeight": 12000,
-      "shownHeight": 180,
+      "shownHeight": 320,
       "pageCode": ["*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less"],
+      "noRestartAfterChange": [
+        "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.astro", "*.html", "*.css", "*.scss", "*.less",
+        "*.md", "**/test/**", "**/tests/**", "**/__tests__/**", "*.test.*", "*.spec.*"
+      ],
       "liveWidths": [{ "name": "Phone", "width": 390 }, { "name": "Tablet", "width": 820 }, { "name": "Desktop", "width": 1280 }],
       "windowArguments": [
         "--no-first-run", "--disable-background-mode", "--user-data-dir={profile}",

@@ -6,10 +6,12 @@ mod browser_choice;
 mod command;
 mod comments;
 mod error_text;
+mod following;
 mod history;
 mod icons;
 mod inbox;
 mod jump;
+mod live_file;
 mod notice;
 mod notifying;
 mod other_programs;
@@ -25,25 +27,30 @@ mod side_by_side;
 mod side_panel;
 mod theme;
 mod time;
+mod used_versions;
 mod web_pages;
 
 use std::env;
 use std::error::Error;
 use std::process::exit;
+use std::time::Duration;
 
 use gpui_kit::{AppContext as _, TitlebarOptions, WindowOptions, application, init, open_window};
 use offleash_core::crashes::{keep_crashes, keep_failure};
 use offleash_core::installation::Installation;
-use offleash_core::platform::{app_id, check_screen};
+use offleash_core::platform::{app_id, check_screen, run_own_command};
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
 use rust_i18n::t;
 
+use crate::background::finish_last_work;
 use crate::icons::Icons;
 use crate::shell::Shell;
 
 rust_i18n::i18n!("locales", fallback = "en");
+
+const LONGEST_LAST_WORK: Duration = Duration::from_secs(5);
 
 const USAGE: &str = "usage: offleash [open <worktree folder> [<base branch or commit>] | mcp | hook | wait | version]";
 
@@ -54,6 +61,12 @@ fn main() {
         keep_crashes(&folder);
     }
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if let Some(ended) = words.first().and_then(|first| run_own_command(first)) {
+        match ended {
+            Ok(status) => exit(status as i32),
+            Err(error) => fail(&error),
+        }
+    }
     let result = match words.as_slice() {
         [] => show_window(),
         ["open", folder] => command::open(folder, None),
@@ -68,9 +81,13 @@ fn main() {
         _ => Err(USAGE.into()),
     };
     if let Err(error) = result {
-        eprintln!("offleash: {error}");
-        exit(1);
+        fail(&*error);
     }
+}
+
+fn fail(error: &dyn Error) -> ! {
+    eprintln!("offleash: {error}");
+    exit(1)
 }
 
 fn show_window() -> Result<(), Box<dyn Error>> {
@@ -123,6 +140,7 @@ fn show_window() -> Result<(), Box<dyn Error>> {
         })
         .detach();
     });
+    finish_last_work(LONGEST_LAST_WORK);
     Ok(())
 }
 

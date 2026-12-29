@@ -81,6 +81,16 @@ fn the_reader_is_told_why_there_is_no_picture() {
             RenderingError::Running(RunningError::Failed(..))
         ));
     }
+    let stop = "alias.stop=!f() { printf 'warning,old\\nerror,%s,first\\nerror,Main.cs,second\\n' \"$2\" > \"$1/issues.csv\"; exit 1; }; f";
+    let mut explained = with(
+        "prepare",
+        json!(["-c", stop, "stop", "{emptyFolder}", "{file}"]),
+    );
+    explained["errorsIn"] = json!("{emptyFolder}/*.csv");
+    let RenderingError::Running(RunningError::Failed(_, said)) = render(explained) else {
+        panic!("it was prepared");
+    };
+    assert_eq!(said, "error,shop.thing,first");
     let failed = render(with("arguments", json!(["not-a-command"])));
     assert!(matches!(
         failed,
@@ -131,6 +141,57 @@ fn nothing_is_opened_before_the_user_says_yes() {
     assert!(matches!(answer, Ok(Answer::NoRenderer)));
 }
 
+#[test]
+fn each_version_of_the_code_tells_which_program_it_needs() {
+    let worktree = worktree_with_a_shop();
+    let root = worktree.path();
+    fs::write(root.join("game/game.txt"), "needs: 1.0").unwrap();
+    fs::write(root.join("game/shop.thing"), "new").unwrap();
+    let settings = |answer_has: &str| {
+        let mut renderer = renderer(&json!({ "repositoryWithProject": "game.txt" }));
+        renderer["versions"] = json!({
+            "ask": ["--version"],
+            "written": [{ "file": "*.txt", "after": "needs:", "answerHas": answer_has }]
+        });
+        settings_with(renderer)
+    };
+    let mut renderings = Renderings::default();
+    let mut ask = |answer_has| {
+        ask(
+            &mut renderings,
+            root,
+            "game/shop.thing",
+            &settings(answer_has),
+            Some(Trust::NotGiven),
+        )
+    };
+    let rendered = |answer| match answer {
+        Ok(Answer::Rendered(rendered)) => rendered,
+        _ => panic!("there is no picture"),
+    };
+
+    let made = rendered(ask("git version"));
+    assert_eq!(made.versions.before, None);
+    let now = made.versions.now.unwrap();
+    assert_eq!(now.needed.to_string(), "1.0");
+    assert!(!now.is_as_needed());
+
+    // The other version still has its picture.
+    let made = rendered(ask("mono"));
+    assert!(made.pictures.before.is_some());
+    assert!(matches!(
+        made.problems.now,
+        Some(RenderingError::Running(RunningError::OtherKind { kind, .. })) if kind == "mono"
+    ));
+    fs::write(root.join("game/game.txt"), "needs: 99.0").unwrap();
+    let made = rendered(ask(""));
+    assert!(made.pictures.before.is_some());
+    assert!(matches!(
+        made.problems.now,
+        Some(RenderingError::Running(RunningError::TooOld { needed, .. })) if needed.to_string() == "99.0"
+    ));
+}
+
 fn worktree_with_a_shop() -> TempDir {
     let worktree = worktree_with_one_commit();
     let root = worktree.path();
@@ -179,7 +240,7 @@ fn render(
     settings: &Settings,
 ) -> Result<Rendered, RenderingError> {
     match ask(renderings, root, path, settings, Some(Trust::NotGiven))? {
-        Answer::Rendered(rendered) => Ok(rendered),
+        Answer::Rendered(rendered) => Ok(rendered.pictures),
         _ => panic!("{path} was not rendered"),
     }
 }

@@ -2,6 +2,7 @@ mod grouping;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -259,6 +260,10 @@ pub struct WebSettings {
     /// Files that change how a page looks. Above them is a link to the pages.
     #[serde(deserialize_with = "read_file_patterns")]
     pub page_code: GlobSet,
+    /// Files that a server for developing reads again by itself, or doesn't need. After a change in another one the app
+    /// starts again, as soon as the user asks for the new code.
+    #[serde(deserialize_with = "read_file_patterns")]
+    pub no_restart_after_change: GlobSet,
     /// To choose from, for pages that the user can use.
     pub live_widths: Vec<PageWidth>,
     /// For a window, to sign in or to look at a page. `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The
@@ -356,12 +361,23 @@ pub struct WebApp {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RendererSettings {
     pub is_on: bool,
-    /// The first one that is on this PC is used. A name to find on `PATH`, or a path. `*` stands for any name in it,
-    /// and `${ProgramFiles}` for that folder.
+    /// The first one that is on this PC is used, unless `versions` tells which one. A name to find on `PATH`, or a path.
+    /// `*` stands for any name in it, and `${ProgramFiles}` for that folder. In a folder, all programs are found that
+    /// start with one of the names.
     pub programs: Vec<String>,
+    /// How to find the version a project needs. Null when any version will do.
+    #[serde(default)]
+    pub versions: Option<VersionSettings>,
     #[serde(deserialize_with = "read_file_patterns")]
     pub files: GlobSet,
     pub copies: CopiedPart,
+    /// Its window then never comes on screen, and never takes the keyboard from the user. Linux can't do that yet.
+    #[serde(default)]
+    pub opens_window: bool,
+    /// A file in which it writes what is wrong with the code, filled in like the arguments, with `*` for any name. Null when
+    /// it only says so.
+    #[serde(default)]
+    pub errors_in: Option<String>,
     /// Files the program doesn't get, such as scripts.
     #[serde(deserialize_with = "read_file_patterns")]
     pub leave_out: GlobSet,
@@ -372,6 +388,52 @@ pub struct RendererSettings {
     pub arguments: Vec<String>,
     /// Environment variables, filled in like the arguments. Such as another place for what the program saves.
     pub environment: BTreeMap<String, String>,
+    /// How the user can try a file in both versions. Null when the program can only make a picture.
+    #[serde(default)]
+    pub live: Option<LiveSettings>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct VersionSettings {
+    /// What makes the program tell its version.
+    pub ask: Vec<String>,
+    /// Where a project can have the version it needs. The first one that is there counts.
+    pub written: Vec<WrittenVersion>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WrittenVersion {
+    /// In the folder where the program starts. `*` stands for any name.
+    pub file: String,
+    /// The version comes after this text, on the same line.
+    pub after: String,
+    /// What a program that can open such a project also says about its version. Empty when each one can.
+    pub answer_has: String,
+}
+
+/// How to run a program step by step, with a script in it that talks to Offleash. `live_programs.rs` tells what they say.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LiveSettings {
+    /// Filled in like those for a picture, and also `{stepsPerSecond}`. Without `{picture}`.
+    pub arguments: Vec<String>,
+    /// What the copy gets besides the files of the repository, such as the script.
+    pub added_files: Vec<AddedFile>,
+    pub steps_per_second: NonZeroU32,
+    /// A program that takes longer for one step is stopped.
+    pub longest_step_seconds: u64,
+    pub shown_log_lines: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AddedFile {
+    /// Filled in like the arguments.
+    pub from: String,
+    /// In the folder where the program starts. It is added at the end of a file that is there already.
+    pub to: String,
 }
 
 /// What a program needs besides the file.

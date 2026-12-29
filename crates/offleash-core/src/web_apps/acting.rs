@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::web_apps::elements::{Gesture, Pointed, Target};
+use crate::spot::Spot;
+use crate::web_apps::elements::{Gesture, Pointed};
 use crate::web_apps::keys::Key;
-use crate::web_apps::live::{Input, LivePage, Spot, TIME_BETWEEN_TRIES};
+use crate::web_apps::live::{Input, LivePage, TIME_BETWEEN_TRIES};
 
 /// Such as a list that is still opening.
 const LONGEST_SEARCH: Duration = Duration::from_secs(3);
@@ -48,6 +49,8 @@ struct Matches {
     count: usize,
     /// Null unless there is one.
     pointed: Option<Pointed>,
+    /// Where the mouse can get to it. Null when something lies over it.
+    spot: Option<Spot>,
 }
 
 impl LivePage {
@@ -55,20 +58,21 @@ impl LivePage {
     pub fn act(&self, action: &Action) -> Result<Option<(Gesture, Spot)>, String> {
         let done = match action {
             Action::Click { on } => {
-                let target = self.find_named(on)?.target;
-                let press = self.follow(Gesture::Press(1), Some(&target));
-                let spot = press.ok_or_else(|| format!("something lies over \"{on}\""))?;
-                self.send(&Input::Release(spot, 1));
+                let (pointed, spot) = self.find_named(on)?;
+                let spot = spot.ok_or_else(|| format!("something lies over \"{on}\""))?;
+                self.lose(false);
+                self.press_on(&pointed.target, spot, 1);
+                self.follow(Gesture::Release(1), None);
                 Some((Gesture::Press(1), spot))
             }
             Action::Hover { on } => {
-                let target = self.find_named(on)?.target;
-                let spot = self.follow(Gesture::Move(false), Some(&target));
-                let spot = spot.ok_or_else(|| format!("\"{on}\" is not on screen"))?;
+                let (_, spot) = self.find_named(on)?;
+                let spot = spot.ok_or_else(|| format!("something lies over \"{on}\""))?;
+                self.send(&Input::Move(spot, false));
                 Some((Gesture::Move(false), spot))
             }
             Action::Choose { on, option } => {
-                let target: Target = self.find_named(on)?.target;
+                let target = self.find_named(on)?.0.target;
                 if !self.choose(&target, option) {
                     return Err(format!("\"{on}\" has no choice \"{option}\""));
                 }
@@ -96,15 +100,16 @@ impl LivePage {
         Ok(done)
     }
 
-    fn find_named(&self, name: &str) -> Result<Pointed, String> {
+    fn find_named(&self, name: &str) -> Result<(Pointed, Option<Spot>), String> {
         let started = Instant::now();
         loop {
             let found: Option<Matches> = self.call("findNamed", &[json!(name)]);
             let count = match found {
                 Some(Matches {
                     pointed: Some(pointed),
+                    spot,
                     ..
-                }) => return Ok(pointed),
+                }) => return Ok((pointed, spot)),
                 Some(Matches { count, .. }) => count,
                 None => 0,
             };
@@ -119,10 +124,10 @@ impl LivePage {
     }
 
     /// What people can read on the page, after it loaded. What is typed in fields is left out.
-    pub fn read_text(&self, most_letters: usize) -> String {
+    pub fn read_text(&self) -> String {
         let started = Instant::now();
         loop {
-            let read: Option<String> = self.call("readText", &[json!(most_letters)]);
+            let read: Option<String> = self.call("readText", &[]);
             match read {
                 Some(text) => return text,
                 None if started.elapsed() > LONGEST_LOADING => return String::new(),

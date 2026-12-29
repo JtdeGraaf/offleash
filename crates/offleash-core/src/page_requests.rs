@@ -45,6 +45,18 @@ pub struct WantedPages {
     pub does_same: Option<bool>,
 }
 
+impl WantedPages {
+    /// What this leaves out comes from the earlier one.
+    pub fn or(self, earlier: Self) -> Self {
+        Self {
+            page: self.page.or(earlier.page),
+            shown: self.shown.or(earlier.shown),
+            width: self.width.or(earlier.width),
+            does_same: self.does_same.or(earlier.does_same),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Versions {
     Both,

@@ -19,23 +19,25 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
     canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use offleash_core::web_apps::Sides;
+use offleash_core::running::progress::Sides;
+use offleash_core::spot::Spot;
 use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
+use offleash_core::web_apps::keys::Key;
 use offleash_core::web_apps::live::{
-    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Spot,
+    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question,
 };
 use offleash_core::web_apps::shots::{Comparison, ComparisonTexts, Sharpness, Shot, ShotPart};
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::web_pages::live_page::asking::OpenList;
-use crate::web_pages::live_page::pointer::{Moves, Pointer};
+use crate::web_pages::live_page::pointer::{LetGo, Moves, Pointer};
 
 const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.
 const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
-const KEYS_FOR_THE_PAGE: [&str; 9] = [
+const KEYS_FOR_THE_PAGE: [&str; 20] = [
     "escape",
     "tab",
     "shift-tab",
@@ -45,6 +47,17 @@ const KEYS_FOR_THE_PAGE: [&str; 9] = [
     "f5",
     "ctrl-r",
     "ctrl-z",
+    "f3",
+    "shift-f3",
+    "f4",
+    "f7",
+    "shift-f7",
+    "f8",
+    "alt-up",
+    "alt-down",
+    "alt-enter",
+    "shift-alt-enter",
+    "alt-c",
 ];
 
 pub fn bind_keys(cx: &mut App) {
@@ -69,6 +82,7 @@ pub(super) enum News {
     /// Where the thing is that a click would pick.
     Outlined(Option<Place>),
     Copied(String),
+    Cut(String),
     Resized(PageSize),
     /// Where the mouse of the other version is here. Null when what it is on is not surely here.
     Followed(Gesture, Option<Spot>),
@@ -129,6 +143,8 @@ pub(super) struct ShownPage {
     news: Sender<News>,
     choosing: Option<OpenList>,
     question: Option<Question>,
+    /// The button went up while the page waited for an answer. The page hears of it after that.
+    let_go: Option<LetGo>,
     /// The user pressed the mouse button here, and holds it.
     is_pressed: bool,
     /// The other version does what the user does here.
@@ -150,7 +166,7 @@ pub(super) struct ShownPage {
     /// Not null when the next click is to pick something, so the page doesn't get it.
     pub(super) picks: Option<PickFor>,
     outline: Option<Place>,
-    has_ended: bool,
+    pub(super) has_ended: bool,
     is_loading: bool,
     /// The last error on the page.
     error: Option<SharedString>,
@@ -226,6 +242,7 @@ impl ShownPage {
             news: sender,
             choosing: None,
             question: None,
+            let_go: None,
             is_pressed: false,
             is_shared: false,
             pointer: None,
@@ -269,7 +286,10 @@ impl ShownPage {
             News::Failed(error) => self.error = Some(error.into()),
             News::CanGoBack(can_go_back) => self.can_go_back = can_go_back,
             News::Question(question) => self.question = Some(question),
-            News::Answered => self.question = None,
+            News::Answered => {
+                self.question = None;
+                self.let_go_after_answer();
+            }
             News::Ended => self.has_ended = true,
             News::Did(did) => cx.emit(did),
             News::Pointed(pointed, clicks) => match pointed.choices {
@@ -280,6 +300,10 @@ impl ShownPage {
             News::Outlined(place) => self.outline = place.filter(|_| self.picks.is_some()),
             News::Copied(text) if text.is_empty() => {}
             News::Copied(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            News::Cut(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.emit(Did::Send(Input::Key(Key::new("delete"))));
+            }
             News::Resized(size) => self.size = size,
             News::Followed(gesture, spot) => self.show_followed(gesture, spot),
             News::Chosen(is_here) => self.is_lost = !is_here,
@@ -343,27 +367,33 @@ impl ShownPage {
         match did {
             Did::Answer(is_yes) => self.answer(is_yes, cx),
             // The page would do it later, after the answer.
+            Did::Mouse(gesture @ Gesture::Release(_), target) if self.question.is_some() => {
+                self.let_go = Some(LetGo::There(gesture, target));
+            }
             did if self.question.is_some() => {
-                self.is_lost |= matches!(
+                let is_lost = matches!(
                     did,
                     Did::Mouse(Gesture::Press(_), _) | Did::Choose(..) | Did::GoBack | Did::Reload
                 );
+                if is_lost {
+                    self.is_lost = true;
+                    drop(self.page.run(|page| page.lose(true)));
+                }
                 cx.notify();
             }
             Did::Mouse(gesture, target) => self.follow_mouse(gesture, target),
             Did::Leave => self.hide_pointer(cx),
             Did::Choose(target, text) => {
-                self.do_next(move |page| Some(News::Chosen(page.choose(&target, &text))));
+                self.do_next(move |page| {
+                    let is_here = page.choose(&target, &text);
+                    page.lose(!is_here);
+                    Some(News::Chosen(is_here))
+                });
             }
             // It can be the first page, or closed.
             Did::GoBack => drop(self.page.run(|page| page.go_back())),
             Did::Reload => drop(self.page.run(|page| page.reload())),
-            Did::Send(input) => {
-                let is_typing = matches!(input, Input::Text(_) | Input::Key(_));
-                if !(self.is_lost && is_typing) {
-                    drop(self.page.run(move |page| page.send(&input)));
-                }
-            }
+            Did::Send(input) => drop(self.page.run(move |page| page.follow_input(&input))),
         }
     }
 

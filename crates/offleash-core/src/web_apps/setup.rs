@@ -1,16 +1,24 @@
 //! What the user or an agent fills in to set up a web app, and what is wrong with it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::running::copies::find_inside;
 use crate::settings::{WebApp, make_file_patterns};
+use crate::web_apps::repository_of;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SetupProblem {
     #[error("{0} is not a folder on this PC")]
     NoRepository(String),
+    #[error("{0} is not in a git repository")]
+    NotInGit(String),
+    #[error("this leads out of the repository: {0}")]
+    LeadsOut(String),
+    #[error("this has to be only the name of a folder: {0}")]
+    NoName(String),
     #[error("the command to start the app is missing")]
     NoStart,
     #[error("the start command has no {{port}}, and no environment value has it")]
@@ -25,6 +33,30 @@ pub enum SetupProblem {
     NoValue(String),
     #[error("this pattern is not right: {0}")]
     Pattern(String),
+}
+
+/// In the order in which the user fills them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SetupField {
+    Repository,
+    Folder,
+    Install,
+    InstallWhenChanged,
+    Build,
+    BuildWhenChanged,
+    BuiltFolders,
+    Start,
+    Environment,
+    Address,
+    Pages,
+}
+
+/// What is wrong, and where to change it.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{problem}")]
+pub struct Mistake {
+    pub field: SetupField,
+    pub problem: SetupProblem,
 }
 
 /// Each field as the user types it.
@@ -67,30 +99,76 @@ impl From<&WebApp> for WrittenApp {
 }
 
 impl WrittenApp {
-    /// The first page is `/` when none is given.
-    pub fn read(&self) -> Result<WebApp, SetupProblem> {
-        let mut pages = read_list(&self.pages);
+    /// The first page is `/` when none is given. Every field with a mistake is told, and each only once.
+    pub fn read(&self) -> Result<WebApp, Vec<Mistake>> {
+        let mut pages = read_pages(&self.pages);
         if pages.is_empty() {
             pages.push("/".to_owned());
         }
         let folder = self.folder.trim().replace('\\', "/");
+        let mut mistakes = Vec::new();
+        let repository = read_repository(self.repository.trim());
         let app = WebApp {
-            repository: PathBuf::from(self.repository.trim()),
+            repository: value_or_mistake(repository, SetupField::Repository, &mut mistakes),
             folder: folder.trim_matches('/').to_owned(),
-            install: read_command(&self.install)?,
+            install: value_or_mistake(
+                read_command(&self.install),
+                SetupField::Install,
+                &mut mistakes,
+            ),
             install_when_changed: read_list(&self.install_when_changed),
-            build: read_command(&self.build)?,
+            build: value_or_mistake(read_command(&self.build), SetupField::Build, &mut mistakes),
             build_when_changed: read_list(&self.build_when_changed),
             built_folders: read_list(&self.built_folders),
-            start: read_command(&self.start)?,
-            environment: read_environment(&self.environment)?,
+            start: value_or_mistake(read_command(&self.start), SetupField::Start, &mut mistakes),
+            environment: value_or_mistake(
+                read_environment(&self.environment),
+                SetupField::Environment,
+                &mut mistakes,
+            ),
             address: self.address.trim().trim_end_matches('/').to_owned(),
             pages,
             browser: self.browser.clone(),
         };
-        check(&app)?;
-        Ok(app)
+        for mistake in check(&app).err().into_iter().flatten() {
+            let is_known = mistakes.iter().any(|known| known.field == mistake.field);
+            // The port can be in the environment that could not be read.
+            let is_unsure = mistake.problem == SetupProblem::NoPort
+                && mistakes
+                    .iter()
+                    .any(|known| known.field == SetupField::Environment);
+            if !is_known && !is_unsure {
+                mistakes.push(mistake);
+            }
+        }
+        mistakes.sort_by_key(|mistake| mistake.field);
+        if mistakes.is_empty() {
+            Ok(app)
+        } else {
+            Err(mistakes)
+        }
     }
+}
+
+/// Goes on without a value, so the other fields are looked at too.
+fn value_or_mistake<T: Default>(
+    read: Result<T, SetupProblem>,
+    field: SetupField,
+    mistakes: &mut Vec<Mistake>,
+) -> T {
+    read.unwrap_or_else(|problem| {
+        mistakes.push(Mistake { field, problem });
+        T::default()
+    })
+}
+
+/// A folder in it and another worktree of it stand for the repository itself, because that is how an app is found.
+fn read_repository(written: &str) -> Result<PathBuf, SetupProblem> {
+    let folder = Path::new(written);
+    if !folder.is_dir() {
+        return Err(SetupProblem::NoRepository(written.to_owned()));
+    }
+    repository_of(folder).map_err(|_| SetupProblem::NotInGit(written.to_owned()))
 }
 
 /// An agent doesn't know the values of the user, so those that it left out stay. The browser is up to the user.
@@ -108,28 +186,69 @@ pub fn with_own_values(mut proposed: WebApp, own: Option<&WebApp>) -> WebApp {
 }
 
 /// Whether the app can be started like this.
-pub fn check(app: &WebApp) -> Result<(), SetupProblem> {
-    if !app.repository.is_dir() {
-        let repository = app.repository.display().to_string();
-        return Err(SetupProblem::NoRepository(repository));
-    }
-    if app.start.is_empty() {
-        return Err(SetupProblem::NoStart);
-    }
-    let mut texts = app.start.iter().chain(app.environment.values());
-    if !texts.any(|text| text.contains("{port}")) {
-        return Err(SetupProblem::NoPort);
-    }
+pub fn check(app: &WebApp) -> Result<(), Vec<Mistake>> {
+    let is_inside = |path: &&String| find_inside(&app.folder, path).is_some();
     let is_web = |start: &str| app.address.len() > start.len() && app.address.starts_with(start);
-    if !is_web("http://") && !is_web("https://") {
-        return Err(SetupProblem::NoAddress);
+    let mut texts = app.start.iter().chain(app.environment.values());
+    let mut read = app.install_when_changed.iter();
+    let mut built = app.built_folders.iter();
+    let mut pages = app.pages.iter();
+
+    let has_repository = app.repository.is_dir();
+    let no_repository = || SetupProblem::NoRepository(app.repository.display().to_string());
+    let leads_out = find_inside("", &app.folder).is_none();
+    let out = read.find(|file| !is_inside(file));
+    let path = built.find(|name| name.contains(['/', '\\']));
+    let start = if app.start.is_empty() {
+        Some(SetupProblem::NoStart)
+    } else {
+        let has_port = texts.any(|text| text.contains("{port}"));
+        (!has_port).then_some(SetupProblem::NoPort)
+    };
+    let has_address = is_web("http://") || is_web("https://");
+    let page = pages.find(|page| !page.starts_with('/'));
+    let pattern = make_file_patterns(&app.build_when_changed).err();
+
+    let found = [
+        (
+            SetupField::Repository,
+            (!has_repository).then(no_repository),
+        ),
+        (
+            SetupField::Folder,
+            leads_out.then(|| SetupProblem::LeadsOut(app.folder.clone())),
+        ),
+        (
+            SetupField::InstallWhenChanged,
+            // Without a right folder nothing can be said about them.
+            out.filter(|_| !leads_out)
+                .cloned()
+                .map(SetupProblem::LeadsOut),
+        ),
+        (
+            SetupField::BuildWhenChanged,
+            pattern.map(|error| SetupProblem::Pattern(error.to_string())),
+        ),
+        (
+            SetupField::BuiltFolders,
+            path.cloned().map(SetupProblem::NoName),
+        ),
+        (SetupField::Start, start),
+        (
+            SetupField::Address,
+            (!has_address).then_some(SetupProblem::NoAddress),
+        ),
+        (SetupField::Pages, page.cloned().map(SetupProblem::NoPage)),
+    ];
+    let found = found.into_iter();
+    let mistakes =
+        found.filter_map(|(field, problem)| problem.map(|problem| Mistake { field, problem }));
+    let mistakes: Vec<Mistake> = mistakes.collect();
+    if mistakes.is_empty() {
+        Ok(())
+    } else {
+        Err(mistakes)
     }
-    if let Some(page) = app.pages.iter().find(|page| !page.starts_with('/')) {
-        return Err(SetupProblem::NoPage(page.clone()));
-    }
-    make_file_patterns(&app.build_when_changed)
-        .map(drop)
-        .map_err(|error| SetupProblem::Pattern(error.to_string()))
 }
 
 fn read_environment(text: &str) -> Result<BTreeMap<String, String>, SetupProblem> {
@@ -209,6 +328,25 @@ fn read_list(text: &str) -> Vec<String> {
     parts.map(ToOwned::to_owned).collect()
 }
 
+/// A page can have a comma in it. The next one starts with a slash, or after a space.
+fn read_pages(text: &str) -> Vec<String> {
+    let mut pages: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut is_first = true;
+        for part in line.split(',') {
+            let is_next = is_first || part.is_empty() || part.starts_with(['/', ' ']);
+            match pages.last_mut() {
+                Some(page) if !is_next => *page = format!("{page},{part}"),
+                _ => pages.push(part.to_owned()),
+            }
+            is_first = false;
+        }
+    }
+    let pages = pages.iter().map(|page| page.trim());
+    let pages = pages.filter(|page| !page.is_empty());
+    pages.map(ToOwned::to_owned).collect()
+}
+
 /// Words with a space in them have quotes around them. A backslash is only a part of a path.
 fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
     let mut words = Vec::new();
@@ -234,7 +372,8 @@ fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
 
 pub fn write_command(words: &[String]) -> String {
     let write = |word: &String| {
-        let needs_quotes = word.is_empty() || word.contains([' ', '\'', '"', '\t']);
+        let is_special = |letter: char| letter.is_whitespace() || matches!(letter, '\'' | '"');
+        let needs_quotes = word.is_empty() || word.contains(is_special);
         match (needs_quotes, word.contains('"')) {
             (false, _) => word.clone(),
             // A single quote can't be between single quotes, so it gets double ones.
@@ -247,9 +386,38 @@ pub fn write_command(words: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use std::process::Command;
+
     use tempfile::TempDir;
 
     use super::*;
+
+    fn repository() -> TempDir {
+        let folder = TempDir::new().unwrap();
+        let mut git = Command::new("git");
+        git.args(["init", "--quiet"]).current_dir(folder.path());
+        assert!(git.status().unwrap().success());
+        fs::create_dir(folder.path().join("inside")).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_folder_in_a_repository_stands_for_the_repository() {
+        let repository = repository();
+        let mut inside = written(&repository);
+        inside.repository = repository.path().join("inside").display().to_string();
+
+        assert_eq!(inside.read(), written(&repository).read());
+        let elsewhere = TempDir::new().unwrap();
+        inside.repository = elsewhere.path().display().to_string();
+        let mistake = Mistake {
+            field: SetupField::Repository,
+            problem: SetupProblem::NotInGit(inside.repository.clone()),
+        };
+        assert_eq!(inside.read(), Err(vec![mistake]));
+    }
 
     fn written(repository: &TempDir) -> WrittenApp {
         WrittenApp {
@@ -261,14 +429,14 @@ mod tests {
             start: "yarn dev --port {port}".to_owned(),
             environment: "API=https://test/?a=b\n\nKEY = secret".to_owned(),
             address: "http://localhost:5173/".to_owned(),
-            pages: "/, /settings".to_owned(),
+            pages: "/, /map?at=1,2,/settings".to_owned(),
             ..Default::default()
         }
     }
 
     #[test]
     fn what_the_user_types_becomes_an_app_and_back() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let app = written(&repository).read().unwrap();
 
         assert_eq!(app.folder, "packages/web");
@@ -276,13 +444,13 @@ mod tests {
         assert_eq!(app.environment["API"], "https://test/?a=b");
         assert_eq!(app.environment["KEY"], "secret");
         assert_eq!(app.address, "http://localhost:5173");
-        assert_eq!(app.pages, ["/", "/settings"]);
+        assert_eq!(app.pages, ["/", "/map?at=1,2", "/settings"]);
         assert_eq!(WrittenApp::from(&app).read().unwrap(), app);
     }
 
     #[test]
     fn a_value_stays_as_it_is() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let mut app = written(&repository).read().unwrap();
         for value in [
             "-----BEGIN\nabc=\n\nEND=",
@@ -306,15 +474,26 @@ mod tests {
 
     #[test]
     fn a_mistake_is_told_before_anything_runs() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let problem_with = |change: fn(&mut WrittenApp)| {
             let mut written = written(&repository);
             change(&mut written);
-            written.read().unwrap_err()
+            let mistakes = written.read().unwrap_err();
+            assert_eq!(mistakes.len(), 1, "{mistakes:?}");
+            mistakes[0].problem.clone()
         };
 
         let missing = problem_with(|app| app.repository = "/not/here".to_owned());
         assert_eq!(missing, SetupProblem::NoRepository("/not/here".to_owned()));
+        let elsewhere = problem_with(|app| app.folder = "web/../../other".to_owned());
+        assert_eq!(
+            elsewhere,
+            SetupProblem::LeadsOut("web/../../other".to_owned())
+        );
+        let out = problem_with(|app| app.install_when_changed = "../../../a".to_owned());
+        assert_eq!(out, SetupProblem::LeadsOut("../../../a".to_owned()));
+        let path = problem_with(|app| app.built_folders = "web/dist".to_owned());
+        assert_eq!(path, SetupProblem::NoName("web/dist".to_owned()));
         assert_eq!(problem_with(|app| app.start.clear()), SetupProblem::NoStart);
         let no_port = problem_with(|app| app.start = "yarn dev".to_owned());
         assert_eq!(no_port, SetupProblem::NoPort);
@@ -333,8 +512,40 @@ mod tests {
     }
 
     #[test]
+    fn all_mistakes_are_told_at_once_where_they_are() {
+        let mistakes = WrittenApp {
+            install: "sh 'a".to_owned(),
+            environment: "KEY".to_owned(),
+            start: "yarn dev".to_owned(),
+            ..Default::default()
+        };
+
+        let mistakes = mistakes.read().unwrap_err().into_iter();
+        let mistakes = mistakes.map(|mistake| (mistake.field, mistake.problem));
+
+        assert_eq!(
+            mistakes.collect::<Vec<_>>(),
+            [
+                (
+                    SetupField::Repository,
+                    SetupProblem::NoRepository(String::new())
+                ),
+                (
+                    SetupField::Install,
+                    SetupProblem::OpenQuote("sh 'a".to_owned())
+                ),
+                (
+                    SetupField::Environment,
+                    SetupProblem::NoValue("KEY".to_owned())
+                ),
+                (SetupField::Address, SetupProblem::NoAddress),
+            ]
+        );
+    }
+
+    #[test]
     fn an_agent_does_not_take_away_the_values_of_the_user() {
-        let repository = TempDir::new().unwrap();
+        let repository = repository();
         let mut own = written(&repository).read().unwrap();
         own.browser = "chrome".to_owned();
         let mut proposed = own.clone();
@@ -359,6 +570,7 @@ mod tests {
         for words in [
             vec!["sh", "-c", "a && b"],
             vec!["say", "it's"],
+            vec!["say", "two\nlines"],
             vec!["say", "a \"b\" c"],
             vec!["sh", "-c", "echo 'a b' \"c d\" && it's"],
             vec![r"C:\My Tools\node.exe", ""],

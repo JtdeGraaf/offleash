@@ -45,7 +45,8 @@ struct ProposeWebApp {
     app_folder: String,
     /// The command to install packages, as a program and its arguments. It runs in the folder of the app. Empty for none.
     install: Vec<String>,
-    /// Files, from the top of the repository. After a change in one, the packages are installed again, such as the lock file.
+    /// Files, from the folder of the app. After a change in one, the packages are installed again. Such as the lock file,
+    /// which can also be ../../yarn.lock.
     install_when_changed: Vec<String>,
     /// A command that runs after installing, such as to build packages of the same repository that the app uses. Leave out
     /// when there is nothing to build.
@@ -218,7 +219,10 @@ impl OffleashTools {
         };
         refuse_hidden_letters(&proposed)?;
         let own = apps.iter().find(|app| app.folder == proposed.folder);
-        check(&with_own_values(proposed.clone(), own)).map_err(|problem| format!("{problem}."))?;
+        check(&with_own_values(proposed.clone(), own)).map_err(|mistakes| {
+            let texts = mistakes.iter().map(|mistake| format!("{mistake}."));
+            texts.collect::<Vec<_>>().join(" ")
+        })?;
         PageRequests::open(&self.data_folder)
             .and_then(|requests| requests.propose(&proposed))
             .map_err(as_text)?;

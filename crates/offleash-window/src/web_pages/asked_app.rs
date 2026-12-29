@@ -4,12 +4,15 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, div};
 use offleash_core::look::Source;
-use offleash_core::running::progress::Working;
+use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{RenderingSettings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::{AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps};
+use offleash_core::web_apps::{
+    AppInReview, OtherBrowser, UsedBy, WebApps, find_web_apps, look_at, steps_of,
+};
 use rust_i18n::t;
 
+use crate::following::Following;
 use crate::web_pages::WebPages;
 use crate::web_pages::pictures::PageWork;
 
@@ -55,15 +58,19 @@ impl AskedApp {
 
 impl WebPages {
     /// Null without an app.
-    pub(super) fn ask_app(&self, cx: &App) -> Option<AskedApp> {
+    pub(super) fn ask_app(&mut self, cx: &App) -> Option<AskedApp> {
+        let app = self.app.clone()?;
+        let working = Working::default();
+        self.works.retain(Working::is_shared);
+        self.works.push(working.clone());
         let programs = self.programs.read(cx);
         Some(AskedApp {
             source: self.source.clone(),
-            app: self.app.clone()?,
+            app,
             settings: programs.settings.clone(),
             allowed: programs.allowed,
             used_by: self.used_by,
-            working: Working::default(),
+            working,
         })
     }
 
@@ -107,4 +114,18 @@ impl WebPages {
             pages.work_on_pages(PageWork::Pictures, cx);
         })))
     }
+}
+
+/// `last` is what comes after starting the app.
+pub(super) fn follow_app(
+    working: Working,
+    app: &WebApp,
+    last: &[Step],
+    most_lines: usize,
+    cx: &mut Context<Following>,
+) -> Following {
+    let steps = steps_of(app, last);
+    let (app, looked_at) = (app.clone(), working.clone());
+    let look = move || look_at(&app, &looked_at, most_lines);
+    Following::new(working, steps, look, cx)
 }

@@ -1,17 +1,18 @@
 //! A page of a web app that the user can use. It runs in a browser that nobody sees, and its pictures are shown elsewhere.
 
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::running::RunningError;
 use crate::running::failed;
 use crate::running::progress::Working;
+use crate::spot::Spot;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::elements::Pressed;
 use crate::web_apps::keys::Key;
@@ -21,13 +22,6 @@ use crate::web_apps::starting::{Start, Started, no_browser};
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
-
-/// In pixels of the page, from its top left.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub struct Spot {
-    pub x: f32,
-    pub y: f32,
-}
 
 /// Of the part of a page that is on screen, in pixels of the page.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +77,8 @@ pub struct LivePage {
     running: Running,
     /// Null unless the button is down here because of the other version.
     pub(super) pressed: Mutex<Option<Box<Pressed>>>,
+    /// The last click in the other version was not done here, so what the user types is not for this one.
+    pub(super) is_lost: AtomicBool,
 }
 
 /// Answers the questions of a page. It stands apart, because until then the page does nothing else that it is asked.
@@ -120,6 +116,7 @@ impl LivePage {
             session,
             running,
             pressed: Mutex::default(),
+            is_lost: AtomicBool::default(),
         };
         let Err(reason) = page.show(address, size, &working) else {
             return Ok(page);
@@ -322,7 +319,7 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
             "Runtime.exceptionThrown" => {
                 listen(LiveEvent::Failed(read_error(&params["exceptionDetails"])));
             }
-            "Page.navigatedWithinDocument" => {
+            "Page.navigatedWithinDocument" if own_page.as_ref() == Some(&params["frameId"]) => {
                 if let Some(address) = params["url"].as_str() {
                     listen(LiveEvent::Address(address.to_owned()));
                 }
@@ -891,6 +888,113 @@ mod tests {
         old.do_in_both(&new, Gesture::Scroll(0., 120.), part)
             .unwrap();
         new.wait_for("part.scrollTop", 120);
+
+        // Back to where it started, so both are where they were.
+        let knob = old.spot_of("knob");
+        let there = Spot {
+            x: knob.x + 50.,
+            ..knob
+        };
+        old.do_in_both(&new, Gesture::Press(1), knob).unwrap();
+        old.do_in_both(&new, Gesture::Move(true), there).unwrap();
+        new.wait_for("knob.style.left", "200px");
+        old.do_in_both(&new, Gesture::Release(1), knob).unwrap();
+        new.wait_for("knob.style.left", "150px");
+    }
+
+    #[test]
+    fn a_row_is_found_in_a_part_that_can_have_the_focus() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, top: usize| {
+            opened.find(&format!(
+                "document.body.innerHTML = `<main id=app role=main tabindex=0><div style='height: {top}px'></div>
+                 <div class=row>First</div><div class=row>Second</div></main>`;
+                 clicked = ''; document.querySelectorAll('.row').forEach((row) => {{
+                   row.style.cssText = 'height: 50px; cursor: pointer'; row.onclick = () => clicked += row.textContent }})"
+            ));
+        };
+        show(&old, 0);
+        show(&new, 50);
+
+        old.click_in_both(&new, "document.querySelectorAll('.row')[1]");
+
+        old.wait_for("clicked", "Second");
+        new.wait_for("clicked", "Second");
+    }
+
+    #[test]
+    fn a_button_inside_of_a_component_is_not_mixed_up_with_one_outside() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, has_part: bool| {
+            opened.find(&format!(
+                "document.body.innerHTML = '<button style=\"position: static\" onclick=\"clicked = `outside`\">Delete</button><div id=host></div>'; clicked = '';
+                 if ({has_part}) {{
+                   host.attachShadow({{ mode: 'open' }}).innerHTML = '<button>Delete</button>';
+                   inside = host.shadowRoot.querySelector('button'); inside.onclick = () => clicked = 'inside' }}"
+            ));
+        };
+        show(&old, true);
+        show(&new, true);
+        old.click_in_both(&new, "inside");
+        new.wait_for("clicked", "inside");
+
+        show(&new, false);
+        let spot = old.spot_of("inside");
+        assert_eq!(old.do_in_both(&new, Gesture::Press(1), spot), None);
+        assert_eq!(new.find("clicked"), "");
+    }
+
+    #[test]
+    fn typing_after_a_lost_click_is_not_done() {
+        let (old, new) = Opened::two();
+        old.find("document.body.innerHTML = '<input id=first style=\"position: static\"><input id=second style=\"position: static\">'");
+        new.find("document.body.innerHTML = '<input id=first style=\"position: static\">'");
+        let letter = |text: &str| new.page.follow_input(&Input::Text(text.to_owned()));
+
+        old.click_in_both(&new, "first");
+        letter("a");
+        let second = old.spot_of("second");
+        assert_eq!(old.do_in_both(&new, Gesture::Press(1), second), None);
+        letter("b");
+        old.click_in_both(&new, "first");
+        letter("c");
+
+        assert_eq!(new.find("first.value"), "ac");
+    }
+
+    #[test]
+    fn a_page_inside_of_the_page_does_not_change_its_address() {
+        let opened = Opened::new();
+        opened.find("frame = document.createElement('iframe'); document.body.append(frame); frame.contentWindow.location.hash = 'inside'");
+        opened.wait_for("frame.contentWindow.location.hash", "#inside");
+        opened.find("location.hash = 'here'");
+
+        let address = loop {
+            if let LiveEvent::Address(address) = opened.events.recv().unwrap()
+                && address.contains('#')
+            {
+                break address;
+            }
+        };
+        assert!(address.ends_with("#here"), "{address}");
+    }
+
+    #[test]
+    fn what_is_off_screen_in_the_other_version_still_scrolls() {
+        let (old, new) = Opened::two();
+        let show = |opened: &Opened, top: usize| {
+            opened.find(&format!(
+                "document.body.innerHTML = `<div style='height: {top}px'></div><p id=text style='height: 100px'>Text</p><div style='height: 5000px'></div>`"
+            ));
+        };
+        show(&old, 0);
+        show(&new, 2000);
+
+        let text = old.spot_of("text");
+        old.do_in_both(&new, Gesture::Scroll(0., 120.), text)
+            .unwrap();
+
+        new.wait_for("scrollY", 120);
     }
 
     fn texts() -> ComparisonTexts {

@@ -77,7 +77,9 @@ fn only_one_module_opens_the_database() {
 
 #[test]
 fn only_one_module_starts_programs() {
-    assert_only_in(CORE, r"Command::new", &["platform/linux.rs", "program.rs"]);
+    let platform = ["platform/linux.rs", "platform/windows.rs"];
+    let allowed = [&platform[..], &["program.rs"]].concat();
+    assert_only_in(CORE, r"Command::new", &allowed);
     assert_only_in(WINDOW, r"Command::new", &[]);
 }
 
@@ -128,6 +130,76 @@ fn pictures_and_web_apps_do_not_know_each_other() {
         }
     }
     assert_eq!(found, [""; 0]);
+}
+
+/// Otherwise a game or a page never hears of a key that Offleash uses itself.
+#[test]
+fn every_key_goes_to_the_program_or_stays_on_purpose() {
+    let read = |path| fs::read_to_string(crate_folder(WINDOW).join("src").join(path)).unwrap();
+    let find = |pattern: &str, code: &str| -> BTreeSet<String> {
+        let pattern = Regex::new(pattern).unwrap();
+        let found = pattern.captures_iter(code);
+        found.map(|found| found[1].to_owned()).collect()
+    };
+    let bound: BTreeSet<String> = ["review/view.rs", "shell.rs"]
+        .into_iter()
+        .flat_map(|path| find(r#"KeyBinding::new\("([^"]+)""#, &read(path)))
+        .collect();
+    assert!(bound.len() > 20);
+    let tabs = ["ctrl-tab", "ctrl-shift-tab"];
+    // A browser keeps these for itself too, or Offleash has something for pages with it.
+    let of_browser = ["ctrl-w", "ctrl-shift-t", "ctrl-shift-f", "ctrl-shift-s"];
+    let of_page = [&tabs[..], &of_browser].concat();
+    for (path, list, kept) in [
+        ("live_file/input.rs", "KEYS_FOR_THE_PROGRAM", &tabs[..]),
+        ("web_pages/live_page.rs", "KEYS_FOR_THE_PAGE", &of_page),
+    ] {
+        let code = read(path);
+        let keys = code.split(&format!("const {list}")).nth(1).unwrap();
+        let keys = find(r#""([^"]+)""#, keys.split("];").next().unwrap());
+        let missing = bound.difference(&keys).map(String::as_str);
+        assert_eq!(
+            missing.collect::<BTreeSet<_>>(),
+            kept.iter().copied().collect(),
+            "{path}"
+        );
+    }
+}
+
+/// Texts for pages would be wrong for a game, also when they are right today.
+#[test]
+fn live_files_have_texts_of_their_own() {
+    for source in read_sources(WINDOW) {
+        if source.path.starts_with("live_file") {
+            assert_eq!(find_lines(&source, r#"t!\("(pages|web_apps)\."#), [""; 0]);
+        }
+    }
+}
+
+/// What a program is for is only known by who starts it.
+#[test]
+fn running_and_rendering_know_no_program_by_name() {
+    for krate in [CORE, WINDOW] {
+        for source in read_sources(krate) {
+            if source.path.starts_with("running") {
+                assert_eq!(find_lines(&source, r"(?i)browser|web_apps::"), [""; 0]);
+            }
+            if source.path.starts_with("rendering") || source.path.starts_with("live_file") {
+                assert_eq!(find_lines(&source, r"(?i)godot|blender"), [""; 0]);
+            }
+        }
+    }
+}
+
+/// It has to work for every program, so what kind it is stays in its script and in the settings.
+#[test]
+fn live_programs_know_no_kind_of_program() {
+    for source in read_sources(CORE) {
+        if source.path.starts_with("live_programs") {
+            let kinds = r"(?i)godot|blender|\b(rendering|web_apps)::";
+            assert_eq!(find_lines(&source, kinds), [""; 0]);
+        }
+    }
 }
 
 /// Something new in a review gets a type of its own, as the web pages have. The review gives it what it needs, and hears

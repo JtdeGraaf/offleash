@@ -3,12 +3,14 @@
 //! A renderer is only data: a program and what to ask it, under `rendering` in the settings.
 
 mod job;
+pub mod live;
 mod renderer;
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use std::{env, fs, io};
+use std::{env, fs};
 
 use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
@@ -16,10 +18,11 @@ use thiserror::Error;
 
 use crate::changes::FileChange;
 use crate::previews::{Picture, Rendered};
-use crate::rendering::job::Job;
 use crate::rendering::renderer::Renderer;
-use crate::running::RunningError;
-use crate::running::copies::{Copy, Part};
+use crate::running::copies::Copy;
+use crate::running::progress::Sides;
+use crate::running::versions::UsedVersion;
+use crate::running::{RunningError, delete_after_stop};
 use crate::settings::{RendererSettings, RenderingSettings};
 use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
@@ -46,12 +49,23 @@ impl<E: Into<RunningError>> From<E> for RenderingError {
     }
 }
 
+/// Which version of the program was used. Null when the project or the program doesn't tell.
+pub type UsedVersions = Sides<Option<UsedVersion>>;
+
 pub enum Answer {
-    Rendered(Rendered),
+    Rendered(Box<RenderedFile>),
     /// Nothing was opened, because the user has to decide first.
     NeedsTrust(Trust),
     /// No program is set for this file.
     NoRenderer,
+}
+
+/// At least one picture.
+pub struct RenderedFile {
+    pub pictures: Rendered,
+    pub versions: UsedVersions,
+    /// Why there is no picture of a version, while the other one has one.
+    pub problems: Sides<Option<RenderingError>>,
 }
 
 /// The name and settings of the program that can make a picture of a file.
@@ -68,10 +82,17 @@ pub fn find_renderer<'a>(
 #[derive(Default)]
 pub struct Renderings {
     /// Null until the first picture.
-    folder: Option<TempDir>,
+    folder: Option<WorkFolder>,
     copies: HashMap<Place, MadeCopy>,
     /// What is in git never changes.
-    pictures: HashMap<(Place, String), Picture>,
+    pictures: HashMap<(Place, String), Made>,
+}
+
+/// A picture, and what it was made with.
+#[derive(Clone)]
+struct Made {
+    picture: Picture,
+    version: Option<UsedVersion>,
 }
 
 /// What a copy is of.
@@ -108,11 +129,35 @@ impl Renderings {
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
         let before = match code.find_before()? {
-            Some(start) => self.render_one(code.root, &start, &change.old_path(), &renderer)?,
-            None => None,
+            Some(start) => self.render_one(code.root, &start, &change.old_path(), &renderer),
+            None => Ok(None),
         };
-        let now = self.render_one(code.root, code.version, &change.path, &renderer)?;
-        Ok(Answer::Rendered(Rendered { before, now }))
+        let now = self.render_one(code.root, code.version, &change.path, &renderer);
+        // Without any picture, the reason is all there is to tell.
+        let (before, now) = match (before, now) {
+            (Err(_) | Ok(None), Err(error)) | (Err(error), Ok(None)) => return Err(error),
+            sides => sides,
+        };
+        let split = |made: Result<Option<Made>, _>| match made {
+            Ok(made) => {
+                let (picture, version) = made.map(|made| (made.picture, made.version)).unzip();
+                (picture, version.flatten(), None)
+            }
+            Err(error) => (None, None, Some(error)),
+        };
+        let (before, before_version, before_problem) = split(before);
+        let (now, now_version, now_problem) = split(now);
+        Ok(Answer::Rendered(Box::new(RenderedFile {
+            pictures: Rendered { before, now },
+            versions: Sides {
+                before: before_version,
+                now: now_version,
+            },
+            problems: Sides {
+                before: before_problem,
+                now: now_problem,
+            },
+        })))
     }
 
     /// Null when the file is not in this version.
@@ -122,7 +167,7 @@ impl Renderings {
         version: &Version,
         path: &str,
         renderer: &Renderer,
-    ) -> Result<Option<Picture>, RenderingError> {
+    ) -> Result<Option<Made>, RenderingError> {
         if !version.has_file(root, path) {
             return Ok(None);
         }
@@ -130,7 +175,7 @@ impl Renderings {
         let place = Place {
             renderer: renderer.name.to_owned(),
             commit: version.branch().map(|_| version.tip().to_owned()),
-            project: folders.project,
+            project: folders.project.clone(),
         };
         let key = (place.clone(), path.to_owned());
         if let Some(known) = self.pictures.get(&key) {
@@ -144,38 +189,55 @@ impl Renderings {
             copy: Copy::new(folder),
             needs_preparing: false,
         });
-        let part = Part {
-            folder: &folders.copied,
-            leave_out: &renderer.settings.leave_out,
-            largest: renderer.all.largest_copy,
-        };
-        made.needs_preparing |= made.copy.update(root, version, part)?;
-        let project = made.copy.folder().join(&place.project);
-        let file = made.copy.folder().join(path);
-        let job = Job::new(&work, &project, &file, renderer.all);
+        made.needs_preparing |= renderer.update_copy(&mut made.copy, root, version, &folders)?;
+        let (job, used) = renderer.make_job(&made.copy, &folders, path, &work)?;
         if made.needs_preparing {
             renderer.prepare(&job)?;
             made.needs_preparing = false;
         }
-        let picture = renderer.make_picture(&job)?;
+        let made = Made {
+            picture: renderer.make_picture(&job)?,
+            version: used,
+        };
         if place.commit.is_some() {
-            self.pictures.insert(key, picture.clone());
+            self.pictures.insert(key, made.clone());
         }
-        Ok(Some(picture))
+        Ok(Some(made))
     }
 
     fn make_folder(&mut self) -> Result<PathBuf, RenderingError> {
         if let Some(folder) = &self.folder {
             return Ok(folder.path().to_owned());
         }
+        let folder = WorkFolder::new()?;
+        let extracted = SCRIPTS.extract(folder.path());
+        extracted.map_err(RunningError::Folder)?;
+        Ok(self.folder.insert(folder).path().to_owned())
+    }
+}
+
+/// Deleted when this is gone. The programs that use it have to be stopped by then.
+struct WorkFolder(TempDir);
+
+impl WorkFolder {
+    fn new() -> Result<Self, RunningError> {
         delete_left_behind(&env::temp_dir(), SystemTime::now());
-        let make = || -> io::Result<TempDir> {
-            let folder = TempDir::with_prefix(FOLDER_START)?;
-            SCRIPTS.extract(folder.path())?;
-            Ok(folder)
-        };
-        let folder = self.folder.insert(make().map_err(RunningError::Folder)?);
-        Ok(folder.path().to_owned())
+        let folder = TempDir::with_prefix(FOLDER_START);
+        folder.map(Self).map_err(RunningError::Folder)
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        // What stays behind is deleted after a while.
+        let _ = delete_after_stop(|| match fs::remove_dir_all(self.path()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            deleted => deleted,
+        });
     }
 }
 

@@ -24,6 +24,13 @@ pub enum Step {
     Opening,
 }
 
+/// Something for each of the two versions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sides<T> {
+    pub before: T,
+    pub now: T,
+}
+
 /// Where one version of an app is.
 #[derive(Debug, Clone)]
 pub struct Doing {
@@ -34,6 +41,14 @@ pub struct Doing {
     pub log: PathBuf,
     /// It stopped in this step.
     pub has_failed: bool,
+}
+
+/// Where a version is, with what its programs said last.
+#[derive(Debug, Clone)]
+pub struct Followed {
+    pub doing: Doing,
+    /// Empty when no program said anything.
+    pub said: String,
 }
 
 struct StepSoFar {
@@ -56,6 +71,11 @@ struct State {
 }
 
 impl Working {
+    /// Whether someone else is still at work with it, or looks at it.
+    pub fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
     fn of(&self, side: Side) -> MutexGuard<'_, Option<StepSoFar>> {
         let steps = match side {
             Side::Old => &self.0.before,
@@ -90,6 +110,24 @@ impl Working {
             log: step.log.clone(),
             has_failed: step.failed_after.is_some(),
         })
+    }
+
+    /// How far both versions are, with the last lines of their logs. Null before one starts. `hide` takes out what only the
+    /// user may see.
+    pub fn look(
+        &self,
+        most_lines: usize,
+        hide: impl Fn(&str) -> String,
+    ) -> Sides<Option<Followed>> {
+        let look = |side| {
+            let doing = self.step(side)?;
+            let said = hide(&Log(&doing.log).read_end(most_lines));
+            Some(Followed { doing, said })
+        };
+        Sides {
+            before: look(Side::Old),
+            now: look(Side::New),
+        }
     }
 
     /// It stops as soon as it can.

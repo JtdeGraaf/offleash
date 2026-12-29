@@ -29,6 +29,7 @@ A rule that a program can check is a check that fails the build, not only a sent
 | Only `language.rs` names a language, and the limits of the groups are in the settings | `tests/architecture.rs` |
 | Every setting is used | `tests/architecture.rs` |
 | Pictures by other programs and pages of web apps don't know each other, in the core and in the window | `tests/architecture.rs` |
+| Programs the user can use are all the same to `live_programs.rs` | `tests/architecture.rs` |
 | No new file adds to the review itself; something new is a part of its own | `tests/architecture.rs` |
 | Nothing slow on the thread that draws | `screen_thread.rs`, while any window test runs, and `clippy.toml` |
 | A function has at most 80 lines | Clippy, with the limit in `clippy.toml` |
@@ -74,8 +75,8 @@ them behind the bell in the tab bar, through `messages.rs` in the core. An outda
 
 ## Settings
 
-`setup/menu.rs` is the menu behind the gear, for settings that are only on or off. All others are in the file, which the menu
-opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
+`setup/menu.rs` is the menu behind the gear: what is only on or off, the browser, and the trusted repositories. All others are in
+the file, which the menu opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
 
 ## Notifications
 
@@ -146,6 +147,9 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
 - **A renderer is only data**, under `rendering.renderers` in the settings: the program, the files, what to copy and what to
   ask. The user can add one without code. A program that needs to be told how to make a picture gets a script from
   `renderers/`.
+- **A project can say which version of the program it needs.** `versions` in the settings of a renderer has where that is written,
+  and how to ask a program for its own version. `running/versions.rs` chooses, after the copy is made, so before and now can
+  use another one. When a version breaks something, only the settings and the script have to change.
 - **A program only gets a copy.** `running/copies.rs` makes one of the old version from git and one of the files on disk,
   outside the worktree, because many programs write next to what they open. Links and names that lead out of the copy are
   left out. The copies go away when the review closes. After a crash, they go away with the first
@@ -158,6 +162,9 @@ Blender, Godot and a browser can show how a file looks, before and now. `renderi
   runs none and the browser gets no network, but a file can still attack the program that opens it. Someone can also commit with the email of the user.
 - **A program can get an empty folder**, `{emptyFolder}`, for what it saves. It is emptied each time, so the old and the new
   version don't see each other's saves, and those of the user stay as they are.
+- **A program that opens a window never takes the keyboard**, when its settings say so with `opensWindow`. `out_of_sight` in
+  `platform/` changes the command for it. On Windows the program then runs on a desktop that is never on screen. Rust can't
+  start a program there, so Offleash starts itself in between. On Linux the window still opens as always.
 - One picture is made at a time, only for what is on screen. What came from git is made once.
 
 ## Pages of web apps
@@ -180,8 +187,12 @@ that the user uses, and `app_list.rs` how the apps are set up.
   settings file is not: a mistake in that shows when the app starts.
 - **A test of a setup needs the same yes as the pages.** `web_apps.rs` asks `trust.rs` for each of them, and the window only shows
   the question.
+- The server gets the same port when it starts again, so open pages still find it. New code only restarts it when the user asks
+  (`may_restart`), and only for files that are not in `noRestartAfterChange`.
+- Everything an app says goes to an agent between `<from_app>`, in one place (`page_requests/answers.rs`), so it never looks like
+  our own words.
 - A change in the start command, the environment or the built folders starts the app again, and the environment also counts for
-  installing and building. Open pages stop with their server, because their browser only knows that one.
+  installing and building. When the port is taken, open pages stop with their server, because their browser only knows that one.
 - Values of the environment are taken out where a log or an error is read (`WebApp::hide_values`), with the app it belongs to, and
   once more from everything an agent gets (`page_requests/answers.rs`).
 - When a page doesn't open, the browser itself gets an easy question. Without an answer, the next browser is used. With one,
@@ -219,6 +230,29 @@ that the user uses, and `app_list.rs` how the apps are set up.
   the environment are taken out of everything it gets (`WebApp::hide_values`).
 - The copies of an app are in `web` in the data folder and stay there, because installing its packages takes long. Its servers
   stop with the review. `Family` in `platform/` stops a program with everything it started.
+
+## Programs the user can use
+
+`live_programs.rs` runs any other program, such as a game, in more than one version at once.
+
+- **It knows no kind of program.** What is different for each kind is a script in `renderers/` and how it is started. A test
+  keeps it so.
+- **Everything goes in steps.** Offleash sends all versions what the user did, and each goes on a little and answers with a
+  picture. So they show the same moment, also when one is slower.
+- The script talks over a port on this PC, and has to send a secret that only it was given. A game can't use the pipes of a
+  browser. Both systems have ports, so this part is the same on Windows and Linux.
+- **A renderer can also be used live**, with `live` in its settings: how to start it, and which files to add to the copy.
+  `rendering/live.rs` opens both versions of a file with it, each in its own copy, after the same yes as for a picture. When one
+  version stops, the other goes on.
+- "Start again" keeps the copies (`Copies` in `rendering/live.rs`), and only builds a version when its files or the program are
+  others. What was added to a copy is taken out first, or it would be in there twice.
+- `live_file.rs` in the window shows both, and `live_file/input.rs` passes on the mouse and the keys to both. Keys that mean
+  something in Offleash go to the program while it has the focus.
+- Both stand still while nobody sees them, such as when another tab is open.
+- `finish_last_work` in `background.rs` waits when Offleash closes, so the programs are stopped and their copies deleted.
+- `godot_live.gd` is the script for Godot. It is added to the copy of a game with `godot_live.cfg`, and the game stays as it is.
+
+`cargo run -p offleash-core --release --example live_trial -- <godot program> <copy of a game> <another copy>` plays one.
 
 ## Comments and AI tools
 

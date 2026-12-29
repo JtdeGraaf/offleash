@@ -2,17 +2,16 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, IntoElement,
     ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, rems,
 };
 use offleash_core::settings::WebApp;
 use offleash_core::web_apps::FoundBrowser;
-use offleash_core::web_apps::setup::{SetupProblem, WrittenApp};
+use offleash_core::web_apps::setup::{Mistake, SetupField, SetupProblem, WrittenApp};
 use rust_i18n::t;
 
 use crate::browser_choice::show_browser_choice;
@@ -21,96 +20,132 @@ use crate::web_pages::app_list::{AfterSaving, WebAppList};
 const LABEL_WIDTH_REMS: f32 = 13.;
 const MOST_VALUES_IN_SIGHT: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Repository,
-    Folder,
-    Install,
-    InstallWhenChanged,
-    Build,
-    BuildWhenChanged,
-    BuiltFolders,
-    Start,
-    Address,
-    Pages,
+/// In the order of the form, except the environment, which has more than one line.
+const FIELDS: [SetupField; 10] = [
+    SetupField::Repository,
+    SetupField::Install,
+    SetupField::Start,
+    SetupField::Address,
+    SetupField::Pages,
+    SetupField::Folder,
+    SetupField::InstallWhenChanged,
+    SetupField::Build,
+    SetupField::BuildWhenChanged,
+    SetupField::BuiltFolders,
+];
+
+/// Most apps run without them, so they are out of sight at first.
+fn is_extra(field: SetupField) -> bool {
+    match field {
+        SetupField::Repository
+        | SetupField::Install
+        | SetupField::Start
+        | SetupField::Address
+        | SetupField::Pages => false,
+        SetupField::Folder
+        | SetupField::InstallWhenChanged
+        | SetupField::Build
+        | SetupField::BuildWhenChanged
+        | SetupField::BuiltFolders
+        | SetupField::Environment => true,
+    }
 }
 
-impl Field {
-    /// In the order of the form.
-    const ALL: [Self; 10] = [
-        Self::Repository,
-        Self::Folder,
-        Self::Install,
-        Self::InstallWhenChanged,
-        Self::Build,
-        Self::BuildWhenChanged,
-        Self::BuiltFolders,
-        Self::Start,
-        Self::Address,
-        Self::Pages,
-    ];
+fn is_needed(field: SetupField) -> bool {
+    use SetupField::{Address, Repository, Start};
+    matches!(field, Repository | Start | Address)
+}
 
-    fn id(self) -> &'static str {
-        match self {
-            Self::Repository => "app repository",
-            Self::Folder => "app folder",
-            Self::Install => "app install",
-            Self::InstallWhenChanged => "app install when",
-            Self::Build => "app build",
-            Self::BuildWhenChanged => "app build when",
-            Self::BuiltFolders => "app built folders",
-            Self::Start => "app start",
-            Self::Address => "app address",
-            Self::Pages => "app pages",
-        }
-    }
+fn is_command(field: SetupField) -> bool {
+    use SetupField::{Build, Install, Start};
+    matches!(field, Install | Build | Start)
+}
 
-    fn name(self) -> String {
-        match self {
-            Self::Repository => t!("web_apps.repository"),
-            Self::Folder => t!("web_apps.folder"),
-            Self::Install => t!("web_apps.install"),
-            Self::InstallWhenChanged => t!("web_apps.install_when"),
-            Self::Build => t!("web_apps.build"),
-            Self::BuildWhenChanged => t!("web_apps.build_when"),
-            Self::BuiltFolders => t!("web_apps.built_folders"),
-            Self::Start => t!("web_apps.start"),
-            Self::Address => t!("web_apps.address"),
-            Self::Pages => t!("web_apps.pages"),
-        }
-        .to_string()
-    }
-
+struct FieldTexts {
+    name: String,
     /// Shown while it is empty.
-    fn example(self) -> String {
-        match self {
-            Self::Repository => t!("web_apps.repository_example"),
-            Self::Folder => t!("web_apps.folder_example"),
-            Self::Install => t!("web_apps.install_example"),
-            Self::InstallWhenChanged => t!("web_apps.install_when_example"),
-            Self::Build => t!("web_apps.build_example"),
-            Self::BuildWhenChanged => t!("web_apps.build_when_example"),
-            Self::BuiltFolders => t!("web_apps.built_folders_example"),
-            Self::Start => t!("web_apps.start_example"),
-            Self::Address => t!("web_apps.address_example"),
-            Self::Pages => t!("web_apps.pages_example"),
-        }
-        .to_string()
-    }
+    example: String,
+    hint: String,
+}
 
-    fn of(self, app: &mut WrittenApp) -> &mut String {
-        match self {
-            Self::Repository => &mut app.repository,
-            Self::Folder => &mut app.folder,
-            Self::Install => &mut app.install,
-            Self::InstallWhenChanged => &mut app.install_when_changed,
-            Self::Build => &mut app.build,
-            Self::BuildWhenChanged => &mut app.build_when_changed,
-            Self::BuiltFolders => &mut app.built_folders,
-            Self::Start => &mut app.start,
-            Self::Address => &mut app.address,
-            Self::Pages => &mut app.pages,
-        }
+fn texts_of(field: SetupField) -> FieldTexts {
+    let (name, example, hint) = match field {
+        SetupField::Repository => (
+            t!("web_apps.repository"),
+            t!("web_apps.repository_example"),
+            t!("web_apps.repository_hint"),
+        ),
+        SetupField::Folder => (
+            t!("web_apps.folder"),
+            t!("web_apps.folder_example"),
+            t!("web_apps.folder_hint"),
+        ),
+        SetupField::Install => (
+            t!("web_apps.install"),
+            t!("web_apps.install_example"),
+            t!("web_apps.install_hint"),
+        ),
+        SetupField::InstallWhenChanged => (
+            t!("web_apps.install_when"),
+            t!("web_apps.install_when_example"),
+            t!("web_apps.install_when_hint"),
+        ),
+        SetupField::Build => (
+            t!("web_apps.build"),
+            t!("web_apps.build_example"),
+            t!("web_apps.build_hint"),
+        ),
+        SetupField::BuildWhenChanged => (
+            t!("web_apps.build_when"),
+            t!("web_apps.build_when_example"),
+            t!("web_apps.build_when_hint"),
+        ),
+        SetupField::BuiltFolders => (
+            t!("web_apps.built_folders"),
+            t!("web_apps.built_folders_example"),
+            t!("web_apps.built_folders_hint"),
+        ),
+        SetupField::Start => (
+            t!("web_apps.start"),
+            t!("web_apps.start_example"),
+            t!("web_apps.start_hint"),
+        ),
+        SetupField::Environment => (
+            t!("web_apps.environment"),
+            t!("web_apps.environment_example"),
+            t!("web_apps.environment_hint"),
+        ),
+        SetupField::Address => (
+            t!("web_apps.address"),
+            t!("web_apps.address_example"),
+            t!("web_apps.address_hint"),
+        ),
+        SetupField::Pages => (
+            t!("web_apps.pages"),
+            t!("web_apps.pages_example"),
+            t!("web_apps.pages_hint"),
+        ),
+    };
+    FieldTexts {
+        name: name.to_string(),
+        example: example.to_string(),
+        hint: hint.to_string(),
+    }
+}
+
+fn text_of(field: SetupField, app: &mut WrittenApp) -> &mut String {
+    match field {
+        SetupField::Repository => &mut app.repository,
+        SetupField::Folder => &mut app.folder,
+        SetupField::Install => &mut app.install,
+        SetupField::InstallWhenChanged => &mut app.install_when_changed,
+        SetupField::Build => &mut app.build,
+        SetupField::BuildWhenChanged => &mut app.build_when_changed,
+        SetupField::BuiltFolders => &mut app.built_folders,
+        SetupField::Start => &mut app.start,
+        SetupField::Environment => &mut app.environment,
+        SetupField::Address => &mut app.address,
+        SetupField::Pages => &mut app.pages,
     }
 }
 
@@ -119,11 +154,14 @@ pub(super) struct AppForm {
     pub(super) replaced: Option<(PathBuf, String)>,
     /// What an agent filled in. Null when the user does it.
     pub(super) proposal: Option<WebApp>,
-    fields: Vec<(Field, Entity<InputState>)>,
+    fields: Vec<(SetupField, Entity<InputState>)>,
     environment: Entity<TextareaState>,
     /// As the settings write it. Empty for the same as the others.
     browser: String,
+    /// What is not about one field.
     problem: Option<SharedString>,
+    mistakes: Vec<Mistake>,
+    shows_extra: bool,
     /// Before the user changed anything.
     first: WrittenApp,
     has_tried_to_cancel: bool,
@@ -137,22 +175,27 @@ impl AppForm {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let fields = Field::ALL.map(|field| {
-            let value = std::mem::take(field.of(&mut written));
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(field.example()));
+        let mut extra = FIELDS.into_iter().chain([SetupField::Environment]);
+        // Who filled one in has to see it.
+        let shows_extra = !written.browser.is_empty()
+            || extra.any(|field| is_extra(field) && !text_of(field, &mut written).is_empty());
+        let fields = FIELDS.map(|field| {
+            let value = std::mem::take(text_of(field, &mut written));
+            let example = texts_of(field).example;
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             input.update(cx, |input, cx| input.set_value(value, window, cx));
             (field, input)
         });
         let environment = cx.new(|cx| {
             let input = TextareaState::new(window, cx).auto_grow(2, MOST_VALUES_IN_SIGHT);
-            input.placeholder(t!("web_apps.environment_example").to_string())
+            input.placeholder(texts_of(SetupField::Environment).example)
         });
         environment.update(cx, |input, cx| {
             input.insert(written.environment, window, cx);
         });
         let empty = fields
             .iter()
-            .find(|(_, input)| input.read(cx).value().is_empty());
+            .find(|(field, input)| !is_extra(*field) && input.read(cx).value().is_empty());
         if let Some((_, input)) = empty.or(fields.first()) {
             input.focus_handle(cx).focus(window, cx);
         }
@@ -163,6 +206,8 @@ impl AppForm {
             environment,
             browser: written.browser,
             problem: None,
+            mistakes: Vec::new(),
+            shows_extra,
             first: WrittenApp::default(),
             has_tried_to_cancel: false,
         };
@@ -178,7 +223,7 @@ impl AppForm {
             ..Default::default()
         };
         for (field, input) in &self.fields {
-            *field.of(&mut written) = input.read(cx).value().to_string();
+            *text_of(*field, &mut written) = input.read(cx).value().to_string();
         }
         written
     }
@@ -203,43 +248,100 @@ impl AppForm {
 
     pub(super) fn tell(&mut self, problem: SharedString) {
         self.problem = Some(problem);
+        self.mistakes.clear();
+    }
+
+    pub(super) fn tell_mistakes(&mut self, mistakes: Vec<Mistake>) {
+        self.problem = None;
+        self.shows_extra |= mistakes.iter().any(|mistake| is_extra(mistake.field));
+        self.mistakes = mistakes;
     }
 
     pub(super) fn show(&self, browsers: &[FoundBrowser], cx: &Context<WebAppList>) -> Div {
-        let code = cx.theme().mono_font_family.clone();
-        let rows = self.fields.iter().map(|(field, input)| {
-            let shown = Input::new(input)
-                .id(field.id())
-                .small()
-                .aria_label(field.name());
-            let shown = div().flex_1().min_w_0().child(shown);
-            let shown = match field {
-                Field::Install | Field::Build | Field::Start => shown.font_family(code.clone()),
-                _ => shown,
-            };
-            let choose = (*field == Field::Repository).then(|| {
-                Button::new("choose app repository")
-                    .outline()
-                    .small()
-                    .label(t!("web_apps.choose_folder").to_string())
-                    .on_click(cx.listener(|list, _, window, cx| {
-                        list.choose_repository(window, cx);
-                    }))
-            });
-            let shown = div().flex().gap_2().child(shown).children(choose);
-            show_row(field.name(), shown.into_any_element(), cx)
+        let theme = cx.theme();
+        let fields = |extra: bool| {
+            let fields = self.fields.iter();
+            let fields = fields.filter(move |(field, _)| is_extra(*field) == extra);
+            fields.map(|(field, input)| self.show_field(*field, input, cx))
+        };
+        let shows_extra = self.shows_extra;
+        let extra = shows_extra.then(|| {
+            let values = Textarea::new(&self.environment).aria_label(t!("web_apps.environment"));
+            let code = theme.mono_font_family.clone();
+            let values = div().font_family(code).child(values);
+            let values = self.show_row(SetupField::Environment, values.into_any_element(), cx);
+            let all = div().flex().flex_col().gap_3().child(values);
+            all.children(fields(true))
+                .children(self.show_browsers(browsers, cx))
         });
-        let (before, after): (Vec<_>, Vec<_>) = rows
-            .zip(Field::ALL)
-            .partition(|(_, field)| *field != Field::Address && *field != Field::Pages);
-        let values = Textarea::new(&self.environment).aria_label(t!("web_apps.environment"));
-        let values = div().font_family(code).child(values);
-        let values = show_row(
-            t!("web_apps.environment").to_string(),
-            values.into_any_element(),
-            cx,
-        );
-        let browser = (browsers.len() > 1).then(|| {
+        let more = Button::new("more app fields")
+            .ghost()
+            .small()
+            .icon(if shows_extra {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .label(t!("web_apps.more").to_string())
+            .on_click(cx.listener(move |list: &mut WebAppList, _, _, cx| {
+                if let Some(form) = &mut list.form {
+                    form.shows_extra = !shows_extra;
+                    cx.notify();
+                }
+            }));
+        let problem = self.problem.clone();
+        let problem = problem.or_else(|| {
+            let has_mistakes = !self.mistakes.is_empty();
+            has_mistakes.then(|| t!("web_apps.mistakes").to_string().into())
+        });
+        let problem = problem.map(|text| div().text_color(theme.danger).child(text));
+        let hint = div().whitespace_normal();
+        let hint = hint.child(t!("web_apps.form_hint").to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(hint.text_color(theme.muted_foreground))
+            .children(fields(false))
+            .child(div().flex().child(more))
+            .children(extra)
+            .children(problem)
+            .child(self.show_ways_out(cx))
+    }
+
+    fn show_field(
+        &self,
+        field: SetupField,
+        input: &Entity<InputState>,
+        cx: &Context<WebAppList>,
+    ) -> Div {
+        let name = texts_of(field).name;
+        let shown = Input::new(input)
+            .id(SharedString::from(format!("app {field:?}")))
+            .small()
+            .aria_label(name);
+        let shown = div().flex_1().min_w_0().child(shown);
+        let shown = if is_command(field) {
+            shown.font_family(cx.theme().mono_font_family.clone())
+        } else {
+            shown
+        };
+        let choose = (field == SetupField::Repository).then(|| {
+            Button::new("choose app repository")
+                .outline()
+                .small()
+                .label(t!("web_apps.choose_folder").to_string())
+                .on_click(cx.listener(|list, _, window, cx| {
+                    list.choose_repository(window, cx);
+                }))
+        });
+        let shown = div().flex().gap_2().child(shown).children(choose);
+        self.show_row(field, shown.into_any_element(), cx)
+    }
+
+    /// Null when there is nothing to choose.
+    fn show_browsers(&self, browsers: &[FoundBrowser], cx: &Context<WebAppList>) -> Option<Div> {
+        (browsers.len() > 1).then(|| {
             let any = t!("web_apps.any_browser").to_string();
             let choose = cx.listener(|list: &mut WebAppList, browser: &String, _, cx| {
                 if let Some(form) = &mut list.form {
@@ -249,23 +351,31 @@ impl AppForm {
             });
             let choice = show_browser_choice("app ", browsers, &self.browser, any, choose);
             let name = t!("web_apps.browser").to_string();
-            show_row(name, choice.into_any_element(), cx)
-        });
-        let problem = self.problem.clone();
-        let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
-        let hint = div().whitespace_normal();
-        let hint = hint.child(t!("web_apps.form_hint").to_string());
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(hint.text_color(cx.theme().muted_foreground))
-            .children(before.into_iter().map(|(row, _)| row))
-            .child(values)
-            .children(after.into_iter().map(|(row, _)| row))
-            .children(browser)
-            .children(problem)
-            .child(self.show_ways_out(cx))
+            show_named(name, div().child(choice), cx)
+        })
+    }
+
+    /// With what it is for, and what is wrong with it.
+    fn show_row(&self, field: SetupField, input: AnyElement, cx: &App) -> Div {
+        let theme = cx.theme();
+        let FieldTexts { name, hint, .. } = texts_of(field);
+        let name = if is_needed(field) {
+            t!("web_apps.needed", name = name).to_string()
+        } else {
+            name
+        };
+        let mut mistakes = self.mistakes.iter();
+        let mistake = mistakes.find(|mistake| mistake.field == field);
+        let below = mistake.map_or_else(
+            || div().text_color(theme.muted_foreground).child(hint),
+            |mistake| {
+                let text = tell_setup_problem(&mistake.problem);
+                div().text_color(theme.danger).child(text)
+            },
+        );
+        let below = below.text_xs().whitespace_normal();
+        let row = div().flex().flex_col().gap_1().child(input).child(below);
+        show_named(name, row, cx)
     }
 
     fn show_ways_out(&self, cx: &Context<WebAppList>) -> Div {
@@ -300,14 +410,14 @@ impl AppForm {
     }
 }
 
-fn show_row(name: String, field: AnyElement, cx: &App) -> Div {
+fn show_named(name: String, field: Div, cx: &App) -> Div {
     let name = div()
         .w(rems(LABEL_WIDTH_REMS))
         .flex_none()
         .pt_1()
         .text_color(cx.theme().muted_foreground)
         .child(name);
-    let field = div().flex_1().min_w_0().child(field);
+    let field = field.flex_1().min_w_0();
     div().flex().gap_3().child(name).child(field)
 }
 
@@ -327,7 +437,10 @@ impl WebAppList {
                 };
                 match chosen {
                     Ok(Ok(Some(folders))) => {
-                        let field = form.fields.iter().find(|one| one.0 == Field::Repository);
+                        let field = form
+                            .fields
+                            .iter()
+                            .find(|one| one.0 == SetupField::Repository);
                         if let (Some((_, field)), Some(folder)) = (field, folders.first()) {
                             let folder = folder.display().to_string();
                             field.update(cx, |field, cx| field.set_value(folder, window, cx));
@@ -350,6 +463,9 @@ impl WebAppList {
 pub(super) fn tell_setup_problem(problem: &SetupProblem) -> String {
     match problem {
         SetupProblem::NoRepository(folder) => t!("web_apps.no_repository", folder = folder),
+        SetupProblem::NotInGit(folder) => t!("web_apps.not_in_git", folder = folder),
+        SetupProblem::LeadsOut(path) => t!("web_apps.leads_out", path = path),
+        SetupProblem::NoName(path) => t!("web_apps.no_name", path = path),
         SetupProblem::NoStart => t!("web_apps.no_start"),
         SetupProblem::NoPort => t!("web_apps.no_port"),
         SetupProblem::NoAddress => t!("web_apps.no_address"),

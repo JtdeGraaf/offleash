@@ -1,5 +1,6 @@
 //! What the user points at in a page: a button, a list to choose from, or selected text.
 
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -7,8 +8,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::spot::Spot;
 use crate::web_apps::connection::lock;
-use crate::web_apps::live::{Input, LivePage, Spot, TIME_BETWEEN_TRIES};
+use crate::web_apps::keys::Key;
+use crate::web_apps::live::{Input, LivePage, TIME_BETWEEN_TRIES};
 
 const FUNCTIONS: &str = include_str!("page.js");
 
@@ -118,6 +121,7 @@ impl LivePage {
     pub fn press(&self, spot: Spot, clicks: usize) -> Option<Pointed> {
         let pointed: Option<Pointed> = self.call("pointAt", &[json!(spot.x), json!(spot.y)]);
         let has_choices = pointed.as_ref().is_some_and(|one| one.choices.is_some());
+        self.lose(false);
         if !has_choices {
             self.send(&Input::Press(spot, clicks));
         }
@@ -140,16 +144,11 @@ impl LivePage {
     pub fn follow(&self, gesture: Gesture, target: Option<&Target>) -> Option<Spot> {
         match gesture {
             Gesture::Press(clicks) => {
-                let target = target?;
-                let spot = self.search(target)?;
-                // Some lists only open under a mouse that came there.
-                self.send(&Input::Move(spot, false));
-                self.send(&Input::Press(spot, clicks));
-                *lock(&self.pressed) = Some(Box::new(Pressed {
-                    target: target.clone(),
-                    start: spot,
-                    last: spot,
-                }));
+                self.let_go();
+                let found = target.and_then(|target| Some((target, self.search(target)?)));
+                self.lose(found.is_none());
+                let (target, spot) = found?;
+                self.press_on(target, spot, clicks);
                 Some(spot)
             }
             // What was pressed always has to be let go, and what was not never.
@@ -175,18 +174,51 @@ impl LivePage {
                 Some(spot)
             }
             Gesture::Scroll(right, down) => {
-                let spot = self.find(target?, false)?;
+                let spot = self.call("scrollSpotOf", &[json!(target?)])?;
                 self.send(&Input::Scroll(spot, right, down));
                 Some(spot)
             }
         }
     }
 
+    pub(super) fn press_on(&self, target: &Target, spot: Spot, clicks: usize) {
+        self.let_go();
+        // Some lists only open under a mouse that came there.
+        self.send(&Input::Move(spot, false));
+        self.send(&Input::Press(spot, clicks));
+        *lock(&self.pressed) = Some(Box::new(Pressed {
+            target: target.clone(),
+            start: spot,
+            last: spot,
+        }));
+    }
+
+    /// The button can still be down when the other version never told that it went up.
+    fn let_go(&self) {
+        let pressed = lock(&self.pressed).take();
+        if let Some(pressed) = pressed {
+            self.send(&Input::Release(pressed.last, 1));
+        }
+    }
+
+    /// Whether the last click of the other version was not done here.
+    pub fn lose(&self, is_lost: bool) {
+        self.is_lost.store(is_lost, Ordering::Relaxed);
+    }
+
+    /// Does what the user did in the other version. What they type is only for what they clicked.
+    pub fn follow_input(&self, input: &Input) {
+        let is_typing = matches!(input, Input::Text(_) | Input::Key(_));
+        if !(is_typing && self.is_lost.load(Ordering::Relaxed)) {
+            self.send(input);
+        }
+    }
+
     /// Something that moves along with the mouse, such as the knob of a slider, is still where it was in this version.
     fn drag_to(&self, pressed: &Pressed, target: Option<&Target>) -> Spot {
-        // What opened under a mouse that didn't move is not what the user pointed at.
+        // What opened under a mouse that didn't move is not what the user pointed at. It can also be back where it was.
         if target.is_some_and(|target| target.at() == pressed.target.at()) {
-            return pressed.last;
+            return pressed.start;
         }
         let other = target.filter(|one| !one.is_dragged_from(&pressed.target));
         let found = other.and_then(|target| self.find(target, false));
@@ -223,6 +255,15 @@ impl LivePage {
     /// Empty when nothing is selected. A password stays in the page.
     pub fn selected_text(&self) -> String {
         self.call("selectedText", &[]).unwrap_or_default()
+    }
+
+    /// Gives back the text that was selected, and takes it out of the page. Empty when nothing was.
+    pub fn cut(&self) -> String {
+        let text = self.selected_text();
+        if !text.is_empty() {
+            self.send(&Input::Key(Key::new("delete")));
+        }
+        text
     }
 
     /// Null when the page has no answer, such as while it is loading.

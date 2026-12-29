@@ -74,10 +74,9 @@ impl Copy {
         &self.folder
     }
 
-    /// Is another one when one of these files is. Empty stands for all files.
-    pub fn mark_of(&self, wanted: &GlobSet) -> String {
+    /// Is another one when one of these files is.
+    pub fn mark_of(&self, is_wanted: impl Fn(&str) -> bool) -> String {
         let files = self.files.iter();
-        let is_wanted = |path: &str| wanted.is_empty() || wanted.is_match(path);
         let mut files: Vec<_> = files.filter(|(path, _)| is_wanted(path)).collect();
         files.sort_by_key(|(path, _)| *path);
         let mut hash = Sha256::new();
@@ -197,6 +196,35 @@ fn list_files(
     Ok(files.collect())
 }
 
+/// The path from the top of a copy, for one that starts in this folder of it. Null when it leads out of the copy.
+pub fn find_inside(folder: &str, path: &str) -> Option<PathBuf> {
+    let mut found = PathBuf::new();
+    for part in Path::new(folder)
+        .components()
+        .chain(Path::new(path).components())
+    {
+        match part {
+            Component::Normal(name) => found.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if found.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// Whether there is a folder with this name somewhere. It is not looked for in folders with a name from `skipped`.
+pub fn has_folder(folder: &Path, name: &str, skipped: &[String]) -> bool {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let folders = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    let mut names = folders.map(|entry| entry.file_name());
+    names.any(|inside| {
+        inside == name
+            || !skipped.iter().any(|skipped| inside == skipped.as_str())
+                && has_folder(&folder.join(&inside), name, skipped)
+    })
+}
+
 /// A commit made by hand can have names that lead to another folder, such as `..\..\file` on Windows.
 fn stays_inside(path: &str) -> bool {
     let mut parts = Path::new(path).components();
@@ -213,6 +241,19 @@ mod tests {
         assert!(!stays_inside("../car.glb"));
         assert!(!stays_inside("models/../../car.glb"));
         assert!(!stays_inside("/car.glb"));
+    }
+
+    #[test]
+    fn a_path_can_go_up_but_not_out_of_the_copy() {
+        let inside = |folder, path| find_inside(folder, path).map(|path| path.with_extension(""));
+
+        assert_eq!(
+            inside("packages/web", "../../yarn.lock"),
+            Some("yarn".into())
+        );
+        assert_eq!(inside("", "web/./shop"), Some("web/shop".into()));
+        assert_eq!(inside("packages/web", "../../../yarn.lock"), None);
+        assert_eq!(inside("", "/web"), None);
     }
 
     #[cfg(windows)]

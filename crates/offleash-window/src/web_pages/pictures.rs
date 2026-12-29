@@ -3,27 +3,25 @@
 use std::mem::replace;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     App, AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, rems,
 };
 use offleash_core::running::RunningError;
-use offleash_core::running::progress::Step;
+use offleash_core::running::progress::{Sides, Step};
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
 use offleash_core::web_apps::setup::write_command;
-use offleash_core::web_apps::{PageProblem, PagesAnswer, RenderedPage, Sides};
+use offleash_core::web_apps::{PageProblem, PagesAnswer, RenderedPage};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
+use crate::following::Following;
 use crate::other_programs::show_choices;
 use crate::side_by_side::Pictures;
 use crate::web_pages::WebPages;
-use crate::web_pages::asked_app::AskedApp;
-use crate::web_pages::following::Following;
+use crate::web_pages::asked_app::{AskedApp, follow_app};
 
 /// Longer lines are hard to follow.
 const WIDEST_REMS: f32 = 75.;
@@ -113,17 +111,7 @@ impl WebPages {
     pub(super) fn show_page_list(&self, cx: &Context<Self>) -> Div {
         let page = div().flex().flex_col().gap_4().w_full();
         if let Some(list) = &self.setting_up {
-            let back = self.app.is_some().then(|| {
-                let back = Button::new("close setup").ghost().small();
-                let back = back.icon(IconName::ChevronLeft);
-                let back = back.label(t!("pages.title").to_string());
-                let back = back.on_click(cx.listener(|pages, _, _, cx| {
-                    pages.leave_setup(cx);
-                    cx.notify();
-                }));
-                div().flex().px_4().pt_2().child(back)
-            });
-            return page.children(back).child(list.clone());
+            return page.child(list.clone());
         }
         let Some(app) = &self.app else {
             return page;
@@ -285,7 +273,7 @@ impl WebPages {
         let most_lines = asked.settings.web.shown_log_lines;
         self.following = Some(cx.new(|cx| {
             let working = asked.working.clone();
-            Following::new(working, &asked.app, last, most_lines, cx)
+            follow_app(working, &asked.app, last, most_lines, cx)
         }));
     }
 

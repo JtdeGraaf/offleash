@@ -73,6 +73,10 @@ pub(crate) fn start_with_pipes(
     Ok((first, family, reader, writer))
 }
 
+pub(crate) fn add_arguments(command: &mut Command, arguments: impl Iterator<Item = String>) {
+    command.args(arguments);
+}
+
 /// How the file of a program can be called.
 pub(crate) fn file_names(program: &str) -> Vec<String> {
     vec![program.to_owned()]
@@ -135,6 +139,16 @@ fn check_screen_in(read: impl Fn(&str) -> Option<OsString>) -> io::Result<()> {
 /// Linux finds the icon with it, in `offleash.desktop`.
 pub fn app_id(_: &Path) -> String {
     "offleash".to_owned()
+}
+
+/// Linux has no place for a window that is never on screen, so it opens as always.
+pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
+    Ok(command)
+}
+
+/// None is needed here.
+pub fn run_own_command(_: &str) -> Option<io::Result<u32>> {
+    None
 }
 
 /// Starts a program that outlives this one, and doesn't hold on to its input and output.

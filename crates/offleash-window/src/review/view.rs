@@ -73,6 +73,7 @@ enum LinkIn {
 
 pub fn bind_keys(cx: &mut App) {
     crate::web_pages::bind_keys(cx);
+    crate::live_file::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("alt-left", GoBack, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(KEY_CONTEXT)),
@@ -180,12 +181,11 @@ impl LoadedReview {
                 review.close_search(cx);
                 return;
             }
-            if review.close_large(cx) {
-                return;
-            }
-            // Escape is for the comment first.
+            // Escape is for the comment first. It can be about the picture that is large.
             if review.comments.read(cx).is_typing(window, cx) {
                 cx.propagate();
+            } else if review.close_large(cx) {
+                // One thing at a time.
             } else if review.peek.is_some() {
                 review.close_opened(cx);
             } else if review.search.is_some() {
@@ -250,6 +250,10 @@ impl LoadedReview {
             // Without changes there is no start page.
             return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
         };
+        // It would be under what the user tries.
+        if self.is_trying() {
+            return true;
+        }
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
             let mut files = diff.files().iter();
@@ -573,6 +577,7 @@ impl LoadedReview {
 
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let page = match live.shown_diff() {
+            _ if self.is_trying() => div().into_any_element(),
             _ if live.changes.files().is_empty() => show_message(
                 t!("review.empty", base = live.source.base)
                     .to_string()
