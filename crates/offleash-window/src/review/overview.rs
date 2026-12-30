@@ -12,6 +12,7 @@ use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
+use crate::notes::ReviewNotes;
 use crate::review::groups::EasyToMiss;
 use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
@@ -79,6 +80,7 @@ impl LoadedReview {
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
+                    .children(ReviewNotes::show_check(&self.notes, cx))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
                     .children(easy_to_miss)

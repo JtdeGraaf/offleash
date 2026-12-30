@@ -67,7 +67,7 @@ impl ShownAbout {
     }
 
     /// Where it is between the code. Null when it is about everything or a page.
-    pub(super) fn annotation(
+    pub fn annotation(
         &self,
         id: ElementId,
         place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,

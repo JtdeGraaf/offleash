@@ -3,6 +3,7 @@ mod line;
 mod places;
 mod saved_in;
 
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -15,7 +16,8 @@ use gpui_kit::{
     RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use offleash_core::comments::{
-    About, AnswerOrder, Comment, CommentCounts, CommentError, PagePlace, Side, find_next_answer,
+    About, AnswerOrder, Comment, CommentCounts, CommentError, CommentPlace, PagePlace, Side,
+    find_next_answer,
 };
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
@@ -61,8 +63,13 @@ pub struct Comments {
     /// The changes as they are now, to find the lines in.
     files: Vec<DiffFile>,
     problem: Option<SharedString>,
+    /// Null when nobody can remember them.
+    remember: Option<Remember>,
     _refreshing: Task<()>,
 }
+
+/// Gets the number of a comment that the user wants to say only once.
+type Remember = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 struct SavedComment {
     comment: Comment,
@@ -155,8 +162,14 @@ impl Comments {
             draft: None,
             files,
             problem: None,
+            remember: None,
             _refreshing: refreshing,
         }
+    }
+
+    /// Puts a button for it on every comment about code.
+    pub fn offer_to_remember(&mut self, remember: impl Fn(i64, &mut Window, &mut App) + 'static) {
+        self.remember = Some(Rc::new(remember));
     }
 
     /// Whether there is text that isn't saved yet.
@@ -642,6 +655,37 @@ impl Comments {
         );
     }
 
+    /// For a line that the user did not click on. `finish` gets the number of the comment.
+    pub fn send_on_line(
+        &self,
+        place: CommentPlace,
+        text: String,
+        finish: impl FnOnce(i64, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let starts_work = self.pull_request.is_none() && !self.has_agent_work();
+        self.change_saved(
+            move |saved_in| saved_in.add(&About::Lines(place), &text, false),
+            move |_, saved, cx| {
+                tell_sent(saved.is_some() && starts_work, cx);
+                if let Some(id) = saved {
+                    finish(id, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Closes what the user asked with a button, whether an agent did it or not.
+    pub fn take_back(&self, request: &str, cx: &mut Context<Self>) {
+        let mut here = self.history.iter().filter(|one| self.code.has(one));
+        let open = here.find(|one| one.text == request && !one.is_closed);
+        if let Some(id) = open.map(|one| one.id) {
+            let close = move |saved_in: &mut SavedIn| saved_in.store.close(id);
+            self.change_saved(close, |_, _, _| {}, cx);
+        }
+    }
+
     /// Closes what the user asked with a button, once it is done. Its text is for the agent.
     pub fn close_done(&self, request: &str, cx: &mut Context<Self>) {
         let done = |one: &&Comment| {
@@ -666,7 +710,7 @@ impl Comments {
         let starts_work = has_new && !self.has_agent_work();
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
-            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
+            move |_, saved, cx| tell_sent(saved.is_some() && starts_work, cx),
             cx,
         );
     }
@@ -678,27 +722,28 @@ impl Comments {
         CommentCounts::of(here).waiting > 0
     }
 
-    /// Shows what was saved, or why it wasn't. `finish` hears first whether it was.
-    fn change_saved(
+    /// Shows what was saved, or why it wasn't. `finish` goes first, and gets null when it wasn't.
+    fn change_saved<Saved: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut SavedIn) -> Result<(), CommentError> + Send + 'static,
-        finish: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        change: impl FnOnce(&mut SavedIn) -> Result<Saved, CommentError> + Send + 'static,
+        finish: impl FnOnce(&mut Self, Option<Saved>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let changing = self
             .store
-            .run(move |saved_in| change(saved_in).map(|()| saved_in.read()));
+            .run(move |saved_in| change(saved_in).map(|saved| (saved, saved_in.read())));
         cx.spawn(async move |comments, cx| {
             let changed = changing.await;
-            let _ = comments.update(cx, |comments, cx| {
-                finish(comments, changed.is_ok(), cx);
-                match changed {
-                    Ok(history) => comments.show_history(history, cx),
-                    Err(error) => {
-                        let text = t!("comment.not_saved", reason = error.text()).to_string();
-                        comments.problem = Some(text.into());
-                        cx.notify();
-                    }
+            let _ = comments.update(cx, |comments, cx| match changed {
+                Ok((saved, history)) => {
+                    finish(comments, Some(saved), cx);
+                    comments.show_history(history, cx);
+                }
+                Err(error) => {
+                    finish(comments, None, cx);
+                    let text = t!("comment.not_saved", reason = error.text()).to_string();
+                    comments.problem = Some(text.into());
+                    cx.notify();
                 }
             });
         })
@@ -723,17 +768,17 @@ impl Comments {
         let starts_work = is_sent && !self.has_agent_work();
         self.change_saved(
             move |saved_in| match purpose {
-                Purpose::New => saved_in.add(&about, &text, is_held),
+                Purpose::New => saved_in.add(&about, &text, is_held).map(|_| ()),
                 Purpose::ReplyTo(id) => saved_in.store.reply(id, &text, is_held),
                 // It stays held or sent, as it was.
                 Purpose::Edit { id, .. } => saved_in.store.edit(id, &text),
             },
-            move |comments, is_saved, cx| {
+            move |comments, saved, cx| {
                 match &mut comments.draft {
-                    Some(draft) if !is_saved => draft.is_saving = false,
+                    Some(draft) if saved.is_none() => draft.is_saving = false,
                     _ => comments.draft = None,
                 }
-                tell_sent(is_saved && starts_work, cx);
+                tell_sent(saved.is_some() && starts_work, cx);
             },
             cx,
         );
@@ -746,8 +791,8 @@ impl Comments {
                 CommentChange::Close => saved_in.store.close(id),
                 CommentChange::UndoClose => saved_in.store.undo_close(id),
             },
-            move |comments, is_saved, _| match change {
-                _ if !is_saved => {}
+            move |comments, saved, _| match change {
+                _ if saved.is_none() => {}
                 CommentChange::Close => comments.closed.push(id),
                 CommentChange::UndoClose => comments.closed.retain(|closed| *closed != id),
             },
@@ -815,7 +860,7 @@ impl Comments {
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    show_saved(saved, self.session, cx)
+                    show_saved(saved, self.session, self.remember.as_ref(), cx)
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
@@ -1038,9 +1083,24 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
         .into_any_element()
 }
 
+/// Null when it is not about code.
+fn show_remember(comment: &Comment, remember: &Remember) -> Option<Button> {
+    comment.about.path()?;
+    let (id, remember) = (comment.id, remember.clone());
+    Some(
+        Button::new(("remember-comment", id as usize))
+            .ghost()
+            .small()
+            .label(t!("comment.remember").to_string())
+            .tooltip(t!("comment.remember_reason").to_string())
+            .on_click(move |_, window, cx| remember(id, window, cx)),
+    )
+}
+
 fn show_saved(
     saved: &SavedComment,
     session: Option<SessionStatus>,
+    remember: Option<&Remember>,
     cx: &Context<Comments>,
 ) -> AnyElement {
     let comment = &saved.comment;
@@ -1071,6 +1131,7 @@ fn show_saved(
                 comments.edit(id, window, cx);
             }))
     });
+    let remember = remember.and_then(|remember| show_remember(comment, remember));
     let link = comment.answer.as_deref().and_then(find_link);
     let open = link.map(|link| {
         let link = link.to_owned();
@@ -1109,6 +1170,7 @@ fn show_saved(
                 .gap_2()
                 .child(show_comment_status(comment, session, cx))
                 .children(open)
+                .children(remember)
                 .children(edit)
                 .children(reply)
                 .child(close),

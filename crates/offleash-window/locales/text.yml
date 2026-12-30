@@ -170,6 +170,8 @@ keys:
   clicks:
     en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
+  notes_hint:
+    en: What you asked to change before. Change or delete it there.
   web_apps_hint:
     en: "Set up the apps whose pages you want to see in a review"
   title:
@@ -325,6 +327,10 @@ comment:
     en: Not seen yet. The agent stopped, so ask it to go on.
   session_closed:
     en: Not seen yet. The session is closed, so open it again.
+  remember:
+    en: Remember this
+  remember_reason:
+    en: So you don't have to ask for the same again
   close:
     en: Close
   discard:
@@ -671,6 +677,121 @@ overview:
     en: 1 more line
   hidden_lines:
     en: "%{count} more lines"
+notes:
+  title:
+    en: "Notes"
+  back:
+    en: "Back"
+  nothing:
+    en: "No notes yet. Click \"Remember this\" on a comment, and Offleash looks for the same in later changes."
+  list_hint:
+    en: "What you asked to change before. Agents look for it in their changes, and a review shows what is left."
+  request:
+    en: "Propose a pattern to remember comment %{id}, with the Offleash tool propose_note."
+  agent_asked:
+    en: "Your agent is asked for a pattern that finds such code. You can also write it yourself."
+  write_yourself:
+    en: "Write a pattern that finds such code."
+  proposed:
+    en: "Your agent proposes this pattern. Nothing is remembered until you save it."
+  proposal:
+    en: "A pattern to remember this"
+  same:
+    en: "You have a note that finds this already: %{text}"
+  count_with_same:
+    en: "Count it with that note"
+  change_hint:
+    en: "Change the pattern, so it only finds what you want to change."
+  text:
+    en: "Note"
+  pattern:
+    en: "Pattern"
+  pattern_example:
+    en: "A regular expression for one line, such as new Date\\("
+  files:
+    en: "Files"
+  files_example:
+    en: "Such as *.ts, web/**. Empty for all files"
+  no_text:
+    en: "Say what has to change."
+  misses_comment:
+    en: "This pattern doesn't find the code of your comment."
+  finds_nothing:
+    en: "Finds nothing in the repository now."
+  finds:
+    en: "Lines it finds in the repository now: %{count}"
+  finds_more:
+    en: "Finds more than %{count} lines in the repository now. These are the first ones."
+  for_all:
+    en: "In all my repositories"
+  save:
+    en: "Save note"
+  cancel:
+    en: "Don't remember"
+  stop_changing:
+    en: "Cancel"
+  look:
+    en: "Look at it"
+  not_saved:
+    en: "The note was not saved: %{reason}"
+  not_read:
+    en: "The notes could not be read: %{reason}"
+  found:
+    en: "You asked to change this before:"
+  asked_once:
+    en: "Once, %{age}"
+  asked:
+    en: "%{count} times, last %{age}"
+  see_fix:
+    en: "See that change"
+  hide_fix:
+    en: "Hide that change"
+  does_not_fit:
+    en: "A note doesn't fit here, according to your agent: %{reason}"
+  show:
+    en: "Show"
+  send:
+    en: "Send as comment"
+  send_hint:
+    en: "Asks your agent to change it here too"
+  fine:
+    en: "Fine here"
+  fine_hint:
+    en: "Hides the note for this code"
+  doubted:
+    en: "Is the pattern of the note \"%{text}\" still right? Times you said that code is fine: %{count}"
+  change:
+    en: "Change"
+  keep:
+    en: "Keep it"
+  delete:
+    en: "Delete"
+  surely_delete:
+    en: "Surely delete"
+  not_checked:
+    en: "No agent looked at these notes yet."
+  nothing_matched:
+    en: "Your agent checked your notes. No line matched."
+  matched_one:
+    en: "1 line matched a note: %{parts}"
+  matched:
+    en: "%{count} lines matched a note: %{parts}"
+  fixed:
+    en: "%{count} fixed"
+  not_fitting:
+    en: "%{count} doesn't fit"
+  left:
+    en: "%{count} without an answer"
+  outdated:
+    en: "The code changed after the check."
+  more:
+    en: "%{count} more"
+  all_files:
+    en: "All files"
+  all_repositories:
+    en: "All repositories"
+  fine_count:
+    en: "Times you said fine: %{count}"
 summary:
   title:
     en: Summary
@@ -892,6 +1013,14 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  pattern_empty:
+    en: The pattern is empty.
+  pattern_fits_everything:
+    en: This pattern fits every line.
+  pattern:
+    en: "This pattern can't be read: %{reason}"
+  pattern_files:
+    en: "The files can't be read: %{reason}"
   no_folder:
     en: "The repository has no folder %{folder}"
   cancelled:

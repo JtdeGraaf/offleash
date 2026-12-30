@@ -18,7 +18,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::browser_choice::show_browser_choice;
 use crate::error_text::ErrorText as _;
-use crate::setup::{Setup, WebAppsAsked};
+use crate::setup::{NotesAsked, Setup, WebAppsAsked};
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -209,6 +209,18 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
                 cx.notify();
             });
         });
+    let opening = setup.clone();
+    let notes = Button::new("open notes")
+        .small()
+        .label(t!("notes.title").to_string())
+        .tooltip(t!("settings.notes_hint").to_string())
+        .on_click(move |_, _, cx| {
+            opening.update(cx, |setup, cx| {
+                setup.menu.is_open = false;
+                cx.emit(NotesAsked);
+                cx.notify();
+            });
+        });
     let setup = setup.clone();
     let all = Button::new("open-settings-file")
         .small()
@@ -224,7 +236,7 @@ fn show_menu(setup: &Entity<Setup>, cx: &App) -> impl IntoElement + use<> {
         .children(choices.into_iter().flatten())
         .children(browsers)
         .children(trusted)
-        .child(div().flex().gap_2().child(web_apps).child(all))
+        .child(div().flex().gap_2().child(notes).child(web_apps).child(all))
 }
 
 /// Which one shows the pages of web apps. `chosen` is as in the settings.

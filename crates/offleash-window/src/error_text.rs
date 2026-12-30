@@ -4,6 +4,7 @@ use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::next_review::NextReviewError;
+use offleash_core::notes::{PatternProblem, TryError};
 use offleash_core::pull_requests::PullRequestError;
 use offleash_core::rendering::RenderingError;
 use offleash_core::running::RunningError;
@@ -112,6 +113,27 @@ impl ErrorText for CommentError {
                 t!("error.comment_not_found", id = id).to_string()
             }
             Self::AlreadySeen(_) => t!("error.comment_already_seen").to_string(),
+        }
+    }
+}
+
+impl ErrorText for PatternProblem {
+    fn text(&self) -> String {
+        match self {
+            Self::Empty => t!("error.pattern_empty"),
+            Self::FitsEverything => t!("error.pattern_fits_everything"),
+            Self::Code(reason) => t!("error.pattern", reason = reason),
+            Self::Files(reason) => t!("error.pattern_files", reason = reason),
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for TryError {
+    fn text(&self) -> String {
+        match self {
+            Self::Pattern(problem) => problem.text(),
+            Self::Git(error) => error.text(),
         }
     }
 }

@@ -25,6 +25,7 @@ use rust_i18n::t;
 
 use crate::comments::{BetweenCode, Comments};
 use crate::jump::jump_to_line;
+use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
 use crate::review::groups::Page;
@@ -97,7 +98,7 @@ pub fn bind_keys(cx: &mut App) {
 
 impl Render for LoadedReview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.comments.read(cx).is_typing(window, cx) {
+        if self.is_typing_text(window, cx) {
             // Only after drawing it is known whether the text field is on screen.
             cx.defer_in(window, Self::leave_hidden_draft);
         }
@@ -152,10 +153,14 @@ impl Render for LoadedReview {
 const OPENED_CODE: &str = "opened code";
 
 impl LoadedReview {
+    /// Between the code, for a comment or a note.
+    fn is_typing_text(&self, window: &Window, cx: &App) -> bool {
+        self.comments.read(cx).is_typing(window, cx) || self.notes.read(cx).is_typing(window, cx)
+    }
+
     /// Keys go nowhere while the focus is on a text field that scrolled out of sight.
     fn leave_hidden_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_typing = self.comments.read(cx).is_typing(window, cx);
-        if is_typing && !self.focus.contains_focused(window, cx) {
+        if self.is_typing_text(window, cx) && !self.focus.contains_focused(window, cx) {
             self.wants_focus_on_code = true;
             cx.notify();
         }
@@ -182,7 +187,7 @@ impl LoadedReview {
                 return;
             }
             // Escape is for the comment first. It can be about the picture that is large.
-            if review.comments.read(cx).is_typing(window, cx) {
+            if review.is_typing_text(window, cx) {
                 cx.propagate();
             } else if review.close_large(cx) {
                 // One thing at a time.
@@ -644,7 +649,7 @@ impl LoadedReview {
             .collect()
     }
 
-    /// Pictures, and the code that was opened in place.
+    /// Pictures, the code that was opened in place, and what the notes find.
     fn show_between(
         &self,
         live: &LiveChanges,
@@ -661,9 +666,11 @@ impl LoadedReview {
                 place: DiffAnnotation::line(OPENED_CODE, line),
                 show: Box::new(move |cx| review.update(cx, |review, cx| review.show_opened(cx))),
             });
+        let notes = ReviewNotes::show_between(&self.notes, |line| live.place_on_page(line), cx);
         self.show_previews_in(state, cx)
             .into_iter()
             .chain(opened)
+            .chain(notes)
             .collect()
     }
 

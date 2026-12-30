@@ -11,6 +11,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
     Window,
 };
+use offleash_core::arrangement::Arrangements;
 use offleash_core::changes::{Edit, FileChange};
 use offleash_core::commented::CommentedStore;
 use offleash_core::comments::{AnswerOrder, CommentStore, PagePlace};
@@ -20,6 +21,7 @@ use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
 use offleash_core::reviewed::{EarlierMarks, ReviewState, ReviewedStore, save_progress};
 use offleash_core::settings::{SettingsError, SettingsFile};
+use offleash_core::summary::Summaries;
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
 use rust_i18n::t;
@@ -30,6 +32,7 @@ use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
 use crate::jump::jump_to_line;
+use crate::notes::{NotesEvent, ReviewNotes};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
 use crate::rendering::{Enlarged, RenderedFiles, Tried};
@@ -62,6 +65,7 @@ pub struct LoadedReview {
     pub(super) previews: Previews,
     pub(super) rendered: Entity<RenderedFiles>,
     pub(super) pages: Entity<WebPages>,
+    pub(super) notes: Entity<ReviewNotes>,
     /// The picture that covers the page.
     pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
@@ -149,12 +153,7 @@ impl LoadedReview {
         let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
         if let Some(watch) = watch {
-            let from_agent = FromAgent {
-                arrangements,
-                summaries,
-                worktree: read.worktree.clone(),
-                branch: source.branch.clone(),
-            };
+            let from_agent = find_work_of_agent(&read, arrangements, summaries);
             updates.push(Self::follow_agent(from_agent, refresh_time, cx));
             match watch {
                 Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
@@ -169,6 +168,7 @@ impl LoadedReview {
         Self::clean_up_at_the_end(cx);
         let (programs, rendered) = Self::connect_programs(&live, cx);
         let pages = Self::connect_pages(&live, programs, comments.clone(), cx);
+        let notes = Self::connect_notes(&live, comments.clone(), cx);
         Self {
             live,
             comments,
@@ -184,6 +184,7 @@ impl LoadedReview {
             previews: Previews::default(),
             rendered,
             pages,
+            notes,
             large: None,
             is_following: false,
             notice,
@@ -278,6 +279,31 @@ impl LoadedReview {
         })
         .detach();
         pages
+    }
+
+    fn connect_notes(
+        live: &LiveChanges,
+        comments: Entity<Comments>,
+        cx: &mut Context<Self>,
+    ) -> Entity<ReviewNotes> {
+        let (settings, changes) = (&live.settings, live.changes.files());
+        let refresh_time = Duration::from_millis(settings.refresh_milliseconds);
+        let settings = settings.notes.clone();
+        let source = &live.source;
+        let notes =
+            cx.new(|cx| ReviewNotes::new(source, changes, settings, refresh_time, comments, cx));
+        cx.observe(&notes, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&notes, |review, _, event, cx| match event {
+            NotesEvent::LineChosen(line) => review.show_line(line.clone(), cx),
+            NotesEvent::CommentChosen(id) => review.show_comment(*id, cx),
+            NotesEvent::FormClosed => {
+                review.wants_focus_on_code = true;
+                cx.notify();
+            }
+            NotesEvent::Told(text) => review.notify_about(text.clone(), cx),
+        })
+        .detach();
+        notes
     }
 
     fn connect_comments(
@@ -476,6 +502,9 @@ impl LoadedReview {
         self.moved_to = None;
         self.pages
             .update(cx, |pages, cx| pages.follow_code(&self.live.changes, cx));
+        let changes = self.live.changes.files();
+        self.notes
+            .update(cx, |notes, cx| notes.follow_code(changes, cx));
         self.refresh_peek(cx);
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
@@ -676,6 +705,19 @@ impl LoadedReview {
         live.list_changes(cx);
         self.remember_progress();
         cx.notify();
+    }
+}
+
+fn find_work_of_agent(
+    read: &ReadChanges,
+    arrangements: Arrangements,
+    summaries: Summaries,
+) -> FromAgent {
+    FromAgent {
+        arrangements,
+        summaries,
+        worktree: read.worktree.clone(),
+        branch: read.source.branch.clone(),
     }
 }
 

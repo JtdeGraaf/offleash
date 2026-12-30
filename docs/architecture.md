@@ -304,6 +304,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   counts a match as fixed when the code no longer has it, whatever an agent says. `notes/fixes.rs` keeps the change that
   came of a comment, and shows it only in the repository where it was made.
   The tools for it are in `mcp/notes.rs`, and `open_review` asks an agent to look at what it said nothing about.
+  In the window, `notes.rs` has the notes of one review and gives the review what to show between the code. The comments don't
+  know about notes: they only get what to do after a click on "Remember this".
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs` and `mcp/`.
 
 ## Using the window from a script

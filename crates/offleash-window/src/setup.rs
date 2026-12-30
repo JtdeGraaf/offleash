@@ -61,6 +61,11 @@ pub struct WebAppsAsked;
 
 impl EventEmitter<WebAppsAsked> for Setup {}
 
+/// To see all notes of the user.
+pub struct NotesAsked;
+
+impl EventEmitter<NotesAsked> for Setup {}
+
 enum StartMenu {
     /// Nothing to ask or tell.
     Quiet,

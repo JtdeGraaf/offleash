@@ -27,12 +27,13 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, WorktreeOpened};
+use crate::notes::{ListLeft, NoteList};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
 use crate::review::{
     ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, Step, WorktreeMoved,
 };
-use crate::setup::{RestartAsked, Setup, WebAppsAsked};
+use crate::setup::{NotesAsked, RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 use crate::web_pages::{AgentShows, Left, ListedApps, WebAppList};
@@ -73,6 +74,8 @@ pub struct Shell {
     web_apps: Option<Entity<WebAppList>>,
     /// One that the user left with something in it that isn't saved. It comes back like that.
     left_web_apps: Option<Entity<WebAppList>>,
+    /// Takes the place of what is on screen too.
+    notes: Option<Entity<NoteList>>,
     notice: Option<SharedString>,
     _listening: Task<()>,
     _notifying: Task<()>,
@@ -119,6 +122,7 @@ impl Shell {
             focus: cx.focus_handle(),
             web_apps: None,
             left_web_apps: None,
+            notes: None,
             notice: None,
             lock: Some(lock),
         };
@@ -150,6 +154,8 @@ impl Shell {
             shell.show_web_apps(cx)
         })
         .detach();
+        cx.subscribe(&setup, |shell, _, _: &NotesAsked, cx| shell.show_notes(cx))
+            .detach();
         setup
     }
 
@@ -433,6 +439,7 @@ impl Shell {
 
     fn show_web_apps(&mut self, cx: &mut Context<Self>) {
         cx.notify();
+        self.notes = None;
         if self.web_apps.is_some() {
             return;
         }
@@ -450,12 +457,29 @@ impl Shell {
         self.web_apps = Some(list);
     }
 
-    /// Null for the inbox.
-    fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
+    fn show_notes(&mut self, cx: &mut Context<Self>) {
+        self.leave_web_apps(cx);
+        let data_folder = self.data_folder.clone();
+        let list = cx.new(|cx| NoteList::new(&data_folder, cx));
+        cx.subscribe(&list, |shell, _, _: &ListLeft, cx| {
+            shell.show(shell.tabs.shown(), cx);
+        })
+        .detach();
+        self.notes = Some(list);
+        cx.notify();
+    }
+
+    fn leave_web_apps(&mut self, cx: &mut Context<Self>) {
         if let Some(list) = self.web_apps.take() {
             list.update(cx, |list, cx| list.leave(cx));
             self.left_web_apps = Some(list);
         }
+    }
+
+    /// Null for the inbox.
+    fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
+        self.leave_web_apps(cx);
+        self.notes = None;
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {
             Some(_) => inbox.pause(),
@@ -551,7 +575,7 @@ impl Render for Shell {
             notice.map(|text| show_closable_notice("close-window-notice", text, cx, close));
         let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
         let shown = shown.map(|open| open.review.clone());
-        let shown = shown.filter(|_| self.web_apps.is_none());
+        let shown = shown.filter(|_| self.web_apps.is_none() && self.notes.is_none());
         // Some Linux desktops, such as GNOME, leave the title bar to the program.
         let has_no_title_bar = matches!(window.window_decorations(), Decorations::Client { .. });
         let title_bar = has_no_title_bar.then(|| {
@@ -575,9 +599,10 @@ impl Render for Shell {
             Some(review) => div().flex_1().min_h_0().child(review.clone()),
             None => {
                 let page = div().flex_1().min_h_0();
-                match &self.web_apps {
-                    Some(list) => page.child(list.clone()),
-                    None => page.child(self.inbox.clone()),
+                match (&self.web_apps, &self.notes) {
+                    (Some(list), _) => page.child(list.clone()),
+                    (None, Some(list)) => page.child(list.clone()),
+                    (None, None) => page.child(self.inbox.clone()),
                 }
             }
         });

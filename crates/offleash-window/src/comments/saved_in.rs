@@ -68,7 +68,13 @@ impl SavedIn {
         Ok(changed)
     }
 
-    pub(super) fn add(&self, about: &About, text: &str, is_held: bool) -> Result<(), CommentError> {
+    /// Gives its number.
+    pub(super) fn add(
+        &self,
+        about: &About,
+        text: &str,
+        is_held: bool,
+    ) -> Result<i64, CommentError> {
         // A new repository has no commit yet.
         let tip = self.code.version.tip();
         let commit = read_git(&self.root, &["rev-parse", "--verify", tip])
@@ -81,8 +87,7 @@ impl SavedIn {
             text,
             is_held,
         };
-        self.store.add(&self.worktree, &comment)?;
-        Ok(())
+        self.store.add(&self.worktree, &comment)
     }
 
     pub(super) fn move_to_lines(&self, moves: &[(i64, usize)]) -> Result<(), CommentError> {

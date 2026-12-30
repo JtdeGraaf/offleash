@@ -165,6 +165,26 @@ When you send a new comment, only the files that you marked as reviewed leave it
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
 
+### Ask for something only once
+
+Click "Remember this" on a comment. Your agent proposes a pattern that finds such code, or you write one yourself: a regular
+expression that looks at one line at a time. You see at once what it finds in the repository, and whether it misses the code of
+your comment. Nothing is remembered until you click "Save note". It counts for this repository, unless you tick "In all my
+repositories".
+
+From then on an agent can look for your notes in its changes, and it is asked to when it opens a review without having done that.
+In the review a note only shows at a new or changed line:
+
+- **See that change** shows what came of your comment the last time. Only in the repository where that was.
+- **Send as comment** asks your agent to change it here too.
+- **Fine here** hides the note for this code. After three times Offleash asks whether the pattern is right. That number is
+  `notes.fineBeforeAsking` in `settings.json`.
+
+When your agent says that a note doesn't fit, you see one line with its reason. The start page tells how the check went, and
+whether the code changed after it. A note never stops you or your agent.
+
+"Notes" behind the gear lists all of them, to change or delete.
+
 ## What comes next
 
 The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
