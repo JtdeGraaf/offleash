@@ -1,5 +1,6 @@
 //! The MCP server. An AI tool starts it as its own process, so it also works while the window is closed.
 
+mod notes;
 mod pages;
 
 use std::collections::BTreeSet;
@@ -260,6 +261,9 @@ impl OffleashTools {
         let session = session.as_deref();
         agent::resolve_comment(&self.data_folder, &worktree, session, id, &answer)
             .map_err(as_text)?;
+        if !needs_user {
+            self.keep_fix_of(&folder, id);
+        }
         Ok(format!("Comment {id} is marked as handled."))
     }
 
@@ -295,7 +299,7 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
-        let explain = self.ask_to_explain(&asked);
+        let requests = [self.ask_to_check(&asked), self.ask_to_explain(&asked)];
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
             self.start_pull_request_review(&worktree.path, link)?;
@@ -321,10 +325,8 @@ impl OffleashTools {
             self.wait_until_compared_with(base, &key, &asked.folder);
         }
         let shows = format!("Offleash shows {shown}.");
-        Ok(match explain {
-            Some(request) => format!("{shows}\n\n{request}"),
-            None => shows,
-        })
+        let answers = [Some(shows)].into_iter().chain(requests).flatten();
+        Ok(answers.collect::<Vec<_>>().join("\n\n"))
     }
 
     #[tool(
@@ -512,7 +514,7 @@ impl OffleashTools {
     }
 }
 
-#[tool_handler(router = (Self::tool_router() + Self::pages_router()))]
+#[tool_handler(router = (Self::tool_router() + Self::notes_router() + Self::pages_router()))]
 impl ServerHandler for OffleashTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

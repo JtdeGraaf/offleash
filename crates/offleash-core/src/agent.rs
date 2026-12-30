@@ -390,7 +390,7 @@ fn describe_place(about: &About) -> String {
 }
 
 /// Names and code can come from someone else. A new line in them could make their words look like the user's.
-fn on_one_line(text: &str) -> String {
+pub(crate) fn on_one_line(text: &str) -> String {
     let starts_a_line =
         |character: char| character.is_control() || "\u{2028}\u{2029}".contains(character);
     let mut line = String::new();

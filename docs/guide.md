@@ -198,6 +198,8 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
+| `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
+| `propose_note` | Proposes a pattern to remember a comment, for you to approve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
 | `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
 | `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |

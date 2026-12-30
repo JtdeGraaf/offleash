@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::Discussions;
+use offleash_core::notes::{NewNote, NotePlace, NoteStore, Proposal, WrittenPattern};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::page_requests::{PageRequest, PageRequests};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
@@ -423,6 +424,100 @@ fn waiting_ends_when_the_session_is_gone() {
 
 fn stop(folder: &Path) -> String {
     json!({ "session_id": SESSION, "cwd": folder, "hook_event_name": "Stop" }).to_string()
+}
+
+#[test]
+fn an_ai_tool_checks_its_changes_against_the_notes_of_the_user() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    run_git(folder, &["switch", "--quiet", "--create", "work"]);
+    let by_hand = "let a = date.format(\"%d\");\nlet b = list.format(\"%s\");\n";
+    fs::write(folder.join("a.rs"), by_hand).unwrap();
+    let key = add_comment(folder, data.path(), "Use our date helper");
+    let place = NotePlace::find(folder, Some("work".to_owned())).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = NewNote {
+        text: "Use our date helper".to_owned(),
+        pattern: written(r"\.format\(", "*.rs"),
+        repository: None,
+    };
+    notes.add(&note, 1, &place.repository).unwrap();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let here = json!({ "folder": folder });
+    let open = json!({ "folder": folder, "session_name": "Dates" });
+    let answer = |line: usize, reason: &str| json!({ "folder": folder, "note": 1, "file": "a.rs", "line": line, "reason": reason });
+
+    assert_eq!(
+        tool.call("get_notes", &here),
+        "Note 1: Use our date helper\nPattern: \\.format\\(\nFiles: *.rs\n\n"
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(asked.contains("2 lines of this change"), "{asked}");
+    let found = tool.call("check_notes", &here);
+    let lines = "Found at a.rs:1: let a = date.format(\"%d\");\nFound at a.rs:2: let b = list.format(\"%s\");\n";
+    assert!(found.contains(lines), "{found}");
+
+    // One is fixed, and the other one is not about a date.
+    fs::write(
+        folder.join("a.rs"),
+        by_hand.replace("date.format", "helper"),
+    )
+    .unwrap();
+    let refused = tool.call("answer_note", &answer(1, "It is a list"));
+    assert!(refused.contains("finds nothing at a.rs:1"), "{refused}");
+    assert_eq!(
+        tool.call("answer_note", &answer(2, " ")),
+        "The user needs a reason."
+    );
+    assert_eq!(
+        tool.call("answer_note", &answer(2, "It is a list")),
+        "The user sees the note with your reason."
+    );
+    assert_eq!(
+        tool.call("check_notes", &here),
+        "No note is left to look at in your changes."
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("look like something"), "{asked}");
+    assert_eq!(notes.read_proposals(&key).unwrap(), []);
+}
+
+#[test]
+fn an_ai_tool_only_proposes_what_to_remember() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let key = add_comment(folder, data.path(), "Say what it is");
+    let mut tool = AiTool::start(data.path());
+    let propose = |comment: usize, pattern: &str| json!({ "folder": folder, "comment": comment, "pattern": pattern, "files": "*.txt" });
+
+    let wrong = tool.call("propose_note", &propose(1, "("));
+    assert!(wrong.contains("not a regular expression"), "{wrong}");
+    assert_eq!(
+        tool.call("propose_note", &propose(7, "first")),
+        "There is no comment 7 in this worktree."
+    );
+    let missed = tool.call("propose_note", &propose(1, "nowhere"));
+    assert!(missed.contains("does NOT find the code"), "{missed}");
+    assert_eq!(
+        tool.call("propose_note", &propose(1, "first")),
+        "The user sees your pattern, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
+    );
+
+    let notes = NoteStore::open(data.path()).unwrap();
+    assert_eq!(notes.read_all().unwrap(), []);
+    let proposal = Proposal {
+        comment: 1,
+        pattern: written("first", "*.txt"),
+    };
+    assert_eq!(notes.read_proposals(&key).unwrap(), [proposal]);
+}
+
+fn written(code: &str, files: &str) -> WrittenPattern {
+    WrittenPattern {
+        code: code.to_owned(),
+        files: files.to_owned(),
+    }
 }
 
 fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {

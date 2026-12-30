@@ -99,6 +99,7 @@ pub struct Settings {
     pub kept_messages: usize,
     pub updates: UpdateSettings,
     pub explanations: ExplanationSettings,
+    pub notes: NoteSettings,
     pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -144,6 +145,18 @@ pub struct ExplanationSettings {
     pub ask: bool,
     /// With fewer files the code explains itself. Only counts files the agent has not put in a group yet.
     pub fewest_files: usize,
+}
+
+/// What the user asked to change before.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NoteSettings {
+    /// The most lines to show of what a pattern finds in a repository.
+    pub most_found: usize,
+    /// After the user said this often that code is fine, Offleash asks whether the pattern is right.
+    pub fine_before_asking: usize,
+    /// How many lines to keep around the change that an agent made for a comment.
+    pub lines_around_fix: usize,
 }
 
 /// What the system tells while the user works in another program.

@@ -1,0 +1,305 @@
+//! The tools for the notes: what the user asked to change before. An agent reads and answers them, and can propose one. Only
+//! the user saves, changes or deletes them.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::{schemars, tool, tool_router};
+use serde::Deserialize;
+
+use crate::agent::on_one_line;
+use crate::commented::CommentedStore;
+use crate::comments::{Comment, CommentStore, WorktreeKey};
+use crate::mcp::{ChangedWorktree, OffleashTools, OpenReview, as_text, find_key};
+use crate::notes::{
+    Note, NoteMatch, NotePlace, NoteStore, NotesInChanges, Proposal, Tried, Verdict,
+    WrittenPattern, find_commented_code, find_in_changes, remember_fix, try_pattern,
+};
+use crate::platform::with_slashes;
+use crate::settings::SettingsFile;
+use crate::version::Version;
+
+/// With `{count}` for the number of lines.
+const CHECK_NOTES: &str = include_str!("../../agent-texts/check-notes.md");
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct NotesOf {
+    /// The absolute path of the folder you are working in.
+    folder: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct AnswerNote {
+    /// The absolute path of the folder you are working in.
+    folder: PathBuf,
+    /// The number of the note.
+    note: i64,
+    /// The path relative to the worktree, such as src/Page.java.
+    file: String,
+    /// The line as it is in the file now, counted from 1.
+    line: usize,
+    /// Why the note doesn't fit this code, in one sentence for the user.
+    reason: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ProposeNote {
+    /// The absolute path of the folder you are working in.
+    folder: PathBuf,
+    /// The number of the comment to remember.
+    comment: i64,
+    /// A regular expression that finds the code that was wrong, and not the code that is right. It looks at one line at a
+    /// time, and can't look ahead or back. Such as `\bnew Date\(`.
+    pattern: String,
+    /// The files it is about, with commas in between, such as `*.ts, web/**`. Empty for all files.
+    files: String,
+}
+
+/// The notes in the changes of one worktree.
+struct LookedAt {
+    worktree: ChangedWorktree,
+    store: NoteStore,
+    place: NotePlace,
+    found: NotesInChanges,
+}
+
+#[tool_router(router = notes_router, vis = "pub(super)")]
+impl OffleashTools {
+    #[tool(
+        description = "Reads what the user asked to change in earlier reviews and wants to be remembered for this repository. Read it before you write code."
+    )]
+    fn get_notes(
+        &self,
+        Parameters(NotesOf { folder }): Parameters<NotesOf>,
+    ) -> Result<String, String> {
+        let place = NotePlace::find(find_key(&folder)?.folder(), None).map_err(as_text)?;
+        let notes = NoteStore::open(&self.data_folder)
+            .and_then(|store| store.read_for(&place.repository))
+            .map_err(as_text)?;
+        if notes.is_empty() {
+            return Ok("The user has no notes for this repository.".to_owned());
+        }
+        Ok(notes.iter().map(describe_note).collect())
+    }
+
+    #[tool(
+        description = "Looks for the user's notes in the lines you added or changed, and gives each line that a note finds. Use it before you say that your work is done, and again after you fixed something."
+    )]
+    fn check_notes(
+        &self,
+        Parameters(NotesOf { folder }): Parameters<NotesOf>,
+    ) -> Result<String, String> {
+        let worktree = self.read_changed_worktree(&folder, None)?;
+        let mut looked = self.look_for_notes(worktree)?;
+        looked
+            .store
+            .save_check(
+                &looked.place,
+                &looked.found.matches,
+                &looked.worktree.changes,
+            )
+            .map_err(as_text)?;
+        Ok(describe_open_matches(&looked.found))
+    }
+
+    #[tool(
+        description = "Says why a note of the user doesn't fit a line that it finds. The user still sees the note there, with your reason. Only for code that is right as it is: fix it otherwise."
+    )]
+    fn answer_note(&self, Parameters(asked): Parameters<AnswerNote>) -> Result<String, String> {
+        let reason = asked.reason.trim();
+        if reason.is_empty() {
+            return Err("The user needs a reason.".to_owned());
+        }
+        let worktree = self.read_changed_worktree(&asked.folder, None)?;
+        let mut looked = self.look_for_notes(worktree)?;
+        let (note, path, line) = (asked.note, with_slashes(&asked.file), asked.line);
+        let is_asked =
+            |found: &&NoteMatch| found.note == note && found.path == path && found.line == line;
+        let found = looked.found.matches.iter().find(is_asked).ok_or_else(|| {
+            format!("Note {note} finds nothing at {path}:{line} in your changes. Use check_notes for the lines as they are now.")
+        })?;
+        match found.verdict {
+            Verdict::Fine => Ok("The user already said that this code is fine.".to_owned()),
+            Verdict::Asked => Err(
+                "The user has an open comment on this line that asks for the same. Answer that comment.".to_owned(),
+            ),
+            Verdict::Nothing | Verdict::DoesNotFit(_) => {
+                let repository = &looked.place.repository;
+                looked
+                    .store
+                    .say_does_not_fit(repository, found, reason)
+                    .map_err(as_text)?;
+                Ok("The user sees the note with your reason.".to_owned())
+            }
+        }
+    }
+
+    #[tool(
+        description = "Proposes a pattern for a comment that the user wants to remember. Tells what the pattern finds in the whole repository now, so you can make it better. The user approves, changes or drops it."
+    )]
+    fn propose_note(&self, Parameters(asked): Parameters<ProposeNote>) -> Result<String, String> {
+        let worktree = find_key(&asked.folder)?;
+        let comment = self.find_comment(&worktree, asked.comment)?;
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let mut store = NoteStore::open(&self.data_folder).map_err(as_text)?;
+        let (root, version) = (worktree.folder(), Version::Worktree);
+        let commented = find_commented_code(&store, root, &version, &comment).map_err(as_text)?;
+        if commented.is_none() {
+            return Err(
+                "This comment is not about a line or a file, so no pattern can find it.".to_owned(),
+            );
+        }
+        let pattern = WrittenPattern {
+            code: asked.pattern,
+            files: asked.files.trim().to_owned(),
+        };
+        let most = settings.notes.most_found;
+        let tried =
+            try_pattern(&pattern, root, &version, commented.as_ref(), most).map_err(as_text)?;
+        store
+            .propose(&Proposal {
+                comment: comment.id,
+                pattern,
+            })
+            .map_err(as_text)?;
+        Ok(describe_tried(&tried))
+    }
+}
+
+impl OffleashTools {
+    /// What an agent has to do about the notes before the user reads its changes. Null when it said something about each
+    /// match. The review opens just as well without it, so a problem is not told.
+    pub(super) fn ask_to_check(&self, asked: &OpenReview) -> Option<String> {
+        // The work of someone else is not this agent's to change.
+        if asked.pull_request.is_some() {
+            return None;
+        }
+        let worktree = self.read_changed_worktree(&asked.folder, asked.base.clone());
+        let looked = self.look_for_notes(worktree.ok()?).ok()?;
+        let count = looked.found.open_matches().count();
+        (count > 0).then(|| CHECK_NOTES.replace("{count}", &count.to_string()))
+    }
+
+    /// For a note about the comment, now or later. The comment is handled just as well without it, so a problem is not
+    /// told.
+    pub(super) fn keep_fix_of(&self, folder: &Path, comment: i64) -> Option<()> {
+        let worktree = self.read_changed_worktree(folder, None).ok()?;
+        let comment = self.find_comment(&worktree.key, comment).ok()?;
+        let commented = CommentedStore::open(
+            &self.data_folder,
+            worktree.key.clone(),
+            worktree.branch.as_deref(),
+            &worktree.base,
+        );
+        let mut notes = NoteStore::open(&self.data_folder).ok()?;
+        let lines_around = worktree.settings.notes.lines_around_fix;
+        remember_fix(
+            &mut notes,
+            &commented.ok()?,
+            &comment,
+            &worktree.changes,
+            lines_around,
+        )
+        .ok()
+    }
+
+    fn look_for_notes(&self, worktree: ChangedWorktree) -> Result<LookedAt, String> {
+        let place = NotePlace::find(&worktree.root, worktree.branch.clone()).map_err(as_text)?;
+        let store = NoteStore::open(&self.data_folder).map_err(as_text)?;
+        let found = find_in_changes(&store, &place, &worktree.changes).map_err(as_text)?;
+        Ok(LookedAt {
+            worktree,
+            store,
+            place,
+            found,
+        })
+    }
+
+    /// Also a closed one. The agent never hears about one that the user did not send yet.
+    fn find_comment(&self, worktree: &WorktreeKey, id: i64) -> Result<Comment, String> {
+        let comments = CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .read_all(worktree)
+            .map_err(as_text)?;
+        let mut sent = comments.into_iter().filter(|comment| !comment.is_held);
+        sent.find(|comment| comment.id == id)
+            .ok_or_else(|| format!("There is no comment {id} in this worktree."))
+    }
+}
+
+fn describe_note(note: &Note) -> String {
+    let mut text = describe_wish(note);
+    let WrittenPattern { code, files } = &note.pattern;
+    let files = if files.is_empty() { "all" } else { files };
+    write!(text, "Pattern: {code}\nFiles: {files}\n\n").expect("writing to a string never fails");
+    text
+}
+
+fn describe_wish(note: &Note) -> String {
+    let mut text = format!("Note {}: {}\n", note.id, note.text);
+    if note.times > 1 {
+        writeln!(text, "The user asked this {} times.", note.times)
+            .expect("writing to a string never fails");
+    }
+    if let Some(fix) = &note.fix {
+        text += "The change that came of it the last time:\n";
+        for line in fix.lines() {
+            writeln!(text, "  {line}").expect("writing to a string never fails");
+        }
+    }
+    text
+}
+
+fn describe_open_matches(found: &NotesInChanges) -> String {
+    let mut text = String::new();
+    for note in &found.notes {
+        let lines: Vec<&NoteMatch> = found
+            .open_matches()
+            .filter(|one| one.note == note.id)
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        text += &describe_wish(note);
+        for NoteMatch {
+            path, line, code, ..
+        } in lines
+        {
+            let (path, code) = (on_one_line(path), on_one_line(code.trim()));
+            writeln!(text, "Found at {path}:{line}: {code}")
+                .expect("writing to a string never fails");
+        }
+        text.push('\n');
+    }
+    if text.is_empty() {
+        return "No note is left to look at in your changes.".to_owned();
+    }
+    text += "Fix each line, or say with answer_note why the note doesn't fit it. Then use check_notes again.";
+    text
+}
+
+fn describe_tried(tried: &Tried) -> String {
+    let mut text = "The user sees your pattern, and decides about it.\n".to_owned();
+    if tried.misses_comment {
+        text += "It does NOT find the code that the comment is about. Propose a better one.\n";
+    }
+    let more = if tried.has_more { " or more" } else { "" };
+    writeln!(
+        text,
+        "Lines it finds in the repository now: {}{more}.",
+        tried.found.len()
+    )
+    .expect("writing to a string never fails");
+    for found in &tried.found {
+        let (path, code) = (on_one_line(&found.place.path), on_one_line(&found.code));
+        writeln!(text, "{path}:{}: {code}", found.place.line)
+            .expect("writing to a string never fails");
+    }
+    text
+}
