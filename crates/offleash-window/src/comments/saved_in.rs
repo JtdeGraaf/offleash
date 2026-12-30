@@ -81,7 +81,8 @@ impl SavedIn {
             text,
             is_held,
         };
-        self.store.add(&self.worktree, &comment)
+        self.store.add(&self.worktree, &comment)?;
+        Ok(())
     }
 
     pub(super) fn move_to_lines(&self, moves: &[(i64, usize)]) -> Result<(), CommentError> {

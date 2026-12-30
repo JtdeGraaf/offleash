@@ -365,7 +365,8 @@ impl CommentStore {
         Ok(worktrees)
     }
 
-    pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
+    /// Gives back its number.
+    pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<i64, CommentError> {
         let about = comment.about;
         let lines = about.lines();
         let page = about.page();
@@ -373,7 +374,8 @@ impl CommentStore {
         let side = side.or(page.map(|place| place.side));
         let code = lines.map(|place| &place.code);
         let code = code.or(page.map(|place| &place.element));
-        self.to_change()?.execute(
+        let connection = self.to_change()?;
+        connection.execute(
             &format!(
                 "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at,
                                        branch, is_held, lines_above, about, page, page_width)
@@ -396,7 +398,7 @@ impl CommentStore {
                 page.map(|place| place.width as i64),
             ],
         )?;
-        Ok(())
+        Ok(connection.last_insert_rowid())
     }
 
     /// Everything the user has not closed, oldest first.

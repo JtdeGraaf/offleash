@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-30 · A comment can become a note with a pattern
+
+A note finds one line at a time with a regular expression, in the files the user chooses. An agent proposes the pattern and the
+user approves it. Only the user changes or deletes a note. It counts for one repository or for all, but the earlier fix is only
+shown in the repository where it was made.
+**Why:** Jan writes the same comment again and again. A pattern can be tried and read, so nobody has to trust that a program
+understood the comment, and Offleash stays without AI. Code of one employer must not show up in the work for another.
+
 ## 2026-12-28 · GPL-3.0 instead of Apache 2.0
 
 Offleash is under version 3 of the GPL. What was published before stays under Apache 2.0, because that can't be taken back.
