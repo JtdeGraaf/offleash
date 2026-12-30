@@ -14,7 +14,7 @@ use offleash_core::pull_requests::PullRequest;
 use offleash_core::saved_reviews::ReviewSoFar;
 use rust_i18n::t;
 
-use crate::inbox::{Found, Inbox, WorktreeOpened, ticket_text, worktree_name};
+use crate::inbox::{Found, Inbox, TicketOpened, WorktreeOpened, ticket_text, worktree_name};
 use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::sections::show_section;
 use crate::session::{show_status, status_hint};
@@ -70,7 +70,8 @@ impl Inbox {
             .flex_none()
             .pt_0p5()
             .text_sm()
-            .child(ticket_text(entry));
+            .child(ticket_text(entry))
+            .children(show_way_to_open_all(entry, cx));
         div()
             .flex()
             .flex_none()
@@ -78,6 +79,26 @@ impl Inbox {
             .child(div().flex().flex_col().flex_1().min_w_0().children(rows))
             .into_any_element()
     }
+}
+
+/// Null when everything is in one repository.
+fn show_way_to_open_all(entry: &Entry, cx: &Context<Inbox>) -> Option<Div> {
+    if !entry.has_more_repositories() {
+        return None;
+    }
+    // Always in the same order, whatever changed last.
+    let mut worktrees = entry.worktrees.clone();
+    worktrees.sort_by(|one, other| {
+        (&one.repository, &one.branch).cmp(&(&other.repository, &other.branch))
+    });
+    let id = SharedString::from(format!("together {}", ticket_text(entry)));
+    let open = Button::new(id)
+        .link()
+        .xsmall()
+        .label(t!("inbox.together").to_string())
+        .tooltip(t!("inbox.together_hint").to_string())
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(TicketOpened(worktrees.clone()))));
+    Some(div().flex().child(open))
 }
 
 fn title_of(step: NextStep) -> String {

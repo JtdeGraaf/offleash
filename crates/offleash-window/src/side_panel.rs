@@ -1,68 +1,70 @@
+mod changed_files;
+mod comments;
+mod listed;
+mod rows;
+
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div, relative,
-    rems, transparent_black, uniform_list,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, relative, rems,
+    transparent_black, uniform_list,
 };
 use offleash_core::comments::{Comment, CommentCounts};
-use offleash_core::files::{TreeRow, search_files, show_tree};
-use offleash_core::groups::GroupKind;
-use offleash_core::named_places::LinkedText;
-use offleash_core::reviewed::ReviewState;
-use offleash_core::sessions::SessionStatus;
-use offleash_core::version::Version;
+use offleash_core::files::TreeRow;
+use offleash_core::groups::GroupPlace;
+use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
-use crate::background::run_in_background;
-use crate::comments::{
-    CommentChange, ShownDiscussion, show_author, show_comment_status, show_conversation,
-    show_messages, text_for_page,
+use crate::side_panel::changed_files::{ChangeList, ShownChange};
+use crate::side_panel::comments::{show_comment, show_discussion};
+use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};
+
+pub use crate::side_panel::listed::{
+    ListedChange, ListedGroup, ListedPage, ListedReview, PanelEvent,
 };
 
 const INDENT_REMS: f32 = 0.75;
 /// For text in a button, whose own line height cuts off letters such as g.
 pub const LINE_HEIGHT: f32 = 1.4;
-/// How many things can be done with a comment, to give each button its own number.
-const CHANGES: usize = 2;
-/// How much of a discussion the list shows.
-const LINES_OF_DISCUSSION: usize = 3;
 
-/// The groups to review, the changed files, and all files of the repository.
+/// The list beside a review. Reviews that are together, such as the backend and the frontend of one ticket, share one.
 pub struct SidePanel {
-    root: PathBuf,
-    version: Version,
-    /// Null when a commit is checked out.
-    branch: Option<String>,
+    reviews: Vec<InList>,
+    file_list: FileListSettings,
     view: View,
-    /// In the order to review them.
-    groups: Rc<[ListedGroup]>,
-    page: ListedPage,
-    /// Whether the review has code of a web app.
-    has_pages: bool,
+    /// The last group it scrolled to.
+    shown_group: Option<GroupPlace>,
     group_scroll: UniformListScrollHandle,
-    changes: Vec<ListedChange>,
-    comments: Vec<Comment>,
-    /// What others said on the pull request before.
-    discussions: Vec<ShownDiscussion>,
-    /// What the session that gets the comments does. Null when that is not known.
-    session: Option<SessionStatus>,
-    /// Empty until the reader asks for them.
-    files: Vec<String>,
-    open_folders: HashSet<String>,
     /// Made on the first draw, because it needs the window.
     search: Option<Entity<InputState>>,
+}
+
+struct InList {
+    /// Of the repository. Only shown when there are more.
+    name: SharedString,
+    listed: Entity<ListedReview>,
+    /// Of all files.
+    open_folders: HashSet<String>,
+    /// Of the changed files. Those are open until the user closes them.
+    closed_folders: HashSet<String>,
+    _following: Subscription,
+}
+
+/// A group to go to, in this review or in another one of the list.
+pub struct GroupInList {
+    pub listed: Entity<ListedReview>,
+    pub group: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,191 +77,188 @@ enum View {
 
 const VIEWS: [View; 4] = [View::Review, View::Changes, View::AllFiles, View::Comments];
 
-#[derive(Debug, Clone)]
-pub struct ListedChange {
-    pub path: SharedString,
-    pub added: usize,
-    pub removed: usize,
-    pub state: ReviewState,
-    pub is_generated: bool,
-}
-
-/// Files to read as one piece.
-#[derive(Debug, Clone)]
-pub struct ListedGroup {
-    pub kind: GroupKind,
-    /// Its place in the order to read them. Null when it has none, such as for documentation.
-    pub number: Option<usize>,
-    pub title: SharedString,
-    pub folder: SharedString,
-    /// What an AI tool wrote about it.
-    pub note: Option<LinkedText>,
-    pub files: Vec<ListedChange>,
-}
-
-/// What is on screen next to the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListedPage {
-    Overview,
-    WebPages,
-    Group(usize),
-    AllChanges,
-    SinceComments,
-}
-
-impl ListedChange {
-    pub fn is_reviewed(&self) -> bool {
-        self.state == ReviewState::Reviewed
-    }
-}
-
-impl ListedGroup {
-    /// Nobody has to read generated files, so they don't count.
-    fn to_review(&self) -> impl Iterator<Item = &ListedChange> {
-        self.files.iter().filter(|file| !file.is_generated)
-    }
-
-    pub fn count(&self) -> usize {
-        self.to_review().count()
-    }
-
-    pub fn reviewed(&self) -> usize {
-        self.to_review().filter(|file| file.is_reviewed()).count()
-    }
-
-    pub fn is_reviewed(&self) -> bool {
-        if self.count() > 0 {
-            return self.reviewed() == self.count();
-        }
-        // Just after an edit a group can be empty for a moment.
-        !self.files.is_empty() && self.files.iter().all(ListedChange::is_reviewed)
-    }
-
-    pub fn has_changed_since(&self) -> bool {
-        let mut states = self.files.iter().map(|file| file.state);
-        states.any(|state| state == ReviewState::ChangedSince)
-    }
-
-    pub fn added(&self) -> usize {
-        self.files.iter().map(|file| file.added).sum()
-    }
-
-    pub fn removed(&self) -> usize {
-        self.files.iter().map(|file| file.removed).sum()
-    }
-}
-
-pub enum PanelEvent {
-    CommentChosen(i64),
-    CommentChanged(i64, CommentChange),
-    /// The link of the discussion.
-    DiscussionChosen(String),
-    OverviewChosen,
-    PagesChosen,
-    GroupChosen(usize),
-    GroupFileChosen(SharedString),
-    GroupReviewToggled(usize),
-    ChangeChosen(SharedString),
-    FileChosen(SharedString),
-    ReviewToggled(SharedString),
-}
-
-impl EventEmitter<PanelEvent> for SidePanel {}
-
-/// One row in the review. Groups go by their place in the list.
-#[derive(Debug, PartialEq, Eq)]
-enum GroupRow {
-    Overview,
-    WebPages,
-    Group(usize),
-    File { group: usize, file: usize },
-}
-
-/// One line in the list of changes.
-enum ChangeRow {
-    GeneratedHeading,
-    Change(ListedChange),
+/// Hands what the user does to the review it is about.
+fn tell<Happened: ?Sized>(
+    listed: &Entity<ListedReview>,
+    event: impl Fn() -> PanelEvent + 'static,
+) -> impl Fn(&Happened, &mut Window, &mut App) + 'static {
+    let listed = listed.clone();
+    move |_, _, cx| listed.update(cx, |_, cx| cx.emit(event()))
 }
 
 impl SidePanel {
-    pub fn new(root: PathBuf, version: Version, branch: Option<String>) -> Self {
-        Self {
-            root,
-            version,
-            branch,
+    /// For one review.
+    pub fn open(
+        listed: Entity<ListedReview>,
+        file_list: FileListSettings,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx| Self::new(listed, file_list, cx))
+    }
+
+    fn new(
+        listed: Entity<ListedReview>,
+        file_list: FileListSettings,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut panel = Self {
+            reviews: Vec::new(),
+            file_list,
             view: View::Review,
-            groups: Rc::new([]),
-            page: ListedPage::Overview,
-            has_pages: false,
+            shown_group: None,
             group_scroll: UniformListScrollHandle::new(),
-            changes: Vec::new(),
-            comments: Vec::new(),
-            discussions: Vec::new(),
-            session: None,
-            files: Vec::new(),
-            open_folders: HashSet::new(),
             search: None,
-        }
+        };
+        panel.show_reviews(&[(SharedString::default(), listed)], cx);
+        panel
     }
 
-    pub fn show_changes(&mut self, changes: Vec<ListedChange>, cx: &mut Context<Self>) {
-        self.changes = changes;
-        if self.view == View::AllFiles {
-            self.read_files(cx);
-        }
-        cx.notify();
+    pub fn file_list(&self) -> FileListSettings {
+        self.file_list
     }
 
-    pub fn show_pages(&mut self, has_pages: bool, cx: &mut Context<Self>) {
-        if self.has_pages != has_pages {
-            self.has_pages = has_pages;
-            cx.notify();
-        }
+    pub fn has_more_reviews(&self) -> bool {
+        self.reviews.len() > 1
     }
 
-    pub fn show_groups(
+    /// With the names of their repositories. What the user opened in one that stays is still open.
+    pub fn show_reviews(
         &mut self,
-        groups: Rc<[ListedGroup]>,
-        page: ListedPage,
+        reviews: &[(SharedString, Entity<ListedReview>)],
         cx: &mut Context<Self>,
     ) {
-        self.groups = groups;
-        let is_other_page = self.page != page;
-        self.page = page;
-        if is_other_page {
-            self.scroll_to_shown_group(cx);
+        let now = self.reviews.iter().map(|one| (&one.name, &one.listed));
+        if now.eq(reviews.iter().map(|(name, listed)| (name, listed))) {
+            return;
         }
+        let mut before = std::mem::take(&mut self.reviews);
+        for (name, listed) in reviews {
+            let known = before.iter().position(|one| one.listed == *listed);
+            let mut in_list = match known {
+                Some(known) => before.swap_remove(known),
+                None => InList {
+                    name: SharedString::default(),
+                    listed: listed.clone(),
+                    open_folders: HashSet::new(),
+                    closed_folders: HashSet::new(),
+                    _following: cx.observe(listed, |panel, _, cx| {
+                        panel.scroll_to_shown_group(cx);
+                        cx.notify();
+                    }),
+                },
+            };
+            in_list.name = name.clone();
+            self.reviews.push(in_list);
+        }
+        self.list_files(cx);
         cx.notify();
     }
 
-    fn scroll_to_shown_group(&self, cx: &Context<Self>) {
-        let ListedPage::Group(shown) = self.page else {
+    fn list_files(&self, cx: &mut Context<Self>) {
+        let lists_files = self.view == View::AllFiles;
+        for one in &self.reviews {
+            one.listed
+                .update(cx, |listed, cx| listed.list_files(lists_files, cx));
+        }
+    }
+
+    fn listing(&self, cx: &App) -> Listing {
+        let reviews = self.reviews.iter().map(|one| {
+            let listed = one.listed.read(cx);
+            ListedNow {
+                name: one.name.clone(),
+                is_on_screen: listed.is_on_screen,
+                groups: listed.groups.clone(),
+                page: listed.page,
+                has_pages: listed.has_pages,
+                changes: listed.changes.clone(),
+                closed_folders: one.closed_folders.clone(),
+            }
+        });
+        Listing::new(reviews.collect())
+    }
+
+    fn place_of(&self, listed: &Entity<ListedReview>, group: usize) -> Option<GroupPlace> {
+        let review = self.reviews.iter().position(|one| one.listed == *listed)?;
+        Some(GroupPlace { review, group })
+    }
+
+    fn as_target(&self, place: GroupPlace) -> GroupInList {
+        GroupInList {
+            listed: self.reviews[place.review].listed.clone(),
+            group: place.group,
+        }
+    }
+
+    /// Null after the last one. Without a group it is the first.
+    pub fn next_group(
+        &self,
+        listed: &Entity<ListedReview>,
+        group: Option<usize>,
+        cx: &App,
+    ) -> Option<GroupInList> {
+        let place = group.and_then(|group| self.place_of(listed, group));
+        let next = self.listing(cx).next_after(place)?;
+        Some(self.as_target(next))
+    }
+
+    /// Null before the first one.
+    pub fn previous_group(
+        &self,
+        listed: &Entity<ListedReview>,
+        group: usize,
+        cx: &App,
+    ) -> Option<GroupInList> {
+        let place = self.place_of(listed, group)?;
+        let previous = self.listing(cx).previous_before(place)?;
+        Some(self.as_target(previous))
+    }
+
+    /// Goes on from `group`, or else after the last one that is reviewed. Null when nothing is left.
+    pub fn next_to_review(
+        &self,
+        listed: &Entity<ListedReview>,
+        group: Option<usize>,
+        cx: &App,
+    ) -> Option<GroupInList> {
+        let place = group.and_then(|group| self.place_of(listed, group));
+        let next = self.listing(cx).next_to_review(place)?;
+        Some(self.as_target(next))
+    }
+
+    /// The number of a group in the order to read them, and how many there are. Null for one without an order.
+    pub fn position_of(
+        &self,
+        listed: &Entity<ListedReview>,
+        group: usize,
+        cx: &App,
+    ) -> Option<(usize, usize)> {
+        let place = self.place_of(listed, group)?;
+        self.listing(cx).position_of(place)
+    }
+
+    fn scroll_to_shown_group(&mut self, cx: &Context<Self>) {
+        let listing = self.listing(cx);
+        let shown = listing.shown_group();
+        if self.shown_group == shown {
+            return;
+        }
+        self.shown_group = shown;
+        let Some(shown) = shown else {
             return;
         };
         let search = self.search.as_ref();
         let search = search.map_or(String::new(), |search| search.read(cx).value().to_string());
-        let rows = self.list_rows(search.trim());
-        let row = rows.iter().position(|row| *row == GroupRow::Group(shown));
-        if let Some(row) = row {
+        let rows = listing.group_rows(search.trim(), self.file_list.folders);
+        let is_shown = |row: &GroupRow| match row {
+            GroupRow::Part(place) => *place == shown,
+            GroupRow::Group(group) => listing.groups[*group].as_slice() == [shown],
+            _ => false,
+        };
+        if let Some(row) = rows.iter().position(is_shown) {
             self.group_scroll
                 .scroll_to_item(row, ScrollStrategy::Nearest);
         }
-    }
-
-    pub fn show_comments(
-        &mut self,
-        comments: Vec<Comment>,
-        session: Option<SessionStatus>,
-        cx: &mut Context<Self>,
-    ) {
-        self.comments = comments;
-        self.session = session;
-        cx.notify();
-    }
-
-    pub fn show_discussions(&mut self, discussions: Vec<ShownDiscussion>, cx: &mut Context<Self>) {
-        self.discussions = discussions;
-        cx.notify();
     }
 
     pub fn choose_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -282,31 +281,26 @@ impl SidePanel {
                 search.set_placeholder(placeholder.to_string(), window, cx);
             });
         }
-        if view == View::AllFiles {
-            self.read_files(cx);
-        }
+        self.list_files(cx);
         cx.notify();
     }
 
-    fn read_files(&self, cx: &Context<Self>) {
-        let (root, version) = (self.root.clone(), self.version.clone());
-        cx.spawn(async move |panel, cx| {
-            let files = run_in_background(cx, move || version.list_files(&root)).await;
-            // When git fails, such as for a deleted worktree, the last list stays.
-            if let Ok(files) = files {
-                let _ = panel.update(cx, |panel, cx| {
-                    panel.files = files;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+    fn toggle_folder(&mut self, review: usize, path: &str, cx: &mut Context<Self>) {
+        toggle(&mut self.reviews[review].open_folders, path);
+        cx.notify();
     }
 
-    fn toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
-        if !self.open_folders.remove(path) {
-            self.open_folders.insert(path.to_owned());
-        }
+    fn toggle_changed_folder(&mut self, review: usize, path: &str, cx: &mut Context<Self>) {
+        toggle(&mut self.reviews[review].closed_folders, path);
+        cx.notify();
+    }
+
+    /// The review saves it for the next time.
+    fn change_list(&mut self, file_list: FileListSettings, cx: &mut Context<Self>) {
+        self.file_list = file_list;
+        self.reviews[0].listed.update(cx, |_, cx| {
+            cx.emit(PanelEvent::ListChanged(file_list));
+        });
         cx.notify();
     }
 
@@ -326,16 +320,22 @@ impl SidePanel {
         search
     }
 
-    fn list_rows(&self, search: &str) -> Vec<GroupRow> {
-        let mut rows = group_rows(&self.groups, self.page, search);
-        if self.has_pages && rows.first() == Some(&GroupRow::Overview) {
-            rows.insert(1, GroupRow::WebPages);
+    /// The same file can be in two repositories, so then each row says which one it is of.
+    fn in_review(&self, review: usize, row: AnyElement) -> AnyElement {
+        if !self.has_more_reviews() {
+            return row;
         }
-        rows
+        let place = div().id(("review", review)).w_full();
+        place.child(row).into_any_element()
     }
 
-    fn show_group_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let rows = self.list_rows(search);
+    fn show_group_list(
+        &self,
+        listing: Rc<Listing>,
+        search: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let rows = listing.group_rows(search, self.file_list.folders);
         if rows.is_empty() {
             return show_nothing_found(cx);
         }
@@ -345,7 +345,7 @@ impl SidePanel {
             cx.processor(move |panel, range: Range<usize>, _, cx| {
                 rows[range]
                     .iter()
-                    .filter_map(|row| panel.show_group_row(row, cx))
+                    .filter_map(|row| panel.show_group_row(row, &listing, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -355,75 +355,217 @@ impl SidePanel {
     }
 
     /// Null for a row from before the last edit.
-    fn show_group_row(&self, row: &GroupRow, cx: &Context<Self>) -> Option<AnyElement> {
-        match *row {
-            GroupRow::Overview => {
-                let is_shown = self.page == ListedPage::Overview;
+    fn show_group_row(
+        &self,
+        row: &GroupRow,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let page_row = |review: usize, page, id, text: String, event| {
+            let now = &listing.reviews[review];
+            let is_shown = now.is_on_screen && now.page == page;
+            let name = listing.has_more_reviews().then(|| now.name.clone());
+            let row = show_page_row(id, text, name, &self.reviews[review].listed, event, cx);
+            let row = show_marked(is_shown, cx).child(row).into_any_element();
+            self.in_review(review, row)
+        };
+        match row {
+            GroupRow::Overview(review) => {
                 let text = t!("panel.overview").to_string();
-                let row = show_page_row("overview-row", text, || PanelEvent::OverviewChosen, cx);
-                Some(show_marked(is_shown, cx).child(row).into_any_element())
+                let event = || PanelEvent::OverviewChosen;
+                let page = ListedPage::Overview;
+                Some(page_row(*review, page, "overview-row", text, event))
             }
-            GroupRow::WebPages => {
-                let is_shown = self.page == ListedPage::WebPages;
+            GroupRow::WebPages(review) => {
                 let text = t!("panel.pages").to_string();
-                let row = show_page_row("pages-row", text, || PanelEvent::PagesChosen, cx);
-                Some(show_marked(is_shown, cx).child(row).into_any_element())
+                let event = || PanelEvent::PagesChosen;
+                let page = ListedPage::WebPages;
+                Some(page_row(*review, page, "pages-row", text, event))
             }
-            GroupRow::Group(number) => {
-                let is_shown = self.page == ListedPage::Group(number);
-                Some(show_group(number, self.groups.get(number)?, is_shown, cx))
+            GroupRow::Group(group) => self.show_group(*group, listing, cx),
+            GroupRow::Part(place) => {
+                let row = self.show_part(*place, listing, cx);
+                Some(self.in_review(place.review, row))
             }
-            GroupRow::File { group, file } => {
-                let file = self.groups.get(group)?.files.get(file)?;
-                Some(show_change(file, ChangeList::Group, cx))
+            GroupRow::Folder(folder) => {
+                Some(self.in_review(folder.review, self.show_folder(folder, cx)))
+            }
+            GroupRow::File { place, file, depth } => {
+                let shown = ShownChange {
+                    change: listing.group_at(*place)?.files.get(*file)?,
+                    review: place.review,
+                    depth: *depth,
+                    list: ChangeList::Group,
+                };
+                Some(self.in_review(place.review, self.show_change(&shown, listing, cx)))
             }
         }
     }
 
+    /// What one repository has in a group.
+    fn show_part(&self, place: GroupPlace, listing: &Listing, cx: &Context<Self>) -> AnyElement {
+        let is_shown = listing.shown_group() == Some(place);
+        let review = place.review;
+        let group = place.group;
+        let name = listing.reviews[review].name.clone();
+        let text = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .line_height(relative(LINE_HEIGHT))
+            .children(self.show_color_of_repository(review, cx))
+            .child(name.clone());
+        let row = Button::new(("part", group))
+            .ghost()
+            .small()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .accessibility_label(name)
+            .child(text)
+            .on_click(tell(&self.reviews[review].listed, move || {
+                PanelEvent::GroupChosen(group)
+            }));
+        show_marked(is_shown, cx)
+            .children(show_depth(1, cx))
+            .child(row)
+            .into_any_element()
+    }
+
+    /// Null when nothing of it is left.
+    fn show_group(
+        &self,
+        number: usize,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let places = &listing.groups[number];
+        let group = listing.group_at(*places.first()?)?;
+        let quiet = cx.theme().muted_foreground;
+        let is_reviewed = listing.is_reviewed(number);
+        let title_color = if is_reviewed {
+            quiet
+        } else {
+            cx.theme().foreground
+        };
+        let small = |text: String| div().flex_none().text_color(quiet).child(text);
+        let changed_again = listing
+            .has_changed_since(number)
+            .then(|| show_changed_again(cx));
+        let place = if listing.has_more_reviews() {
+            let names = places.iter().map(|place| &listing.reviews[place.review]);
+            let names: Vec<&str> = names.map(|review| review.name.as_ref()).collect();
+            names.join(", ").into()
+        } else {
+            // Names such as `bar` or `loaded` say little without it.
+            last_folder_of(&group.folder)
+        };
+        let count = listing.count(number);
+        let files = places.iter().filter_map(|place| listing.group_at(*place));
+        let files: usize = files.map(|part| part.files.len()).sum();
+        let text = div()
+            .flex()
+            .w_full()
+            .gap_2()
+            .line_height(relative(LINE_HEIGHT))
+            .children(
+                listing
+                    .number_of(number)
+                    .map(|number| small(number.to_string())),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(title_color)
+                    .child(group.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(quiet)
+                    .child(place),
+            )
+            .children(changed_again)
+            .child(small(match count {
+                0 => files.to_string(),
+                count => format!("{}/{count}", listing.reviewed(number)),
+            }));
+        let first = self.as_target(listing.first_to_read(number)?);
+        let group_number = first.group;
+        let row = Button::new(("group", number))
+            .ghost()
+            .small()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .accessibility_label(group.title.clone())
+            .tooltip(group.title.clone())
+            .child(text)
+            .on_click(tell(&first.listed, move || {
+                PanelEvent::GroupChosen(group_number)
+            }));
+        // With more parts, the row of the part stands out.
+        let is_shown = listing
+            .shown_group()
+            .is_some_and(|shown| places.as_slice() == [shown]);
+        let row = show_marked(is_shown, cx)
+            .items_center()
+            .pl_1()
+            .child(self.show_mark_of_group(number, listing))
+            .child(row);
+        Some(row.into_any_element())
+    }
+
+    /// For what every repository has in the group.
+    fn show_mark_of_group(&self, number: usize, listing: &Listing) -> Checkbox {
+        let is_reviewed = listing.is_reviewed(number);
+        let places = listing.groups[number].iter().copied();
+        let to_toggle = places.filter(|place| {
+            let part = listing.group_at(*place);
+            part.is_some_and(|part| part.is_reviewed() == is_reviewed)
+        });
+        let to_toggle: Vec<GroupInList> = to_toggle.map(|place| self.as_target(place)).collect();
+        Checkbox::new(("group reviewed", number))
+            .small()
+            .checked(is_reviewed)
+            .accessibility_label(t!("review.reviewed").to_string())
+            .on_change(move |_: &bool, _, cx| {
+                for GroupInList { listed, group } in &to_toggle {
+                    let event = PanelEvent::GroupReviewToggled(*group);
+                    listed.update(cx, |_, cx| cx.emit(event));
+                }
+            })
+    }
+
+    /// The name of a repository above what is in it.
+    fn show_repository(&self, review: usize, cx: &Context<Self>) -> AnyElement {
+        let name = Label::new(self.reviews[review].name.clone());
+        let heading = div().flex().items_center().gap_2().px_2();
+        heading
+            .children(self.show_color_of_repository(review, cx))
+            .child(name.text_color(cx.theme().muted_foreground))
+            .into_any_element()
+    }
+
     fn show_comment_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let search = search.to_lowercase();
-        // The latest first, and what the user closed last.
-        let (closed, open): (Vec<&Comment>, Vec<&Comment>) = self
-            .comments
-            .iter()
-            .rev()
-            .filter(|comment| {
-                let earlier = comment.earlier.iter();
-                let earlier = earlier.flat_map(|exchange| [&exchange.text, &exchange.answer]);
-                let texts = [&comment.text].into_iter().chain(&comment.answer);
-                let texts = texts.chain(earlier).map(String::as_str);
-                comment
-                    .about
-                    .path()
-                    .into_iter()
-                    .chain(texts)
-                    .any(|text| text.to_lowercase().contains(&search))
-            })
-            .partition(|comment| comment.is_closed);
-        // Resolved ones last.
-        let (resolved, discussed): (Vec<_>, Vec<_>) = self
-            .discussions
-            .iter()
-            .enumerate()
-            .filter(|(_, shown)| {
-                let messages = shown.discussion.messages.iter();
-                messages
-                    .flat_map(|message| [message.author.as_str(), &message.text])
-                    .chain(shown.path())
-                    .any(|text| text.to_lowercase().contains(&search))
-            })
-            .partition(|(_, shown)| shown.discussion.is_resolved);
-        let discussed: Vec<_> = discussed.into_iter().chain(resolved).collect();
-        if open.is_empty() && closed.is_empty() && discussed.is_empty() {
+        let mut shown = Vec::new();
+        for (review, one) in self.reviews.iter().enumerate() {
+            let cards = show_comments_of(&one.listed, search, cx);
+            if cards.is_empty() {
+                continue;
+            }
+            if self.has_more_reviews() {
+                shown.push(self.show_repository(review, cx));
+            }
+            shown.extend(cards);
+        }
+        if shown.is_empty() {
             return show_quiet_text(t!("panel.no_comments").to_string(), cx);
         }
-        let branch = self.branch.as_deref();
-        let show = |comment: &Comment| show_comment(comment, branch, self.session, cx);
-        let heading = (!closed.is_empty())
-            .then(|| show_quiet_text(t!("panel.closed_comments").to_string(), cx));
-        let discussions_heading = (!discussed.is_empty())
-            .then(|| show_quiet_text(t!("discussion.on_pull_request").to_string(), cx));
-        let discussed = discussed.into_iter();
         div()
             .id("comments")
             .flex()
@@ -432,29 +574,89 @@ impl SidePanel {
             .size_full()
             .p_1()
             .overflow_y_scroll()
-            .children(open.into_iter().map(show))
-            .children(discussions_heading)
-            .children(discussed.map(|(number, shown)| show_discussion(number, shown, cx)))
-            .children(heading)
-            .children(closed.into_iter().map(show))
+            .children(shown)
             .into_any_element()
     }
 
-    fn show_change_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let rows = change_rows(&self.changes, search);
+    fn show_change_list(
+        &self,
+        listing: Rc<Listing>,
+        search: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let rows = listing.change_rows(search, self.file_list.folders);
         if rows.is_empty() {
             return show_nothing_found(cx);
         }
         uniform_list(
             "changes",
             rows.len(),
-            cx.processor(move |_, range: Range<usize>, _, cx| {
+            cx.processor(move |panel, range: Range<usize>, _, cx| {
+                rows[range]
+                    .iter()
+                    .map(|row| panel.show_change_row(row, &listing, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
+    fn show_change_row(
+        &self,
+        row: &ChangeRow,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        match row {
+            ChangeRow::Repository(review) => self.show_repository(*review, cx),
+            ChangeRow::GeneratedHeading => show_quiet_text(t!("panel.generated").to_string(), cx),
+            ChangeRow::Folder(folder) => {
+                self.in_review(folder.review, self.show_folder(folder, cx))
+            }
+            ChangeRow::Change {
+                review,
+                change,
+                depth,
+            } => {
+                let shown = ShownChange {
+                    change: &listing.reviews[*review].changes[*change],
+                    review: *review,
+                    depth: *depth,
+                    list: ChangeList::AllChanges,
+                };
+                self.in_review(*review, self.show_change(&shown, listing, cx))
+            }
+        }
+    }
+
+    fn show_all_files(&self, search: &str, cx: &Context<Self>) -> AnyElement {
+        let repositories = self.reviews.iter();
+        let repositories = repositories.map(|one| {
+            let files = one.listed.read(cx).files.as_ref();
+            (files, &one.open_folders)
+        });
+        let rows = file_rows(&repositories.collect::<Vec<_>>(), search);
+        if rows.is_empty() {
+            return show_nothing_found(cx);
+        }
+        let changed = self.reviews.iter().map(|one| {
+            let changes = one.listed.read(cx).changes.iter();
+            changes.map(|change| change.path.clone()).collect()
+        });
+        let changed: Vec<HashSet<SharedString>> = changed.collect();
+        uniform_list(
+            "files",
+            rows.len(),
+            cx.processor(move |panel, range: Range<usize>, _, cx| {
                 rows[range]
                     .iter()
                     .map(|row| match row {
-                        ChangeRow::GeneratedHeading => show_heading(cx),
-                        ChangeRow::Change(change) => {
-                            show_change(change, ChangeList::AllChanges, cx)
+                        FileRow::Repository(review) => panel.show_repository(*review, cx),
+                        FileRow::File(review, row) => {
+                            let is_changed = changed[*review].contains(row.path.as_str());
+                            let file = panel.show_file(*review, row, is_changed, cx);
+                            panel.in_review(*review, file)
                         }
                     })
                     .collect::<Vec<_>>()
@@ -464,53 +666,122 @@ impl SidePanel {
         .into_any_element()
     }
 
-    fn show_all_files(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let rows = if search.is_empty() {
-            show_tree(&self.files, &self.open_folders)
+    fn show_file(
+        &self,
+        review: usize,
+        row: &TreeRow,
+        is_changed: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let path = SharedString::from(row.path.clone());
+        let color = if is_changed {
+            cx.theme().link
         } else {
-            search_files(&self.files, search)
+            cx.theme().foreground
         };
-        if rows.is_empty() {
-            return show_nothing_found(cx);
-        }
-        let changed: HashSet<SharedString> = self
-            .changes
-            .iter()
-            .map(|change| change.path.clone())
-            .collect();
-        uniform_list(
-            "files",
-            rows.len(),
-            cx.processor(move |_, range: Range<usize>, _, cx| {
-                rows[range]
-                    .iter()
-                    .map(|row| show_file(row, changed.contains(row.path.as_str()), cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .size_full()
-        .into_any_element()
+        let text = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_1()
+            .text_color(color)
+            .child(show_arrow(row.is_open))
+            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
+        let is_folder = row.is_open.is_some();
+        let chosen_path = path.clone();
+        let button = Button::new(path.clone())
+            .ghost()
+            .small()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .accessibility_label(path)
+            .child(text)
+            .on_click(cx.listener(move |panel, _, _, cx| {
+                if is_folder {
+                    panel.toggle_folder(review, &chosen_path, cx);
+                    return;
+                }
+                let event = PanelEvent::FileChosen(chosen_path.clone());
+                panel.reviews[review]
+                    .listed
+                    .update(cx, |_, cx| cx.emit(event));
+            }));
+        div()
+            .flex()
+            .w_full()
+            .children(show_depth(row.depth, cx))
+            .child(button)
+            .into_any_element()
     }
-}
 
-impl Render for SidePanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let search = self.search_input(window, cx);
-        let searched = search.read(cx).value().trim().to_owned();
-        let to_review = || self.changes.iter().filter(|change| !change.is_generated);
-        let reviewed = to_review().filter(|change| change.is_reviewed()).count();
+    /// How the files look.
+    fn show_options(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (now, panel) = (self.file_list, cx.weak_entity());
+        let mut colors = vec![
+            (ColorBy::Nothing, t!("panel.color_nothing").to_string()),
+            (ColorBy::Change, t!("panel.color_change").to_string()),
+            (ColorBy::FileType, t!("panel.color_type").to_string()),
+        ];
+        // It says nothing about one repository.
+        if self.has_more_reviews() || now.color_by == ColorBy::Repository {
+            let text = t!("panel.color_repository").to_string();
+            colors.push((ColorBy::Repository, text));
+        }
+        Button::new("list options")
+            .ghost()
+            .small()
+            .icon(IconName::Settings2)
+            .tooltip(t!("panel.options").to_string())
+            .accessibility_label(t!("panel.options").to_string())
+            .dropdown_menu(move |menu, _, _| {
+                let item = |text: String, is_chosen: bool, list: FileListSettings| {
+                    let panel = panel.clone();
+                    let item = PopupMenuItem::new(text).checked(is_chosen);
+                    item.on_click(move |_, _, cx| {
+                        // The review can be closed by now.
+                        let _ = panel.update(cx, |panel, cx| panel.change_list(list, cx));
+                    })
+                };
+                let folders = FileListSettings {
+                    folders: !now.folders,
+                    ..now
+                };
+                let menu = menu
+                    .item(item(t!("panel.folders").to_string(), now.folders, folders))
+                    .separator()
+                    .label(t!("panel.color_by").to_string());
+                colors.iter().fold(menu, |menu, (color_by, text)| {
+                    let color_by = *color_by;
+                    let list = FileListSettings { color_by, ..now };
+                    menu.item(item(text.clone(), now.color_by == color_by, list))
+                })
+            })
+    }
+
+    fn show_views(&self, listing: &Listing, cx: &Context<Self>) -> TabBar {
+        let changes = listing
+            .reviews
+            .iter()
+            .flat_map(|review| review.changes.iter());
+        let to_review: Vec<&ListedChange> = changes.filter(|change| !change.is_generated).collect();
+        let reviewed = to_review.iter().filter(|change| change.is_reviewed());
         let changes = t!(
             "panel.changes",
-            reviewed = reviewed,
-            count = to_review().count()
+            reviewed = reviewed.count(),
+            count = to_review.len()
         );
-        let groups = || self.groups.iter().filter(|group| group.count() > 0);
+        let groups = 0..listing.groups.len();
+        let groups: Vec<usize> = groups.filter(|&group| listing.count(group) > 0).collect();
+        let reviewed = groups.iter().filter(|&&group| listing.is_reviewed(group));
         let review = t!(
             "panel.review",
-            reviewed = groups().filter(|group| group.is_reviewed()).count(),
-            count = groups().count()
+            reviewed = reviewed.count(),
+            count = groups.len()
         );
-        let comments = match CommentCounts::of(&self.comments) {
+        let comments = self.reviews.iter();
+        let comments = comments.flat_map(|one| &one.listed.read(cx).comments);
+        let comments = match CommentCounts::of(comments) {
             CommentCounts {
                 needs_user: count @ 1..,
                 ..
@@ -521,27 +792,35 @@ impl Render for SidePanel {
             } => t!("panel.comments_answered", count = count),
             counts => t!("panel.comments", count = counts.held + counts.waiting),
         };
-        let tabs = TabBar::new("views")
+        let shown = VIEWS.iter().position(|view| *view == self.view);
+        TabBar::new("views")
             .small()
-            .selected_index(
-                VIEWS
-                    .iter()
-                    .position(|view| *view == self.view)
-                    .unwrap_or(0),
-            )
+            .selected_index(shown.unwrap_or(0))
             .child(Tab::new().label(review.to_string()))
             .child(Tab::new().label(changes.to_string()))
             .child(Tab::new().label(t!("panel.all_files").to_string()))
             .child(Tab::new().label(comments.to_string()))
             .on_click(cx.listener(|panel, index: &usize, window, cx| {
                 panel.choose_view(VIEWS[*index], window, cx);
-            }));
+            }))
+    }
+}
+
+impl Render for SidePanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let search = self.search_input(window, cx);
+        let searched = search.read(cx).value().trim().to_owned();
+        let listing = Rc::new(self.listing(cx));
+        let tabs = self.show_views(&listing, cx);
         let list = match self.view {
-            View::Review => self.show_group_list(&searched, cx),
-            View::Changes => self.show_change_list(&searched, cx),
+            View::Review => self.show_group_list(listing, &searched, cx),
+            View::Changes => self.show_change_list(listing, &searched, cx),
             View::AllFiles => self.show_all_files(&searched, cx),
             View::Comments => self.show_comment_list(&searched, cx),
         };
+        let lists_changes = matches!(self.view, View::Review | View::Changes);
+        let options = lists_changes.then(|| self.show_options(cx));
+        let search = Input::new(&search).small().cleanable(true);
         div()
             .flex()
             .flex_col()
@@ -550,59 +829,104 @@ impl Render for SidePanel {
             .child(tabs)
             .child(
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap_1()
                     .p_2()
-                    .child(Input::new(&search).small().cleanable(true)),
+                    .child(div().flex_1().min_w_0().child(search))
+                    .children(options),
             )
             .child(div().flex_1().min_h_0().px_1().pb_1().child(list))
     }
 }
 
-/// The files are listed under the group on screen, or under every group that has one the reader searches for.
-fn group_rows(groups: &[ListedGroup], page: ListedPage, search: &str) -> Vec<GroupRow> {
+/// The latest first, and what the user closed last.
+fn show_comments_of(
+    review: &Entity<ListedReview>,
+    search: &str,
+    cx: &Context<SidePanel>,
+) -> Vec<AnyElement> {
+    let listed = review.read(cx);
     let search = search.to_lowercase();
-    let is_found = |text: &str| {
-        let text = text.to_lowercase();
-        search.split_whitespace().all(|word| text.contains(word))
-    };
-    let is_searching = !search.is_empty();
-    let mut rows = Vec::new();
-    if !is_searching {
-        rows.push(GroupRow::Overview);
-    }
-    for (group, listed) in groups.iter().enumerate() {
-        let files: Vec<GroupRow> = listed
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| is_found(&file.path))
-            .map(|(file, _)| GroupRow::File { group, file })
-            .collect();
-        let has_match = !files.is_empty() || is_found(&listed.title);
-        if !is_searching || has_match {
-            rows.push(GroupRow::Group(group));
-        }
-        if is_searching || page == ListedPage::Group(group) {
-            rows.extend(files);
-        }
-    }
-    rows
+    let is_found = |text: &str| text.to_lowercase().contains(&search);
+    let comments = listed.comments.iter().rev().filter(|comment| {
+        let earlier = comment.earlier.iter();
+        let earlier = earlier.flat_map(|exchange| [&exchange.text, &exchange.answer]);
+        let texts = [&comment.text].into_iter().chain(&comment.answer);
+        let mut texts = texts.chain(earlier).map(String::as_str);
+        comment.about.path().is_some_and(is_found) || texts.any(is_found)
+    });
+    let (closed, open): (Vec<&Comment>, Vec<&Comment>) =
+        comments.partition(|comment| comment.is_closed);
+    // Resolved ones last.
+    let (resolved, discussed): (Vec<_>, Vec<_>) = listed
+        .discussions
+        .iter()
+        .enumerate()
+        .filter(|(_, shown)| {
+            let messages = shown.discussion.messages.iter();
+            messages
+                .flat_map(|message| [message.author.as_str(), &message.text])
+                .chain(shown.path())
+                .any(is_found)
+        })
+        .partition(|(_, shown)| shown.discussion.is_resolved);
+    let discussed: Vec<_> = discussed.into_iter().chain(resolved).collect();
+    let branch = listed.branch.as_deref();
+    let show = |comment: &Comment| show_comment(review, comment, branch, listed.session, cx);
+    let heading = |text: String, is_needed: bool| is_needed.then(|| show_quiet_text(text, cx));
+    let closed_heading = heading(t!("panel.closed_comments").to_string(), !closed.is_empty());
+    let on_pull_request = t!("discussion.on_pull_request").to_string();
+    let discussions_heading = heading(on_pull_request, !discussed.is_empty());
+    let discussed = discussed.into_iter();
+    open.into_iter()
+        .map(show)
+        .chain(discussions_heading)
+        .chain(discussed.map(|(number, shown)| show_discussion(review, number, shown, cx)))
+        .chain(closed_heading)
+        .chain(closed.into_iter().map(show))
+        .collect()
 }
 
-/// Of a page that is no group.
+fn toggle(folders: &mut HashSet<String>, path: &str) {
+    if !folders.remove(path) {
+        folders.insert(path.to_owned());
+    }
+}
+
+/// Of a page that is no group. `repository` is null when there is only one.
 fn show_page_row(
     id: &'static str,
     text: String,
+    repository: Option<SharedString>,
+    listed: &Entity<ListedReview>,
     event: fn() -> PanelEvent,
     cx: &Context<SidePanel>,
 ) -> Button {
+    let quiet = cx.theme().muted_foreground;
+    let repository = repository.map(|name| div().text_color(quiet).child(name));
+    let shown = div().flex().w_full().gap_2().child(text.clone());
     Button::new(id)
         .ghost()
         .small()
         .w_full()
-        .accessibility_label(text.clone())
-        .child(div().w_full().child(text))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
+        .accessibility_label(text)
+        .child(shown.children(repository))
+        .on_click(tell(listed, event))
+}
+
+/// An arrow for a folder, or the room of one for a file.
+fn show_arrow(is_open: Option<bool>) -> Div {
+    let arrow = is_open.map(|is_open| {
+        let name = if is_open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        Icon::new(name).xsmall()
+    });
+    div().w_4().flex_none().children(arrow)
 }
 
 /// A row that stands out when its page is on screen.
@@ -620,73 +944,6 @@ fn show_marked(is_shown: bool, cx: &Context<SidePanel>) -> Div {
         .border_l_2()
         .border_color(edge)
         .bg(background)
-}
-
-fn show_group(
-    number: usize,
-    group: &ListedGroup,
-    is_shown: bool,
-    cx: &Context<SidePanel>,
-) -> AnyElement {
-    let quiet = cx.theme().muted_foreground;
-    let is_reviewed = group.is_reviewed();
-    let title_color = if is_reviewed {
-        quiet
-    } else {
-        cx.theme().foreground
-    };
-    let small = |text: String| div().flex_none().text_color(quiet).child(text);
-    let changed_again = group.has_changed_since().then(|| show_changed_again(cx));
-    let text = div()
-        .flex()
-        .w_full()
-        .gap_2()
-        .line_height(relative(LINE_HEIGHT))
-        .children(group.number.map(|number| small(number.to_string())))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(title_color)
-                .child(group.title.clone()),
-        )
-        // Names such as `bar` or `loaded` say little without it.
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(quiet)
-                .child(last_folder_of(&group.folder)),
-        )
-        .children(changed_again)
-        .child(small(match group.count() {
-            0 => group.files.len().to_string(),
-            count => format!("{}/{count}", group.reviewed()),
-        }));
-    let checkbox = Checkbox::new(("group reviewed", number))
-        .small()
-        .checked(is_reviewed)
-        .accessibility_label(t!("review.reviewed").to_string())
-        .on_change(cx.listener(move |_, _: &bool, _, cx| {
-            cx.emit(PanelEvent::GroupReviewToggled(number));
-        }));
-    let row = Button::new(("group", number))
-        .ghost()
-        .small()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .accessibility_label(group.title.clone())
-        .tooltip(group.title.clone())
-        .child(text)
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::GroupChosen(number))));
-    show_marked(is_shown, cx)
-        .items_center()
-        .pl_1()
-        .child(checkbox)
-        .child(row)
-        .into_any_element()
 }
 
 fn last_folder_of(path: &str) -> SharedString {
@@ -715,281 +972,8 @@ pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> Option<Div> {
     Some(counts)
 }
 
-/// `shown_branch` is null when a commit is checked out.
-fn show_comment(
-    comment: &Comment,
-    shown_branch: Option<&str>,
-    session: Option<SessionStatus>,
-    cx: &Context<SidePanel>,
-) -> AnyElement {
-    let branch = comment.branch.clone();
-    let other_branch = branch.filter(|branch| shown_branch != Some(branch));
-    let id = comment.id;
-    let number = id as usize;
-    let quiet = cx.theme().muted_foreground;
-    let path = comment.about.path();
-    let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
-    let label = match (file, comment.about.lines()) {
-        (None, _) => {
-            let page = comment.about.page().map(text_for_page);
-            page.unwrap_or_else(|| t!("comment.on_everything").to_string())
-        }
-        (Some(file), None) => file.to_owned(),
-        (Some(file), Some(place)) => place.text_with(file),
-    };
-    let place = Button::new(("comment place", number))
-        .link()
-        .small()
-        .label(label)
-        .when_some(path.map(str::to_owned), |button, path| button.tooltip(path))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::CommentChosen(id))));
-    let button = |change: CommentChange, text: String| {
-        Button::new(("comment change", number * CHANGES + change as usize))
-            .ghost()
-            .small()
-            .label(text)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(PanelEvent::CommentChanged(id, change));
-            }))
-    };
-    let buttons = if comment.is_closed {
-        vec![button(
-            CommentChange::UndoClose,
-            t!("comment.undo").to_string(),
-        )]
-    } else {
-        vec![button(
-            CommentChange::Close,
-            t!("comment.close").to_string(),
-        )]
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_1()
-        .p_2()
-        .rounded(cx.theme().radius_lg)
-        .bg(cx.theme().muted)
-        .when(comment.is_closed, |card| card.text_color(quiet))
-        .child(div().flex().child(place))
-        .children(other_branch.map(|branch| {
-            let text = t!("panel.in_branch", branch = branch).to_string();
-            div().truncate().text_color(quiet).child(text)
-        }))
-        .children(show_conversation(comment, |_| None, cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .child(show_comment_status(comment, session, cx))
-                .children(buttons),
-        )
-        .into_any_element()
-}
-
-/// Only its start, because it opens at its code. One about the whole pull request opens here.
-fn show_discussion(number: usize, shown: &ShownDiscussion, cx: &Context<SidePanel>) -> AnyElement {
-    let discussion = &shown.discussion;
-    let quiet = cx.theme().muted_foreground;
-    let path = shown.path();
-    let file = path.map(|path| path.rsplit_once('/').map_or(path, |(_, file)| file));
-    let place = match (file, shown.position()) {
-        (None, _) if shown.is_open => t!("discussion.close").to_string(),
-        (None, _) => t!("discussion.open").to_string(),
-        (Some(file), None) => file.to_owned(),
-        (Some(file), Some(position)) => format!("{file}:{}", position.line()),
-    };
-    let link = discussion.link().to_owned();
-    let place = Button::new(("discussion place", number))
-        .link()
-        .small()
-        .label(place)
-        .when_some(path.map(str::to_owned), |button, path| button.tooltip(path))
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.emit(PanelEvent::DiscussionChosen(link.clone()));
-        }));
-    let content = if path.is_none() && shown.is_open {
-        show_messages(discussion, cx)
-    } else {
-        let first = &discussion.messages[0];
-        let start = div()
-            .w_full()
-            .line_clamp(LINES_OF_DISCUSSION)
-            .text_ellipsis()
-            .child(shown.start());
-        vec![show_author(first, cx).child(start)]
-    };
-    let mut state = Vec::new();
-    let replies = discussion.messages.len() - 1;
-    if replies > 0 {
-        state.push(t!("discussion.replies", count = replies).to_string());
-    }
-    if discussion.is_resolved {
-        state.push(t!("discussion.resolved").to_string());
-    }
-    let state = (!state.is_empty()).then(|| div().text_color(quiet).child(state.join(" · ")));
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_1()
-        .p_2()
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(cx.theme().border)
-        .when(discussion.is_resolved, |card| card.text_color(quiet))
-        .child(div().flex().child(place))
-        .children(content)
-        .children(state)
-        .into_any_element()
-}
-
-fn change_rows(changes: &[ListedChange], search: &str) -> Vec<ChangeRow> {
-    let search = search.to_lowercase();
-    let is_found = |change: &&ListedChange| {
-        let path = change.path.to_lowercase();
-        search.split_whitespace().all(|word| path.contains(word))
-    };
-    let mut rows = Vec::new();
-    let mut has_heading = false;
-    // Generated files are last already.
-    for change in changes.iter().filter(is_found) {
-        if change.is_generated && !has_heading {
-            rows.push(ChangeRow::GeneratedHeading);
-            has_heading = true;
-        }
-        rows.push(ChangeRow::Change(change.clone()));
-    }
-    rows
-}
-
-/// Where a changed file is listed, which decides where a click goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ChangeList {
-    Group,
-    AllChanges,
-}
-
-fn show_change(change: &ListedChange, list: ChangeList, cx: &Context<SidePanel>) -> AnyElement {
-    let path = change.path.clone();
-    let quiet = cx.theme().muted_foreground;
-    let is_reviewed = change.is_reviewed();
-    let name_color = if is_reviewed {
-        quiet
-    } else {
-        cx.theme().foreground
-    };
-    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let changed_again = (change.state == ReviewState::ChangedSince).then(|| show_changed_again(cx));
-    let text = div()
-        .flex()
-        .w_full()
-        .gap_2()
-        .line_height(relative(LINE_HEIGHT))
-        .child(
-            div()
-                .flex_none()
-                .text_color(name_color)
-                .child(name.to_owned()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(quiet)
-                .child(folder.to_owned()),
-        )
-        .children(changed_again)
-        .children(show_counts(change.added, change.removed, cx.theme()));
-
-    let toggled_path = path.clone();
-    let mark = Checkbox::new(SharedString::from(format!("reviewed {path}")))
-        .small()
-        .checked(is_reviewed)
-        .accessibility_label(t!("review.reviewed").to_string())
-        .on_change(cx.listener(move |_, _: &bool, _, cx| {
-            cx.emit(PanelEvent::ReviewToggled(toggled_path.clone()));
-        }));
-    let depth = usize::from(list == ChangeList::Group);
-    let chosen_path = path.clone();
-    let row = Button::new(path.clone())
-        .ghost()
-        .small()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .accessibility_label(path)
-        .child(text)
-        .on_click(cx.listener(move |_, _, _, cx| {
-            let path = chosen_path.clone();
-            cx.emit(match list {
-                ChangeList::Group => PanelEvent::GroupFileChosen(path),
-                ChangeList::AllChanges => PanelEvent::ChangeChosen(path),
-            });
-        }));
-    div()
-        .flex()
-        .w_full()
-        .items_center()
-        .pl_1()
-        .children(show_depth(depth, cx))
-        .child(mark)
-        .child(row)
-        .into_any_element()
-}
-
-fn show_file(row: &TreeRow, is_changed: bool, cx: &Context<SidePanel>) -> AnyElement {
-    let path = SharedString::from(row.path.clone());
-    let color = if is_changed {
-        cx.theme().link
-    } else {
-        cx.theme().foreground
-    };
-    let arrow = row.is_open.map(|is_open| {
-        let name = if is_open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
-        Icon::new(name).xsmall()
-    });
-    let text = div()
-        .flex()
-        .w_full()
-        .items_center()
-        .gap_1()
-        .text_color(color)
-        .child(div().w_4().flex_none().children(arrow))
-        .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
-    let is_folder = row.is_open.is_some();
-    let chosen_path = path.clone();
-    let button = Button::new(path.clone())
-        .ghost()
-        .small()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .accessibility_label(path)
-        .child(text)
-        .on_click(cx.listener(move |panel, _, _, cx| {
-            if is_folder {
-                panel.toggle_folder(&chosen_path, cx);
-            } else {
-                cx.emit(PanelEvent::FileChosen(chosen_path.clone()));
-            }
-        }));
-    div()
-        .flex()
-        .w_full()
-        .children(show_depth(row.depth, cx))
-        .child(button)
-        .into_any_element()
-}
-
 /// One vertical line for each level above a row, so rows of the same level are easy to tell apart.
-fn show_depth(depth: usize, cx: &Context<SidePanel>) -> impl Iterator<Item = Div> {
+fn show_depth(depth: usize, cx: &Context<SidePanel>) -> impl Iterator<Item = Div> + use<> {
     let color = cx.theme().input;
     (0..depth).map(move |_| {
         div()
@@ -1002,10 +986,6 @@ fn show_depth(depth: usize, cx: &Context<SidePanel>) -> impl Iterator<Item = Div
     })
 }
 
-fn show_heading(cx: &Context<SidePanel>) -> AnyElement {
-    show_quiet_text(t!("panel.generated").to_string(), cx)
-}
-
 fn show_nothing_found(cx: &Context<SidePanel>) -> AnyElement {
     show_quiet_text(t!("panel.not_found").to_string(), cx)
 }
@@ -1015,108 +995,4 @@ fn show_quiet_text(text: String, cx: &Context<SidePanel>) -> AnyElement {
         .px_2()
         .child(Label::new(text).text_color(cx.theme().muted_foreground))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generated_files_get_one_heading_and_only_when_found() {
-        let changes = [
-            listed("src/Page.java", false),
-            listed("Cargo.lock", true),
-            listed("web/yarn.lock", true),
-        ];
-
-        assert_eq!(
-            shown(&changes, ""),
-            ["src/Page.java", "-", "Cargo.lock", "web/yarn.lock"]
-        );
-        assert_eq!(shown(&changes, "PAGE src"), ["src/Page.java"]);
-        assert_eq!(shown(&changes, "web"), ["-", "web/yarn.lock"]);
-    }
-
-    #[test]
-    fn files_are_listed_under_the_open_group_or_where_a_search_finds_them() {
-        let groups = [
-            group("Page", &["src/Page.java", "src/PageTest.java"]),
-            group("Store", &["src/Store.java"]),
-        ];
-        let file = |group, file| GroupRow::File { group, file };
-
-        assert_eq!(
-            group_rows(&groups, ListedPage::Overview, ""),
-            [GroupRow::Overview, GroupRow::Group(0), GroupRow::Group(1)]
-        );
-        assert_eq!(
-            group_rows(&groups, ListedPage::Group(1), ""),
-            [
-                GroupRow::Overview,
-                GroupRow::Group(0),
-                GroupRow::Group(1),
-                file(1, 0)
-            ]
-        );
-        assert_eq!(
-            group_rows(&groups, ListedPage::Group(1), "pagetest"),
-            [GroupRow::Group(0), file(0, 1)]
-        );
-        assert_eq!(group_rows(&groups, ListedPage::Overview, "nothing"), []);
-    }
-
-    #[test]
-    fn a_group_is_reviewed_when_all_its_files_are() {
-        let mut one = group("Page", &["a", "b"]);
-        one.files[0].state = ReviewState::Reviewed;
-        assert_eq!((one.reviewed(), one.is_reviewed()), (1, false));
-
-        one.files[1].state = ReviewState::Reviewed;
-        assert!(one.is_reviewed());
-    }
-
-    #[test]
-    fn generated_files_do_not_count_unless_there_is_nothing_else() {
-        let mut mixed = group("Page", &["a", "b"]);
-        mixed.files[0].state = ReviewState::Reviewed;
-        mixed.files[1].is_generated = true;
-        assert_eq!((mixed.reviewed(), mixed.count()), (1, 1));
-        assert!(mixed.is_reviewed());
-
-        mixed.files.remove(0);
-        assert_eq!((mixed.count(), mixed.is_reviewed()), (0, false));
-        mixed.files[0].state = ReviewState::Reviewed;
-        assert!(mixed.is_reviewed());
-    }
-
-    fn group(title: &'static str, paths: &[&'static str]) -> ListedGroup {
-        ListedGroup {
-            kind: GroupKind::Code,
-            number: Some(1),
-            title: title.into(),
-            folder: "".into(),
-            note: None,
-            files: paths.iter().map(|path| listed(path, false)).collect(),
-        }
-    }
-
-    fn shown(changes: &[ListedChange], search: &str) -> Vec<String> {
-        change_rows(changes, search)
-            .iter()
-            .map(|row| match row {
-                ChangeRow::GeneratedHeading => "-".to_owned(),
-                ChangeRow::Change(change) => change.path.to_string(),
-            })
-            .collect()
-    }
-
-    fn listed(path: &'static str, is_generated: bool) -> ListedChange {
-        ListedChange {
-            path: path.into(),
-            added: 1,
-            removed: 0,
-            state: ReviewState::ToReview,
-            is_generated,
-        }
-    }
 }

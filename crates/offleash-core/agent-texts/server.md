@@ -1,6 +1,7 @@
 Offleash shows the user the code you change in a worktree, live, and lets them comment on lines.
 
 - `open_review` shows a worktree in Offleash, and starts Offleash when it is closed. Use it when the user asks to open Offleash, or to see, review or switch to a worktree. Without another wish, open the worktree you are working in. From then on the user's comments on it come to you, and to no other session. Give your session a short name that says what it is about.
+- Work in more than one repository: give `open_review` the other worktrees as `together`, so the user reviews all of it at once. Each worktree keeps its own comments, notes, summary and groups. Give groups of two repositories the same title when they belong together, such as an endpoint and the page that uses it: the user then sees them as one.
 - `list_worktrees` finds the worktree when the user names a ticket, branch or repository instead of a folder.
 - `get_comments` reads the user's open comments, and `resolve_comment` marks one as handled after you did what it asks. Give the lines you changed as `places`, so the user can go there with one click. Set its `needs_user` when you did not, or when the user has to decide.
 - Someone else's pull request: give `open_review` its link as `pull_request`, and the branch it goes into as `base`. The user's comments come to you when they finish the review, to check and post. Never work on them.

@@ -357,8 +357,7 @@ impl LoadedReview {
 
     fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shows_files = Some(true);
-        self.live
-            .side_panel
+        self.side_panel
             .update(cx, |panel, cx| panel.choose_comments(window, cx));
         cx.notify();
     }

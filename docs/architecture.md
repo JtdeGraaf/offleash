@@ -116,6 +116,8 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   shows them as links that stay with their code.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
+  Reviews that are together share one. Each review fills its own `ListedReview`, `side_panel/rows.rs` makes one list of them, and
+  what the user chooses goes to the review it is about.
   `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
 
 ## File types
@@ -277,6 +279,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `shell.rs` has a tab for each open review, and `shell/tabs.rs` knows which one is on screen, and
   `shell/tab_strip.rs` draws them. A tab belongs to a worktree with its branch, and moves along to another branch. A review in another tab stays alive, with
   its unsaved comment.
+- `shell/together.rs` puts reviews in one tab, for a ticket with work in more than one repository. They stay separate reviews, each
+  with its own comments, marks, base and session. Beside each other in `Tabs` with the same title means together.
 - `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
@@ -359,6 +363,8 @@ a merge also moves code the links lead to.
 `cargo run -p offleash-core --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
 
 ## Groups to review
+
+`groups/joined.rs` puts groups with the same title in several repositories together. It changes nothing in the groups themselves.
 
 `groups.rs` splits the changes into a handful of groups of whole files, only from the code index and the patches. Every
 changed file is in exactly one group.

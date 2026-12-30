@@ -26,6 +26,7 @@ use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::page_requests::{PageRequest, PageRequests, WantedPages};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
+use offleash_core::settings::{ColorBy, FileListSettings};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
 use offleash_core::web_apps::repository_of;
@@ -35,6 +36,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::side_panel::{ListedReview, PanelEvent, SidePanel};
 use repository::{commit, run_git, worktree_with_one_commit};
 
 #[path = "../../../offleash-core/tests/repository/mod.rs"]
@@ -1152,8 +1154,149 @@ fn a_closed_tab_comes_back_with_what_it_was_compared_with(cx: &mut TestAppContex
     assert_eq!(program.tabs(), ["first", "second"]);
     assert_eq!(program.shown_tab(), Some(1));
     program.press("ctrl-shift-tab");
-    let base = program.on_screen(|review, _| review.as_saved_tab().base);
+    let base = program.on_screen(|review, _| review.as_saved_tab(None).base);
     assert_eq!(base, "HEAD");
+}
+
+#[gpui_kit::test]
+fn work_in_two_repositories_is_one_review(cx: &mut TestAppContext) {
+    let (api, web) = (
+        worktree_on_branch("SHOP-7-api"),
+        worktree_on_branch("SHOP-7-web"),
+    );
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+    assert_eq!(program.shown_tab(), Some(0));
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+
+    // The next group is in the other repository.
+    program.press("f7");
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    program.click("finish-group");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    assert_eq!(program.shown_paths(), ["notes.txt"]);
+    assert_eq!(program.reviewed_paths(), ["notes.txt"]);
+
+    program.press("ctrl-w");
+    assert_eq!(program.tabs(), [""; 0]);
+    program.press("ctrl-shift-t");
+    assert_eq!(program.tabs(), ["SHOP-7-api", "SHOP-7-web"]);
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+}
+
+#[gpui_kit::test]
+fn a_file_of_the_other_repository_comes_on_screen(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+
+    let panels = program.lists();
+    assert_eq!(panels[0].1, panels[1].1);
+    let web_list = panels[1].0.clone();
+    program.cx.update(|_, cx| {
+        let chosen = PanelEvent::ChangeChosen("notes.txt".into());
+        web_list.update(cx, |_, cx| cx.emit(chosen));
+    });
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+
+    // Apart, each has a list of its own again.
+    let shell = program.shell.clone();
+    program
+        .cx
+        .update(|_, cx| shell.update(cx, |shell, cx| shell.take_apart(0, cx)));
+    let panels = program.lists();
+    assert_ne!(panels[0].1, panels[1].1);
+    assert_eq!(program.titles(), [None, None]);
+    assert_eq!(program.shown_tab(), Some(1));
+}
+
+#[gpui_kit::test]
+fn the_same_ticket_in_two_repositories_opens_together_from_the_inbox(cx: &mut TestAppContext) {
+    let (api, web) = (
+        worktree_on_branch("SHOP-7-api"),
+        worktree_on_branch("SHOP-7-web"),
+    );
+    let repositories = json!([api.path(), web.path()]);
+    let settings = SETTINGS.replacen('{', &format!(r#"{{ "repositories": {repositories},"#), 1);
+    let mut program = Program::open_window(TempDir::new().unwrap(), None, &settings, cx);
+    let button = "together SHOP-7";
+    program.wait_for("the button", |window, _| window.try_find(button).is_some());
+
+    program.click(button);
+
+    program.wait_until("both", |program| program.tabs().len() == 2);
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+    assert_eq!(program.shown_tab(), Some(0));
+}
+
+#[gpui_kit::test]
+fn reviews_together_are_still_so_the_next_time(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let other = worktree_on_branch("other");
+    let data = data_with_tabs(&[(&api, "api"), (&web, "web"), (&other, "other")], 1);
+    run_slow_work(|| {
+        let mut store = OpenTabs::open(data.path()).unwrap();
+        let mut saved = store.read().unwrap();
+        for tab in &mut saved.tabs[..2] {
+            tab.together = Some("Search".to_owned());
+        }
+        store.save(&saved).unwrap();
+    });
+
+    let mut program = Program::start_with(data, cx);
+
+    program.wait_until("the tabs", |program| {
+        program.tabs() == ["api", "web", "other"]
+    });
+    assert_eq!(program.titles(), [Some("Search"), Some("Search"), None]);
+    program.wait_until("the review", |program| program.shown_tab() == Some(1));
+    program.press("ctrl-tab");
+    assert_eq!(program.shown_tab(), Some(2));
+    program.press("ctrl-shift-tab");
+    assert_eq!(program.shown_tab(), Some(1));
+}
+
+#[gpui_kit::test]
+fn a_reader_is_not_taken_away_by_work_in_two_repositories(cx: &mut TestAppContext) {
+    let (read, api, web) = (
+        worktree_on_branch("read"),
+        worktree_on_branch("api"),
+        worktree_on_branch("web"),
+    );
+    let mut program = Program::start(cx);
+    program.open(&read);
+    program.write_comment("Why?");
+
+    program.ask_together(&api, &web);
+
+    program.wait_until("the tabs", |program| {
+        program.tabs() == ["read", "api", "web"]
+    });
+    assert_eq!(program.shown_tab(), Some(0));
+    assert!(program.is_writing());
+}
+
+#[gpui_kit::test]
+fn how_the_files_look_is_remembered(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let wanted = FileListSettings {
+        folders: true,
+        color_by: ColorBy::Change,
+    };
+
+    let list = program.lists()[0].0.clone();
+    program.cx.update(|_, cx| {
+        list.update(cx, |_, cx| cx.emit(PanelEvent::ListChanged(wanted)));
+    });
+
+    program.wait_until("the setting", |program| {
+        let settings = SettingsFile::in_folder(program.data.path());
+        run_slow_work(|| settings.read().unwrap().file_list) == wanted
+    });
 }
 
 #[gpui_kit::test]
@@ -2722,6 +2865,46 @@ impl<'a> Program<'a> {
         });
     }
 
+    fn ask_together(&self, first: &TempDir, second: &TempDir) {
+        self.ask(WindowRequest {
+            worktree: Some(first.path().to_owned()),
+            together: vec![second.path().to_owned()],
+            ..WindowRequest::default()
+        });
+    }
+
+    fn open_together(&mut self, first: &TempDir, second: &TempDir) {
+        self.ask_together(first, second);
+        self.wait_until("both lists", |program| {
+            program.tabs().len() == 2 && program.lists().len() == 2
+        });
+        self.wait_for("the start page", |window, _| {
+            window.try_find("start-review").is_some()
+        });
+    }
+
+    /// Of the reviews that are read.
+    fn lists(&mut self) -> Vec<(Entity<ListedReview>, Entity<SidePanel>)> {
+        self.cx.update(|_, cx| {
+            let tabs = self.shell.read(cx).tabs.reviews().iter();
+            tabs.filter_map(|open| open.review.read(cx).list(cx))
+                .collect()
+        })
+    }
+
+    /// What each review is together with others.
+    fn titles(&mut self) -> Vec<Option<&'static str>> {
+        let known = ["SHOP-7", "Search"];
+        self.cx.update(|_, cx| {
+            let tabs = self.shell.read(cx).tabs.reviews().iter();
+            tabs.map(|open| {
+                let title = open.together.as_ref()?;
+                Some(known.into_iter().find(|known| title == known).unwrap())
+            })
+            .collect()
+        })
+    }
+
     /// Another program that writes. It is done after `ROLLBACK`.
     fn keep_database_busy(&self) -> Connection {
         let connection = Connection::open(self.data.path().join("offleash.db")).unwrap();
@@ -2949,6 +3132,7 @@ impl<'a> Program<'a> {
 fn data_with_tabs(open: &[(&TempDir, &str)], shown: usize) -> TempDir {
     let data = TempDir::new().unwrap();
     let tabs = open.iter().map(|(folder, branch)| SavedTab {
+        together: None,
         folder: folder.path().to_owned(),
         branch: Some((*branch).to_owned()),
         is_checked_out: true,

@@ -23,12 +23,19 @@ pub(super) struct RememberedTabs {
     not_opened: Vec<SavedTab>,
 }
 
+struct FoundTab {
+    from: OpenedFrom,
+    opened: Opened,
+    together: Option<String>,
+    was_shown: bool,
+}
+
 /// What was open the last time, as it is now.
 pub(super) struct TabsBefore {
     store: OpenTabs,
     saved: SavedTabs,
-    /// With whether it was on screen. A worktree or branch that is gone is left out for good.
-    found: Vec<(OpenedFrom, Opened, bool)>,
+    /// A worktree or branch that is gone is left out for good.
+    found: Vec<FoundTab>,
     not_opened: Vec<(SavedTab, GitError)>,
 }
 
@@ -44,7 +51,12 @@ impl TabsBefore {
             let (mut found, mut not_opened) = (Vec::new(), Vec::new());
             for (index, tab) in saved.tabs.iter().enumerate() {
                 match Opened::find_again(tab.clone(), &settings) {
-                    Ok((from, opened)) => found.push((from, opened, saved.shown == Some(index))),
+                    Ok((from, opened)) => found.push(FoundTab {
+                        from,
+                        opened,
+                        together: tab.together.clone(),
+                        was_shown: saved.shown == Some(index),
+                    }),
                     Err(reason) if tab.is_gone(&reason) => {}
                     Err(reason) => not_opened.push((tab.clone(), reason)),
                 }
@@ -81,14 +93,23 @@ impl Shell {
             self.notice = Some(text.to_string().into());
         }
         let mut shown = None;
-        for (from, opened, was_shown) in before.found {
+        for found in before.found {
+            let FoundTab {
+                from,
+                opened,
+                together,
+                was_shown,
+            } = found;
             let is_same = |review: &Entity<Review>| review.read(cx).shows(&opened);
             // The user can be faster, or two tabs became the same.
             if self.tabs.find(|open| is_same(&open.review)).is_some() {
                 continue;
             }
             let review = self.open(opened, cx);
-            self.tabs.add(from, review.clone());
+            let index = self.tabs.add(from, review.clone());
+            if let Some(title) = together {
+                self.tabs.put_together(title.into(), &[index]);
+            }
             if was_shown {
                 shown = Some(review);
             }
@@ -113,7 +134,10 @@ impl Shell {
         let reviews = self.tabs.reviews().iter();
         let mut open = SavedTabs {
             tabs: reviews
-                .map(|open| open.review.read(cx).as_saved_tab())
+                .map(|open| {
+                    let review = open.review.read(cx);
+                    review.as_saved_tab(open.together.as_ref())
+                })
                 .collect(),
             shown: self.tabs.shown(),
         };

@@ -44,11 +44,13 @@ use crate::review::navigation::{MadeRoom, Spot};
 use crate::review::previews::Previews;
 use crate::review::searching::Search;
 use crate::review::stepping::CurrentChange;
-use crate::side_panel::{PanelEvent, SidePanel};
+use crate::side_panel::{ListedReview, PanelEvent, SidePanel};
 use crate::web_pages::{AgentShows, NotOpened, WebPages};
 
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
+    /// Shared with the reviews that are together with this one.
+    pub(super) side_panel: Entity<SidePanel>,
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
     pub(super) commented: BackgroundStore<CommentedStore>,
@@ -116,6 +118,8 @@ pub enum LoadedEvent {
     /// Without a name it is the code in the worktree itself.
     BranchChosen(Option<String>, Option<ShownPlace>),
     NextReviewWanted,
+    /// The user chose something of this review in the list beside another one.
+    ScreenWanted,
     /// Whether the user was reading in Offleash.
     AgentShowsPages {
         is_reading: bool,
@@ -150,7 +154,8 @@ impl LoadedReview {
         let comments = Self::connect_comments(saved_in, shown.clone(), refresh_time, cx);
         let diff = cx.new(|cx| new_diff(shown, &read.settings, cx));
         Self::listen_to(&diff, cx);
-        let side_panel = Self::make_side_panel(source, cx);
+        let listed = Self::list_review(source, cx);
+        let side_panel = SidePanel::open(listed.clone(), read.settings.file_list, cx);
 
         let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
@@ -165,7 +170,7 @@ impl LoadedReview {
             }
         }
 
-        let mut live = LiveChanges::new(read, files, diff, side_panel);
+        let mut live = LiveChanges::new(read, files, diff, listed);
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
         let (programs, rendered) = Self::connect_programs(&live, cx);
@@ -173,6 +178,7 @@ impl LoadedReview {
         let notes = Self::connect_notes(&live, comments.clone(), cx);
         Self {
             live,
+            side_panel,
             comments,
             reviewed: BackgroundStore::new(reviewed, cx),
             commented: BackgroundStore::new(commented, cx),
@@ -263,8 +269,8 @@ impl LoadedReview {
         let pages = cx.new(|cx| WebPages::new(source, changes, programs, comment, cx));
         cx.observe(&pages, |review: &mut Self, pages, cx| {
             let has_pages = pages.read(cx).is_useful(cx);
-            let side_panel = &review.live.side_panel;
-            side_panel.update(cx, |panel, cx| panel.show_pages(has_pages, cx));
+            let listed = &review.live.listed;
+            listed.update(cx, |listed, cx| listed.show_pages(has_pages, cx));
             cx.notify();
         })
         .detach();
@@ -324,10 +330,9 @@ impl LoadedReview {
             let shown = comments.read(cx);
             let (history, session) = (shown.history(), shown.session());
             let discussions = shown.discussions().to_vec();
-            let side_panel = &review.live.side_panel;
-            side_panel.update(cx, |panel, cx| {
-                panel.show_comments(history, session, cx);
-                panel.show_discussions(discussions, cx);
+            review.live.listed.update(cx, |listed, cx| {
+                listed.show_comments(history, session, cx);
+                listed.show_discussions(discussions, cx);
             });
             let has_draft = comments.read(cx).draft_about().is_some();
             review.close_request_for_summary(cx);
@@ -352,29 +357,41 @@ impl LoadedReview {
         comments
     }
 
-    fn make_side_panel(source: &Source, cx: &mut Context<Self>) -> Entity<SidePanel> {
+    fn list_review(source: &Source, cx: &mut Context<Self>) -> Entity<ListedReview> {
         let (root, version) = (source.root.clone(), source.version.clone());
         let branch = source.branch.clone();
-        let side_panel = cx.new(|_| SidePanel::new(root, version, branch));
-        cx.subscribe(&side_panel, |review, _, event, cx| match event {
-            PanelEvent::ChangeChosen(path) => review.show_change(path, cx),
-            PanelEvent::FileChosen(path) => review.open_file(path, cx),
-            PanelEvent::ReviewToggled(path) => review.toggle_reviewed(path, cx),
-            PanelEvent::CommentChosen(id) => review.show_comment(*id, cx),
-            PanelEvent::CommentChanged(id, change) => {
-                review
-                    .comments
-                    .update(cx, |comments, cx| comments.change(*id, *change, cx));
+        let listed = cx.new(|_| ListedReview::new(root, version, branch));
+        cx.subscribe(&listed, |review, _, event, cx| {
+            review.answer_list(event, cx);
+            if event.goes_somewhere() && !review.is_on_screen {
+                cx.emit(LoadedEvent::ScreenWanted);
             }
-            PanelEvent::DiscussionChosen(link) => review.show_discussion(link, cx),
-            PanelEvent::OverviewChosen => review.show_overview(cx),
-            PanelEvent::PagesChosen => review.show_web_pages(cx),
-            PanelEvent::GroupChosen(number) => review.show_group(*number, cx),
-            PanelEvent::GroupFileChosen(path) => review.show_file_in_group(path, cx),
-            PanelEvent::GroupReviewToggled(number) => review.toggle_group_reviewed(*number, cx),
         })
         .detach();
-        side_panel
+        listed
+    }
+
+    fn answer_list(&mut self, event: &PanelEvent, cx: &mut Context<Self>) {
+        match event {
+            PanelEvent::ChangeChosen(path) => self.show_change(path, cx),
+            PanelEvent::FileChosen(path) => self.open_file(path, cx),
+            PanelEvent::ReviewToggled(path) => self.toggle_reviewed(path, cx),
+            PanelEvent::CommentChosen(id) => self.show_comment(*id, cx),
+            PanelEvent::CommentChanged(id, change) => {
+                self.comments
+                    .update(cx, |comments, cx| comments.change(*id, *change, cx));
+            }
+            PanelEvent::DiscussionChosen(link) => self.show_discussion(link, cx),
+            PanelEvent::OverviewChosen => self.show_overview(cx),
+            PanelEvent::PagesChosen => self.show_web_pages(cx),
+            PanelEvent::GroupChosen(number) => self.show_group(*number, cx),
+            PanelEvent::GroupFileChosen(path) => self.show_file_in_group(path, cx),
+            PanelEvent::GroupReviewToggled(number) => self.toggle_group_reviewed(*number, cx),
+            PanelEvent::ListChanged(list) => {
+                let list = *list;
+                self.remember(move |settings| settings.set_file_list(list), cx);
+            }
+        }
     }
 
     pub(super) fn comments(&self) -> &Entity<Comments> {
@@ -388,6 +405,9 @@ impl LoadedReview {
 
     pub(super) fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
         self.is_on_screen = is_on_screen;
+        self.live
+            .listed
+            .update(cx, |listed, cx| listed.set_on_screen(is_on_screen, cx));
         // So the keys work right away.
         let is_writing = self.comments.read(cx).is_writing(cx);
         self.wants_focus_on_code = is_on_screen && !is_writing;

@@ -2,6 +2,7 @@
 
 mod changed_file;
 mod cluster;
+mod joined;
 mod mentions;
 mod order;
 mod quiet;
@@ -18,6 +19,8 @@ use crate::groups::order::{Uses, put_in_order};
 use crate::groups::quiet::{QuietFiles, QuietReason};
 use crate::index::Index;
 use crate::settings::{FileKinds, Settings};
+
+pub use crate::groups::joined::{GroupPlace, join_groups};
 
 /// Files to read as one piece. Every changed file is in exactly one group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,12 +395,12 @@ pub fn number_groups(groups: &[Group]) -> Vec<Option<usize>> {
 
 /// From `start` to the end and then from the first. Nobody has to read generated files.
 pub fn find_next_to_review(
-    groups: &[Group],
+    kinds: &[GroupKind],
     start: usize,
     is_reviewed: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let count = groups.len();
+    let count = kinds.len();
     (0..count)
         .map(|distance| (start + distance) % count)
-        .find(|&number| groups[number].kind != GroupKind::Generated && !is_reviewed(number))
+        .find(|&number| kinds[number] != GroupKind::Generated && !is_reviewed(number))
 }

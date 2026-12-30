@@ -1,5 +1,7 @@
 //! The strip with the inbox and every open review.
 
+use std::ops::Range;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -7,9 +9,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use offleash_core::comments::CommentCounts;
 use rust_i18n::t;
 
 use crate::review::Review;
@@ -33,21 +36,32 @@ impl Shell {
             .selected(self.tabs.shown().is_none())
             .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
         let titles = self.tab_titles(cx);
-        let reviews = self.tabs.reviews().iter().zip(titles).enumerate();
+        let strip = self.tabs.in_strip();
+        // For each tab, the review to do something with.
+        let fronts: Vec<usize> = strip.iter().map(|tab| self.tabs.front_of(tab)).collect();
+        let together: Vec<bool> = strip.iter().map(|tab| tab.len() > 1).collect();
+        let shown = self.tabs.shown();
+        let selected = shown.and_then(|shown| strip.iter().position(|tab| tab.contains(&shown)));
+        let tabs = strip.iter().zip(titles);
+        let tabs: Vec<Tab> = tabs
+            .map(|(tab, title)| self.show_tab(tab, title, cx))
+            .collect();
+        let fronts_for_menu = fronts.clone();
         let tabs = TabBar::new("tabs")
             .max_width(px(WIDEST_TAB))
             .track_scroll(&self.tab_scroll)
             .prefix(div().flex().items_center().h_8().px_1().child(inbox))
-            .children(reviews.map(|(index, (open, title))| show_tab(index, title, open, cx)))
+            .children(tabs)
             .on_click(move |&clicked, _, cx| {
-                let shell = shell.clone();
+                let (shell, front) = (shell.clone(), fronts[clicked]);
                 // After the click gave the focus to the tab, or the code would not keep it.
                 cx.defer(move |cx| {
                     // The shell is gone when the window closed in the meantime.
-                    let _ = shell.update(cx, |shell, cx| shell.show_review(clicked, cx));
+                    let _ = shell.update(cx, |shell, cx| shell.show_review(front, cx));
                 });
             })
-            .context_menu(move |index, menu, _, cx| {
+            .context_menu(move |tab, menu, _, cx| {
+                let (index, is_together) = (fronts_for_menu[tab], together[tab]);
                 let has_session = shell_for_menu
                     .read_with(cx, |shell, cx| shell.session_in(index, cx).is_some())
                     .unwrap_or_default();
@@ -59,6 +73,9 @@ impl Shell {
                 };
                 menu.when(has_session, |menu| {
                     menu.item(item(t!("session.open").to_string(), Shell::open_session))
+                })
+                .when(is_together, |menu| {
+                    menu.item(item(t!("window.take_apart").to_string(), Shell::take_apart))
                 })
                 .item(item(t!("window.close").to_string(), Shell::close_review))
             });
@@ -72,7 +89,7 @@ impl Shell {
                     .child(Setup::show_settings(setup, cx)),
             )
         });
-        match self.tabs.shown() {
+        match selected {
             Some(shown) => tabs.selected_index(shown),
             None => tabs,
         }
@@ -80,10 +97,15 @@ impl Shell {
 }
 
 impl Shell {
-    /// What each session calls itself, or else the branch.
+    /// What the reviews in a tab are together, or what its session calls itself, or else the branch.
     fn tab_titles(&self, cx: &App) -> Vec<SharedString> {
-        let reviews = self.tabs.reviews().iter().map(|open| open.review.read(cx));
-        tell_apart(reviews.map(|review| {
+        let tabs = self.tabs.in_strip().into_iter();
+        tell_apart(tabs.map(|tab| {
+            let reviews = &self.tabs.reviews()[tab];
+            let review = reviews[0].review.read(cx);
+            if let (Some(title), true) = (&reviews[0].together, reviews.len() > 1) {
+                return (title.clone(), names_of_repositories(reviews, cx).into());
+            }
             let session = review.session().and_then(|session| session.name.as_ref());
             match session {
                 Some(name) => (name.into(), review.name().clone()),
@@ -91,10 +113,97 @@ impl Shell {
             }
         }))
     }
+
+    fn show_tab(&self, tab: &Range<usize>, title: SharedString, cx: &Context<Self>) -> Tab {
+        let reviews = &self.tabs.reviews()[tab.clone()];
+        let front = self.tabs.front_of(tab);
+        // The one of the review on screen, or else of any other.
+        let with_session = [front].into_iter().chain(tab.clone());
+        let with_session = with_session
+            .into_iter()
+            .find(|&index| self.session_in(index, cx).is_some());
+        let review = self.tabs.reviews()[with_session.unwrap_or(front)]
+            .review
+            .read(cx);
+        let status = review.session().and_then(|session| session.status);
+        let news = show_news(reviews, cx);
+        let comments_go_to = match review.session() {
+            Some(_) => status_hint(status, review.is_someone_elses(cx)),
+            None => t!("session.none_hint").to_string().into(),
+        };
+        let status_button = status.zip(with_session).map(|(status, index)| {
+            let open = cx.listener(move |shell, _, _, cx| shell.open_session(index, cx));
+            show_status(("session", index), status, &comments_go_to, cx, open)
+        });
+        let close = Button::new(("close-tab", front))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .accessibility_label(t!("window.close_tab", title = title).to_string())
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.close_review(front, cx);
+            }));
+        let hint = if reviews.len() > 1 {
+            format!("{}. {comments_go_to}", names_of_repositories(reviews, cx))
+        } else {
+            let (repository, name) = (review.repository(), review.name());
+            format!("{repository}: {name}. {comments_go_to}")
+        };
+        Tab::new()
+            .label(title)
+            .suffix(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pr_1()
+                    .children(news)
+                    .children(status_button)
+                    .child(close),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |shell, _, _, cx| shell.close_review(front, cx)),
+            )
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+    }
+}
+
+fn names_of_repositories(reviews: &[OpenReview<Entity<Review>>], cx: &App) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for open in reviews {
+        let name = open.review.read(cx).repository().as_ref();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
+/// What the user can do something about comes first. Null without news.
+fn show_news(reviews: &[OpenReview<Entity<Review>>], cx: &App) -> Option<Div> {
+    let counts = reviews.iter().map(|open| open.review.read(cx));
+    let counts = counts.map(|review| review.count_comments(cx));
+    let counts = counts.fold(CommentCounts::default(), CommentCounts::and);
+    let (text, color) = if reviews.iter().any(|open| open.is_unseen) {
+        (t!("window.new"), cx.theme().link)
+    } else if counts.needs_user > 0 {
+        let text = t!("window.needs_user", count = counts.needs_user);
+        (text, cx.theme().warning)
+    } else if counts.answered > 0 {
+        let text = t!("window.answered", count = counts.answered);
+        (text, cx.theme().success)
+    } else {
+        return None;
+    };
+    Some(div().text_color(color).child(text.to_string()))
 }
 
 /// Adds the second text to the titles that would be the same.
-fn tell_apart(titles: impl Iterator<Item = (SharedString, SharedString)>) -> Vec<SharedString> {
+pub(super) fn tell_apart(
+    titles: impl Iterator<Item = (SharedString, SharedString)>,
+) -> Vec<SharedString> {
     let titles: Vec<_> = titles.collect();
     let is_only_one = |title| titles.iter().filter(|(other, _)| other == title).count() == 1;
     let full_titles = titles.iter().map(|(title, more)| {
@@ -105,70 +214,6 @@ fn tell_apart(titles: impl Iterator<Item = (SharedString, SharedString)>) -> Vec
         full.to_string().into()
     });
     full_titles.collect()
-}
-
-fn show_tab(
-    index: usize,
-    title: SharedString,
-    open: &OpenReview<Entity<Review>>,
-    cx: &Context<Shell>,
-) -> Tab {
-    let review = open.review.read(cx);
-    let session = review.session();
-    let status = session.and_then(|session| session.status);
-    let counts = review.count_comments(cx);
-    // What the user can do something about comes first.
-    let news = if open.is_unseen {
-        Some((t!("window.new").to_string(), cx.theme().link))
-    } else if counts.needs_user > 0 {
-        let text = t!("window.needs_user", count = counts.needs_user).to_string();
-        Some((text, cx.theme().warning))
-    } else if counts.answered > 0 {
-        let text = t!("window.answered", count = counts.answered).to_string();
-        Some((text, cx.theme().success))
-    } else {
-        None
-    };
-    let comments_go_to = match session {
-        Some(_) => status_hint(status, review.is_someone_elses(cx)),
-        None => t!("session.none_hint").to_string().into(),
-    };
-    let status_button = status.map(|status| {
-        let open = cx.listener(move |shell, _, _, cx| shell.open_session(index, cx));
-        show_status(("session", index), status, &comments_go_to, cx, open)
-    });
-    let news = news.map(|(text, color)| div().text_color(color).child(text));
-    let close = Button::new(("close-tab", index))
-        .ghost()
-        .xsmall()
-        .icon(IconName::Close)
-        .accessibility_label(t!("window.close_tab", title = title).to_string())
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            cx.stop_propagation();
-            shell.close_review(index, cx);
-        }));
-    let hint = format!(
-        "{}: {}. {comments_go_to}",
-        review.repository(),
-        review.name()
-    );
-    Tab::new()
-        .label(title)
-        .suffix(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .pr_1()
-                .children(news)
-                .children(status_button)
-                .child(close),
-        )
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |shell, _, _, cx| shell.close_review(index, cx)),
-        )
-        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
 }
 
 #[cfg(test)]

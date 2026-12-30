@@ -507,7 +507,7 @@ impl LoadedReview {
             .size(px(live.settings.side_panel_width as f32))
             // Drawn again only when it changes, not on every scroll through the code.
             .child(
-                AnyView::from(live.side_panel.clone())
+                AnyView::from(self.side_panel.clone())
                     .cached(StyleRefinement::default().size_full()),
             );
         h_resizable("files-and-code")
@@ -523,15 +523,13 @@ impl LoadedReview {
         };
         let group = live.listed_groups.get(shown.number)?;
         let quiet = cx.theme().muted_foreground;
-        let count = live
-            .listed_groups
-            .iter()
-            .filter(|group| group.number.is_some())
-            .count();
-        let position = group.number.map(|number| {
+        let panel = self.side_panel.read(cx);
+        let position = panel.position_of(&live.listed, shown.number, cx);
+        let position = position.map(|(number, count)| {
             let text = t!("group.position", number = number, count = count);
             div().flex_none().text_color(quiet).child(text.to_string())
         });
+        let next_group = panel.next_group(&live.listed, Some(shown.number), cx);
         let overview = Button::new("overview")
             .ghost()
             .small()
@@ -550,7 +548,7 @@ impl LoadedReview {
             .icon(IconName::ArrowDown)
             .tooltip(t!("group.next").to_string())
             .accessibility_label(t!("group.next").to_string())
-            .disabled(shown.number + 1 == live.groups.len())
+            .disabled(next_group.is_none())
             .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
         let finish = Button::new("finish-group")
             .primary()

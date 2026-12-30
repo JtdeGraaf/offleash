@@ -49,6 +49,7 @@ use crate::review::comparing::Pickers;
 use crate::review::links::Links;
 use crate::review::live::{Opening, ReviewError, read_first};
 use crate::review::loaded::LoadedEvent;
+use crate::side_panel::{ListedReview, SidePanel};
 use crate::web_pages::AgentShows;
 
 pub use crate::review::comparing::ComparisonChosen;
@@ -90,6 +91,10 @@ impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
 impl EventEmitter<NextReviewWanted> for Review {}
 impl EventEmitter<AgentShows> for Review {}
+impl EventEmitter<ScreenWanted> for Review {}
+
+/// The user chose something of this review in the list beside another one.
+pub struct ScreenWanted;
 
 /// The user is done here.
 pub struct NextReviewWanted;
@@ -271,6 +276,7 @@ impl Review {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
             LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
+            LoadedEvent::ScreenWanted => cx.emit(ScreenWanted),
             LoadedEvent::AgentShowsPages { is_reading } => cx.emit(AgentShows {
                 is_reading: *is_reading,
             }),
@@ -416,12 +422,28 @@ impl Review {
             && self.about.branch == opened.branch
     }
 
-    pub fn as_saved_tab(&self) -> SavedTab {
+    /// Null until it is read.
+    pub fn list(&self, cx: &App) -> Option<(Entity<ListedReview>, Entity<SidePanel>)> {
+        let loaded = self.loaded()?.read(cx);
+        Some((loaded.live.listed.clone(), loaded.side_panel.clone()))
+    }
+
+    pub fn set_side_panel(&self, side_panel: Entity<SidePanel>, cx: &mut Context<Self>) {
+        if let Some(loaded) = self.loaded() {
+            loaded.update(cx, |loaded, cx| {
+                loaded.side_panel = side_panel;
+                cx.notify();
+            });
+        }
+    }
+
+    pub fn as_saved_tab(&self, together: Option<&SharedString>) -> SavedTab {
         SavedTab {
             folder: self.about.folder.clone(),
             branch: self.about.branch.clone(),
             is_checked_out: self.about.version == Version::Worktree,
             base: self.about.base.clone(),
+            together: together.map(SharedString::to_string),
         }
     }
 

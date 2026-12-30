@@ -151,6 +151,27 @@ Click any picture above a file to see it large. Escape closes it.
 
 A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
 
+## The list of files
+
+The button beside the search field changes how the files look, in "Review" and in "Changes":
+
+- **Files in folders** puts them under their folders. Click a folder to close it.
+- **Colour by** gives each file a colour for the kind of change, the type of file, or the repository. A kind of change also
+  has a letter: A for new, M for changed, D for deleted and R for renamed.
+
+Offleash remembers it, as `fileList` in `settings.json`.
+
+## Work in more than one repository
+
+When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "All together" next to
+the ticket. It opens all of it in one tab. An agent that worked in more than one can open them together too.
+
+- The list on the left has the files of every repository. Groups with the same title become one group, and the names of the
+  repositories are under it.
+- You see the code of one repository at a time. The next group brings you to the other one by itself.
+- Each repository keeps its own comments, marks and agent. An agent only gets the comments on the repository it opened.
+- To split them, right-click the tab and choose "Show each repository in its own tab".
+
 ## Comments
 
 - **On a line:** click the plus next to it.
@@ -228,7 +249,7 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 
 | Tool | What it does |
 | --- | --- |
-| `open_review` | Opens a worktree or pull request |
+| `open_review` | Opens a worktree or pull request, or work in several repositories together |
 | `list_worktrees` | Finds a worktree by ticket, branch or repository |
 | `get_comments` | Reads your comments |
 | `resolve_comment` | Answers a comment |

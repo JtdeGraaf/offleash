@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · Work in several repositories is several reviews in one tab
+
+They share the tab and the list of files, and groups with the same title become one group. Each review keeps its own comments,
+marks, base and agent, and one repository's code is on screen at a time.
+**Why:** all that is saved belongs to one worktree with its branch. One review over several would need another kind of key
+everywhere, and an agent that works in one repository would get comments on another. The user follows the change through both, which is what
+counts.
+
 ## 2026-12-30 · A comment can become a note with a pattern
 
 A note finds one line at a time with a regular expression, in the files the user chooses. An agent writes the text and

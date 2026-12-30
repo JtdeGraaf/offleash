@@ -5,6 +5,10 @@ app:
   close_notice:
     en: Close this message
 inbox:
+  together:
+    en: "All together"
+  together_hint:
+    en: "Review the work in all these repositories in one tab"
   version:
     en: "Offleash %{version}"
   tell_about_problem:
@@ -913,6 +917,20 @@ outline:
   more:
     en: "%{count} more"
 panel:
+  options:
+    en: "How the files look"
+  folders:
+    en: "Files in folders"
+  color_by:
+    en: "Colour by"
+  color_nothing:
+    en: "Nothing"
+  color_change:
+    en: "Kind of change"
+  color_type:
+    en: "Type of file"
+  color_repository:
+    en: "Repository"
   pages:
     en: "Pages"
   in_branch:
@@ -981,6 +999,8 @@ search:
   position_of_many:
     en: "%{number} of more than %{count}"
 window:
+  take_apart:
+    en: "Show each repository in its own tab"
   not_restarted:
     en: "The new version could not be started: %{reason}. Close Offleash and open it again."
   not_reachable:

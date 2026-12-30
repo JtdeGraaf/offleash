@@ -56,6 +56,35 @@ impl Worktree {
     }
 }
 
+impl Entry {
+    /// Whether its work is in more than one repository, so it says more together.
+    pub fn has_more_repositories(&self) -> bool {
+        let first = self.worktrees.first().map(|one| &one.repository);
+        self.worktrees
+            .iter()
+            .any(|one| Some(&one.repository) != first)
+    }
+}
+
+/// What to call several worktrees together: the ticket of the first one that has it, or else a branch.
+pub fn title_together(worktrees: &[Worktree]) -> String {
+    let tickets = worktrees.iter().filter_map(|one| one.ticket.as_ref());
+    let ticket = tickets.map(Ticket::text).next();
+    let branches = worktrees.iter().filter_map(|one| one.branch.clone());
+    let repositories = worktrees.iter().map(|one| one.repository.clone());
+    let mut titles = ticket.into_iter().chain(branches).chain(repositories);
+    titles.next().unwrap_or_default()
+}
+
+impl Ticket {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Key(key) => key.clone(),
+            Self::Issue { number, .. } => format!("#{number}"),
+        }
+    }
+}
+
 /// Every worktree of a repository that still exists, wherever it is on disk.
 pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
     read_details(repository, list_worktrees(repository)?, settings)

@@ -95,6 +95,7 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
             base: None,
             path: Some("src/Page.java".to_owned()),
             line: Some(3),
+            together: Vec::new(),
         }]
     );
     let sessions = Sessions::open(data.path()).unwrap();
@@ -243,6 +244,7 @@ fn an_ai_tool_groups_what_the_user_sees() {
     let has_first_step = groups().contains("one.txt");
 
     let tab = SavedTab {
+        together: None,
         folder: folder.to_owned(),
         branch: Some("step-2".to_owned()),
         is_checked_out: true,

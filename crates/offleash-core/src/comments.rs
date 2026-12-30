@@ -258,6 +258,16 @@ impl CommentCounts {
         WaitsForUser::No
     }
 
+    /// Of two worktrees.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            held: self.held + other.held,
+            waiting: self.waiting + other.waiting,
+            answered: self.answered + other.answered,
+            needs_user: self.needs_user + other.needs_user,
+        }
+    }
+
     /// Also for the comments that are not sent yet.
     pub fn needs_user_now(&self) -> bool {
         self.waits_for_user() != WaitsForUser::No || self.held > 0

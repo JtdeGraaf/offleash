@@ -13,7 +13,10 @@ fn the_last_saved_tabs_come_back_in_order() {
         tabs: vec![
             tab(Some("login"), true),
             tab(None, true),
-            tab(Some("pay"), false),
+            SavedTab {
+                together: Some("SHOP-7".to_owned()),
+                ..tab(Some("pay"), false)
+            },
         ],
         shown: Some(1),
     };
@@ -34,5 +37,6 @@ fn tab(branch: Option<&str>, is_checked_out: bool) -> SavedTab {
         branch: branch.map(str::to_owned),
         is_checked_out,
         base: "main".to_owned(),
+        together: None,
     }
 }

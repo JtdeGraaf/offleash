@@ -17,6 +17,8 @@ pub struct SavedTab {
     /// False for a branch that is looked at as it is in git.
     pub is_checked_out: bool,
     pub base: String,
+    /// What it is together with the tabs beside it that have the same title. Null for a review on its own.
+    pub together: Option<String>,
 }
 
 impl SavedTab {
@@ -58,7 +60,7 @@ impl OpenTabs {
 
     pub fn read(&self) -> Result<SavedTabs, DatabaseError> {
         let mut statement = self.0.prepare(
-            "SELECT worktree, branch, is_checked_out, base, is_shown
+            "SELECT worktree, branch, is_checked_out, base, is_shown, together
              FROM open_tabs ORDER BY position",
         )?;
         let mut rows = statement.query([])?;
@@ -72,6 +74,7 @@ impl OpenTabs {
                 branch: row.get(1)?,
                 is_checked_out: row.get(2)?,
                 base: row.get(3)?,
+                together: row.get(5)?,
             });
         }
         Ok(saved)
@@ -85,8 +88,9 @@ impl OpenTabs {
         transaction.execute("DELETE FROM open_tabs", [])?;
         for (position, tab) in open.tabs.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO open_tabs (position, worktree, branch, is_checked_out, base, is_shown)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO open_tabs
+                 (position, worktree, branch, is_checked_out, base, is_shown, together)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     position as i64,
                     tab.folder.to_string_lossy(),
@@ -94,6 +98,7 @@ impl OpenTabs {
                     tab.is_checked_out,
                     tab.base,
                     open.shown == Some(position),
+                    tab.together,
                 ],
             )?;
         }
