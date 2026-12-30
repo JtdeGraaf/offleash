@@ -303,6 +303,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   comment means: a pattern comes from an agent or the user, and counts only after the user approved it. `notes/checks.rs`
   counts a match as fixed when the code no longer has it, whatever an agent says. It only counts compared with the same base. `notes/fixes.rs` keeps the change that
   came of a comment, and shows it only in the repository where it was made.
+  `notes/sharing.rs` writes notes to a file and reads them. A note can be without a pattern: it finds nothing until the user
+  accepts the pattern an agent proposes for it.
   The tools for it are in `mcp/notes.rs`, and `open_review` asks an agent to look at what it said nothing about.
   `resolve_comment` asks an agent whether the comment is a rule for later, once for each comment that the user did not decide about.
   In the window, `notes.rs` has the notes of one review and gives the review what to show between the code. The comments don't

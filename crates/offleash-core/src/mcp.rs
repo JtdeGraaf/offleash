@@ -304,7 +304,11 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
-        let requests = [self.ask_to_check(&asked), self.ask_to_explain(&asked)];
+        let requests = [
+            self.ask_to_check(&asked),
+            self.ask_to_explain(&asked),
+            self.ask_for_patterns(&asked),
+        ];
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
             self.start_pull_request_review(&worktree.path, link)?;

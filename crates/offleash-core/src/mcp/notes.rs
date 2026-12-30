@@ -13,8 +13,8 @@ use crate::commented::CommentedStore;
 use crate::comments::{Comment, CommentStore, WorktreeKey};
 use crate::mcp::{ChangedWorktree, OffleashTools, OpenReview, as_text, find_key};
 use crate::notes::{
-    Note, NoteMatch, NotePlace, NoteStore, NotesInChanges, Proposal, Tried, Verdict,
-    WrittenPattern, find_commented_code, find_in_changes, remember_fix, try_pattern,
+    Note, NoteMatch, NotePlace, NoteStore, NotesInChanges, Proposal, ProposedPattern, Tried,
+    Verdict, WrittenPattern, find_commented_code, find_in_changes, remember_fix, try_pattern,
 };
 use crate::platform::with_slashes;
 use crate::settings::SettingsFile;
@@ -22,6 +22,8 @@ use crate::version::Version;
 
 /// With `{count}` for the number of lines.
 const CHECK_NOTES: &str = include_str!("../../agent-texts/check-notes.md");
+/// With `{count}` for the number of notes.
+const PROPOSE_PATTERNS: &str = include_str!("../../agent-texts/propose-patterns.md");
 const REMEMBER_COMMENT: &str = include_str!("../../agent-texts/remember-comment.md");
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -56,6 +58,20 @@ struct ProposeNote {
     /// What the user wants from now on, in one short sentence, as they would say it. Such as `Use our date helper`.
     note: String,
     /// A regular expression that finds the code that was wrong, and not the code that is right. It looks at one line at a
+    /// time, and can't look ahead or back. Such as `\bnew Date\(`.
+    pattern: String,
+    /// The files it is about, with commas in between, such as `*.ts, web/**`. Empty for all files.
+    files: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ProposePattern {
+    /// The absolute path of the folder you are working in.
+    folder: PathBuf,
+    /// The number of the note.
+    note: i64,
+    /// A regular expression that finds the code that is wrong, and not the code that is right. It looks at one line at a
     /// time, and can't look ahead or back. Such as `\bnew Date\(`.
     pattern: String,
     /// The files it is about, with commas in between, such as `*.ts, web/**`. Empty for all files.
@@ -192,6 +208,41 @@ impl OffleashTools {
             .map_err(as_text)?;
         Ok(describe_tried(&tried))
     }
+
+    #[tool(
+        description = "Proposes a pattern for a note that the user wrote without one. Tells what it finds in the whole repository now, so you can make it better. The user sees it in Offleash, and accepts or declines it there."
+    )]
+    fn propose_pattern(
+        &self,
+        Parameters(asked): Parameters<ProposePattern>,
+    ) -> Result<String, String> {
+        let worktree = find_key(&asked.folder)?;
+        let root = worktree.folder();
+        let place = NotePlace::find(root, None).map_err(as_text)?;
+        let settings = SettingsFile::in_folder(&self.data_folder)
+            .read()
+            .map_err(as_text)?;
+        let mut store = NoteStore::open(&self.data_folder).map_err(as_text)?;
+        let notes = store.read_for(&place.repository).map_err(as_text)?;
+        let note = notes
+            .iter()
+            .find(|note| note.id == asked.note)
+            .ok_or_else(|| format!("There is no note {} for this repository.", asked.note))?;
+        if note.pattern.has_code() {
+            return Err("This note has a pattern already. Only the user changes it.".to_owned());
+        }
+        if note.proposed_pattern == ProposedPattern::Declined {
+            return Err("The user doesn't want a pattern for this note.".to_owned());
+        }
+        let pattern = WrittenPattern {
+            code: asked.pattern,
+            files: asked.files.trim().to_owned(),
+        };
+        let most = settings.notes.most_found;
+        let tried = try_pattern(&pattern, root, &Version::Worktree, None, most).map_err(as_text)?;
+        store.propose_pattern(note.id, &pattern).map_err(as_text)?;
+        Ok(describe_tried(&tried))
+    }
 }
 
 impl OffleashTools {
@@ -206,6 +257,16 @@ impl OffleashTools {
         let looked = self.look_for_notes(worktree).ok()?;
         let count = looked.found.open_matches().count();
         (count > 0).then(|| CHECK_NOTES.replace("{count}", &count.to_string()))
+    }
+
+    /// Null when every note has a pattern, or one that the user has to decide about. The review opens just as well without
+    /// it, so a problem is not told.
+    pub(super) fn ask_for_patterns(&self, asked: &OpenReview) -> Option<String> {
+        let place = NotePlace::find(find_key(&asked.folder).ok()?.folder(), None).ok()?;
+        let store = NoteStore::open(&self.data_folder).ok()?;
+        let notes = store.read_for(&place.repository).ok()?;
+        let count = notes.iter().filter(|note| wants_pattern(note)).count();
+        (count > 0).then(|| PROPOSE_PATTERNS.replace("{count}", &count.to_string()))
     }
 
     /// For a note about the comment, now or later. The comment is handled just as well without it, so a problem is not
@@ -276,9 +337,21 @@ impl OffleashTools {
     }
 }
 
+fn wants_pattern(note: &Note) -> bool {
+    !note.pattern.has_code() && note.proposed_pattern == ProposedPattern::Nothing
+}
+
 fn describe_note(note: &Note) -> String {
     let mut text = describe_wish(note);
     let WrittenPattern { code, files } = &note.pattern;
+    if wants_pattern(note) {
+        text += "Pattern: none yet. Propose one with propose_pattern.\n\n";
+        return text;
+    }
+    if !note.pattern.has_code() {
+        text += "Pattern: none.\n\n";
+        return text;
+    }
     let files = if files.is_empty() { "all" } else { files };
     write!(text, "Pattern: {code}\nFiles: {files}\n\n").expect("writing to a string never fails");
     text

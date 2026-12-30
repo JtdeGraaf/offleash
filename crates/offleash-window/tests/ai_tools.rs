@@ -546,6 +546,49 @@ fn an_ai_tool_only_proposes_what_to_remember() {
 }
 
 #[test]
+fn an_ai_tool_is_asked_for_a_pattern_until_there_is_one() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = |pattern: &str| NewNote {
+        text: "Be kind".to_owned(),
+        pattern: written(pattern, ""),
+        repository: None,
+    };
+    notes.add_all(&[note(""), note("has one")]).unwrap();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let here = json!({ "folder": folder });
+    let open = json!({ "folder": folder, "session_name": "Kind" });
+    let propose =
+        |note: i64| json!({ "folder": folder, "note": note, "pattern": "first", "files": "*.txt" });
+
+    let asked = tool.call("open_review", &open);
+    assert!(asked.contains("without a pattern: 1"), "{asked}");
+    let read = tool.call("get_notes", &here);
+    assert!(
+        read.starts_with("Note 1: Be kind\nPattern: none yet."),
+        "{read}"
+    );
+    assert_eq!(
+        tool.call("propose_pattern", &propose(1)),
+        "The user sees your proposal, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
+    );
+    assert_eq!(
+        tool.call("propose_pattern", &propose(2)),
+        "This note has a pattern already. Only the user changes it."
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("without a pattern"), "{asked}");
+
+    notes.decline_pattern(1).unwrap();
+    assert_eq!(
+        tool.call("propose_pattern", &propose(1)),
+        "The user doesn't want a pattern for this note."
+    );
+}
+
+#[test]
 fn an_ai_tool_hears_about_a_few_lines_at_a_time() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let folder = worktree.path();

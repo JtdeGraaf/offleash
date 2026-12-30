@@ -8,7 +8,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Task, Window, div, rems,
 };
@@ -20,6 +20,8 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::notes::choice::show_choice;
+use crate::notes::list::text_for_repository;
 use crate::notes::tried::show_tried;
 
 const LABEL_WIDTH_REMS: f32 = 6.;
@@ -73,12 +75,15 @@ pub(super) struct NoteForm {
     /// The one that it can count for alone. Null when that is not known.
     repository: Option<String>,
     is_for_all: bool,
+    /// The folders of those that the user can choose. Empty when it is only this one or all of them.
+    repositories: Vec<String>,
     starts_with: FirstField,
     /// What it was filled in with. What the user didn't change makes place for something better.
     filled_in: FilledIn,
     /// Something about where the pattern comes from.
     hint: Option<SharedString>,
     tried_on: Option<TriedOn>,
+    most_found: usize,
     tried: Option<Result<Tried, SharedString>>,
     /// Filled in with the next frame.
     proposed: Option<FilledIn>,
@@ -127,10 +132,12 @@ impl NoteForm {
             files,
             is_for_all: note.repository.is_none(),
             repository: note.repository,
+            repositories: Vec::new(),
             starts_with,
             filled_in,
             hint: None,
             tried_on: None,
+            most_found: 0,
             tried: None,
             proposed: None,
             problem: None,
@@ -143,6 +150,31 @@ impl NoteForm {
 
     pub(super) fn try_on(&mut self, code: TriedOn, cx: &mut Context<Self>) {
         self.tried_on = Some(code);
+        self.try_soon(cx);
+    }
+
+    /// It is tried on the chosen one.
+    pub(super) fn offer_repositories(
+        &mut self,
+        repositories: Vec<String>,
+        most_found: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.repositories = repositories;
+        self.most_found = most_found;
+        self.choose_repository(self.repository.clone(), cx);
+    }
+
+    fn choose_repository(&mut self, repository: Option<String>, cx: &mut Context<Self>) {
+        self.is_for_all = repository.is_none();
+        // Without a repository there is no code to try it on.
+        self.tried_on = repository.as_ref().map(|folder| TriedOn {
+            root: folder.into(),
+            version: Version::Worktree,
+            commented: None,
+            most_found: self.most_found,
+        });
+        self.repository = repository;
         self.try_soon(cx);
     }
 
@@ -213,8 +245,11 @@ impl NoteForm {
         let note = self.written(cx);
         let problem = if note.text.is_empty() {
             Some(t!("notes.no_text").to_string())
-        } else {
+        } else if note.pattern.has_code() {
             Finder::new(&note.pattern).err().map(|error| error.text())
+        } else {
+            // An agent can propose one later.
+            None
         };
         match problem {
             Some(problem) => self.show_problem(problem, cx),
@@ -268,18 +303,35 @@ impl NoteForm {
     }
 
     /// Null when there is only one choice.
-    fn show_scope(&self, cx: &Context<Self>) -> Option<Checkbox> {
+    fn show_scope(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.repositories.is_empty() {
+            let repositories = self.repositories.iter().map(Some);
+            let choices = [None].into_iter().chain(repositories);
+            let choices = choices.map(|folder| {
+                let text = text_for_repository(folder.map(String::as_str));
+                (text, folder.cloned())
+            });
+            let choices = choices.collect();
+            let chosen = &self.repository;
+            let choice = show_choice(
+                "note repository",
+                choices,
+                chosen,
+                Self::choose_repository,
+                cx,
+            );
+            return Some(div().flex().child(choice).into_any_element());
+        }
         self.repository.as_ref()?;
-        Some(
-            Checkbox::new("note for all repositories")
-                .small()
-                .label(t!("notes.for_all").to_string())
-                .checked(self.is_for_all)
-                .on_change(cx.listener(|form, is_for_all: &bool, _, cx| {
-                    form.is_for_all = *is_for_all;
-                    cx.notify();
-                })),
-        )
+        let is_for_all = Checkbox::new("note for all repositories")
+            .small()
+            .label(t!("notes.for_all").to_string())
+            .checked(self.is_for_all)
+            .on_change(cx.listener(|form, is_for_all: &bool, _, cx| {
+                form.is_for_all = *is_for_all;
+                cx.notify();
+            }));
+        Some(is_for_all.into_any_element())
     }
 }
 

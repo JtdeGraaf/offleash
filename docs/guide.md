@@ -193,7 +193,14 @@ In the review a note only shows at a new or changed line:
 When your agent says that a note doesn't fit, you see one line with its reason. The start page tells how the check went, and
 whether the code changed after it. A note never stops you or your agent.
 
-"Notes" behind the gear lists all of them, to change or delete.
+"Notes" behind the gear lists all of them, to change or delete. There you can also:
+
+- choose which ones you see: all notes, those for all repositories, or those of one repository
+- **Add note** without a comment. Leave the pattern empty, and your agent proposes one after it opens a review. You see what it
+  finds, and choose "Use it" or "Don't use it"
+- **Export** the notes you see to a file. It has the names of your repositories, but not where they are on your PC
+- **Import** a file. You see every new note before it is saved, and what you have already is left out. With all notes on screen each
+  one goes to your repository with the same name. Choose one repository, or all, to import everything into that
 
 ## What comes next
 
@@ -228,6 +235,7 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
+| `propose_pattern` | Proposes what to look for, for a note you wrote without a pattern |
 | `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
 | `propose_note` | Proposes a note to remember a comment, for you to accept, decline or improve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |

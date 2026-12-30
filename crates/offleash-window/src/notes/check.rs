@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, IntoElement as _, ParentElement as _, Styled as _,
     Window, div,
 };
-use offleash_core::notes::{Check, NoteMatch};
+use offleash_core::notes::{Check, NoteMatch, ProposedPattern};
 use rust_i18n::t;
 
 use crate::notes::cards::show_card;
@@ -35,7 +35,15 @@ impl ReviewNotes {
             None if !open.is_empty() => Some(t!("notes.not_checked").to_string()),
             None => None,
         };
-        if result.is_none() && found.proposals.is_empty() {
+        let waiting = found.notes.iter();
+        let waiting =
+            waiting.filter(|note| matches!(note.proposed_pattern, ProposedPattern::Waiting(_)));
+        let waiting = waiting.count();
+        let patterns = (waiting > 0).then(|| {
+            let text = t!("notes.patterns_wait", count = waiting).to_string();
+            div().text_color(theme.muted_foreground).child(text)
+        });
+        if result.is_none() && found.proposals.is_empty() && patterns.is_none() {
             return None;
         }
         let outdated = check.filter(|check| check.is_outdated).map(|_| {
@@ -70,6 +78,7 @@ impl ReviewNotes {
             show_section(t!("notes.title").to_string(), cx)
                 .child(result)
                 .children(rows)
+                .children(patterns)
                 .children(proposals),
         )
     }

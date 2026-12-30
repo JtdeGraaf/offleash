@@ -680,6 +680,46 @@ overview:
   hidden_lines:
     en: "%{count} more lines"
 notes:
+  add:
+    en: "Add note"
+  import:
+    en: "Import"
+  export:
+    en: "Export"
+  export_hint:
+    en: "Saves the notes you see now in a file"
+  all:
+    en: "All notes"
+  global:
+    en: "Global (all repositories)"
+  nothing_here:
+    en: "No notes here."
+  exported:
+    en: "Notes saved in %{file}: %{count}"
+  imported:
+    en: "Notes imported: %{count}"
+  import_title:
+    en: "New notes in this file: %{count}"
+  import_accept:
+    en: "Import these"
+  import_known:
+    en: "You have these already, so they are left out: %{count}"
+  import_unknown:
+    en: "Offleash doesn't know these repositories, so their notes are left out: %{names}. Choose a repository above to import everything into that one."
+  pattern_hint:
+    en: "Say what you want from now on. Leave the pattern empty, and your agent proposes one."
+  without_pattern:
+    en: "Without a pattern. Agents read it, but Offleash can't look for it."
+  waits_for_pattern:
+    en: "No pattern yet. Your agent proposes one after it opens a review."
+  proposed_pattern:
+    en: "Your agent proposes what to look for:"
+  accept_pattern:
+    en: "Use it"
+  decline_pattern:
+    en: "Don't use it"
+  patterns_wait:
+    en: "Your agent proposes what to look for, for notes without a pattern: %{count}. See \"Notes\" behind the gear."
   finish_first:
     en: "Save or cancel the note you are changing first."
   lines:
@@ -721,7 +761,7 @@ notes:
   back:
     en: "Back"
   nothing:
-    en: "No notes yet. Click \"Remember this\" on a comment, and Offleash looks for the same in later changes."
+    en: "No notes yet. Add one, or click \"Remember this\" on a comment. Offleash looks for the same in later changes."
   list_hint:
     en: "What you asked to change before. Agents look for it in their changes, and a review shows what is left."
   request:
@@ -1067,6 +1107,16 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  notes_file:
+    en: "The file could not be read or written: %{reason}"
+  not_notes:
+    en: "This is not a file with notes of Offleash: %{reason}"
+  notes_too_new:
+    en: "This file was made by a newer version of Offleash."
+  note_without_text:
+    en: "A note in the file has no text."
+  pattern_of_note:
+    en: "The pattern of \"%{text}\" can't be used. %{reason}"
   pattern_empty:
     en: The pattern is empty.
   pattern_fits_everything:

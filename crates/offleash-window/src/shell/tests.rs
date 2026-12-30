@@ -2453,12 +2453,7 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
     let mut program = Program::start_installed(home.path(), cx);
     program.remember(&worktree, "on first");
-    program.click("settings");
-    program.wait_until("the menu", |program| program.shows("open notes"));
-    program.click("open notes");
-    program.wait_for("the note", |window, _| {
-        window.try_find(("change note", 1usize)).is_some()
-    });
+    program.open_notes();
 
     program.click(("change note", 1usize));
     program.cx.update(|window, cx| window.input(" now", cx));
@@ -2481,6 +2476,85 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     program.wait_until("no note", |program| program.read_notes().is_empty());
     program.click("leave notes");
     assert!(!program.shows("leave notes"));
+}
+
+#[gpui_kit::test]
+fn a_note_is_added_without_a_pattern_and_gets_one_from_an_agent(cx: &mut TestAppContext) {
+    let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
+    let mut program = Program::start_installed(home.path(), cx);
+    program.remember(&worktree, "on first");
+    program.open_notes();
+
+    // For the repository that the user looks at.
+    program.click("note filter");
+    for key in ["down", "down", "down", "enter"] {
+        program.press(key);
+    }
+    program.click("add note");
+    program.cx.update(|window, cx| window.input("Be kind", cx));
+    program.press("enter");
+    program.wait_until("the note", |program| program.read_notes().len() == 2);
+    let added = program.read_notes().remove(1);
+    let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
+    assert_eq!(added.text, "Be kind");
+    assert_eq!(added.pattern, written("", ""));
+    assert_eq!(added.repository, Some(place.repository));
+
+    run_slow_work(|| {
+        let mut notes = NoteStore::open(program.data.path()).unwrap();
+        notes
+            .propose_pattern(2, &written("first", "*.txt"))
+            .unwrap();
+    });
+    program.click("leave notes");
+    program.open_notes();
+    program.wait_for("the pattern", |window, _| {
+        window.try_find(("accept pattern", 2usize)).is_some()
+    });
+    program.click(("accept pattern", 2usize));
+    program.wait_until("the change", |program| {
+        program.read_notes()[1].pattern == written("first", "*.txt")
+    });
+}
+
+#[gpui_kit::test]
+fn notes_are_exported_and_imported(cx: &mut TestAppContext) {
+    let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
+    let mut program = Program::start_installed(home.path(), cx);
+    program.remember(&worktree, "on first");
+    program.open_notes();
+    let file = home.path().join("shared.json");
+
+    program.click("export notes");
+    let to = file.clone();
+    program.cx.simulate_new_path_selection(|_| Some(to));
+    program.wait_until("the file", |_| {
+        fs::read_to_string(&file).is_ok_and(|text| text.contains("on first"))
+    });
+    program.click(("delete note", 1usize));
+    program.click(("delete note", 1usize));
+    program.wait_until("no note", |program| program.read_notes().is_empty());
+
+    // For all repositories, because nothing says any more which one it was.
+    program.click("note filter");
+    for key in ["down", "down", "enter"] {
+        program.press(key);
+    }
+    program.click("import notes");
+    let from = file.clone();
+    program
+        .cx
+        .simulate_path_prompt_response(|_| Some(vec![from]));
+    program.wait_until("the question", |program| program.shows("accept import"));
+    assert_eq!(program.read_notes(), []);
+    program.click("accept import");
+    program.wait_until("the note", |program| program.read_notes().len() == 1);
+    let note = program.read_notes().remove(0);
+    assert_eq!(note.pattern, written("on first", "*.txt"));
+    assert_eq!(
+        (note.text.as_str(), note.repository),
+        ("Say it better", None)
+    );
 }
 
 fn written(code: &str, files: &str) -> WrittenPattern {
@@ -2531,6 +2605,16 @@ impl<'a> Program<'a> {
             };
             let mut notes = NoteStore::open(self.data.path()).unwrap();
             notes.add(&note, 0, &place.repository).unwrap();
+        });
+    }
+
+    /// Until the first note is there.
+    fn open_notes(&mut self) {
+        self.click("settings");
+        self.wait_until("the menu", |program| program.shows("open notes"));
+        self.click("open notes");
+        self.wait_for("the note", |window, _| {
+            window.try_find(("change note", 1usize)).is_some()
         });
     }
 

@@ -9,9 +9,10 @@ use offleash_core::comments::{
     About, Comment, CommentPlace, CommentStore, NewAnswer, NewComment, Side,
 };
 use offleash_core::notes::{
-    Check, CommentedCode, NewNote, NoteMatch, NotePlace, NoteStore, NotesInChanges, PatternProblem,
-    Proposal, TryError, Verdict, WrittenPattern, find_commented_code, find_in_changes,
-    remember_fix, try_pattern,
+    Check, CommentedCode, Import, NewNote, Note, NoteFilter, NoteMatch, NotePlace, NoteStore,
+    NotesInChanges, PatternProblem, Proposal, ProposedPattern, SharingError, TryError, Verdict,
+    WrittenPattern, find_commented_code, find_in_changes, plan_import, read_notes, remember_fix,
+    try_pattern, write_notes,
 };
 use offleash_core::settings::SettingsFile;
 use offleash_core::version::Version;
@@ -472,4 +473,107 @@ fn a_generated_file_has_no_matches() {
     review.remember("format", None);
 
     assert_eq!(review.look().matches, Vec::<NoteMatch>::new());
+}
+
+#[test]
+fn an_agent_proposes_the_pattern_of_a_note_without_one() {
+    let mut review = Review::start();
+    review.write("a.rs", &[BY_HAND]);
+    review.notes.add_all(&[note("", "", None)]).unwrap();
+    let read = |review: &Review| review.notes.read_all().unwrap().remove(0);
+    assert_eq!(read(&review).proposed_pattern, ProposedPattern::Nothing);
+    assert_eq!(review.look().matches, []);
+
+    let pattern = written("format", "*.rs");
+    review.notes.propose_pattern(1, &pattern).unwrap();
+    let waiting = ProposedPattern::Waiting(pattern.clone());
+    assert_eq!(read(&review).proposed_pattern, waiting);
+    assert_eq!(review.look().matches, []);
+
+    review.notes.decline_pattern(1).unwrap();
+    review.notes.propose_pattern(1, &pattern).unwrap();
+    assert_eq!(read(&review).proposed_pattern, ProposedPattern::Declined);
+
+    // Changing the note starts again.
+    review.notes.edit(1, &note("", "", None)).unwrap();
+    assert_eq!(read(&review).proposed_pattern, ProposedPattern::Nothing);
+    review.notes.edit(1, &note("format", "*.rs", None)).unwrap();
+    review.notes.propose_pattern(1, &pattern).unwrap();
+    assert_eq!(read(&review).proposed_pattern, ProposedPattern::Nothing);
+    assert_eq!(places(&review.look()), [("a.rs", 1)]);
+    review.notes.delete(1).unwrap();
+}
+
+#[test]
+fn notes_go_to_another_pc_and_back() {
+    let mut review = Review::start();
+    let shop = "C:\\work\\shop".to_owned();
+    let all = [
+        note("global", "", None),
+        note("shop", "*.rs", Some(shop.clone())),
+        note("web", "", Some("/work/web".to_owned())),
+    ];
+    review.notes.add_all(&all).unwrap();
+    let saved = review.notes.read_all().unwrap();
+    let file = review.data.path().join("notes.json");
+    write_notes(&file, saved.iter()).unwrap();
+    assert!(!fs::read_to_string(&file).unwrap().contains("work"));
+    let shared = read_notes(&file).unwrap();
+    let at_home = [
+        "/home/shop".to_owned(),
+        "/a/web".to_owned(),
+        "/b/web".to_owned(),
+    ];
+    let plan = |known: &[Note], into| plan_import(&shared, known, &at_home, &into);
+    let home = Some(at_home[0].clone());
+
+    // Two repositories have the name of the last one.
+    let expected = Import {
+        new: vec![note("global", "", None), note("shop", "*.rs", home.clone())],
+        known: 0,
+        unknown_repositories: ["web".to_owned()].into(),
+    };
+    assert_eq!(plan(&[], NoteFilter::All), expected);
+    let into_one = plan(&[], NoteFilter::Repository(at_home[0].clone()));
+    assert!(into_one.new.iter().all(|note| note.repository == home));
+    assert_eq!(into_one.new.len(), 3);
+
+    // The same file a second time adds nothing.
+    let again = plan(&saved, NoteFilter::Global);
+    assert_eq!((again.new.len(), again.known), (2, 1));
+    let fits = |filter: NoteFilter| saved.iter().filter(|note| filter.fits(note)).count();
+    let counts = [
+        NoteFilter::All,
+        NoteFilter::Global,
+        NoteFilter::Repository(shop),
+    ];
+    assert_eq!(counts.map(fits), [3, 1, 1]);
+}
+
+#[test]
+fn a_file_with_a_mistake_is_not_imported() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("notes.json");
+    let read = |text: &str| {
+        fs::write(&file, text).unwrap();
+        read_notes(&file).unwrap_err()
+    };
+    let one = |text: &str, pattern: &str| {
+        format!(
+            r#"{{"format": 1, "notes": [{{"text": "{text}", "pattern": "{pattern}", "files": "", "repository": null}}]}}"#
+        )
+    };
+
+    assert!(matches!(read("{}"), SharingError::NotNotes(_)));
+    let without_repository = one("a", "b").replace(r#", "repository": null"#, "");
+    assert!(matches!(
+        read(&without_repository),
+        SharingError::NotNotes(_)
+    ));
+    assert!(matches!(read(r#"{"format": 2}"#), SharingError::TooNew));
+    assert!(matches!(read(&one(" ", "b")), SharingError::NoText));
+    assert!(matches!(
+        read(&one("a", "(")),
+        SharingError::Pattern { text, .. } if text == "a"
+    ));
 }

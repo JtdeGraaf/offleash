@@ -1,10 +1,11 @@
 //! What the user asked to change before. A note has a pattern that finds such code, so an agent can look for it before the
-//! user has to say it again. The user writes or approves every pattern, and only the user changes or deletes a note.
+//! user has to say it again. A note can also be without a pattern: then agents only read it. The user writes or approves every pattern, and only the user changes or deletes a note.
 
 mod checks;
 mod fixes;
 mod matching;
 mod patterns;
+mod sharing;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,6 +20,10 @@ pub use crate::notes::fixes::{CommentedCode, find_commented_code, remember_fix};
 pub use crate::notes::matching::{NoteMatch, NotesInChanges, Verdict, find_in_changes, find_same};
 pub use crate::notes::patterns::{
     Finder, PatternProblem, Tried, TryError, WrittenPattern, try_pattern,
+};
+pub use crate::notes::sharing::{
+    Import, NoteFilter, SharedNote, SharingError, name_of_repository, plan_import, read_notes,
+    write_notes,
 };
 
 use crate::comments::{WorktreeKey, as_time, seconds_now};
@@ -43,6 +48,16 @@ pub struct Note {
     pub fix: Option<String>,
     /// How often the user said that code is fine, since they last approved the pattern.
     pub fine_count: usize,
+    pub proposed_pattern: ProposedPattern,
+}
+
+/// By an agent, for a note without a pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposedPattern {
+    Nothing,
+    /// It waits for the user.
+    Waiting(WrittenPattern),
+    Declined,
 }
 
 /// What the user approves.
@@ -86,9 +101,11 @@ impl NotePlace {
 /// The notes of all repositories, in the app's own data folder.
 pub struct NoteStore(Database);
 
-const COLUMNS: &str = "id, text, pattern, files, notes.repository, count(comment), max(asked_at),
+const COLUMNS: &str =
+    "id, text, notes.pattern, notes.files, notes.repository, count(comment), max(asked_at),
      (SELECT count(*) FROM note_answers
-      WHERE note = id AND reason IS NULL AND answered_at >= approved_at)";
+      WHERE note = id AND reason IS NULL AND answered_at >= approved_at),
+     proposed.pattern, proposed.files, proposed.is_declined";
 
 /// With the worktree and the branch of a place. A comment without a branch is about what is in the worktree.
 const IS_COMMENT_HERE: &str = "worktree = ?1 AND (branch IS NULL OR branch = ?2)";
@@ -129,7 +146,8 @@ impl NoteStore {
         repository: Option<&str>,
     ) -> Result<Vec<Note>, DatabaseError> {
         let mut statement = self.0.prepare(&format!(
-            "SELECT {COLUMNS} FROM notes LEFT JOIN note_times ON note = id
+            "SELECT {COLUMNS} FROM notes LEFT JOIN note_times ON note_times.note = id
+             LEFT JOIN pattern_proposals AS proposed ON proposed.note = id
              WHERE {condition} GROUP BY id ORDER BY id"
         ))?;
         let notes = statement
@@ -146,21 +164,48 @@ impl NoteStore {
         repository: &str,
     ) -> Result<i64, DatabaseError> {
         self.change(|connection| {
-            connection.execute(
-                "INSERT INTO notes (text, pattern, files, repository, approved_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    note.text,
-                    note.pattern.code,
-                    note.pattern.files,
-                    note.repository,
-                    seconds_now()
-                ],
-            )?;
-            let id = connection.last_insert_rowid();
+            let id = insert_note(connection, note)?;
             count_comment(connection, id, comment, repository)?;
             forget_proposal(connection, comment)?;
             Ok(id)
+        })
+    }
+
+    /// Those that no comment asked for.
+    pub fn add_all(&mut self, notes: &[NewNote]) -> Result<(), DatabaseError> {
+        self.change(|connection| {
+            for note in notes {
+                insert_note(connection, note)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Nothing happens when the note has a pattern by now, or when the user declined one.
+    pub fn propose_pattern(
+        &mut self,
+        note: i64,
+        pattern: &WrittenPattern,
+    ) -> Result<(), DatabaseError> {
+        self.change(|connection| {
+            connection.execute(
+                "INSERT INTO pattern_proposals (note, pattern, files, is_declined)
+                 SELECT id, ?2, ?3, 0 FROM notes WHERE id = ?1 AND pattern = ''
+                 ON CONFLICT DO UPDATE SET pattern = excluded.pattern, files = excluded.files
+                 WHERE is_declined = 0",
+                params![note, pattern.code, pattern.files],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn decline_pattern(&mut self, note: i64) -> Result<(), DatabaseError> {
+        self.change(|connection| {
+            connection.execute(
+                "UPDATE pattern_proposals SET is_declined = 1 WHERE note = ?1",
+                [note],
+            )?;
+            Ok(())
         })
     }
 
@@ -180,6 +225,7 @@ impl NoteStore {
     /// The user changed it. What was fixed with another pattern says nothing about this one.
     pub fn edit(&mut self, id: i64, note: &NewNote) -> Result<(), DatabaseError> {
         self.change(|connection| {
+            connection.execute("DELETE FROM pattern_proposals WHERE note = ?1", [id])?;
             connection.execute(
                 "DELETE FROM note_checks WHERE note = ?1 AND EXISTS (
                      SELECT 1 FROM notes WHERE id = ?1 AND (pattern <> ?2 OR files <> ?3)
@@ -218,7 +264,12 @@ impl NoteStore {
     /// With everything that was said about it.
     pub fn delete(&mut self, id: i64) -> Result<(), DatabaseError> {
         self.change(|connection| {
-            for table in ["note_times", "note_answers", "note_checks"] {
+            for table in [
+                "note_times",
+                "note_answers",
+                "note_checks",
+                "pattern_proposals",
+            ] {
                 connection.execute(&format!("DELETE FROM {table} WHERE note = ?1"), [id])?;
             }
             connection.execute("DELETE FROM notes WHERE id = ?1", [id])?;
@@ -389,6 +440,21 @@ impl NoteStore {
     }
 }
 
+fn insert_note(connection: &Connection, note: &NewNote) -> rusqlite::Result<i64> {
+    connection.execute(
+        "INSERT INTO notes (text, pattern, files, repository, approved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            note.text,
+            note.pattern.code,
+            note.pattern.files,
+            note.repository,
+            seconds_now()
+        ],
+    )?;
+    Ok(connection.last_insert_rowid())
+}
+
 /// Nothing happens when the note was deleted in the meantime.
 fn count_comment(
     connection: &Connection,
@@ -424,5 +490,18 @@ fn read_note(row: &Row) -> rusqlite::Result<Note> {
         last_asked_at: row.get::<_, Option<i64>>(6)?.map(as_time),
         fix: None,
         fine_count: fine_count as usize,
+        proposed_pattern: read_proposed_pattern(row)?,
+    })
+}
+
+fn read_proposed_pattern(row: &Row) -> rusqlite::Result<ProposedPattern> {
+    let is_declined: Option<bool> = row.get(10)?;
+    Ok(match is_declined {
+        None => ProposedPattern::Nothing,
+        Some(true) => ProposedPattern::Declined,
+        Some(false) => ProposedPattern::Waiting(WrittenPattern {
+            code: row.get(8)?,
+            files: row.get(9)?,
+        }),
     })
 }

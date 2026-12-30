@@ -3,6 +3,7 @@
 
 mod cards;
 mod check;
+mod choice;
 mod form;
 mod list;
 mod proposal;

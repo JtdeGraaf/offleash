@@ -3,7 +3,7 @@
 CREATE TABLE notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   text TEXT NOT NULL,
-  -- A regular expression for one line.
+  -- A regular expression for one line. Empty while nobody made one.
   pattern TEXT NOT NULL,
   -- Such as `*.java`, with commas in between. Empty for all files.
   files TEXT NOT NULL,
@@ -29,6 +29,15 @@ CREATE TABLE note_proposals (
   pattern TEXT NOT NULL,
   files TEXT NOT NULL,
   -- 1 when the user doesn't want to remember the comment. An agent can't propose it again.
+  is_declined INTEGER NOT NULL
+) STRICT;
+
+-- What an agent proposes for a note that has no pattern.
+CREATE TABLE pattern_proposals (
+  note INTEGER PRIMARY KEY REFERENCES notes (id),
+  pattern TEXT NOT NULL,
+  files TEXT NOT NULL,
+  -- 1 when the user doesn't want it. An agent is not asked for another one.
   is_declined INTEGER NOT NULL
 ) STRICT;
 

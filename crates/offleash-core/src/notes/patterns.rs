@@ -15,10 +15,16 @@ use crate::version::Version;
 /// As the user or an agent wrote it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WrittenPattern {
-    /// A regular expression.
+    /// A regular expression. Empty when nobody made one yet, so the note finds nothing.
     pub code: String,
     /// Such as `*.java, web/**`. Empty for all files.
     pub files: String,
+}
+
+impl WrittenPattern {
+    pub fn has_code(&self) -> bool {
+        !self.code.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]

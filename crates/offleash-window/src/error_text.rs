@@ -4,7 +4,7 @@ use offleash_core::editor::EditorError;
 use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::next_review::NextReviewError;
-use offleash_core::notes::{PatternProblem, TryError};
+use offleash_core::notes::{PatternProblem, SharingError, TryError};
 use offleash_core::pull_requests::PullRequestError;
 use offleash_core::rendering::RenderingError;
 use offleash_core::running::RunningError;
@@ -124,6 +124,25 @@ impl ErrorText for PatternProblem {
             Self::FitsEverything => t!("error.pattern_fits_everything"),
             Self::Code(reason) => t!("error.pattern", reason = reason),
             Self::Files(reason) => t!("error.pattern_files", reason = reason),
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for SharingError {
+    fn text(&self) -> String {
+        match self {
+            Self::File(reason) => t!("error.notes_file", reason = reason),
+            Self::NotNotes(reason) => t!("error.not_notes", reason = reason),
+            Self::TooNew => t!("error.notes_too_new"),
+            Self::NoText => t!("error.note_without_text"),
+            Self::Pattern { text, problem } => {
+                t!(
+                    "error.pattern_of_note",
+                    text = text,
+                    reason = problem.text()
+                )
+            }
         }
         .to_string()
     }
