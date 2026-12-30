@@ -22,11 +22,14 @@ CREATE TABLE note_times (
   PRIMARY KEY (note, comment)
 ) STRICT;
 
--- The pattern of an agent for a comment. It waits here until the user decides.
+-- What an agent wants to remember of a comment. It waits here until the user decides.
 CREATE TABLE note_proposals (
   comment INTEGER PRIMARY KEY REFERENCES comments (id),
+  text TEXT NOT NULL,
   pattern TEXT NOT NULL,
-  files TEXT NOT NULL
+  files TEXT NOT NULL,
+  -- 1 when the user doesn't want to remember the comment. An agent can't propose it again.
+  is_declined INTEGER NOT NULL
 ) STRICT;
 
 -- Code that a note finds, but that stays as it is.

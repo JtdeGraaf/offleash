@@ -6,6 +6,7 @@ use gpui_kit::{App, ClickEvent, Div, Entity, ParentElement as _, Styled as _, Wi
 use offleash_core::notes::Check;
 use rust_i18n::t;
 
+use crate::notes::cards::show_card;
 use crate::notes::{NotesEvent, ReviewNotes, position_of};
 use crate::sections::show_section;
 
@@ -54,15 +55,21 @@ impl ReviewNotes {
                 .text_color(quiet)
                 .child(t!("notes.more", count = more).to_string())
         });
-        let proposals = found.proposals.iter().enumerate();
-        let proposals = proposals.filter_map(|(number, proposal)| {
-            let id = proposal.comment;
-            let text = shown.comments.read(cx).find(id)?.text.clone();
-            let hint = t!("notes.proposal").to_string();
-            let row = show_row(("listed proposal", number), text, hint, cx);
-            Some(row.on_click(choose(NotesEvent::CommentChosen(id))))
+        let proposals = shown.proposed.iter().filter_map(|(id, proposed)| {
+            let about = shown.comments.read(cx).find(*id)?.about.clone();
+            let line = about.lines().map(|place| place.line);
+            let place = about.path()?;
+            let place = line.map_or_else(|| place.to_owned(), |line| format!("{place}:{line}"));
+            let go_there = Button::new(("listed proposal", *id as usize))
+                .link()
+                .small()
+                .label(place)
+                .on_click(choose(NotesEvent::CommentChosen(*id)));
+            let card = div().w_full().child(proposed.card.clone());
+            let content = div().flex().flex_col().items_start().gap_2();
+            Some(show_card(content.child(go_there).child(card), cx).mx_0())
         });
-        let proposals: Vec<Button> = proposals.collect();
+        let proposals: Vec<Div> = proposals.collect();
         let result = result.map(|text| div().child(text));
         let result = div()
             .flex()

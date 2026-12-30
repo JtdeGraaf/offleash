@@ -275,6 +275,12 @@ impl Comments {
         here.filter(|one| one.needs_user && !one.is_closed && one.about.path().is_some())
     }
 
+    /// Those about code, also closed ones.
+    pub fn about_code(&self) -> impl Iterator<Item = &Comment> {
+        let here = self.history.iter().filter(|one| self.code.has(one));
+        here.filter(|one| one.about.path().is_some())
+    }
+
     /// The code of another branch is not on screen.
     pub fn is_about_shown_code(&self, comment: &Comment) -> bool {
         self.code.has(comment)
@@ -676,20 +682,23 @@ impl Comments {
         );
     }
 
-    /// Closes what the user asked with a button, whether an agent did it or not.
+    /// Closes everything that starts with what the user asked with a button, whether an agent did it or not.
     pub fn take_back(&self, request: &str, cx: &mut Context<Self>) {
-        let mut here = self.history.iter().filter(|one| self.code.has(one));
-        let open = here.find(|one| one.text == request && !one.is_closed);
-        if let Some(id) = open.map(|one| one.id) {
+        let here = self.history.iter().filter(|one| self.code.has(one));
+        let open = here.filter(|one| one.text.starts_with(request) && !one.is_closed);
+        for id in open.map(|one| one.id) {
             let close = move |saved_in: &mut SavedIn| saved_in.store.close(id);
             self.change_saved(close, |_, _, _| {}, cx);
         }
     }
 
-    /// Closes what the user asked with a button, once it is done. Its text is for the agent.
+    /// Closes what the user asked with a button, once it is done. Its text is for the agent, and can have more after it.
     pub fn close_done(&self, request: &str, cx: &mut Context<Self>) {
         let done = |one: &&Comment| {
-            one.text == request && !one.is_closed && one.handled_at.is_some() && !one.needs_user
+            one.text.starts_with(request)
+                && !one.is_closed
+                && one.handled_at.is_some()
+                && !one.needs_user
         };
         let mut here = self.history.iter().filter(|one| self.code.has(one));
         if let Some(id) = here.find(done).map(|one| one.id) {
@@ -698,10 +707,10 @@ impl Comments {
         }
     }
 
-    /// Whether an agent still has to do this.
+    /// Whether an agent still has to do something that starts with this.
     pub fn is_waiting_for(&self, text: &str) -> bool {
         let mut here = self.history.iter().filter(|one| self.code.has(one));
-        here.any(|one| one.text == text && !one.is_closed && one.handled_at.is_none())
+        here.any(|one| one.text.starts_with(text) && !one.is_closed && one.handled_at.is_none())
     }
 
     pub fn send_held(&self, cx: &mut Context<Self>) {

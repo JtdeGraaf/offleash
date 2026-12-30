@@ -687,15 +687,37 @@ notes:
   list_hint:
     en: "What you asked to change before. Agents look for it in their changes, and a review shows what is left."
   request:
-    en: "Propose a pattern to remember comment %{id}, with the Offleash tool propose_note."
+    en: "Propose a note to remember comment %{id}, with the Offleash tool propose_note."
+  request_better:
+    en: "The user wants a better one:"
+  accept:
+    en: "Remember"
+  improve:
+    en: "Improve"
+  improve_hint:
+    en: "Tell your agent what has to be better"
+  edit:
+    en: "Write it myself"
+  change_proposal:
+    en: "Change it myself"
+  feedback_example:
+    en: "What has to be better?"
+  send_feedback:
+    en: "Send to agent"
+  better_asked:
+    en: "Your agent is asked to make it better."
+  looks_for:
+    en: "Looks for"
+  make_another:
+    en: "Make another note"
   agent_asked:
-    en: "Your agent is asked for a pattern that finds such code. You can also write it yourself."
+    en: "Your agent is writing a note for this. You only have to accept it."
   write_yourself:
     en: "Write a pattern that finds such code."
   proposed:
-    en: "Your agent proposes this pattern. Nothing is remembered until you save it."
+    en: "This is what your agent proposes. Nothing is remembered until you save it."
   proposal:
-    en: "A pattern to remember this"
+    en: "Remember this from now on?"
   same:
     en: "You have a note that finds this already: %{text}"
   count_with_same:
@@ -730,8 +752,6 @@ notes:
     en: "Don't remember"
   stop_changing:
     en: "Cancel"
-  look:
-    en: "Look at it"
   not_saved:
     en: "The note was not saved: %{reason}"
   not_read:

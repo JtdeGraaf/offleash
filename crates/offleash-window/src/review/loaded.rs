@@ -85,6 +85,8 @@ pub struct LoadedReview {
     pub(super) focus: FocusHandle,
     /// So Page Down works right after opening a group.
     pub(super) wants_focus_on_code: bool,
+    /// The comment to write a note for. Its form needs the window.
+    pub(super) wants_note_form: Option<i64>,
     pub(super) wants_focus_on_draft: bool,
     /// What a chosen comment is about.
     pub(super) wants_web_page: Option<PagePlace>,
@@ -196,6 +198,7 @@ impl LoadedReview {
             shows_files: None,
             focus,
             wants_focus_on_code: false,
+            wants_note_form: None,
             wants_focus_on_draft: false,
             wants_web_page: None,
             finished: None,
@@ -294,6 +297,10 @@ impl LoadedReview {
             cx.new(|cx| ReviewNotes::new(source, changes, settings, refresh_time, comments, cx));
         cx.observe(&notes, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&notes, |review, _, event, cx| match event {
+            NotesEvent::EditAsked(id) => {
+                review.wants_note_form = Some(*id);
+                review.show_comment(*id, cx);
+            }
             NotesEvent::LineChosen(line) => review.show_line(line.clone(), cx),
             NotesEvent::CommentChosen(id) => review.show_comment(*id, cx),
             NotesEvent::FormClosed => {

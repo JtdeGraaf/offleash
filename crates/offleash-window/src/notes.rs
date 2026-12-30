@@ -5,9 +5,11 @@ mod cards;
 mod check;
 mod form;
 mod list;
+mod proposal;
 mod saved;
+mod tried;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -21,16 +23,18 @@ use offleash_core::comments::{Comment, CommentPlace, Side};
 use offleash_core::database::DatabaseError;
 use offleash_core::look::Source;
 use offleash_core::notes::{
-    NewNote, Note, NoteMatch, NoteStore, NotesInChanges, Proposal, WrittenPattern,
+    NewNote, Note, NoteMatch, NoteStore, NotesInChanges, Proposal, WrittenPattern, try_pattern,
 };
 use offleash_core::settings::NoteSettings;
 use offleash_core::version::Version;
 use rust_i18n::t;
 
-use crate::background::BackgroundStore;
+use crate::background::{BackgroundStore, run_in_background};
 use crate::comments::Comments;
+use crate::error_text::ErrorText as _;
 use crate::notes::form::{FormEvent, NoteForm, TriedOn};
 pub use crate::notes::list::{ListLeft, NoteList};
+use crate::notes::proposal::{ProposalCard, ProposalEvent};
 use crate::notes::saved::{LookedAt, SavedNotes};
 use crate::time::text_for_age;
 
@@ -44,6 +48,10 @@ pub struct ReviewNotes {
     /// Null until they are read.
     found: Option<NotesInChanges>,
     open: Option<OpenForm>,
+    /// What an agent wants to remember, by the number of the comment.
+    proposed: BTreeMap<i64, Proposed>,
+    /// A note that finds the code of a comment that the user wants to remember.
+    same: Option<SameNote>,
     /// The matches of which the user wants to see more.
     unfolded: HashSet<(MatchKey, Fold)>,
     /// Whether this pattern is right, after code was fine a few times.
@@ -51,6 +59,17 @@ pub struct ReviewNotes {
     problem: Option<String>,
     _refreshing: Task<()>,
     _following_comments: Subscription,
+}
+
+struct Proposed {
+    card: Entity<ProposalCard>,
+    _events: Subscription,
+}
+
+#[derive(Clone, Copy)]
+struct SameNote {
+    comment: i64,
+    note: i64,
 }
 
 struct OpenForm {
@@ -93,6 +112,8 @@ pub enum NotesEvent {
     LineChosen(DiffLinePosition),
     /// By its number.
     CommentChosen(i64),
+    /// The user wants to write the note for this comment.
+    EditAsked(i64),
     FormClosed,
     /// Something went wrong.
     Told(String),
@@ -109,6 +130,12 @@ fn request_for(comment: i64) -> String {
     t!("notes.request", id = comment).to_string()
 }
 
+/// The start is the same, so both are done or taken back together.
+fn request_for_better(comment: i64) -> String {
+    let request = request_for(comment);
+    format!("{request} {}", t!("notes.request_better"))
+}
+
 impl ReviewNotes {
     pub fn new(
         source: &Source,
@@ -121,7 +148,7 @@ impl ReviewNotes {
         let notes = cx.weak_entity();
         comments.update(cx, |comments, _| {
             comments.offer_to_remember(move |id, window, cx| {
-                let _ = notes.update(cx, |notes, cx| notes.open_for_comment(id, window, cx));
+                let _ = notes.update(cx, |notes, cx| notes.remember(id, window, cx));
             });
         });
         let refreshing = cx.spawn(async move |notes: WeakEntity<Self>, cx| {
@@ -145,13 +172,18 @@ impl ReviewNotes {
         });
         Self {
             saved: BackgroundStore::new(SavedNotes::new(source, changes), cx),
-            _following_comments: cx.observe(&comments, |notes, _, cx| notes.close_requests(cx)),
+            _following_comments: cx.observe(&comments, |notes, _, cx| {
+                notes.close_requests(cx);
+                cx.notify();
+            }),
             comments,
             root: source.root.clone(),
             version: source.version.clone(),
             settings,
             found: None,
             open: None,
+            proposed: BTreeMap::new(),
+            same: None,
             unfolded: HashSet::new(),
             doubted: None,
             problem: None,
@@ -177,7 +209,12 @@ impl ReviewNotes {
     /// Whether the keys go to the form.
     pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
         let open = self.open.as_ref();
+        let mut cards = self
+            .proposed
+            .values()
+            .map(|proposed| proposed.card.read(cx));
         open.is_some_and(|open| open.form.focus_handle(cx).contains_focused(window, cx))
+            || cards.any(|card| card.is_typing(window, cx))
     }
 
     fn show_found(&mut self, found: NotesInChanges, cx: &mut Context<Self>) {
@@ -191,8 +228,102 @@ impl ReviewNotes {
             let pattern = proposal.pattern.clone();
             open.form.update(cx, |form, cx| form.propose(pattern, cx));
         }
+        self.follow_proposals(&found.proposals, cx);
         self.found = Some(found);
         self.close_requests(cx);
+    }
+
+    /// A card stays when its proposal does, with what the user typed in it.
+    fn follow_proposals(&mut self, proposals: &[Proposal], cx: &mut Context<Self>) {
+        self.proposed
+            .retain(|comment, _| proposals.iter().any(|one| one.comment == *comment));
+        for proposal in proposals {
+            let id = proposal.comment;
+            match self.proposed.get(&id) {
+                Some(shown) if shown.card.read(cx).proposal == *proposal => continue,
+                Some(shown) => shown
+                    .card
+                    .update(cx, |card, cx| card.replace(proposal.clone(), cx)),
+                None => {
+                    let has_agent = self.has_agent(cx);
+                    let card = cx.new(|_| ProposalCard::new(proposal.clone(), has_agent));
+                    let events = cx.subscribe(&card, move |notes, card, event, cx| {
+                        let proposal = card.read(cx).proposal.clone();
+                        notes.decide(proposal, event, cx);
+                    });
+                    let proposed = Proposed {
+                        card,
+                        _events: events,
+                    };
+                    self.proposed.insert(id, proposed);
+                }
+            }
+            self.try_proposal(proposal.clone(), cx);
+        }
+    }
+
+    /// Shows on its card what it finds.
+    fn try_proposal(&self, proposal: Proposal, cx: &mut Context<Self>) {
+        let Some(comment) = self.comments.read(cx).find(proposal.comment).cloned() else {
+            return;
+        };
+        let looking = self.saved.run(move |saved| saved.look_at(&comment));
+        let (root, version) = (self.root.clone(), self.version.clone());
+        let most = self.settings.most_found;
+        cx.spawn(async move |notes, cx| {
+            let looked = looking.await;
+            let pattern = proposal.pattern.clone();
+            let trying = run_in_background(cx, move || {
+                let commented = looked?.commented;
+                let tried = try_pattern(&pattern, &root, &version, commented.as_ref(), most);
+                tried.map_err(|error| error.text())
+            });
+            let tried = trying.await.map_err(SharedString::from);
+            let _ = notes.update(cx, |notes, cx| {
+                let Some(shown) = notes.proposed.get(&proposal.comment) else {
+                    return;
+                };
+                shown.card.update(cx, |card, cx| {
+                    // There can be a better one by now.
+                    if card.proposal == proposal {
+                        card.show_result(tried, cx);
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn decide(&mut self, proposal: Proposal, event: &ProposalEvent, cx: &mut Context<Self>) {
+        let id = proposal.comment;
+        match event {
+            ProposalEvent::Accepted { is_for_all } => {
+                self.take_back_request(id, cx);
+                let is_for_all = *is_for_all;
+                let accept = move |store: &mut NoteStore, repository: &str| {
+                    let note = NewNote {
+                        text: proposal.text,
+                        pattern: proposal.pattern,
+                        repository: (!is_for_all).then(|| repository.to_owned()),
+                    };
+                    store.add(&note, id, repository).map(|_| ())
+                };
+                self.change(accept, Self::tell_not_saved, cx);
+            }
+            ProposalEvent::Declined => self.drop_proposal(id, cx),
+            ProposalEvent::BetterAsked(feedback) => {
+                let request = format!("{} {feedback}", request_for_better(id));
+                self.comments
+                    .update(cx, |comments, cx| comments.send(request, cx));
+            }
+            ProposalEvent::EditAsked => cx.emit(NotesEvent::EditAsked(id)),
+            ProposalEvent::FeedbackClosed => cx.emit(NotesEvent::FormClosed),
+        }
+    }
+
+    /// Nobody works on the changes of someone else, or on a commit.
+    fn has_agent(&self, cx: &App) -> bool {
+        self.version == Version::Worktree && self.comments.read(cx).pull_request().is_none()
     }
 
     /// The same problem is told once, not each time it is tried again.
@@ -220,6 +351,13 @@ impl ReviewNotes {
             let request = request_for(proposal.comment);
             self.comments
                 .update(cx, |comments, cx| comments.close_done(&request, cx));
+        }
+        for (id, proposed) in &self.proposed {
+            let request = request_for_better(*id);
+            let is_waiting = self.comments.read(cx).is_waiting_for(&request);
+            proposed
+                .card
+                .update(cx, |card, cx| card.set_waiting(is_waiting, cx));
         }
     }
 
@@ -249,55 +387,110 @@ impl ReviewNotes {
         }
     }
 
-    fn open_for_comment(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks an agent for a note, so the user only has to accept it.
+    fn remember(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.proposed.contains_key(&id) || self.is_open_for(id) || self.is_asked(id, cx) {
+            return;
+        }
+        self.look_at(id, window, cx, move |notes, comment, looked, window, cx| {
+            if let Some(note) = looked.same {
+                notes.same = Some(SameNote { comment: id, note });
+                cx.notify();
+            } else if notes.has_agent(cx) {
+                notes.ask_agent(id, cx);
+            } else {
+                notes.start_by_hand(comment, looked, window, cx);
+            }
+        });
+    }
+
+    /// With what an agent proposed, when it did.
+    pub fn edit_by_hand(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at(id, window, cx, Self::start_by_hand);
+    }
+
+    fn look_at(
+        &self,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        go_on: impl FnOnce(&mut Self, &Comment, LookedAt, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let Some(comment) = self.comments.read(cx).find(id).cloned() else {
             return;
         };
-        if let Some(open) = &self.open
-            && matches!(open.about, FormAbout::Comment(shown) if shown == id)
-        {
-            return;
-        }
         let looked_at = comment.clone();
         let looking = self.saved.run(move |saved| saved.look_at(&looked_at));
         cx.spawn_in(window, async move |notes, cx| {
             let looked = looking.await;
             let _ = notes.update_in(cx, |notes, window, cx| match looked {
-                Ok(looked) => notes.start_on_comment(&comment, looked, window, cx),
+                Ok(looked) => go_on(notes, &comment, looked, window, cx),
                 Err(problem) => notes.tell_not_saved(Err(problem), cx),
             });
         })
         .detach();
     }
 
-    fn start_on_comment(
+    fn is_asked(&self, comment: i64, cx: &App) -> bool {
+        let request = request_for(comment);
+        self.comments.read(cx).is_waiting_for(&request)
+    }
+
+    fn ask_agent(&mut self, comment: i64, cx: &mut Context<Self>) {
+        self.same = None;
+        // The user can have declined it earlier.
+        let allow = move |store: &mut NoteStore, _: &str| store.allow_proposal(comment);
+        self.change(
+            allow,
+            move |notes, saved, cx| {
+                if saved.is_ok() && !notes.is_asked(comment, cx) {
+                    notes
+                        .comments
+                        .update(cx, |comments, cx| comments.send(request_for(comment), cx));
+                }
+                notes.tell_not_saved(saved, cx);
+            },
+            cx,
+        );
+    }
+
+    fn count_with_same(&mut self, cx: &mut Context<Self>) {
+        if let Some(SameNote { comment, note }) = self.same.take() {
+            let count = move |store: &mut NoteStore, repository: &str| {
+                store.ask_again(note, comment, repository)
+            };
+            self.change(count, Self::tell_not_saved, cx);
+        }
+    }
+
+    fn start_by_hand(
         &mut self,
         comment: &Comment,
         looked: LookedAt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.same = None;
         let id = comment.id;
         let proposal = self.proposal_for(id).cloned();
-        let same = looked.same.and_then(|same| self.find_note(same)).cloned();
-        let has_agent =
-            self.version == Version::Worktree && self.comments.read(cx).pull_request().is_none();
-        let asks_agent = proposal.is_none() && same.is_none() && has_agent;
-        let hint = match (&proposal, &same) {
-            (Some(_), _) => t!("notes.proposed"),
-            (None, Some(note)) => t!("notes.same", text = note.text),
-            (None, None) if asks_agent => t!("notes.agent_asked"),
-            (None, None) => t!("notes.write_yourself"),
+        let hint = if proposal.is_some() {
+            t!("notes.proposed")
+        } else {
+            t!("notes.write_yourself")
         };
-        let note = NewNote {
-            text: comment.text.clone(),
-            pattern: proposal.map_or_else(
-                || WrittenPattern {
+        let (text, pattern) = proposal.map_or_else(
+            || {
+                let pattern = WrittenPattern {
                     code: String::new(),
                     files: files_like(comment.about.path().unwrap_or_default()),
-                },
-                |proposal| proposal.pattern,
-            ),
+                };
+                (comment.text.clone(), pattern)
+            },
+            |proposal| (proposal.text, proposal.pattern),
+        );
+        let note = NewNote {
+            text,
+            pattern,
             repository: Some(looked.repository),
         };
         let tried_on = TriedOn {
@@ -306,26 +499,8 @@ impl ReviewNotes {
             commented: looked.commented,
             most_found: self.settings.most_found,
         };
-        self.open_form(
-            FormAbout::Comment(id),
-            note,
-            hint.to_string(),
-            tried_on,
-            window,
-            cx,
-        );
-        if let (Some(open), Some(same)) = (&self.open, same) {
-            open.form
-                .update(cx, |form, cx| form.offer_same(same.id, cx));
-        }
-        if asks_agent {
-            let request = request_for(id);
-            self.comments.update(cx, |comments, cx| {
-                if !comments.is_waiting_for(&request) {
-                    comments.send(request, cx);
-                }
-            });
-        }
+        let about = FormAbout::Comment(id);
+        self.open_form(about, note, hint.to_string(), tried_on, window, cx);
     }
 
     fn open_form(
@@ -395,21 +570,12 @@ impl ReviewNotes {
                 };
                 self.change(save, Self::close_saved_form, cx);
             }
-            (FormEvent::SameChosen(note), FormAbout::Comment(comment)) => {
-                let note = *note;
-                let count = move |store: &mut NoteStore, repository: &str| {
-                    store.ask_again(note, comment, repository)
-                };
-                self.change(count, Self::close_saved_form, cx);
-            }
             (FormEvent::Closed, _) => self.close_form(cx),
             (FormEvent::Dropped, FormAbout::Comment(comment)) => {
                 self.close_form(cx);
                 self.drop_proposal(comment, cx);
             }
-            (FormEvent::Dropped | FormEvent::SameChosen(_), FormAbout::Note(..)) => {
-                self.close_form(cx);
-            }
+            (FormEvent::Dropped, FormAbout::Note(..)) => self.close_form(cx),
         }
     }
 

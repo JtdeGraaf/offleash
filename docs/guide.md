@@ -167,10 +167,16 @@ When everything is reviewed, "Tell the agent" fills in a comment that says so. Y
 
 ### Ask for something only once
 
-Click "Remember this" on a comment. Your agent proposes a pattern that finds such code, or you write one yourself: a regular
-expression that looks at one line at a time. You see at once what it finds in the repository, and whether it misses the code of
-your comment. Nothing is remembered until you click "Save note". It counts for this repository, unless you tick "In all my
-repositories".
+Click "Remember this" on a comment. Your agent writes a note: what you want from now on, and a pattern that finds code that goes
+against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what the pattern
+finds in the repository, and decide:
+
+- **Remember** saves it. It counts for this repository, unless you tick "In all my repositories".
+- **Improve** sends your agent what has to be better, and it proposes another one.
+- **Don't remember** drops it. An agent can't propose it again for that comment.
+- **Change it myself** opens it in a form. The pattern is a regular expression that looks at one line at a time.
+
+Nothing is remembered until you say so. The start page shows every proposal that waits for you.
 
 From then on an agent can look for your notes in its changes, and it is asked to when it opens a review without having done that.
 In the review a note only shows at a new or changed line:
@@ -219,7 +225,7 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
 | `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
-| `propose_note` | Proposes a pattern to remember a comment, for you to approve |
+| `propose_note` | Proposes a note to remember a comment, for you to accept, decline or improve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
 | `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
 | `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |

@@ -126,7 +126,7 @@ impl NoteList {
                 let close = |list: &mut Self, _: &mut Context<Self>| list.form = None;
                 list.change(move |store| store.edit(id, &note), close, cx);
             }
-            FormEvent::Closed | FormEvent::Dropped | FormEvent::SameChosen(_) => {
+            FormEvent::Closed | FormEvent::Dropped => {
                 list.form = None;
                 cx.notify();
             }

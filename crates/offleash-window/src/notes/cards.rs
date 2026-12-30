@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement as _, Styled as _,
     div,
 };
-use offleash_core::notes::{Note, NoteMatch, Proposal, Verdict};
+use offleash_core::notes::{Note, NoteMatch, Verdict};
 use rust_i18n::t;
 
 use crate::comments::BetweenCode;
@@ -49,12 +49,15 @@ impl ReviewNotes {
             let place = on_line(("note match", number).into(), &super::position_of(found));
             add(place, number, Self::show_match);
         }
-        let proposals = shown.found.iter().flat_map(|found| &found.proposals);
-        for (number, proposal) in proposals.enumerate() {
-            if !shown.is_open_for(proposal.comment) {
-                let place = on_comment(("note proposal", number).into(), proposal.comment);
-                add(place, number, Self::show_proposal);
-            }
+        for id in shown.asked(cx) {
+            let place = on_comment(("asked note", id as usize).into(), id);
+            add(place, id as usize, |_, id, cx| {
+                Some(show_asked(id as i64, cx))
+            });
+        }
+        if let Some(same) = shown.same {
+            let place = on_comment("same note".into(), same.comment);
+            add(place, 0, |notes, _, cx| notes.show_same(cx));
         }
         if let Some(doubted) = &shown.doubted {
             let place = on_line("doubted note".into(), &doubted.place);
@@ -71,6 +74,18 @@ impl ReviewNotes {
                 Some(div().child(form))
             });
         }
+        for (id, proposed) in &shown.proposed {
+            let place = on_comment(("note proposal", *id as usize).into(), *id);
+            let card = proposed.card.clone();
+            if let Some(place) = place.filter(|_| !shown.is_open_for(*id)) {
+                between.push(BetweenCode {
+                    place,
+                    show: Box::new(move |cx| {
+                        show_card(div().child(card.clone()), cx).into_any_element()
+                    }),
+                });
+            }
+        }
         between
     }
 
@@ -83,7 +98,7 @@ impl ReviewNotes {
         })
     }
 
-    fn is_open_for(&self, comment: i64) -> bool {
+    pub(super) fn is_open_for(&self, comment: i64) -> bool {
         let open = self.open.as_ref().map(|open| &open.about);
         matches!(open, Some(FormAbout::Comment(shown)) if *shown == comment)
     }
@@ -163,38 +178,47 @@ impl ReviewNotes {
         )
     }
 
-    fn show_proposal(&self, number: usize, cx: &Context<Self>) -> Option<Div> {
-        let proposals = &self.found.as_ref()?.proposals;
-        let Proposal { comment, pattern } = proposals.get(number)?;
-        let id = *comment;
-        let look = Button::new(("look at proposal", number))
+    /// The comments for which an agent still has to propose something.
+    fn asked(&self, cx: &App) -> Vec<i64> {
+        let comments = self.comments.read(cx).about_code().map(|one| one.id);
+        let waits = |id: &i64| {
+            !self.proposed.contains_key(id) && !self.is_open_for(*id) && self.is_asked(*id, cx)
+        };
+        comments.filter(waits).collect()
+    }
+
+    fn show_same(&self, cx: &Context<Self>) -> Option<Div> {
+        let same = self.same?;
+        let note = self.find_note(same.note)?;
+        let text = t!("notes.same", text = note.text).to_string();
+        let count = Button::new("count with same note")
             .primary()
             .small()
-            .label(t!("notes.look").to_string())
-            .on_click(cx.listener(move |notes, _, window, cx| {
-                notes.open_for_comment(id, window, cx);
-            }));
-        let forget = Button::new(("drop proposal", number))
+            .label(t!("notes.count_with_same").to_string())
+            .on_click(cx.listener(|notes, _, _, cx| notes.count_with_same(cx)));
+        let another = Button::new("make another note")
             .ghost()
             .small()
-            .label(t!("notes.cancel").to_string())
-            .on_click(cx.listener(move |notes, _, _, cx| notes.drop_proposal(id, cx)));
-        let code = div()
-            .min_w_0()
-            .truncate()
-            .font_family(cx.theme().mono_font_family.clone())
-            .child(pattern.code.clone());
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_none().child(t!("notes.proposal").to_string()))
-                .child(code)
-                .child(div().flex_1())
-                .child(look)
-                .child(forget),
-        )
+            .label(t!("notes.make_another").to_string())
+            .on_click(cx.listener(move |notes, _, window, cx| {
+                if notes.has_agent(cx) {
+                    notes.ask_agent(same.comment, cx);
+                } else {
+                    notes.edit_by_hand(same.comment, window, cx);
+                }
+            }));
+        let cancel = Button::new("leave same note")
+            .ghost()
+            .small()
+            .label(t!("notes.stop_changing").to_string())
+            .on_click(cx.listener(|notes, _, _, cx| {
+                notes.same = None;
+                cx.notify();
+            }));
+        let choices = div().flex().gap_2();
+        let choices = choices.child(count).child(another).child(cancel);
+        let card = div().flex().flex_col().gap_2().whitespace_normal();
+        Some(card.child(text).child(choices))
     }
 
     fn show_doubted(&self, cx: &Context<Self>) -> Option<Div> {
@@ -234,6 +258,29 @@ impl ReviewNotes {
     }
 }
 
+/// While an agent is working on it.
+fn show_asked(comment: i64, cx: &Context<ReviewNotes>) -> Div {
+    let by_hand = Button::new(("write note", comment as usize))
+        .ghost()
+        .small()
+        .label(t!("notes.edit").to_string())
+        .on_click(cx.listener(move |notes, _, window, cx| {
+            notes.edit_by_hand(comment, window, cx);
+        }));
+    let cancel = Button::new(("stop asking", comment as usize))
+        .ghost()
+        .small()
+        .label(t!("notes.cancel").to_string())
+        .on_click(cx.listener(move |notes, _, _, cx| notes.drop_proposal(comment, cx)));
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .text_color(cx.theme().muted_foreground)
+        .child(t!("notes.agent_asked").to_string());
+    let row = div().flex().items_center().gap_2().whitespace_normal();
+    row.child(text).child(by_hand).child(cancel)
+}
+
 /// The second click deletes.
 pub(super) fn show_delete(id: ElementId, has_tried: bool) -> Button {
     let button = Button::new(id).small();
@@ -246,7 +293,7 @@ pub(super) fn show_delete(id: ElementId, has_tried: bool) -> Button {
 }
 
 /// Not filled, so it looks different from the user's own comments.
-fn show_card(content: Div, cx: &App) -> Div {
+pub(super) fn show_card(content: Div, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .mx_4()

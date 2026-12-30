@@ -2056,15 +2056,10 @@ fn a_comment_is_remembered_with_a_pattern_of_the_user(cx: &mut TestAppContext) {
     program.press("enter");
     program.wait_until("the comment", |program| !program.is_writing());
 
-    program.open_note_form();
-    // Before the user says so, nothing is remembered. An agent is asked for a pattern.
-    assert_eq!(program.read_notes(), []);
-    let request = |program: &Program| {
-        let store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
-        let open = run_slow_work(|| store.read_open(&key_of(&worktree)).unwrap());
-        open.iter().any(|one| one.text.contains("propose_note"))
-    };
-    program.wait_until("the request", |program| request(program));
+    program.ask_to_remember();
+    assert_eq!(program.open_comments(&worktree).len(), 2);
+    program.click(("write note", 1usize));
+    program.wait_until("the form", |program| program.shows("note pattern"));
     program.cx.update(|window, cx| window.input("on (", cx));
     program.press("enter");
     assert!(program.shows("note pattern"));
@@ -2081,55 +2076,120 @@ fn a_comment_is_remembered_with_a_pattern_of_the_user(cx: &mut TestAppContext) {
     let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
     assert_eq!(note.repository, Some(place.repository));
     // The agent has nothing to propose any more.
-    program.wait_until("no request", |program| !request(program));
+    program.wait_until("no request", |program| {
+        program.open_comments(&worktree) == ["Say it in another way"]
+    });
 }
 
 #[gpui_kit::test]
-fn the_user_decides_about_the_pattern_of_an_agent(cx: &mut TestAppContext) {
+fn the_user_only_has_to_accept_the_note_of_an_agent(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.open(&worktree);
-    program.write_comment("Say it in another way");
+    program.write_comment("Not like this");
     program.press("enter");
     program.wait_until("the comment", |program| !program.is_writing());
-    let propose = |program: &Program, pattern: &str| {
-        run_slow_work(|| {
-            let proposal = Proposal {
-                comment: 1,
-                pattern: written(pattern, ""),
-            };
-            let mut notes = NoteStore::open(program.data.path()).unwrap();
-            notes.propose(&proposal).unwrap();
-        });
-    };
+    program.ask_to_remember();
+    assert!(!program.shows("note pattern"));
 
-    propose(&program, "first$");
-    program.wait_for("the proposal", |window, _| {
-        window.try_find(("drop proposal", 0usize)).is_some()
-    });
-    program.click(("drop proposal", 0usize));
-    program.wait_for("the end of it", |window, _| {
-        window.try_find(("drop proposal", 0usize)).is_none()
-    });
+    program.propose("on");
+    program.wait_until("the proposal", |program| program.shows("improve note"));
     assert_eq!(program.read_notes(), []);
 
-    // After Escape the user can still decide.
-    propose(&program, "first$");
-    let id = ("look at proposal", 0usize);
-    for _ in 0..2 {
-        program.wait_for("the proposal", move |window, _| {
-            window.try_find(id).is_some()
-        });
-        program.click(id);
-        program.wait_until("the form", |program| program.shows("save note"));
-        program.press("escape");
-        program.wait_until("no form", |program| !program.shows("save note"));
-    }
-    program.click(id);
-    program.wait_until("the form", |program| program.shows("save note"));
+    // The user says what has to be better, and gets another one.
+    program.click("improve note");
+    program.wait_until("the field", |program| program.shows("note feedback"));
+    program
+        .cx
+        .update(|window, cx| window.input("Only at the end", cx));
+    program.press("enter");
+    let request = "Propose a note to remember comment 1, with the Offleash tool propose_note. The user wants a better one: Only at the end";
+    program.wait_until("the feedback", |program| {
+        let sent = program.open_comments(&worktree);
+        sent.iter().any(|text| text == request)
+    });
+    // The form shows which one it is.
+    program.click("edit proposal");
+    program.wait_until("the form", |program| program.shows("note pattern"));
+    program.propose("first$");
+    program.wait_for("the better one", |window, _| {
+        window.find("note pattern").value() == Some("first$")
+    });
+    program.press("escape");
+    program.wait_until("the proposal", |program| program.shows("accept note"));
+    program.click("accept note");
+    program.wait_until("the note", |program| !program.read_notes().is_empty());
+
+    let note = program.read_notes().remove(0);
+    assert_eq!(note.text, "Say it better");
+    assert_eq!(note.pattern, written("first$", "*.txt"));
+    let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
+    assert_eq!((note.repository, note.times), (Some(place.repository), 1));
+    program.wait_until("only the comment", |program| {
+        program.open_comments(&worktree) == ["Not like this"]
+    });
+}
+
+#[gpui_kit::test]
+fn a_proposal_is_declined_or_changed_by_hand(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+
+    // Nobody asked for this one. The start page shows it too.
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("decline note"));
+    program.press("alt-up");
+    program.wait_for("it on the start page", |window, _| {
+        window.try_find(("listed proposal", 1usize)).is_some()
+    });
+    program.click("decline note");
+    program.wait_until("the end of it", |program| !program.shows("decline note"));
+    assert_eq!(program.read_notes(), []);
+    let is_declined = run_slow_work(|| {
+        let notes = NoteStore::open(program.data.path()).unwrap();
+        notes.is_declined(1).unwrap()
+    });
+    assert!(is_declined);
+
+    // The user can ask for it after all.
+    program.press("f7");
+    program.ask_to_remember();
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("edit proposal"));
+    program.click("edit proposal");
+    program.wait_until("the form", |program| program.shows("note pattern"));
+    program.cx.update(|window, cx| window.input("$", cx));
     program.click("save note");
     program.wait_until("the note", |program| !program.read_notes().is_empty());
-    assert_eq!(program.read_notes()[0].pattern, written("first$", ""));
+    assert_eq!(program.read_notes()[0].pattern, written("first$", "*.txt"));
+}
+
+#[gpui_kit::test]
+fn a_comment_that_a_note_finds_already_counts_with_it(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "first$");
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    // The note is on the same line, until the user answers.
+    program.wait_for("both", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+            && window.try_find(("remember-comment", 1usize)).is_some()
+    });
+
+    program.click_remember();
+    program.wait_until("the question", |program| {
+        program.shows("count with same note")
+    });
+    program.click("count with same note");
+
+    program.wait_until("the count", |program| program.read_notes()[0].times == 1);
+    assert_eq!(program.open_comments(&worktree), ["Not like this"]);
 }
 
 #[gpui_kit::test]
@@ -2303,12 +2363,40 @@ impl<'a> Program<'a> {
     }
 
     /// For the first comment.
-    fn open_note_form(&mut self) {
+    fn click_remember(&mut self) {
         self.wait_for("the way to remember", |window, _| {
             window.try_find(("remember-comment", 1usize)).is_some()
         });
         self.click(("remember-comment", 1usize));
-        self.wait_until("the form", |program| program.shows("note pattern"));
+    }
+
+    /// Until an agent has to propose something.
+    fn ask_to_remember(&mut self) {
+        self.click_remember();
+        self.wait_for("the request", |window, _| {
+            window.try_find(("write note", 1usize)).is_some()
+        });
+    }
+
+    /// As an agent does for the first comment.
+    fn propose(&self, pattern: &str) {
+        run_slow_work(|| {
+            let proposal = Proposal {
+                comment: 1,
+                text: "Say it better".to_owned(),
+                pattern: written(pattern, "*.txt"),
+            };
+            let mut notes = NoteStore::open(self.data.path()).unwrap();
+            notes.propose(&proposal).unwrap();
+        });
+    }
+
+    fn open_comments(&self, worktree: &TempDir) -> Vec<String> {
+        run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            let open = store.read_open(&key_of(worktree)).unwrap();
+            open.into_iter().map(|comment| comment.text).collect()
+        })
     }
 
     fn shows(&mut self, id: &'static str) -> bool {

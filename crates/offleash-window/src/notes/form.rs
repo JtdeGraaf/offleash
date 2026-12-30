@@ -10,7 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, rems,
+    Styled as _, Subscription, Task, Window, div, rems,
 };
 use offleash_core::notes::{CommentedCode, Finder, NewNote, Tried, WrittenPattern, try_pattern};
 use offleash_core::version::Version;
@@ -18,9 +18,9 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::notes::tried::show_tried;
 
 const LABEL_WIDTH_REMS: f32 = 6.;
-const MOST_HEIGHT_OF_FOUND_REMS: f32 = 12.;
 /// So a pattern is not tried after each letter.
 const PAUSE_BEFORE_TRYING: Duration = Duration::from_millis(300);
 
@@ -36,8 +36,6 @@ pub(super) struct TriedOn {
 
 pub(super) enum FormEvent {
     Saved(NewNote),
-    /// This note says the same already.
-    SameChosen(i64),
     /// The user can still decide about it later.
     Closed,
     Dropped,
@@ -58,8 +56,6 @@ pub(super) struct NoteForm {
     filled_in: String,
     /// Something about where the pattern comes from.
     hint: Option<SharedString>,
-    /// A note that finds the same code already.
-    same: Option<i64>,
     tried_on: Option<TriedOn>,
     tried: Option<Result<Tried, SharedString>>,
     /// Filled in with the next frame, unless the user wrote one.
@@ -112,7 +108,6 @@ impl NoteForm {
             is_saved,
             filled_in,
             hint: None,
-            same: None,
             tried_on: None,
             tried: None,
             proposed: None,
@@ -131,11 +126,6 @@ impl NoteForm {
 
     pub(super) fn tell(&mut self, hint: String, cx: &mut Context<Self>) {
         self.hint = Some(hint.into());
-        cx.notify();
-    }
-
-    pub(super) fn offer_same(&mut self, note: i64, cx: &mut Context<Self>) {
-        self.same = Some(note);
         cx.notify();
     }
 
@@ -230,61 +220,12 @@ impl NoteForm {
         }));
     }
 
-    fn show_tried(&self, cx: &App) -> Option<Div> {
-        let theme = cx.theme();
-        let tried = match self.tried.as_ref()? {
-            Ok(tried) => tried,
-            Err(problem) => return Some(div().text_color(theme.danger).child(problem.clone())),
-        };
-        let missed = tried.misses_comment.then(|| {
-            div()
-                .text_color(theme.warning)
-                .child(t!("notes.misses_comment").to_string())
-        });
-        let count = tried.found.len();
-        let count = match (count, tried.has_more) {
-            (0, _) => t!("notes.finds_nothing"),
-            (_, true) => t!("notes.finds_more", count = count),
-            (_, false) => t!("notes.finds", count = count),
-        };
-        let quiet = theme.muted_foreground;
-        let lines = tried.found.iter().map(|found| {
-            let place = format!("{}:{}", found.place.path, found.place.line);
-            let place = div().flex_none().text_color(quiet).child(place);
-            let code = div().min_w_0().truncate().child(found.code.clone());
-            div().flex().w_full().gap_3().child(place).child(code)
-        });
-        let lines = div()
-            .id("found by note")
-            .max_h(rems(MOST_HEIGHT_OF_FOUND_REMS))
-            .overflow_y_scroll()
-            .font_family(theme.mono_font_family.clone())
-            .text_xs()
-            .children(lines);
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(missed)
-                .child(div().text_color(quiet).child(count.to_string()))
-                .child(lines),
-        )
-    }
-
     fn show_buttons(&self, cx: &Context<Self>) -> Div {
         let save = Button::new("save note")
             .primary()
             .small()
             .label(t!("notes.save").to_string())
             .on_click(cx.listener(|form, _, _, cx| form.save(cx)));
-        let same = self.same.map(|note| {
-            Button::new("count with same note")
-                .primary()
-                .small()
-                .label(t!("notes.count_with_same").to_string())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(FormEvent::SameChosen(note))))
-        });
         let cancel_text = if self.is_saved {
             t!("notes.stop_changing")
         } else {
@@ -295,12 +236,7 @@ impl NoteForm {
             .small()
             .label(cancel_text.to_string())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Dropped)));
-        div()
-            .flex()
-            .gap_2()
-            .children(same)
-            .child(save)
-            .child(cancel)
+        div().flex().gap_2().child(save).child(cancel)
     }
 
     /// Null when there is only one choice.
@@ -386,7 +322,7 @@ impl Render for NoteForm {
                 &code_font,
                 &self.files,
             ))
-            .children(self.show_tried(cx))
+            .children(self.tried.as_ref().map(|tried| show_tried(tried, cx)))
             .children(self.show_scope(cx))
             .children(problem)
             .child(self.show_buttons(cx))

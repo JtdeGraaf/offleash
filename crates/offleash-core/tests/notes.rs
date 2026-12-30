@@ -300,6 +300,7 @@ fn a_proposal_is_no_note_until_the_user_approves_it() {
     let comment = review.comment("a.rs", 1, BY_HAND);
     let proposal = |code| Proposal {
         comment,
+        text: "Use our date helper".to_owned(),
         pattern: written(code, "*.rs"),
     };
 
@@ -307,9 +308,15 @@ fn a_proposal_is_no_note_until_the_user_approves_it() {
     review.notes.propose(&proposal("second")).unwrap();
     assert_eq!(review.look().proposals, [proposal("second")]);
     assert_eq!(review.look().notes, []);
-    review.notes.decline(comment).unwrap();
-    assert_eq!(review.look().proposals, []);
 
+    // An agent can't push what the user declined.
+    review.notes.decline(comment).unwrap();
+    review.notes.propose(&proposal("again")).unwrap();
+    assert_eq!(review.look().proposals, []);
+    assert!(review.notes.is_declined(comment).unwrap());
+
+    review.notes.allow_proposal(comment).unwrap();
+    assert!(!review.notes.is_known(comment).unwrap());
     review.notes.propose(&proposal("third")).unwrap();
     let repository = review.place.repository.clone();
     review
@@ -318,6 +325,7 @@ fn a_proposal_is_no_note_until_the_user_approves_it() {
         .unwrap();
     assert_eq!(review.look().proposals, []);
     assert_eq!(review.look().notes.len(), 1);
+    assert!(review.notes.is_known(comment).unwrap());
 }
 
 #[test]

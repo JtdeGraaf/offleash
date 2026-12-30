@@ -489,7 +489,7 @@ fn an_ai_tool_only_proposes_what_to_remember() {
     let folder = worktree.path();
     let key = add_comment(folder, data.path(), "Say what it is");
     let mut tool = AiTool::start(data.path());
-    let propose = |comment: usize, pattern: &str| json!({ "folder": folder, "comment": comment, "pattern": pattern, "files": "*.txt" });
+    let propose = |comment: usize, pattern: &str| json!({ "folder": folder, "comment": comment, "note": "Say what it is", "pattern": pattern, "files": "*.txt" });
 
     let wrong = tool.call("propose_note", &propose(1, "("));
     assert!(wrong.contains("not a regular expression"), "{wrong}");
@@ -501,16 +501,49 @@ fn an_ai_tool_only_proposes_what_to_remember() {
     assert!(missed.contains("does NOT find the code"), "{missed}");
     assert_eq!(
         tool.call("propose_note", &propose(1, "first")),
-        "The user sees your pattern, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
+        "The user sees your proposal, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
     );
 
-    let notes = NoteStore::open(data.path()).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
     assert_eq!(notes.read_all().unwrap(), []);
     let proposal = Proposal {
         comment: 1,
+        text: "Say what it is".to_owned(),
         pattern: written("first", "*.txt"),
     };
     assert_eq!(notes.read_proposals(&key).unwrap(), [proposal]);
+
+    notes.decline(1).unwrap();
+    assert_eq!(
+        tool.call("propose_note", &propose(1, "first")),
+        "The user doesn't want to remember this comment."
+    );
+}
+
+#[test]
+fn an_ai_tool_is_asked_whether_a_comment_is_a_rule() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    for text in ["A question", "A rule", "Declined before"] {
+        add_comment(folder, data.path(), text);
+    }
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    notes.decline(3).unwrap();
+    let mut tool = AiTool::start(data.path());
+    let mut is_asked = |id: i64, needs_user: bool| {
+        let handled =
+            json!({ "folder": folder, "id": id, "answer": "Done", "needs_user": needs_user });
+        let told = tool.call("resolve_comment", &handled);
+        assert!(
+            told.starts_with(&format!("Comment {id} is marked as handled.")),
+            "{told}"
+        );
+        told.contains("propose_note")
+    };
+
+    assert!(!is_asked(1, true));
+    assert!(is_asked(2, false));
+    assert!(!is_asked(3, false));
 }
 
 fn written(code: &str, files: &str) -> WrittenPattern {

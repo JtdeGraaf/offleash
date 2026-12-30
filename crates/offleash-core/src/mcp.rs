@@ -261,10 +261,15 @@ impl OffleashTools {
         let session = session.as_deref();
         agent::resolve_comment(&self.data_folder, &worktree, session, id, &answer)
             .map_err(as_text)?;
+        let mut told = format!("Comment {id} is marked as handled.");
         if !needs_user {
             self.keep_fix_of(&folder, id);
+            if let Some(question) = self.ask_to_remember(&worktree, id) {
+                told += "\n\n";
+                told += question.trim_end();
+            }
         }
-        Ok(format!("Comment {id} is marked as handled."))
+        Ok(told)
     }
 
     #[tool(

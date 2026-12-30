@@ -53,10 +53,11 @@ pub struct NewNote {
     pub repository: Option<String>,
 }
 
-/// The pattern of an agent for a comment.
+/// What an agent wants to remember of a comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
     pub comment: i64,
+    pub text: String,
     pub pattern: WrittenPattern,
 }
 
@@ -221,13 +222,18 @@ impl NoteStore {
         })
     }
 
-    /// An agent has a pattern for a comment. It takes the place of an earlier one.
+    /// It takes the place of an earlier one. Nothing happens when the user declined that.
     pub fn propose(&mut self, proposal: &Proposal) -> Result<(), DatabaseError> {
         self.change(|connection| {
             connection.execute(
-                "INSERT OR REPLACE INTO note_proposals (comment, pattern, files) VALUES (?1, ?2, ?3)",
+                "INSERT INTO note_proposals (comment, text, pattern, files, is_declined)
+                 VALUES (?1, ?2, ?3, ?4, 0)
+                 ON CONFLICT DO UPDATE
+                 SET text = excluded.text, pattern = excluded.pattern, files = excluded.files
+                 WHERE is_declined = 0",
                 params![
                     proposal.comment,
+                    proposal.text,
                     proposal.pattern.code,
                     proposal.pattern.files
                 ],
@@ -238,7 +244,46 @@ impl NoteStore {
 
     /// The user doesn't want to remember this comment.
     pub fn decline(&mut self, comment: i64) -> Result<(), DatabaseError> {
-        self.change(|connection| forget_proposal(connection, comment))
+        self.change(|connection| {
+            connection.execute(
+                "INSERT INTO note_proposals (comment, text, pattern, files, is_declined)
+                 VALUES (?1, '', '', '', 1)
+                 ON CONFLICT DO UPDATE SET is_declined = 1",
+                [comment],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The user wants to remember it after all.
+    pub fn allow_proposal(&mut self, comment: i64) -> Result<(), DatabaseError> {
+        self.change(|connection| {
+            connection.execute(
+                "DELETE FROM note_proposals WHERE comment = ?1 AND is_declined = 1",
+                [comment],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn is_declined(&self, comment: i64) -> Result<bool, DatabaseError> {
+        let is_declined = self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_proposals WHERE comment = ?1 AND is_declined = 1)",
+            [comment],
+            |row| row.get(0),
+        );
+        Ok(is_declined?)
+    }
+
+    /// Whether it was remembered, declined, or waits for the user.
+    pub fn is_known(&self, comment: i64) -> Result<bool, DatabaseError> {
+        let is_known = self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_proposals WHERE comment = ?1)
+                 OR EXISTS (SELECT 1 FROM note_times WHERE comment = ?1)",
+            [comment],
+            |row| row.get(0),
+        );
+        Ok(is_known?)
     }
 
     /// Those for the comments in one worktree.
@@ -246,15 +291,17 @@ impl NoteStore {
         let proposals = self
             .0
             .prepare(
-                "SELECT comment, pattern, files FROM note_proposals JOIN comments ON id = comment
-                 WHERE worktree = ?1 ORDER BY comment",
+                "SELECT comment, note_proposals.text, pattern, files
+                 FROM note_proposals JOIN comments ON id = comment
+                 WHERE worktree = ?1 AND is_declined = 0 ORDER BY comment",
             )?
             .query_map([worktree.as_str()], |row| {
                 Ok(Proposal {
                     comment: row.get(0)?,
+                    text: row.get(1)?,
                     pattern: WrittenPattern {
-                        code: row.get(1)?,
-                        files: row.get(2)?,
+                        code: row.get(2)?,
+                        files: row.get(3)?,
                     },
                 })
             })?

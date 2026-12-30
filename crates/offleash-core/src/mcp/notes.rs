@@ -22,6 +22,7 @@ use crate::version::Version;
 
 /// With `{count}` for the number of lines.
 const CHECK_NOTES: &str = include_str!("../../agent-texts/check-notes.md");
+const REMEMBER_COMMENT: &str = include_str!("../../agent-texts/remember-comment.md");
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -52,6 +53,8 @@ struct ProposeNote {
     folder: PathBuf,
     /// The number of the comment to remember.
     comment: i64,
+    /// What the user wants from now on, in one short sentence, as they would say it. Such as `Use our date helper`.
+    note: String,
     /// A regular expression that finds the code that was wrong, and not the code that is right. It looks at one line at a
     /// time, and can't look ahead or back. Such as `\bnew Date\(`.
     pattern: String,
@@ -139,7 +142,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Proposes a pattern for a comment that the user wants to remember. Tells what the pattern finds in the whole repository now, so you can make it better. The user approves, changes or drops it."
+        description = "Proposes a note, so the user never has to write the same comment again. Tells what its pattern finds in the whole repository now, so you can make it better. The user sees it in Offleash, and accepts, declines or improves it there."
     )]
     fn propose_note(&self, Parameters(asked): Parameters<ProposeNote>) -> Result<String, String> {
         let worktree = find_key(&asked.folder)?;
@@ -148,6 +151,13 @@ impl OffleashTools {
             .read()
             .map_err(as_text)?;
         let mut store = NoteStore::open(&self.data_folder).map_err(as_text)?;
+        if store.is_declined(comment.id).map_err(as_text)? {
+            return Err("The user doesn't want to remember this comment.".to_owned());
+        }
+        let text = asked.note.trim().to_owned();
+        if text.is_empty() {
+            return Err("The note needs a text.".to_owned());
+        }
         let (root, version) = (worktree.folder(), Version::Worktree);
         let commented = find_commented_code(&store, root, &version, &comment).map_err(as_text)?;
         if commented.is_none() {
@@ -165,6 +175,7 @@ impl OffleashTools {
         store
             .propose(&Proposal {
                 comment: comment.id,
+                text,
                 pattern,
             })
             .map_err(as_text)?;
@@ -207,6 +218,16 @@ impl OffleashTools {
             lines_around,
         )
         .ok()
+    }
+
+    /// Asks the agent to think about a comment that it just handled. Null when the user decided about it already, or when
+    /// no pattern can find what it is about. The comment is handled just as well without it, so a problem is not told.
+    pub(super) fn ask_to_remember(&self, worktree: &WorktreeKey, comment: i64) -> Option<&str> {
+        let comment = self.find_comment(worktree, comment).ok()?;
+        comment.about.path()?;
+        let store = NoteStore::open(&self.data_folder).ok()?;
+        let is_known = store.is_known(comment.id).ok()?;
+        (!is_known).then_some(REMEMBER_COMMENT)
     }
 
     fn look_for_notes(&self, worktree: ChangedWorktree) -> Result<LookedAt, String> {
@@ -285,7 +306,7 @@ fn describe_open_matches(found: &NotesInChanges) -> String {
 }
 
 fn describe_tried(tried: &Tried) -> String {
-    let mut text = "The user sees your pattern, and decides about it.\n".to_owned();
+    let mut text = "The user sees your proposal, and decides about it.\n".to_owned();
     if tried.misses_comment {
         text += "It does NOT find the code that the comment is about. Propose a better one.\n";
     }
