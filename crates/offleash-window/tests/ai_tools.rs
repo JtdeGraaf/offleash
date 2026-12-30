@@ -480,14 +480,26 @@ fn an_ai_tool_checks_its_changes_against_the_notes_of_the_user() {
     );
     let asked = tool.call("open_review", &open);
     assert!(!asked.contains("look like something"), "{asked}");
-    assert_eq!(notes.read_proposals(&key).unwrap(), []);
+
+    // The same in the work of someone else is not for an agent to fix.
+    fs::write(folder.join("a.rs"), "let c = date.format(1);\n").unwrap();
+    let mut comments = CommentStore::open(data.path()).unwrap();
+    comments
+        .start_pull_request_review(&key, "https://example.com/pull/7")
+        .unwrap();
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("look like something"), "{asked}");
+    assert_eq!(
+        tool.call("check_notes", &here),
+        "These are the changes of someone else, so they are not yours to fix."
+    );
 }
 
 #[test]
 fn an_ai_tool_only_proposes_what_to_remember() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     let folder = worktree.path();
-    let key = add_comment(folder, data.path(), "Say what it is");
+    add_comment(folder, data.path(), "Say what it is");
     let mut tool = AiTool::start(data.path());
     let propose = |comment: usize, pattern: &str| json!({ "folder": folder, "comment": comment, "note": "Say what it is", "pattern": pattern, "files": "*.txt" });
 
@@ -511,13 +523,47 @@ fn an_ai_tool_only_proposes_what_to_remember() {
         text: "Say what it is".to_owned(),
         pattern: written("first", "*.txt"),
     };
-    assert_eq!(notes.read_proposals(&key).unwrap(), [proposal]);
+    let place = NotePlace::find(folder, None).unwrap();
+    assert_eq!(notes.read_proposals(&place).unwrap(), [proposal]);
 
     notes.decline(1).unwrap();
     assert_eq!(
         tool.call("propose_note", &propose(1, "first")),
         "The user doesn't want to remember this comment."
     );
+
+    add_comment(folder, data.path(), "Remembered by hand");
+    let note = NewNote {
+        text: "Say what it is".to_owned(),
+        pattern: written("first", ""),
+        repository: None,
+    };
+    notes.add(&note, 2, &place.repository).unwrap();
+    assert_eq!(
+        tool.call("propose_note", &propose(2, "first")),
+        "The user remembers this comment already."
+    );
+}
+
+#[test]
+fn an_ai_tool_hears_about_a_few_lines_at_a_time() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    fs::write(folder.join("a.rs"), "date.format()\n".repeat(25)).unwrap();
+    let place = NotePlace::find(folder, None).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = NewNote {
+        text: "Use our date helper".to_owned(),
+        pattern: written("format", ""),
+        repository: None,
+    };
+    notes.add(&note, 1, &place.repository).unwrap();
+    let mut tool = AiTool::start(data.path());
+
+    let found = tool.call("check_notes", &json!({ "folder": folder }));
+
+    assert_eq!(found.matches("Found at a.rs:").count(), 20);
+    assert!(found.contains("There are more lines: 5."), "{found}");
 }
 
 #[test]

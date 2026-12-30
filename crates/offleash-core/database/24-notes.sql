@@ -61,6 +61,8 @@ CREATE TABLE note_checks (
 CREATE TABLE note_check_times (
   worktree TEXT NOT NULL,
   branch TEXT NOT NULL,
+  -- What they were compared with. Compared with something else, other lines are changed.
+  base TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   PRIMARY KEY (worktree, branch)
 ) STRICT;
@@ -70,3 +72,8 @@ CREATE TABLE comment_fixes (
   comment INTEGER PRIMARY KEY REFERENCES comments (id),
   change TEXT NOT NULL
 ) STRICT;
+
+-- 1 for what the user asked an agent with a button. It is never held back or posted on a pull request.
+ALTER TABLE comments ADD COLUMN is_request INTEGER NOT NULL DEFAULT 0;
+-- The comment that it asks something about. Null when it is about none.
+ALTER TABLE comments ADD COLUMN asks_about INTEGER REFERENCES comments (id);

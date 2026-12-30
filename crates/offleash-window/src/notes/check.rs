@@ -1,9 +1,14 @@
 //! How it went when an agent checked its changes, and what is left. For the start page.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::{App, ClickEvent, Div, Entity, ParentElement as _, Styled as _, Window, div};
-use offleash_core::notes::Check;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, Entity, IntoElement as _, ParentElement as _, Styled as _,
+    Window, div,
+};
+use offleash_core::notes::{Check, NoteMatch};
 use rust_i18n::t;
 
 use crate::notes::cards::show_card;
@@ -23,7 +28,6 @@ impl ReviewNotes {
             }
         };
         let theme = cx.theme();
-        let quiet = theme.muted_foreground;
         let open: Vec<_> = found.open_matches().collect();
         let check = found.check.filter(|_| !found.notes.is_empty());
         let result = match check {
@@ -39,22 +43,7 @@ impl ReviewNotes {
                 .text_color(theme.warning)
                 .child(t!("notes.outdated").to_string())
         });
-        let most = shown.settings.most_found;
-        let rows = open.iter().take(most).enumerate();
-        let rows = rows.filter_map(|(number, one)| {
-            let text = found.find_note(one.note)?.text.clone();
-            let place = format!("{}:{}", one.path, one.line);
-            let position = position_of(one);
-            let row = show_row(("open note", number), text, place, cx);
-            Some(row.on_click(choose(NotesEvent::LineChosen(position))))
-        });
-        let rows: Vec<Button> = rows.collect();
-        let more = open.len().saturating_sub(most);
-        let more = (more > 0).then(|| {
-            div()
-                .text_color(quiet)
-                .child(t!("notes.more", count = more).to_string())
-        });
+        let rows = shown.show_open(notes, &open, cx);
         let proposals = shown.proposed.iter().filter_map(|(id, proposed)| {
             let about = shown.comments.read(cx).find(*id)?.about.clone();
             let line = about.lines().map(|place| place.line);
@@ -81,9 +70,59 @@ impl ReviewNotes {
             show_section(t!("notes.title").to_string(), cx)
                 .child(result)
                 .children(rows)
-                .children(more)
                 .children(proposals),
         )
+    }
+}
+
+impl ReviewNotes {
+    /// A row for each note. One with more lines opens to those.
+    fn show_open(&self, notes: &Entity<Self>, open: &[&NoteMatch], cx: &App) -> Vec<AnyElement> {
+        let most = self.settings.most_found;
+        let mut by_note: BTreeMap<i64, Vec<(usize, &NoteMatch)>> = BTreeMap::new();
+        for (number, one) in open.iter().enumerate() {
+            by_note.entry(one.note).or_default().push((number, one));
+        }
+        let show_line = |(number, one): &(usize, &NoteMatch), text: &str| {
+            let place = format!("{}:{}", one.path, one.line);
+            let (notes, line) = (notes.clone(), position_of(one));
+            show_row(("open note", *number), text.to_owned(), place, cx).on_click(
+                move |_, _, cx| {
+                    let line = line.clone();
+                    notes.update(cx, |_, cx| cx.emit(NotesEvent::LineChosen(line)));
+                },
+            )
+        };
+        let mut rows = Vec::new();
+        for (id, lines) in &by_note {
+            let Some(note) = self.find_note(*id) else {
+                continue;
+            };
+            if let [line] = lines.as_slice() {
+                rows.push(show_line(line, &note.text).into_any_element());
+                continue;
+            }
+            let count = t!("notes.lines", count = lines.len()).to_string();
+            let (notes, id) = (notes.clone(), *id);
+            let row = show_row(("lines of note", id as usize), note.text.clone(), count, cx);
+            let row = row.on_click(move |_, _, cx| {
+                notes.update(cx, |notes, cx| notes.toggle_listed(id, cx));
+            });
+            rows.push(row.into_any_element());
+            if !self.listed.contains(&id) {
+                continue;
+            }
+            let shown = lines.iter().take(most);
+            let shown = shown.map(|line| show_line(line, line.1.code.trim()));
+            let more = lines.len().saturating_sub(most);
+            let more = (more > 0).then(|| {
+                let text = t!("notes.more", count = more).to_string();
+                div().text_color(cx.theme().muted_foreground).child(text)
+            });
+            let lines = div().flex().flex_col().w_full().pl_4();
+            rows.push(lines.children(shown).children(more).into_any_element());
+        }
+        rows
     }
 }
 
@@ -151,7 +190,7 @@ mod tests {
             text(4, 1, 0),
             "5 lines matched a note: 4 fixed, 1 doesn't fit"
         );
-        assert_eq!(text(0, 0, 1), "1 line matched a note: 1 without an answer");
+        assert_eq!(text(0, 0, 1), "1 line matched a note: 1 still open");
         assert_eq!(
             text(0, 0, 0),
             "Your agent checked your notes. No line matched."

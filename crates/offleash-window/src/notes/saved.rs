@@ -7,8 +7,8 @@ use offleash_core::comments::Comment;
 use offleash_core::database::DatabaseError;
 use offleash_core::look::Source;
 use offleash_core::notes::{
-    CommentedCode, Finder, NotePlace, NoteStore, NotesInChanges, find_commented_code,
-    find_in_changes,
+    CommentedCode, NotePlace, NoteStore, NotesInChanges, find_commented_code, find_in_changes,
+    find_same,
 };
 use offleash_core::version::Version;
 
@@ -19,6 +19,7 @@ pub(super) struct SavedNotes {
     root: PathBuf,
     version: Version,
     branch: Option<String>,
+    base: String,
     changes: Vec<FileChange>,
     /// Null until the first time.
     opened: Option<(NoteStore, NotePlace)>,
@@ -42,6 +43,7 @@ impl SavedNotes {
             root: source.root.clone(),
             version: source.version.clone(),
             branch: source.branch.clone(),
+            base: source.base.clone(),
             changes: changes.to_vec(),
             opened: None,
             known_version: None,
@@ -80,7 +82,7 @@ impl SavedNotes {
     fn read(&mut self) -> Result<NotesInChanges, String> {
         self.open()?;
         let (store, place) = self.opened.as_ref().expect("it was just opened");
-        find_in_changes(store, place, &self.changes).map_err(|error| error.text())
+        find_in_changes(store, place, &self.base, &self.changes).map_err(|error| error.text())
     }
 
     /// With everything as it is after it. `change` gets the repository too.
@@ -100,15 +102,7 @@ impl SavedNotes {
         let commented = commented.map_err(|error| error.text())?;
         let notes = store.read_for(&place.repository);
         let notes = notes.map_err(|error| error.text())?;
-        let same = commented.as_ref().and_then(|code| {
-            // Without a line, a note about the same files says nothing.
-            let has_lines = !code.lines.is_empty();
-            let mut notes = notes.iter().filter(|_| has_lines);
-            let same = notes.find(|note| {
-                Finder::new(&note.pattern).is_ok_and(|finder| finder.finds_commented(code))
-            });
-            same.map(|note| note.id)
-        });
+        let same = commented.as_ref().and_then(|code| find_same(&notes, code));
         Ok(LookedAt {
             commented,
             same,

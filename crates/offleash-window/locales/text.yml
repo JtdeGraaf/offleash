@@ -329,6 +329,8 @@ comment:
     en: Not seen yet. The session is closed, so open it again.
   remember:
     en: Remember this
+  remembered:
+    en: Remembered
   remember_reason:
     en: So you don't have to ask for the same again
   close:
@@ -678,6 +680,42 @@ overview:
   hidden_lines:
     en: "%{count} more lines"
 notes:
+  finish_first:
+    en: "Save or cancel the note you are changing first."
+  lines:
+    en: "%{count} lines"
+  found_again:
+    en: "Same note: %{text}"
+  finds_one:
+    en: "It finds this line in the repository now:"
+  trying:
+    en: "Looking what it finds…"
+  ask_again:
+    en: "Try again"
+  refused_without_reason:
+    en: "Your agent answered, but proposed no note."
+  refused:
+    en: "Your agent proposed no note: %{reason}"
+  decline_hint:
+    en: "Your agent won't propose this again for this comment"
+  decline:
+    en: "Don't remember"
+  change_feedback:
+    en: "Change feedback"
+  keep_proposal:
+    en: "Keep this one"
+  feedback_misses:
+    en: "It has to find the line I commented on."
+  better_proposal:
+    en: "Better now? Remember this from now on?"
+  better_asked_with:
+    en: "You asked: %{wish}"
+  hide_pattern:
+    en: "Hide pattern"
+  show_pattern:
+    en: "Show pattern"
+  request_details:
+    en: "That comment is on %{place}, and says: %{text}"
   title:
     en: "Notes"
   back:
@@ -705,13 +743,11 @@ notes:
   send_feedback:
     en: "Send to agent"
   better_asked:
-    en: "Your agent is asked to make it better."
-  looks_for:
-    en: "Looks for"
+    en: "Your agent is asked for a better one."
   make_another:
     en: "Make another note"
   agent_asked:
-    en: "Your agent is writing a note for this. You only have to accept it."
+    en: "Your agent is asked to write a note for this. You decide before it is saved."
   write_yourself:
     en: "Write a pattern that finds such code."
   proposed:
@@ -737,19 +773,17 @@ notes:
   no_text:
     en: "Say what has to change."
   misses_comment:
-    en: "This pattern doesn't find the code of your comment."
+    en: "This would not have found the line you commented on."
   finds_nothing:
     en: "Finds nothing in the repository now."
   finds:
-    en: "Lines it finds in the repository now: %{count}"
+    en: "It finds these %{count} lines in the repository now:"
   finds_more:
     en: "Finds more than %{count} lines in the repository now. These are the first ones."
   for_all:
-    en: "In all my repositories"
+    en: "Also in my other repositories"
   save:
     en: "Save note"
-  cancel:
-    en: "Don't remember"
   stop_changing:
     en: "Cancel"
   not_saved:
@@ -767,19 +801,19 @@ notes:
   hide_fix:
     en: "Hide that change"
   does_not_fit:
-    en: "A note doesn't fit here, according to your agent: %{reason}"
+    en: "Your agent says that \"%{text}\" doesn't fit here: %{reason}"
   show:
     en: "Show"
   send:
     en: "Send as comment"
   send_hint:
-    en: "Asks your agent to change it here too"
+    en: "Puts your comment on this line"
   fine:
     en: "Fine here"
   fine_hint:
     en: "Hides the note for this code"
   doubted:
-    en: "Is the pattern of the note \"%{text}\" still right? Times you said that code is fine: %{count}"
+    en: "You often say \"Fine here\" for this note: \"%{text}\". Should it look for something else?"
   change:
     en: "Change"
   keep:
@@ -787,9 +821,9 @@ notes:
   delete:
     en: "Delete"
   surely_delete:
-    en: "Surely delete"
+    en: "Really delete"
   not_checked:
-    en: "No agent looked at these notes yet."
+    en: "Your agent did not check these lines yet."
   nothing_matched:
     en: "Your agent checked your notes. No line matched."
   matched_one:
@@ -801,7 +835,7 @@ notes:
   not_fitting:
     en: "%{count} doesn't fit"
   left:
-    en: "%{count} without an answer"
+    en: "%{count} still open"
   outdated:
     en: "The code changed after the check."
   more:
@@ -914,7 +948,7 @@ window:
   not_shown:
     en: "The worktree could not be opened: %{reason}"
   nobody_waits:
-    en: Nothing else is waiting for you.
+    en: No other review or answer is waiting for you.
   asked_to_show:
     en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:

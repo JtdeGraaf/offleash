@@ -36,6 +36,11 @@ struct Count {
     fixed: usize,
 }
 
+struct LastCheck {
+    base: String,
+    fingerprint: String,
+}
+
 /// The same as long as the changes are.
 pub(super) fn fingerprint_of(changes: &[FileChange]) -> String {
     let mut all: Vec<String> = changes
@@ -66,20 +71,33 @@ fn count_again(mut counts: Counts, matches: &[NoteMatch]) -> Counts {
 }
 
 impl NoteStore {
-    /// An agent hears about these matches now. `matches` is everything in `changes` that a note finds.
+    /// An agent hears about these matches now. `matches` is everything in `changes` that a note finds. Compared with
+    /// another base, a line can be gone without a fix, so then the count starts again.
     pub fn save_check(
         &mut self,
         place: &NotePlace,
+        base: &str,
         matches: &[NoteMatch],
         changes: &[FileChange],
     ) -> Result<(), DatabaseError> {
-        let counts = count_again(self.read_counts(place)?, matches);
+        let checked = self.read_last_check(place)?;
+        let is_first = checked.is_none_or(|checked| checked.base != base);
+        let earlier = if is_first {
+            Counts::new()
+        } else {
+            self.read_counts(place)?
+        };
+        let counts = count_again(earlier, matches);
         let branch = place.branch.as_deref().unwrap_or_default();
         let worktree = place.worktree.as_str();
         self.change(|connection| {
+            connection.execute(
+                "DELETE FROM note_checks WHERE worktree = ?1 AND branch = ?2",
+                [worktree, branch],
+            )?;
             for ((note, path), count) in counts {
                 connection.execute(
-                    "INSERT OR REPLACE INTO note_checks (worktree, branch, note, path, found, fixed)
+                    "INSERT INTO note_checks (worktree, branch, note, path, found, fixed)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         worktree,
@@ -92,33 +110,24 @@ impl NoteStore {
                 )?;
             }
             connection.execute(
-                "INSERT OR REPLACE INTO note_check_times (worktree, branch, fingerprint)
-                 VALUES (?1, ?2, ?3)",
-                params![worktree, branch, fingerprint_of(changes)],
+                "INSERT OR REPLACE INTO note_check_times (worktree, branch, base, fingerprint)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![worktree, branch, base, fingerprint_of(changes)],
             )?;
             Ok(())
         })
     }
 
-    /// Null when no agent checked these changes.
+    /// Null when no agent checked these changes, compared with this base.
     pub(super) fn read_check(
         &self,
         place: &NotePlace,
+        base: &str,
         matches: &[NoteMatch],
         fingerprint: &str,
     ) -> Result<Option<Check>, DatabaseError> {
-        let checked: Option<String> = self
-            .0
-            .query_row(
-                "SELECT fingerprint FROM note_check_times WHERE worktree = ?1 AND branch = ?2",
-                [
-                    place.worktree.as_str(),
-                    place.branch.as_deref().unwrap_or_default(),
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(checked) = checked else {
+        let checked = self.read_last_check(place)?;
+        let Some(checked) = checked.filter(|checked| checked.base == base) else {
             return Ok(None);
         };
         let counts = count_again(self.read_counts(place)?, matches);
@@ -130,8 +139,25 @@ impl NoteStore {
             fixed: counts.values().map(|count| count.fixed).sum(),
             does_not_fit: count(|verdict| matches!(verdict, Verdict::DoesNotFit(_))),
             left: count(|verdict| *verdict == Verdict::Nothing),
-            is_outdated: checked != fingerprint,
+            is_outdated: checked.fingerprint != fingerprint,
         }))
+    }
+
+    fn read_last_check(&self, place: &NotePlace) -> Result<Option<LastCheck>, DatabaseError> {
+        let checked = self.0.query_row(
+            "SELECT base, fingerprint FROM note_check_times WHERE worktree = ?1 AND branch = ?2",
+            [
+                place.worktree.as_str(),
+                place.branch.as_deref().unwrap_or_default(),
+            ],
+            |row| {
+                Ok(LastCheck {
+                    base: row.get(0)?,
+                    fingerprint: row.get(1)?,
+                })
+            },
+        );
+        Ok(checked.optional()?)
     }
 
     fn read_counts(&self, place: &NotePlace) -> Result<Counts, DatabaseError> {

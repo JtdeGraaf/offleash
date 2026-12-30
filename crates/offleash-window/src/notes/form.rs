@@ -12,7 +12,9 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Task, Window, div, rems,
 };
-use offleash_core::notes::{CommentedCode, Finder, NewNote, Tried, WrittenPattern, try_pattern};
+use offleash_core::notes::{
+    CommentedCode, Finder, NewNote, Proposal, Tried, WrittenPattern, try_pattern,
+};
 use offleash_core::version::Version;
 use rust_i18n::t;
 
@@ -36,12 +38,33 @@ pub(super) struct TriedOn {
 
 pub(super) enum FormEvent {
     Saved(NewNote),
-    /// The user can still decide about it later.
     Closed,
-    Dropped,
 }
 
 impl EventEmitter<FormEvent> for NoteForm {}
+
+/// Where the user starts to type.
+#[derive(Clone, Copy)]
+pub(super) enum FirstField {
+    Text,
+    Pattern,
+}
+
+#[derive(Clone)]
+struct FilledIn {
+    text: String,
+    pattern: WrittenPattern,
+}
+
+impl FilledIn {
+    fn new(text: &str, pattern: WrittenPattern) -> Self {
+        Self {
+            // The field has one line.
+            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            pattern,
+        }
+    }
+}
 
 pub(super) struct NoteForm {
     text: Entity<InputState>,
@@ -50,16 +73,15 @@ pub(super) struct NoteForm {
     /// The one that it can count for alone. Null when that is not known.
     repository: Option<String>,
     is_for_all: bool,
-    /// The user changes a note that they have.
-    is_saved: bool,
-    /// What it was filled in with. Until the user changes it, a better one takes its place.
-    filled_in: String,
+    starts_with: FirstField,
+    /// What it was filled in with. What the user didn't change makes place for something better.
+    filled_in: FilledIn,
     /// Something about where the pattern comes from.
     hint: Option<SharedString>,
     tried_on: Option<TriedOn>,
     tried: Option<Result<Tried, SharedString>>,
-    /// Filled in with the next frame, unless the user wrote one.
-    proposed: Option<WrittenPattern>,
+    /// Filled in with the next frame.
+    proposed: Option<FilledIn>,
     problem: Option<SharedString>,
     trying: Option<Task<()>>,
     /// Of the form with its fields.
@@ -72,7 +94,7 @@ pub(super) struct NoteForm {
 impl NoteForm {
     pub(super) fn new(
         note: NewNote,
-        is_saved: bool,
+        starts_with: FirstField,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -87,25 +109,25 @@ impl NoteForm {
             }));
             input
         };
-        let WrittenPattern { code, files } = note.pattern;
-        let filled_in = code.clone();
-        // The field has one line.
-        let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let filled_in = FilledIn::new(&note.text, note.pattern);
+        let FilledIn { text, pattern } = filled_in.clone();
         let text = field(text, String::new());
-        let code = field(code, t!("notes.pattern_example").to_string());
-        let files = field(files, t!("notes.files_example").to_string());
-        code.update(cx, |code, cx| {
-            // The user goes on after what is there.
-            let end = code.value().len();
-            code.set_selected_range(end..end, cx);
-        });
+        let code = field(pattern.code, t!("notes.pattern_example").to_string());
+        let files = field(pattern.files, t!("notes.files_example").to_string());
+        for field in [&text, &code] {
+            field.update(cx, |field, cx| {
+                // The user goes on after what is there.
+                let end = field.value().len();
+                field.set_selected_range(end..end, cx);
+            });
+        }
         Self {
             text,
             code,
             files,
             is_for_all: note.repository.is_none(),
             repository: note.repository,
-            is_saved,
+            starts_with,
             filled_in,
             hint: None,
             tried_on: None,
@@ -135,29 +157,40 @@ impl NoteForm {
     }
 
     /// What the user wrote stays.
-    pub(super) fn propose(&mut self, pattern: WrittenPattern, cx: &mut Context<Self>) {
-        if !self.is_changed(cx) {
-            self.proposed = Some(pattern);
-            cx.notify();
-        }
+    pub(super) fn propose(&mut self, proposal: &Proposal, cx: &mut Context<Self>) {
+        self.proposed = Some(FilledIn::new(&proposal.text, proposal.pattern.clone()));
+        cx.notify();
     }
 
     fn has_pattern(&self, cx: &App) -> bool {
         !self.code.read(cx).value().trim().is_empty()
     }
 
-    fn is_changed(&self, cx: &App) -> bool {
-        self.has_pattern(cx) && *self.code.read(cx).value() != *self.filled_in
+    /// Each field, with what it was filled in with.
+    fn fields(&self) -> [(&Entity<InputState>, &String); 3] {
+        let FilledIn { text, pattern } = &self.filled_in;
+        [
+            (&self.text, text),
+            (&self.code, &pattern.code),
+            (&self.files, &pattern.files),
+        ]
     }
 
-    fn fill_in(&mut self, pattern: WrittenPattern, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_changed(cx) {
-            return;
+    /// Whether the user would lose something without the form.
+    pub(super) fn is_changed(&self, cx: &App) -> bool {
+        let mut fields = self.fields().into_iter();
+        fields.any(|(field, filled_in)| *field.read(cx).value() != **filled_in)
+    }
+
+    fn fill_in(&mut self, better: FilledIn, window: &mut Window, cx: &mut Context<Self>) {
+        let values = [&better.text, &better.pattern.code, &better.pattern.files];
+        for ((field, filled_in), value) in self.fields().into_iter().zip(values) {
+            let written = field.read(cx).value();
+            if *written == **filled_in || written.trim().is_empty() {
+                field.update(cx, |field, cx| field.set_value(value.clone(), window, cx));
+            }
         }
-        self.filled_in.clone_from(&pattern.code);
-        for (field, value) in [(&self.code, pattern.code), (&self.files, pattern.files)] {
-            field.update(cx, |field, cx| field.set_value(value, window, cx));
-        }
+        self.filled_in = better;
         self.hint = Some(t!("notes.proposed").to_string().into());
         self.try_soon(cx);
     }
@@ -226,16 +259,11 @@ impl NoteForm {
             .small()
             .label(t!("notes.save").to_string())
             .on_click(cx.listener(|form, _, _, cx| form.save(cx)));
-        let cancel_text = if self.is_saved {
-            t!("notes.stop_changing")
-        } else {
-            t!("notes.cancel")
-        };
         let cancel = Button::new("drop note")
             .ghost()
             .small()
-            .label(cancel_text.to_string())
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Dropped)));
+            .label(t!("notes.stop_changing").to_string())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Closed)));
         div().flex().gap_2().child(save).child(cancel)
     }
 
@@ -265,12 +293,16 @@ impl Render for NoteForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.wants_focus) {
             cx.defer_in(window, |form, window, cx| {
-                form.code.focus_handle(cx).focus(window, cx);
+                let first = match form.starts_with {
+                    FirstField::Text => &form.text,
+                    FirstField::Pattern => &form.code,
+                };
+                first.focus_handle(cx).focus(window, cx);
             });
         }
-        if let Some(pattern) = self.proposed.take() {
+        if let Some(better) = self.proposed.take() {
             cx.defer_in(window, |form, window, cx| {
-                form.fill_in(pattern, window, cx);
+                form.fill_in(better, window, cx);
             });
         }
         let theme = cx.theme();
@@ -342,18 +374,18 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(init);
-        let written = |code: &str| WrittenPattern {
-            code: code.to_owned(),
-            files: "*.java".to_owned(),
-        };
-        let note = NewNote {
-            text: "Use our date helper".to_owned(),
-            pattern: written(""),
+        let written = |text: &str, code: &str, files: &str| NewNote {
+            text: text.to_owned(),
+            pattern: WrittenPattern {
+                code: code.to_owned(),
+                files: files.to_owned(),
+            },
             repository: None,
         };
+        let note = written("not like this", "", "*.java");
         let mut form = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
-            let view = cx.new(|cx| NoteForm::new(note, false, window, cx));
+            let view = cx.new(|cx| NoteForm::new(note, FirstField::Pattern, window, cx));
             form = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -362,16 +394,31 @@ mod tests {
             VisualTestContext::from_window(window.into(), cx),
         );
         let cx = cx.into_mut();
-        let propose = |code: &str, cx: &mut VisualTestContext| {
-            form.update(cx, |form, cx| form.propose(written(code), cx));
+        let propose = |text: &str, code: &str, files: &str, cx: &mut VisualTestContext| {
+            let NewNote { text, pattern, .. } = written(text, code, files);
+            let proposal = Proposal {
+                comment: 1,
+                text,
+                pattern,
+            };
+            form.update(cx, |form, cx| form.propose(&proposal, cx));
             cx.update(|window, cx| window.render_frame(cx));
             cx.run_until_parked();
-            form.read_with(cx, |form, cx| form.written(cx).pattern)
+            form.read_with(cx, |form, cx| (form.written(cx), form.is_changed(cx)))
         };
 
-        assert_eq!(propose("misses", cx), written("misses"));
-        assert_eq!(propose("finds", cx), written("finds"));
+        let shown = propose("Use our helper", "misses", "*.java", cx);
+        assert_eq!(
+            shown,
+            (written("Use our helper", "misses", "*.java"), false)
+        );
+        let shown = propose("Use our date helper", "finds", "*.ts", cx);
+        assert_eq!(
+            shown,
+            (written("Use our date helper", "finds", "*.ts"), false)
+        );
         cx.update(|window, cx| window.input(" it", cx));
-        assert_eq!(propose("another", cx), written("finds it"));
+        let shown = propose("Another", "another", "", cx);
+        assert_eq!(shown, (written("Another", "finds it", ""), true));
     }
 }

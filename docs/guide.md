@@ -168,15 +168,19 @@ When everything is reviewed, "Tell the agent" fills in a comment that says so. Y
 ### Ask for something only once
 
 Click "Remember this" on a comment. Your agent writes a note: what you want from now on, and a pattern that finds code that goes
-against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what the pattern
-finds in the repository, and decide:
+against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what it finds in
+the repository, and decide:
 
-- **Remember** saves it. It counts for this repository, unless you tick "In all my repositories".
+- **Remember** saves it. It counts for this repository, unless you tick "Also in my other repositories".
 - **Improve** sends your agent what has to be better, and it proposes another one.
 - **Don't remember** drops it. An agent can't propose it again for that comment.
 - **Change it myself** opens it in a form. The pattern is a regular expression that looks at one line at a time.
 
-Nothing is remembered until you say so. The start page shows every proposal that waits for you.
+Nothing is remembered until you say so. The start page shows every proposal that waits for you. When your agent can't write a note,
+you see why, and can ask again.
+
+This also works on someone else's pull request. Your agent gets the question at once, with the text of that one comment. It is never
+posted, and your comments still wait until you finish the review.
 
 From then on an agent can look for your notes in its changes, and it is asked to when it opens a review without having done that.
 In the review a note only shows at a new or changed line:

@@ -18,7 +18,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
 use crate::notes::cards::show_delete;
-use crate::notes::form::{FormEvent, NoteForm, TriedOn};
+use crate::notes::form::{FirstField, FormEvent, NoteForm, TriedOn};
 use crate::notes::text_for_times;
 
 /// Longer lines are hard to follow.
@@ -99,6 +99,12 @@ impl NoteList {
     }
 
     fn open_form(&mut self, note: &Note, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.form.as_ref();
+        if open.is_some_and(|open| open.form.read(cx).is_changed(cx)) {
+            self.problem = Some(t!("notes.finish_first").to_string().into());
+            cx.notify();
+            return;
+        }
         let written = NewNote {
             text: note.text.clone(),
             pattern: note.pattern.clone(),
@@ -113,7 +119,7 @@ impl NoteList {
             most_found,
         });
         let form = cx.new(|cx| {
-            let mut form = NoteForm::new(written, true, window, cx);
+            let mut form = NoteForm::new(written, FirstField::Text, window, cx);
             if let Some(tried_on) = tried_on {
                 form.try_on(tried_on, cx);
             }
@@ -126,7 +132,7 @@ impl NoteList {
                 let close = |list: &mut Self, _: &mut Context<Self>| list.form = None;
                 list.change(move |store| store.edit(id, &note), close, cx);
             }
-            FormEvent::Closed | FormEvent::Dropped => {
+            FormEvent::Closed => {
                 list.form = None;
                 cx.notify();
             }
@@ -205,6 +211,8 @@ impl NoteList {
             .child(note.text.clone())
             .child(
                 div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
                     .font_family(theme.mono_font_family.clone())
                     .child(note.pattern.code.clone()),
             )

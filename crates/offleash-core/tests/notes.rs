@@ -5,7 +5,9 @@ use std::path::Path;
 
 use offleash_core::changes::{FileChange, read_changes};
 use offleash_core::commented::{CommentedChanges, CommentedStore};
-use offleash_core::comments::{About, Comment, CommentPlace, CommentStore, NewComment, Side};
+use offleash_core::comments::{
+    About, Comment, CommentPlace, CommentStore, NewAnswer, NewComment, Side,
+};
 use offleash_core::notes::{
     Check, CommentedCode, NewNote, NoteMatch, NotePlace, NoteStore, NotesInChanges, PatternProblem,
     Proposal, TryError, Verdict, WrittenPattern, find_commented_code, find_in_changes,
@@ -53,14 +55,18 @@ impl Review {
     }
 
     fn look(&self) -> NotesInChanges {
-        find_in_changes(&self.notes, &self.place, &self.changes()).unwrap()
+        self.look_from("main")
+    }
+
+    fn look_from(&self, base: &str) -> NotesInChanges {
+        find_in_changes(&self.notes, &self.place, base, &self.changes()).unwrap()
     }
 
     /// As when an agent asks for the matches.
     fn check(&mut self) {
         let (changes, found) = (self.changes(), self.look());
         self.notes
-            .save_check(&self.place, &found.matches, &changes)
+            .save_check(&self.place, "main", &found.matches, &changes)
             .unwrap();
     }
 
@@ -226,7 +232,16 @@ fn a_line_with_an_open_comment_for_the_note_is_not_told_twice() {
 
     review.notes.ask_again(id, comment, &repository).unwrap();
     assert_eq!(review.look().matches[0].verdict, Verdict::Asked);
-    review.close(comment);
+    assert!(review.look().remembered.contains(&comment));
+    // An agent can say that it is done without a change.
+    CommentStore::open(review.data.path())
+        .unwrap()
+        .resolve(
+            &review.place.worktree,
+            comment,
+            &NewAnswer::new("Done", false),
+        )
+        .unwrap();
 
     assert_eq!(places(&review.look()), [("a.rs", 1)]);
 }
@@ -266,6 +281,9 @@ fn only_what_is_gone_from_the_code_counts_as_fixed() {
     let checked = review.look().check;
     assert_eq!(checked, check(2, 1, 0, true));
     assert_eq!(checked.unwrap().matched(), 3);
+
+    // Compared with something else, a line can be gone without a fix.
+    assert_eq!(review.look_from("HEAD").check, None);
 
     // With another pattern, less is found without a fix.
     review
@@ -326,6 +344,26 @@ fn a_proposal_is_no_note_until_the_user_approves_it() {
     assert_eq!(review.look().proposals, []);
     assert_eq!(review.look().notes.len(), 1);
     assert!(review.notes.is_known(comment).unwrap());
+
+    // A better one can come too late.
+    review.notes.propose(&proposal("fourth")).unwrap();
+    assert_eq!(review.look().proposals, []);
+}
+
+#[test]
+fn a_proposal_is_only_shown_with_the_branch_of_its_comment() {
+    let mut review = Review::start();
+    let comment = review.comment("a.rs", 1, BY_HAND);
+    let proposal = Proposal {
+        comment,
+        text: "Use our date helper".to_owned(),
+        pattern: written("format", ""),
+    };
+    review.notes.propose(&proposal).unwrap();
+    assert_eq!(review.look().proposals, [proposal]);
+
+    review.place.branch = Some("other".to_owned());
+    assert_eq!(review.look().proposals, []);
 }
 
 #[test]

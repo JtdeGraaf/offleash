@@ -78,6 +78,8 @@ They come to you when the user clicks "Finish review", with the instructions. Wh
    and `needs_user` on true. When posting failed, leave them open and tell the user why.
 6. Tell the user how many you posted and which ones you doubt. They answer in Offleash and finish the review again.
 
+What the user asked you with a button, such as to propose a note, is not for the author: do it, and never post it.
+
 ## 3. Clean up
 
 Only when the user says they are done with it.

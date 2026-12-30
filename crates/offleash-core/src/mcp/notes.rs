@@ -97,16 +97,23 @@ impl OffleashTools {
         Parameters(NotesOf { folder }): Parameters<NotesOf>,
     ) -> Result<String, String> {
         let worktree = self.read_changed_worktree(&folder, None)?;
+        if self.is_of_someone_else(&worktree.key)? {
+            return Err(
+                "These are the changes of someone else, so they are not yours to fix.".to_owned(),
+            );
+        }
         let mut looked = self.look_for_notes(worktree)?;
         looked
             .store
             .save_check(
                 &looked.place,
+                &looked.worktree.base,
                 &looked.found.matches,
                 &looked.worktree.changes,
             )
             .map_err(as_text)?;
-        Ok(describe_open_matches(&looked.found))
+        let most = looked.worktree.settings.notes.most_found;
+        Ok(describe_open_matches(&looked.found, most))
     }
 
     #[tool(
@@ -128,7 +135,8 @@ impl OffleashTools {
         match found.verdict {
             Verdict::Fine => Ok("The user already said that this code is fine.".to_owned()),
             Verdict::Asked => Err(
-                "The user has an open comment on this line that asks for the same. Answer that comment.".to_owned(),
+                "The user has a comment on this line that asks for the same. Handle that comment."
+                    .to_owned(),
             ),
             Verdict::Nothing | Verdict::DoesNotFit(_) => {
                 let repository = &looked.place.repository;
@@ -153,6 +161,9 @@ impl OffleashTools {
         let mut store = NoteStore::open(&self.data_folder).map_err(as_text)?;
         if store.is_declined(comment.id).map_err(as_text)? {
             return Err("The user doesn't want to remember this comment.".to_owned());
+        }
+        if store.is_remembered(comment.id).map_err(as_text)? {
+            return Err("The user remembers this comment already.".to_owned());
         }
         let text = asked.note.trim().to_owned();
         if text.is_empty() {
@@ -187,12 +198,12 @@ impl OffleashTools {
     /// What an agent has to do about the notes before the user reads its changes. Null when it said something about each
     /// match. The review opens just as well without it, so a problem is not told.
     pub(super) fn ask_to_check(&self, asked: &OpenReview) -> Option<String> {
-        // The work of someone else is not this agent's to change.
-        if asked.pull_request.is_some() {
+        let worktree = self.read_changed_worktree(&asked.folder, asked.base.clone());
+        let worktree = worktree.ok()?;
+        if asked.pull_request.is_some() || self.is_of_someone_else(&worktree.key).ok()? {
             return None;
         }
-        let worktree = self.read_changed_worktree(&asked.folder, asked.base.clone());
-        let looked = self.look_for_notes(worktree.ok()?).ok()?;
+        let looked = self.look_for_notes(worktree).ok()?;
         let count = looked.found.open_matches().count();
         (count > 0).then(|| CHECK_NOTES.replace("{count}", &count.to_string()))
     }
@@ -230,10 +241,20 @@ impl OffleashTools {
         (!is_known).then_some(REMEMBER_COMMENT)
     }
 
+    /// Such work is not this agent's to change.
+    fn is_of_someone_else(&self, worktree: &WorktreeKey) -> Result<bool, String> {
+        let link = CommentStore::open(&self.data_folder)
+            .map_err(as_text)?
+            .pull_request_of(worktree)
+            .map_err(as_text)?;
+        Ok(link.is_some())
+    }
+
     fn look_for_notes(&self, worktree: ChangedWorktree) -> Result<LookedAt, String> {
         let place = NotePlace::find(&worktree.root, worktree.branch.clone()).map_err(as_text)?;
         let store = NoteStore::open(&self.data_folder).map_err(as_text)?;
-        let found = find_in_changes(&store, &place, &worktree.changes).map_err(as_text)?;
+        let found =
+            find_in_changes(&store, &place, &worktree.base, &worktree.changes).map_err(as_text)?;
         Ok(LookedAt {
             worktree,
             store,
@@ -242,14 +263,15 @@ impl OffleashTools {
         })
     }
 
-    /// Also a closed one. The agent never hears about one that the user did not send yet.
+    /// Also a closed one, or one that the user did not send yet: they can want to remember that already.
     fn find_comment(&self, worktree: &WorktreeKey, id: i64) -> Result<Comment, String> {
         let comments = CommentStore::open(&self.data_folder)
             .map_err(as_text)?
             .read_all(worktree)
             .map_err(as_text)?;
-        let mut sent = comments.into_iter().filter(|comment| !comment.is_held);
-        sent.find(|comment| comment.id == id)
+        let mut comments = comments.into_iter();
+        comments
+            .find(|comment| comment.id == id)
             .ok_or_else(|| format!("There is no comment {id} in this worktree."))
     }
 }
@@ -277,17 +299,21 @@ fn describe_wish(note: &Note) -> String {
     text
 }
 
-fn describe_open_matches(found: &NotesInChanges) -> String {
+/// `most` lines at a time, because a pattern can find very many.
+fn describe_open_matches(found: &NotesInChanges, most: usize) -> String {
+    let mut open: Vec<&NoteMatch> = found.open_matches().collect();
+    if open.is_empty() {
+        return "No note is left to look at in your changes.".to_owned();
+    }
+    open.sort_by_key(|one| one.note);
+    let more = open.len().saturating_sub(most);
+    open.truncate(most);
     let mut text = String::new();
-    for note in &found.notes {
-        let lines: Vec<&NoteMatch> = found
-            .open_matches()
-            .filter(|one| one.note == note.id)
-            .collect();
-        if lines.is_empty() {
-            continue;
-        }
-        text += &describe_wish(note);
+    for lines in open.chunk_by(|one, next| one.note == next.note) {
+        text += &found
+            .find_note(lines[0].note)
+            .map(describe_wish)
+            .unwrap_or_default();
         for NoteMatch {
             path, line, code, ..
         } in lines
@@ -298,8 +324,12 @@ fn describe_open_matches(found: &NotesInChanges) -> String {
         }
         text.push('\n');
     }
-    if text.is_empty() {
-        return "No note is left to look at in your changes.".to_owned();
+    if more > 0 {
+        writeln!(
+            text,
+            "There are more lines: {more}. You get them after these.\n"
+        )
+        .expect("writing to a string never fails");
     }
     text += "Fix each line, or say with answer_note why the note doesn't fit it. Then use check_notes again.";
     text

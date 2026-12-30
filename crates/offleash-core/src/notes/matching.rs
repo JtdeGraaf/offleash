@@ -1,11 +1,13 @@
 //! Finds the notes in new and changed lines.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use rusqlite::params;
 
 use crate::changes::FileChange;
 use crate::database::DatabaseError;
 use crate::notes::checks::{Check, fingerprint_of};
-use crate::notes::{Finder, Note, NotePlace, NoteStore, Proposal};
+use crate::notes::{CommentedCode, Finder, IS_COMMENT_HERE, Note, NotePlace, NoteStore, Proposal};
 
 /// A line that a note finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +28,7 @@ pub enum Verdict {
     DoesNotFit(String),
     /// By the user.
     Fine,
-    /// The user has an open comment on it that asks for the same.
+    /// An agent still has to handle a comment of the user on it that asks for the same.
     Asked,
 }
 
@@ -47,6 +49,8 @@ pub struct NotesInChanges {
     /// Null when no agent looked.
     pub check: Option<Check>,
     pub proposals: Vec<Proposal>,
+    /// The numbers of the comments that a note came of, or that one counts.
+    pub remembered: BTreeSet<i64>,
 }
 
 impl NotesInChanges {
@@ -61,9 +65,11 @@ impl NotesInChanges {
     }
 }
 
+/// `base` is what the changes are compared with.
 pub fn find_in_changes(
     store: &NoteStore,
     place: &NotePlace,
+    base: &str,
     changes: &[FileChange],
 ) -> Result<NotesInChanges, DatabaseError> {
     let notes = store.read_for(&place.repository)?;
@@ -76,11 +82,22 @@ pub fn find_in_changes(
         }
     }
     Ok(NotesInChanges {
-        check: store.read_check(place, &matches, &fingerprint_of(changes))?,
-        proposals: store.read_proposals(&place.worktree)?,
+        check: store.read_check(place, base, &matches, &fingerprint_of(changes))?,
+        proposals: store.read_proposals(place)?,
+        remembered: store.read_remembered(place)?,
         notes,
         matches,
     })
+}
+
+/// The first note that already finds the code of a comment. Without a line, a note about the same files says nothing.
+pub fn find_same(notes: &[Note], code: &CommentedCode) -> Option<i64> {
+    if code.lines.is_empty() {
+        return None;
+    }
+    let finds =
+        |note: &&Note| Finder::new(&note.pattern).is_ok_and(|finder| finder.finds_commented(code));
+    notes.iter().find(finds).map(|note| note.id)
 }
 
 /// Code that nobody wrote by hand is left out.
@@ -128,11 +145,12 @@ impl NoteStore {
             .collect::<rusqlite::Result<_>>()?;
         let asked: HashSet<(i64, String, String)> = self
             .0
-            .prepare(
+            .prepare(&format!(
                 "SELECT note, path, code FROM note_times JOIN comments ON id = comment
-                 WHERE worktree = ?1 AND closed_at IS NULL AND about = 'lines' AND side = 'new'",
-            )?
-            .query_map([place.worktree.as_str()], |row| {
+                 WHERE {IS_COMMENT_HERE} AND closed_at IS NULL AND handled_at IS NULL
+                     AND about = 'lines' AND side = 'new'"
+            ))?
+            .query_map(params![place.worktree.as_str(), place.branch], |row| {
                 let code: String = row.get(2)?;
                 Ok((row.get(0)?, row.get(1)?, code.trim().to_owned()))
             })?

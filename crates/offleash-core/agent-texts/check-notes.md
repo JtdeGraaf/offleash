@@ -1,4 +1,4 @@
-{count} lines of this change look like something the user asked to change before. Look at them now, without asking, so the user doesn't have to say it again:
+{count} lines of this change look like something the user asked to change before. When you made this change, look at them now, without asking, so the user doesn't have to say it again. When someone else made it, leave it as it is, and only tell the user.
 
 1. Read them with `check_notes`. A note can have the change that came of it the last time, as an example.
 2. Fix each line that the note is right about.

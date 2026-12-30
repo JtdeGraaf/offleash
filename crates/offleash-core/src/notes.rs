@@ -6,6 +6,7 @@ mod fixes;
 mod matching;
 mod patterns;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -15,7 +16,7 @@ use rusqlite::{
 
 pub use crate::notes::checks::Check;
 pub use crate::notes::fixes::{CommentedCode, find_commented_code, remember_fix};
-pub use crate::notes::matching::{NoteMatch, NotesInChanges, Verdict, find_in_changes};
+pub use crate::notes::matching::{NoteMatch, NotesInChanges, Verdict, find_in_changes, find_same};
 pub use crate::notes::patterns::{
     Finder, PatternProblem, Tried, TryError, WrittenPattern, try_pattern,
 };
@@ -88,6 +89,9 @@ pub struct NoteStore(Database);
 const COLUMNS: &str = "id, text, pattern, files, notes.repository, count(comment), max(asked_at),
      (SELECT count(*) FROM note_answers
       WHERE note = id AND reason IS NULL AND answered_at >= approved_at)";
+
+/// With the worktree and the branch of a place. A comment without a branch is about what is in the worktree.
+const IS_COMMENT_HERE: &str = "worktree = ?1 AND (branch IS NULL OR branch = ?2)";
 
 impl NoteStore {
     pub fn open(data_folder: &Path) -> Result<Self, DatabaseError> {
@@ -222,12 +226,13 @@ impl NoteStore {
         })
     }
 
-    /// It takes the place of an earlier one. Nothing happens when the user declined that.
+    /// It takes the place of an earlier one. Nothing happens when the user decided about the comment already.
     pub fn propose(&mut self, proposal: &Proposal) -> Result<(), DatabaseError> {
         self.change(|connection| {
             connection.execute(
                 "INSERT INTO note_proposals (comment, text, pattern, files, is_declined)
-                 VALUES (?1, ?2, ?3, ?4, 0)
+                 SELECT ?1, ?2, ?3, ?4, 0
+                 WHERE NOT EXISTS (SELECT 1 FROM note_times WHERE comment = ?1)
                  ON CONFLICT DO UPDATE
                  SET text = excluded.text, pattern = excluded.pattern, files = excluded.files
                  WHERE is_declined = 0",
@@ -275,6 +280,16 @@ impl NoteStore {
         Ok(is_declined?)
     }
 
+    /// Whether a note came of it, or counts it.
+    pub fn is_remembered(&self, comment: i64) -> Result<bool, DatabaseError> {
+        let is_remembered = self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_times WHERE comment = ?1)",
+            [comment],
+            |row| row.get(0),
+        );
+        Ok(is_remembered?)
+    }
+
     /// Whether it was remembered, declined, or waits for the user.
     pub fn is_known(&self, comment: i64) -> Result<bool, DatabaseError> {
         let is_known = self.0.query_row(
@@ -286,16 +301,16 @@ impl NoteStore {
         Ok(is_known?)
     }
 
-    /// Those for the comments in one worktree.
-    pub fn read_proposals(&self, worktree: &WorktreeKey) -> Result<Vec<Proposal>, DatabaseError> {
+    /// Those for the comments on these changes.
+    pub fn read_proposals(&self, place: &NotePlace) -> Result<Vec<Proposal>, DatabaseError> {
         let proposals = self
             .0
-            .prepare(
+            .prepare(&format!(
                 "SELECT comment, note_proposals.text, pattern, files
                  FROM note_proposals JOIN comments ON id = comment
-                 WHERE worktree = ?1 AND is_declined = 0 ORDER BY comment",
-            )?
-            .query_map([worktree.as_str()], |row| {
+                 WHERE {IS_COMMENT_HERE} AND is_declined = 0 ORDER BY comment"
+            ))?
+            .query_map(params![place.worktree.as_str(), place.branch], |row| {
                 Ok(Proposal {
                     comment: row.get(0)?,
                     text: row.get(1)?,
@@ -307,6 +322,18 @@ impl NoteStore {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(proposals)
+    }
+
+    /// The comments on these changes that are remembered.
+    fn read_remembered(&self, place: &NotePlace) -> Result<BTreeSet<i64>, DatabaseError> {
+        let remembered = self
+            .0
+            .prepare(&format!(
+                "SELECT comment FROM note_times JOIN comments ON id = comment WHERE {IS_COMMENT_HERE}"
+            ))?
+            .query_map(params![place.worktree.as_str(), place.branch], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(remembered)
     }
 
     /// The user says that this code is fine. An agent can't say anything else about it any more.

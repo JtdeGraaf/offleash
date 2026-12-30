@@ -23,8 +23,11 @@ pub(super) fn show_tried(tried: &Result<Tried, SharedString>, cx: &App) -> Div {
             .child(t!("notes.misses_comment").to_string())
     });
     let count = tried.found.len();
+    // That it misses the comment says more.
+    let has_count = count > 0 || !tried.misses_comment;
     let count = match (count, tried.has_more) {
         (0, _) => t!("notes.finds_nothing"),
+        (1, false) => t!("notes.finds_one"),
         (_, true) => t!("notes.finds_more", count = count),
         (_, false) => t!("notes.finds", count = count),
     };
@@ -47,6 +50,6 @@ pub(super) fn show_tried(tried: &Result<Tried, SharedString>, cx: &App) -> Div {
         .flex_col()
         .gap_1()
         .children(missed)
-        .child(div().text_color(quiet).child(count.to_string()))
+        .children(has_count.then(|| div().text_color(quiet).child(count.to_string())))
         .child(lines)
 }

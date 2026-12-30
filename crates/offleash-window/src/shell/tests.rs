@@ -2093,17 +2093,17 @@ fn the_user_only_has_to_accept_the_note_of_an_agent(cx: &mut TestAppContext) {
     assert!(!program.shows("note pattern"));
 
     program.propose("on");
-    program.wait_until("the proposal", |program| program.shows("improve note"));
+    program.wait_until("what it finds", |program| program.shows("show pattern"));
     assert_eq!(program.read_notes(), []);
 
-    // The user says what has to be better, and gets another one.
+    // The user says what has to be better, and gets another one. That it misses the comment is filled in already.
     program.click("improve note");
     program.wait_until("the field", |program| program.shows("note feedback"));
     program
         .cx
-        .update(|window, cx| window.input("Only at the end", cx));
+        .update(|window, cx| window.input(" Only at the end.", cx));
     program.press("enter");
-    let request = "Propose a note to remember comment 1, with the Offleash tool propose_note. The user wants a better one: Only at the end";
+    let request = "Propose a note to remember comment 1, with the Offleash tool propose_note. The user wants a better one: It has to find the line I commented on. Only at the end. That comment is on notes.txt:1: first, and says: Not like this";
     program.wait_until("the feedback", |program| {
         let sent = program.open_comments(&worktree);
         sent.iter().any(|text| text == request)
@@ -2127,6 +2127,142 @@ fn the_user_only_has_to_accept_the_note_of_an_agent(cx: &mut TestAppContext) {
     assert_eq!((note.repository, note.times), (Some(place.repository), 1));
     program.wait_until("only the comment", |program| {
         program.open_comments(&worktree) == ["Not like this"]
+    });
+}
+
+#[gpui_kit::test]
+fn an_agent_also_writes_a_note_in_the_review_of_a_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+
+    program.ask_to_remember();
+    let sent = program.open_comments(&worktree);
+    assert_eq!(
+        sent,
+        [
+            "Propose a note to remember comment 1, with the Offleash tool propose_note. That comment is on notes.txt:1: first, and says: Not like this"
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn an_agent_that_proposes_nothing_says_why(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+    program.ask_to_remember();
+    program.cx.update(|window, _| {
+        // It would ask for the same twice.
+        assert!(window.try_find(("remember-comment", 1usize)).is_none());
+        assert!(window.try_find(("ask again", 1usize)).is_none());
+    });
+    let answer = |program: &Program, request: i64| {
+        run_slow_work(|| {
+            let mut store = CommentStore::open(program.data.path()).unwrap();
+            let answer = NewAnswer::new("No pattern finds it", false);
+            store.resolve(&key_of(&worktree), request, &answer).unwrap();
+        });
+    };
+
+    answer(&program, 2);
+    program.wait_for("the reason", |window, _| {
+        window.try_find(("ask again", 1usize)).is_some()
+    });
+    program.click(("ask again", 1usize));
+    program.wait_until("only the new request", |program| {
+        program.open_comments(&worktree).len() == 2
+    });
+    program.wait_for("the wait for an agent", |window, _| {
+        window.try_find(("ask again", 1usize)).is_none()
+            && window.try_find(("write note", 1usize)).is_some()
+    });
+
+    // The same goes for a better one.
+    program.propose("on");
+    answer(&program, 3);
+    program.wait_until("the proposal", |program| program.shows("improve note"));
+    program.click("improve note");
+    program.wait_until("the field", |program| program.shows("note feedback"));
+    program.cx.update(|window, cx| window.input("Better", cx));
+    program.press("enter");
+    program.wait_until("the feedback", |program| {
+        program.open_comments(&worktree).len() == 2
+    });
+    answer(&program, 4);
+    program.wait_until("the end of the request", |program| {
+        run_slow_work(|| {
+            let store = CommentStore::open(program.data.path()).unwrap();
+            let all = store.read_all(&key_of(&worktree)).unwrap();
+            all[3].is_closed && !all[0].is_closed
+        })
+    });
+    assert!(program.shows("accept note"));
+}
+
+#[gpui_kit::test]
+fn a_double_click_saves_a_note_once(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("accept note"));
+
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("accept note", cx);
+        window.click("accept note", cx);
+    });
+
+    program.wait_for("the end of it", |window, _| {
+        window.try_find("accept note").is_none()
+    });
+    assert_eq!(program.read_notes().len(), 1);
+    // It is remembered, so there is nothing to ask for any more.
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("remember-comment", 1usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_proposal_from_before_the_review_opened_shows_what_it_finds(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    run_slow_work(|| {
+        let about = About::Lines(CommentPlace {
+            path: "notes.txt".to_owned(),
+            side: Side::New,
+            line: 1,
+            lines_above: 0,
+            code: "on first".to_owned(),
+        });
+        let comment = NewComment {
+            commit: "abc123",
+            branch: Some("first"),
+            about: &about,
+            text: "Not like this",
+            is_held: false,
+        };
+        let store = CommentStore::open(program.data.path()).unwrap();
+        store.add(&key_of(&worktree), &comment).unwrap();
+    });
+    program.propose("first");
+
+    program.open(&worktree);
+    program.press("f7");
+
+    program.wait_until("the lines it finds", |program| {
+        program.shows("accept note") && program.shows("show pattern")
     });
 }
 
@@ -2218,6 +2354,37 @@ fn a_note_becomes_a_comment_with_one_click(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn more_lines_of_one_note_are_together_on_the_start_page(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("notes.txt"), "on first\non second\n").unwrap();
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "^on ");
+    program.open(&worktree);
+    program.wait_for("the note on the start page", |window, _| {
+        window.try_find(("lines of note", 1usize)).is_some()
+    });
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("open note", 1usize)).is_none());
+    });
+
+    program.click(("lines of note", 1usize));
+    program.click(("open note", 1usize));
+
+    // Only the first one is shown whole.
+    program.wait_for("the lines", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+            && window.try_find(("show note", 1usize)).is_some()
+    });
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("show note", 0usize)).is_none());
+    });
+    program.click(("show note", 1usize));
+    program.wait_for("the whole note", |window, _| {
+        window.try_find(("show note", 1usize)).is_none()
+    });
+}
+
+#[gpui_kit::test]
 fn a_note_that_is_often_wrong_is_doubted(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let lines = "on first\non second\non third\n";
@@ -2294,11 +2461,16 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     });
 
     program.click(("change note", 1usize));
+    program.cx.update(|window, cx| window.input(" now", cx));
+    program.press("tab");
+    program.press("end");
     program.cx.update(|window, cx| window.input("$", cx));
     program.click("save note");
     program.wait_until("the change", |program| {
-        program.read_notes()[0].pattern == written("on first$", "*.txt")
+        program.read_notes()[0].text == "Say it better now"
     });
+    let pattern = &program.read_notes()[0].pattern;
+    assert_eq!(*pattern, written("on first$", "*.txt"));
     program.wait_for("the end of the form", |window, _| {
         window.try_find(("delete note", 1usize)).is_some()
     });
