@@ -15,6 +15,7 @@ use offleash_core::version::Version;
 
 use crate::background::run_in_background;
 use crate::comments::{CommentChange, ShownDiscussion};
+use crate::review::Step;
 
 /// The groups to review, the changed files, the comments, and all files of the repository.
 pub struct ListedReview {
@@ -34,6 +35,8 @@ pub struct ListedReview {
     pub(super) discussions: Vec<ShownDiscussion>,
     /// What the session that gets the comments does. Null when that is not known.
     pub(super) session: Option<SessionStatus>,
+    /// Whether the comments are for a pull request of someone else.
+    pub(super) is_someone_elses: bool,
     /// Empty until the reader asks for them.
     pub(super) files: Rc<[String]>,
     /// Whether the reader looks at all files, so they have to be read again after a change.
@@ -48,6 +51,8 @@ pub struct ListedChange {
     pub state: ReviewState,
     pub is_generated: bool,
     pub status: DiffFileStatus,
+    /// Whether there is anything to step to, such as a changed line.
+    pub has_stop: bool,
 }
 
 /// Files to read as one piece.
@@ -83,7 +88,17 @@ pub enum PanelEvent {
     PagesChosen,
     GroupChosen(usize),
     GroupFileChosen(SharedString),
-    GroupReviewToggled(usize),
+    /// With the number of the click, because one click can be for groups of several reviews.
+    GroupReviewToggled(usize, usize),
+    /// The next or previous change is in this group.
+    GroupSteppedTo(usize, Step),
+    /// Back to where the reader was in this review.
+    ReturnWanted,
+    /// Takes back the last marks.
+    UndoWanted {
+        shows_files: bool,
+    },
+    SendWanted,
     ChangeChosen(SharedString),
     FileChosen(SharedString),
     ReviewToggled(SharedString),
@@ -98,7 +113,9 @@ impl PanelEvent {
         !matches!(
             self,
             Self::CommentChanged(..)
-                | Self::GroupReviewToggled(_)
+                | Self::GroupReviewToggled(..)
+                | Self::UndoWanted { shows_files: false }
+                | Self::SendWanted
                 | Self::ReviewToggled(_)
                 | Self::ListChanged(_)
         )
@@ -133,6 +150,12 @@ impl ListedGroup {
         !self.files.is_empty() && self.files.iter().all(ListedChange::is_reviewed)
     }
 
+    /// Whether stepping through the changes stops here.
+    pub(super) fn has_stop(&self) -> bool {
+        self.to_review()
+            .any(|file| file.has_stop && !file.is_reviewed())
+    }
+
     pub fn has_changed_since(&self) -> bool {
         let mut states = self.files.iter().map(|file| file.state);
         states.any(|state| state == ReviewState::ChangedSince)
@@ -161,6 +184,7 @@ impl ListedReview {
             comments: Vec::new(),
             discussions: Vec::new(),
             session: None,
+            is_someone_elses: false,
             files: Rc::new([]),
             lists_files: false,
         }
@@ -201,8 +225,10 @@ impl ListedReview {
         &mut self,
         comments: Vec<Comment>,
         session: Option<SessionStatus>,
+        is_someone_elses: bool,
         cx: &mut Context<Self>,
     ) {
+        self.is_someone_elses = is_someone_elses;
         self.comments = comments;
         self.session = session;
         cx.notify();

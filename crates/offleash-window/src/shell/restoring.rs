@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{AsyncApp, Context, Entity};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::GitError;
-use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
 use offleash_core::settings::Settings;
 use rust_i18n::t;
 
@@ -26,7 +26,7 @@ pub(super) struct RememberedTabs {
 struct FoundTab {
     from: OpenedFrom,
     opened: Opened,
-    together: Option<String>,
+    together: Option<SavedTogether>,
     was_shown: bool,
 }
 
@@ -93,6 +93,7 @@ impl Shell {
             self.notice = Some(text.to_string().into());
         }
         let mut shown = None;
+        let mut before_together: Vec<(SavedTogether, Vec<_>)> = Vec::new();
         for found in before.found {
             let FoundTab {
                 from,
@@ -106,14 +107,24 @@ impl Shell {
                 continue;
             }
             let review = self.open(opened, cx);
-            let index = self.tabs.add(from, review.clone());
-            if let Some(title) = together {
-                self.tabs.put_together(title.into(), &[index]);
+            self.tabs.add(from, review.clone());
+            if let Some(together) = together {
+                match before_together.iter_mut().find(|(one, _)| *one == together) {
+                    Some((_, reviews)) => reviews.push(review.clone()),
+                    None => before_together.push((together, vec![review.clone()])),
+                }
             }
             if was_shown {
                 shown = Some(review);
             }
         }
+        for (together, reviews) in before_together {
+            let tabs = reviews.iter();
+            let tabs = tabs.filter_map(|review| self.tabs.find(|open| open.review == *review));
+            let tabs: Vec<usize> = tabs.collect();
+            self.tabs.put_together(together.title.into(), &tabs);
+        }
+        self.share_lists(cx);
         self.remembered = Some(RememberedTabs {
             store: BackgroundStore::new(before.store, cx),
             saved: before.saved,
@@ -136,7 +147,11 @@ impl Shell {
             tabs: reviews
                 .map(|open| {
                     let review = open.review.read(cx);
-                    review.as_saved_tab(open.together.as_ref())
+                    let together = open.together.as_ref().map(|together| SavedTogether {
+                        number: together.number as i64,
+                        title: together.title.to_string(),
+                    });
+                    review.as_saved_tab(together)
                 })
                 .collect(),
             shown: self.tabs.shown(),

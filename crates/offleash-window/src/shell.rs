@@ -38,6 +38,7 @@ use crate::review::{
 use crate::setup::{NotesAsked, RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
+use crate::side_panel::SidePanel;
 use crate::web_pages::{AgentShows, Left, ListedApps, WebAppList};
 
 actions!(
@@ -68,6 +69,8 @@ pub struct Shell {
     tabs: Tabs<Entity<Review>>,
     /// What the user closed since the window opened, the last one at the end.
     closed: Vec<ClosedTab>,
+    /// The list of reviews that are together, by their number.
+    shared_lists: HashMap<usize, Entity<SidePanel>>,
     /// Null until the tabs of the last time are back, so they are never overwritten before that.
     remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
@@ -131,6 +134,7 @@ impl Shell {
             last_choices: HashMap::new(),
             tabs: Tabs::new(),
             closed: Vec::new(),
+            shared_lists: HashMap::new(),
             remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -572,9 +576,10 @@ impl Shell {
         }
         let closed = self.tabs.reviews()[tab.clone()].iter();
         let closed = closed.map(|open| (open.from.clone(), open.review.read(cx).opened().clone()));
+        let together = self.tabs.reviews()[index].together.as_ref();
         self.closed.push(ClosedTab {
             reviews: closed.collect(),
-            together: self.tabs.reviews()[index].together.clone(),
+            together: together.map(|together| together.title.clone()),
         });
         for index in tab.rev() {
             self.tabs.close(index);

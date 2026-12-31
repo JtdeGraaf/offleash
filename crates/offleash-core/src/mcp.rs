@@ -307,7 +307,7 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
-        let others = self.find_together(&asked, &settings)?;
+        let others = self.find_together(&asked, &worktree.path, &settings)?;
         let requests = self.ask_for_work(&asked, &others);
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
@@ -471,15 +471,21 @@ impl OffleashTools {
         }
     }
 
-    /// The worktrees to show together with the one that is asked for.
+    /// The worktrees to show together with the one that is asked for, each one once.
     fn find_together(
         &self,
         asked: &OpenReview,
+        asked_for: &Path,
         settings: &Settings,
     ) -> Result<Vec<Worktree>, String> {
-        let folders = asked.together.iter().flatten();
-        let found = folders.map(|folder| find_worktree(folder, settings).map_err(as_text));
-        let found: Vec<Worktree> = found.collect::<Result<_, _>>()?;
+        let mut found: Vec<Worktree> = Vec::new();
+        for folder in asked.together.iter().flatten() {
+            let other = find_worktree(folder, settings).map_err(as_text)?;
+            let is_known = |path: &Path| path == other.path;
+            if !is_known(asked_for) && !found.iter().any(|one| is_known(&one.path)) {
+                found.push(other);
+            }
+        }
         if !found.is_empty() && asked.pull_request.is_some() {
             return Err("Open the pull request of someone else on its own.".to_owned());
         }

@@ -22,7 +22,7 @@ use offleash_core::discussions::{Discussion, Discussions, Message};
 use offleash_core::notes::{
     NewNote, Note, NoteMatch, NotePlace, NoteStore, Proposal, Verdict, WrittenPattern,
 };
-use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
 use offleash_core::page_requests::{PageRequest, PageRequests, WantedPages};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
@@ -1187,12 +1187,90 @@ fn work_in_two_repositories_is_one_review(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_keys_go_through_both_repositories(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+
+    // The only change of the first one, and then the one of the other.
+    program.press("f7");
+    program.press("f7");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    program.press("shift-f7");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+
+    // Back goes to where the reader came from.
+    program.press("alt-left");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.press("alt-up");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+
+    // The mark is taken back from the other one.
+    program.press("alt-enter");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.wait_until("the mark", |program| {
+        program.reviewed_paths() == ["notes.txt"]
+    });
+    program.press("ctrl-z");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+    program.wait_until("no mark", |program| program.reviewed_paths().is_empty());
+}
+
+#[gpui_kit::test]
+fn comments_in_both_repositories_are_sent_at_once(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+    program.write_comment("Why?");
+    program.press("ctrl-enter");
+    program.wait_until("the comment", |program| program.comments(&api).len() == 1);
+    program.press("alt-down");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+
+    program.wait_for("the button", |window, _| {
+        window.try_find("send-comments").is_some()
+    });
+    assert_eq!(program.count_held(&api), Some(1));
+    program.click("send-comments");
+
+    program.wait_until("sending", |program| program.count_held(&api) == Some(0));
+}
+
+#[gpui_kit::test]
+fn a_repository_that_moves_to_another_tab_leaves_the_list_of_the_others(cx: &mut TestAppContext) {
+    let worktrees = ["a", "b", "c", "d"].map(worktree_on_branch);
+    let [a, b, c, d] = &worktrees;
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(a.path().to_owned()),
+        together: vec![b.path().to_owned(), c.path().to_owned()],
+        ..WindowRequest::default()
+    });
+    program.wait_until("three lists", |program| program.lists().len() == 3);
+
+    program.ask_together(c, d);
+    program.wait_until("four lists", |program| program.lists().len() == 4);
+
+    assert_eq!(program.tabs(), ["a", "b", "c", "d"]);
+    let lists = program.lists();
+    let shared: Vec<_> = lists.iter().map(|(_, shared)| shared.clone()).collect();
+    assert_eq!(shared[0], shared[1]);
+    assert_eq!(shared[2], shared[3]);
+    assert_ne!(shared[1], shared[2]);
+    assert!(shared.iter().all(Option::is_some));
+}
+
+#[gpui_kit::test]
 fn a_file_of_the_other_repository_comes_on_screen(cx: &mut TestAppContext) {
     let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
     let mut program = Program::start(cx);
     program.open_together(&api, &web);
 
     let panels = program.lists();
+    assert!(panels[0].1.is_some());
     assert_eq!(panels[0].1, panels[1].1);
     let web_list = panels[1].0.clone();
     program.cx.update(|_, cx| {
@@ -1207,7 +1285,7 @@ fn a_file_of_the_other_repository_comes_on_screen(cx: &mut TestAppContext) {
         .cx
         .update(|_, cx| shell.update(cx, |shell, cx| shell.take_apart(0, cx)));
     let panels = program.lists();
-    assert_ne!(panels[0].1, panels[1].1);
+    assert!(panels.iter().all(|(_, shared)| shared.is_none()));
     assert_eq!(program.titles(), [None, None]);
     assert_eq!(program.shown_tab(), Some(1));
 }
@@ -1240,7 +1318,10 @@ fn reviews_together_are_still_so_the_next_time(cx: &mut TestAppContext) {
         let mut store = OpenTabs::open(data.path()).unwrap();
         let mut saved = store.read().unwrap();
         for tab in &mut saved.tabs[..2] {
-            tab.together = Some("Search".to_owned());
+            tab.together = Some(SavedTogether {
+                number: 4,
+                title: "Search".to_owned(),
+            });
         }
         store.save(&saved).unwrap();
     });
@@ -2884,7 +2965,7 @@ impl<'a> Program<'a> {
     }
 
     /// Of the reviews that are read.
-    fn lists(&mut self) -> Vec<(Entity<ListedReview>, Entity<SidePanel>)> {
+    fn lists(&mut self) -> Vec<(Entity<ListedReview>, Option<Entity<SidePanel>>)> {
         self.cx.update(|_, cx| {
             let tabs = self.shell.read(cx).tabs.reviews().iter();
             tabs.filter_map(|open| open.review.read(cx).list(cx))
@@ -2898,7 +2979,7 @@ impl<'a> Program<'a> {
         self.cx.update(|_, cx| {
             let tabs = self.shell.read(cx).tabs.reviews().iter();
             tabs.map(|open| {
-                let title = open.together.as_ref()?;
+                let title = &open.together.as_ref()?.title;
                 Some(known.into_iter().find(|known| title == known).unwrap())
             })
             .collect()

@@ -157,19 +157,21 @@ The button beside the search field changes how the files look, in "Review" and i
 
 - **Files in folders** puts them under their folders. Click a folder to close it.
 - **Colour by** gives each file a colour for the kind of change, the type of file, or the repository. A kind of change also
-  has a letter: A for new, M for changed, D for deleted and R for renamed.
+  has a letter: A for new, M for changed, D for deleted and R for renamed. The type of file colours the ending of the name.
 
 Offleash remembers it, as `fileList` in `settings.json`.
 
 ## Work in more than one repository
 
-When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "All together" next to
+When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "Open together" under
 the ticket. It opens all of it in one tab. An agent that worked in more than one can open them together too.
 
 - The list on the left has the files of every repository. Groups with the same title become one group, and the names of the
   repositories are under it.
 - You see the code of one repository at a time. The next group brings you to the other one by itself.
 - Each repository keeps its own comments, marks and agent. An agent only gets the comments on the repository it opened.
+- Alt+Left brings you back to the repository you came from. Ctrl+Z takes back your last mark, also in the other one.
+- "Send comments" sends the comments of all repositories, each to its own agent. Search looks in the repository on screen.
 - To split them, right-click the tab and choose "Show each repository in its own tab".
 
 ## Comments

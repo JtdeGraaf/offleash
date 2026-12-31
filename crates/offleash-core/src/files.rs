@@ -1,6 +1,6 @@
 //! The files of a repository, as a tree to look through.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::git::{GitError, read_git_names};
@@ -77,18 +77,23 @@ fn add_listed(
     closed_folders: &HashSet<String>,
     rows: &mut Vec<FolderRow>,
 ) {
-    let mut added: HashSet<&str> = HashSet::new();
+    let name_of = |file: usize| files[file][folder.len()..].split_once('/');
+    let mut in_folders: HashMap<&str, Vec<usize>> = HashMap::new();
     for &file in &listed {
-        let Some((name, _)) = files[file][folder.len()..].split_once('/') else {
+        if let Some((name, _)) = name_of(file) {
+            in_folders.entry(name).or_default().push(file);
+        }
+    }
+    for file in listed {
+        let Some((name, _)) = name_of(file) else {
             rows.push(FolderRow::File { file, depth });
             continue;
         };
-        if !added.insert(name) {
+        // Null when an earlier file already added it.
+        let Some(inside) = in_folders.remove(name) else {
             continue;
-        }
+        };
         let mut inner_folder = format!("{folder}{name}/");
-        let is_inside = |file: &&usize| files[**file].starts_with(&inner_folder);
-        let inside: Vec<usize> = listed.iter().filter(is_inside).copied().collect();
         while let Some(deeper) = only_folder_in(files, &inside, &inner_folder) {
             inner_folder = deeper;
         }
@@ -101,14 +106,8 @@ fn add_listed(
             is_open,
         });
         if is_open {
-            add_listed(
-                files,
-                inside,
-                &inner_folder,
-                depth + 1,
-                closed_folders,
-                rows,
-            );
+            let depth = depth + 1;
+            add_listed(files, inside, &inner_folder, depth, closed_folders, rows);
         }
     }
 }

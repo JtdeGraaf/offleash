@@ -280,7 +280,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   `shell/tab_strip.rs` draws them. A tab belongs to a worktree with its branch, and moves along to another branch. A review in another tab stays alive, with
   its unsaved comment.
 - `shell/together.rs` puts reviews in one tab, for a ticket with work in more than one repository. They stay separate reviews, each
-  with its own comments, marks, base and session. Beside each other in `Tabs` with the same title means together.
+  with its own comments, marks, base and session. The ones with the same number in `Tabs` are together, whatever their title. The shell keeps
+  the list they share by that number, and each review keeps one of its own for when it is alone again.
 - `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.

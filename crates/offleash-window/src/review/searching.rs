@@ -122,12 +122,13 @@ impl LoadedReview {
                 input
             }
         };
-        let placeholder = if is_in_all_files {
-            t!("search.placeholder_all_files")
-        } else if is_in_opened_code {
-            t!("search.in_opened_code")
-        } else {
-            t!("search.placeholder")
+        let repository = self.side_panel.read(cx).name_of(&self.live.listed);
+        let placeholder = match repository {
+            _ if is_in_opened_code && !is_in_all_files => t!("search.in_opened_code"),
+            Some(name) if is_in_all_files => t!("search.placeholder_all_files_in", name = name),
+            Some(name) => t!("search.placeholder_in", name = name),
+            None if is_in_all_files => t!("search.placeholder_all_files"),
+            None => t!("search.placeholder"),
         };
         input.update(cx, |input, cx| {
             input.set_placeholder(placeholder.to_string(), window, cx);

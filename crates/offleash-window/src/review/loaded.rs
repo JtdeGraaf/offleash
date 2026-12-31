@@ -8,8 +8,8 @@ use std::time::Duration;
 use async_channel::Receiver;
 use gpui_kit::component::diff::{DiffEvent, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString, Task,
-    Window,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString,
+    Subscription, Task, Window,
 };
 use offleash_core::arrangement::Arrangements;
 use offleash_core::changes::{Edit, FileChange};
@@ -20,7 +20,7 @@ use offleash_core::discussions::Discussions;
 use offleash_core::inbox::Worktree;
 use offleash_core::look::{Latest, LatestLook, LookError, ReadChanges, ReadReview, Source};
 use offleash_core::reviewed::{EarlierMarks, ReviewState, ReviewedStore, save_progress};
-use offleash_core::settings::{SettingsError, SettingsFile};
+use offleash_core::settings::{FileListSettings, SettingsError, SettingsFile};
 use offleash_core::summary::Summaries;
 use offleash_core::version::Version;
 use offleash_core::watch::{EditedPaths, WatchEvent, WorktreeWatch};
@@ -37,6 +37,7 @@ use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
 use crate::rendering::{Enlarged, RenderedFiles, Tried};
 use crate::review::ShownPlace;
+use crate::review::Step;
 use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
@@ -47,10 +48,33 @@ use crate::review::stepping::CurrentChange;
 use crate::side_panel::{ListedReview, PanelEvent, SidePanel};
 use crate::web_pages::{AgentShows, NotOpened, WebPages};
 
+/// What a review keeps for when it is together with others.
+pub(super) struct WithOthers {
+    own_side_panel: Entity<SidePanel>,
+    /// Null while it is on its own.
+    following: Option<Subscription>,
+    /// The review this one was opened from, and how far back that is.
+    pub(super) came_from: Option<(Entity<ListedReview>, usize)>,
+    /// Applied at the next draw, when the reader stepped here from another review.
+    pub(super) wants_stop: Option<Step>,
+}
+
+impl WithOthers {
+    fn none(own_side_panel: Entity<SidePanel>) -> Self {
+        Self {
+            own_side_panel,
+            following: None,
+            came_from: None,
+            wants_stop: None,
+        }
+    }
+}
+
 pub struct LoadedReview {
     pub(super) live: LiveChanges,
-    /// Shared with the reviews that are together with this one.
+    /// Its own, or the one it shares with the reviews that are together with it.
     pub(super) side_panel: Entity<SidePanel>,
+    pub(super) others: WithOthers,
     pub(super) comments: Entity<Comments>,
     reviewed: BackgroundStore<ReviewedStore>,
     pub(super) commented: BackgroundStore<CommentedStore>,
@@ -154,8 +178,7 @@ impl LoadedReview {
         let comments = Self::connect_comments(saved_in, shown.clone(), refresh_time, cx);
         let diff = cx.new(|cx| new_diff(shown, &read.settings, cx));
         Self::listen_to(&diff, cx);
-        let listed = Self::list_review(source, cx);
-        let side_panel = SidePanel::open(listed.clone(), read.settings.file_list, cx);
+        let (listed, side_panel) = Self::list_review(source, read.settings.file_list, cx);
 
         let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
@@ -178,6 +201,7 @@ impl LoadedReview {
         let notes = Self::connect_notes(&live, comments.clone(), cx);
         Self {
             live,
+            others: WithOthers::none(side_panel.clone()),
             side_panel,
             comments,
             reviewed: BackgroundStore::new(reviewed, cx),
@@ -330,8 +354,9 @@ impl LoadedReview {
             let shown = comments.read(cx);
             let (history, session) = (shown.history(), shown.session());
             let discussions = shown.discussions().to_vec();
+            let is_someone_elses = shown.pull_request().is_some();
             review.live.listed.update(cx, |listed, cx| {
-                listed.show_comments(history, session, cx);
+                listed.show_comments(history, session, is_someone_elses, cx);
                 listed.show_discussions(discussions, cx);
             });
             let has_draft = comments.read(cx).draft_about().is_some();
@@ -357,18 +382,49 @@ impl LoadedReview {
         comments
     }
 
-    fn list_review(source: &Source, cx: &mut Context<Self>) -> Entity<ListedReview> {
+    fn list_review(
+        source: &Source,
+        file_list: FileListSettings,
+        cx: &mut Context<Self>,
+    ) -> (Entity<ListedReview>, Entity<SidePanel>) {
         let (root, version) = (source.root.clone(), source.version.clone());
         let branch = source.branch.clone();
         let listed = cx.new(|_| ListedReview::new(root, version, branch));
         cx.subscribe(&listed, |review, _, event, cx| {
             review.answer_list(event, cx);
-            if event.goes_somewhere() && !review.is_on_screen {
-                cx.emit(LoadedEvent::ScreenWanted);
+            if !event.goes_somewhere() || review.is_on_screen {
+                return;
             }
+            if !matches!(event, PanelEvent::ReturnWanted) {
+                let from = review.side_panel.read(cx).on_screen(cx);
+                review.others.came_from = from.map(|from| (from, review.history.steps_back()));
+            }
+            cx.emit(LoadedEvent::ScreenWanted);
         })
         .detach();
-        listed
+        SidePanel::set_file_list(file_list, cx);
+        (listed.clone(), SidePanel::open(listed, cx))
+    }
+
+    pub(super) fn shared_list(&self) -> Option<&Entity<SidePanel>> {
+        self.others.following.is_some().then_some(&self.side_panel)
+    }
+
+    pub(super) fn share_list(&mut self, shared: Option<Entity<SidePanel>>, cx: &mut Context<Self>) {
+        // The top bar and the overview tell about the others too.
+        let following = shared
+            .as_ref()
+            .map(|shared| cx.observe(shared, |_, _, cx| cx.notify()));
+        self.others.following = following;
+        self.side_panel = shared.unwrap_or_else(|| self.others.own_side_panel.clone());
+        self.others.came_from = None;
+        cx.notify();
+    }
+
+    /// The review the reader was in before the first step in this one. Null when that is not the last step.
+    pub(super) fn review_before(&self) -> Option<&Entity<ListedReview>> {
+        let (review, steps) = self.others.came_from.as_ref()?;
+        (*steps == self.history.steps_back()).then_some(review)
     }
 
     fn answer_list(&mut self, event: &PanelEvent, cx: &mut Context<Self>) {
@@ -386,7 +442,16 @@ impl LoadedReview {
             PanelEvent::PagesChosen => self.show_web_pages(cx),
             PanelEvent::GroupChosen(number) => self.show_group(*number, cx),
             PanelEvent::GroupFileChosen(path) => self.show_file_in_group(path, cx),
-            PanelEvent::GroupReviewToggled(number) => self.toggle_group_reviewed(*number, cx),
+            PanelEvent::GroupReviewToggled(number, click) => {
+                self.toggle_group_reviewed(*number, Some(*click), cx);
+            }
+            PanelEvent::GroupSteppedTo(number, step) => {
+                self.show_group(*number, cx);
+                self.others.wants_stop = Some(*step);
+            }
+            PanelEvent::UndoWanted { shows_files } => self.undo_own_finish(*shows_files, cx),
+            PanelEvent::SendWanted => self.comments.update(cx, |all, cx| all.send_held(cx)),
+            PanelEvent::ReturnWanted => {}
             PanelEvent::ListChanged(list) => {
                 let list = *list;
                 self.remember(move |settings| settings.set_file_list(list), cx);
@@ -418,9 +483,12 @@ impl LoadedReview {
 
     /// Changes nobody looked at don't count as seen.
     fn remember_progress(&self) {
-        if !self.is_on_screen {
-            return;
+        if self.is_on_screen {
+            self.save_progress();
         }
+    }
+
+    fn save_progress(&self) {
         let live = &self.live;
         let (progress, worktree) = (live.progress(), live.worktree.clone());
         let (branch, data_folder) = (live.source.branch.clone(), live.source.data_folder.clone());
@@ -665,13 +733,15 @@ impl LoadedReview {
             return;
         };
         let is_reviewed = live.reviewed.state_of(change) == ReviewState::Reviewed;
-        self.set_reviewed(&[path.to_owned()], !is_reviewed, cx);
+        self.set_reviewed(&[path.to_owned()], !is_reviewed, None, cx);
     }
 
+    /// `click` is the same for all that one click on a group of several reviews marks.
     pub(super) fn set_reviewed(
         &mut self,
         paths: &[String],
         is_reviewed: bool,
+        click: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         let live = &mut self.live;
@@ -683,6 +753,11 @@ impl LoadedReview {
             live.reviewed.unmark(&changes)
         };
         self.finished = (is_reviewed && !changes.is_empty()).then(|| earlier.clone());
+        let marked = self.finished.as_ref().map(|marked| marked.paths().count());
+        let listed = self.live.listed.clone();
+        self.side_panel.update(cx, |panel, cx| {
+            panel.remember_marked(listed, marked, click, cx)
+        });
         let save = move |reviewed: &mut ReviewedStore| {
             if is_reviewed {
                 reviewed.mark(&changes)
@@ -713,6 +788,10 @@ impl LoadedReview {
             let _ = review.update(cx, |review, cx| {
                 review.live.reviewed.put_back(earlier);
                 review.finished = None;
+                let listed = review.live.listed.clone();
+                review.side_panel.update(cx, |panel, cx| {
+                    panel.remember_marked(listed, None, None, cx)
+                });
                 review.show_marks(&paths, cx);
                 let text = t!("review.not_marked", reason = error.text());
                 review.notify_about(text.to_string(), cx);
@@ -730,7 +809,8 @@ impl LoadedReview {
         live.find_since_review();
         live.refresh_own_page(&paths.iter().cloned().collect(), cx);
         live.list_changes(cx);
-        self.remember_progress();
+        // Also for a mark in the list beside another review.
+        self.save_progress();
         cx.notify();
     }
 }

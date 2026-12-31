@@ -97,7 +97,7 @@ impl LoadedReview {
             }),
         );
         let go_back = show_icon("go-back", IconName::ChevronLeft, t!("review.go_back"))
-            .disabled(!self.history.has_back())
+            .disabled(!self.history.has_back() && self.review_before().is_none())
             .on_click(cx.listener(|review, _, _, cx| review.go_back(cx)));
         let go_forward = show_icon(
             "go-forward",
@@ -174,7 +174,10 @@ impl LoadedReview {
 
     /// Null when nothing was marked as reviewed.
     fn show_undo(&self, cx: &Context<Self>) -> Option<Button> {
-        let count = self.finished.as_ref()?.paths().count();
+        let count = self.side_panel.read(cx).count_marked_last();
+        if count == 0 {
+            return None;
+        }
         let undo = Button::new("undo-reviewed")
             .ghost()
             .small()
@@ -221,23 +224,31 @@ impl LoadedReview {
     /// Null when no comment is waiting.
     fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
         let comments = self.comments.read(cx);
-        let held = comments.counts().held;
-        let label = if comments.pull_request().is_some() {
-            t!("review.finish", count = held)
-        } else {
-            t!("review.send_comments", count = held)
-        };
-        (held > 0).then(|| {
-            Button::new("send-comments")
-                .primary()
-                .small()
-                .label(label.to_string())
-                .on_click(cx.listener(|review, _, _, cx| {
-                    review
-                        .comments
-                        .update(cx, |comments, cx| comments.send_held(cx));
-                }))
-        })
+        let button = Button::new("send-comments").primary().small();
+        if comments.pull_request().is_some() {
+            let held = comments.counts().held;
+            let label = t!("review.finish", count = held).to_string();
+            let send = cx.listener(|review: &mut Self, _, _, cx| {
+                review
+                    .comments
+                    .update(cx, |comments, cx| comments.send_held(cx));
+            });
+            return (held > 0).then(|| button.label(label).on_click(send));
+        }
+        let held = self.side_panel.read(cx).count_held(cx);
+        let count: usize = held.iter().map(|(_, count)| count).sum();
+        let label = t!("review.send_comments", count = count).to_string();
+        let places = held.iter().map(|(name, count)| format!("{name}: {count}"));
+        let places = places.collect::<Vec<_>>().join(", ");
+        let button = button
+            .label(label)
+            .when(held.len() > 1, |button| button.tooltip(places))
+            .on_click(cx.listener(|review, _, _, cx| {
+                review
+                    .side_panel
+                    .update(cx, |panel, cx| panel.send_held(cx));
+            }));
+        (count > 0).then_some(button)
     }
 
     fn show_follow(&self, has_room: bool, cx: &Context<Self>) -> Button {

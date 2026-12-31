@@ -65,10 +65,21 @@ impl Shell {
                 let has_session = shell_for_menu
                     .read_with(cx, |shell, cx| shell.session_in(index, cx).is_some())
                     .unwrap_or_default();
+                // Tabs can move while the menu is open.
+                let review = shell_for_menu
+                    .read_with(cx, |shell, _| shell.tabs.reviews()[index].review.clone())
+                    .ok();
                 let item = |text: String, action: fn(&mut Shell, usize, &mut Context<Shell>)| {
-                    let shell = shell_for_menu.clone();
+                    let (shell, review) = (shell_for_menu.clone(), review.clone());
                     PopupMenuItem::new(text).on_click(move |_, _, cx| {
-                        let _ = shell.update(cx, |shell, cx| action(shell, index, cx));
+                        let _ = shell.update(cx, |shell, cx| {
+                            let index = shell
+                                .tabs
+                                .find(|open| Some(&open.review) == review.as_ref());
+                            if let Some(index) = index {
+                                action(shell, index, cx);
+                            }
+                        });
                     })
                 };
                 menu.when(has_session, |menu| {
@@ -103,8 +114,11 @@ impl Shell {
         tell_apart(tabs.map(|tab| {
             let reviews = &self.tabs.reviews()[tab];
             let review = reviews[0].review.read(cx);
-            if let (Some(title), true) = (&reviews[0].together, reviews.len() > 1) {
-                return (title.clone(), names_of_repositories(reviews, cx).into());
+            if let Some(together) = &reviews[0].together {
+                return (
+                    together.title.clone(),
+                    names_of_repositories(reviews, cx).into(),
+                );
             }
             let session = review.session().and_then(|session| session.name.as_ref());
             match session {

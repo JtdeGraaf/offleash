@@ -183,7 +183,7 @@ mod tests {
         "5b6b7040342a6a70",
         "0f82faac3695abf3",
         "379a4bac92af1db8",
-        "edd932f66524400b",
+        "0a265ba9d27ec107",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.

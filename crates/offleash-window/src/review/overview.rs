@@ -5,7 +5,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
 };
 use offleash_core::groups::GroupKind;
@@ -97,7 +97,7 @@ impl LoadedReview {
         live: &LiveChanges,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let row = show_group(number, group, cx);
+        let row = show_group(number, group, self.position_of(number, cx), cx);
         if group.is_reviewed() {
             return row;
         }
@@ -118,6 +118,13 @@ impl LoadedReview {
             .children(show_outline(live, paths, cx))
             .children(pictures);
         div().w_full().child(row).child(content).into_any_element()
+    }
+
+    /// The same number as in the list. Null for a group without an order.
+    fn position_of(&self, number: usize, cx: &App) -> Option<usize> {
+        let panel = self.side_panel.read(cx);
+        let position = panel.position_of(&self.live.listed, number);
+        position.map(|(number, _)| number)
     }
 
     /// What agents want to know from the user. Null when there is nothing.
@@ -216,6 +223,10 @@ impl LoadedReview {
             })
             .on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
         let is_finished = count > 0 && reviewed == count;
+        let panel = self.side_panel.read(cx);
+        let repository = panel.name_of(&live.listed);
+        // In this review, or in one that is together with it.
+        let has_more = panel.has_files_to_review();
         let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
         let next = next.map(|name| {
             let chosen = name.clone();
@@ -227,48 +238,42 @@ impl LoadedReview {
                     cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
                 }))
         });
-        let next_review = is_finished.then(|| {
+        let is_all_done = is_finished && !has_more;
+        let next_review = is_all_done.then(|| {
             Button::new("next-review")
                 .outline()
                 .small()
                 .label(t!("overview.next_review").to_string())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(LoadedEvent::NextReviewWanted)))
         });
-        let (mut progress, color) = if is_finished {
-            (t!("overview.finished").to_string(), cx.theme().success)
+        let mut progress = match repository {
+            _ if is_all_done => t!("overview.finished"),
+            Some(name) if is_finished => t!("overview.finished_one", name = name),
+            repository => show_count_in(repository, reviewed, count).into(),
+        }
+        .to_string();
+        let color = if is_all_done {
+            cx.theme().success
         } else {
-            let text = t!("overview.progress", reviewed = reviewed, count = count);
-            (text.to_string(), cx.theme().muted_foreground)
+            cx.theme().muted_foreground
         };
         if generated > 0 && !is_finished {
             progress += &t!("overview.generated", count = generated);
         }
         let left = is_finished.then(|| self.show_what_is_left(cx)).flatten();
-        let choice = live.has_arranged_groups().then(|| {
-            let text = if live.shows_own_groups {
-                t!("overview.show_arranged")
-            } else {
-                t!("overview.show_own")
-            };
-            Button::new("toggle-own-groups")
-                .link()
-                .small()
-                .label(text.to_string())
-                .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
-        });
         let progress = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x_3()
             .gap_y_1()
-            .children((reviewed < count).then_some(start))
+            .children(has_more.then_some(start))
             .children(self.show_way_to_pages(cx))
             .children(self.show_way_to_looks(cx))
             .child(div().text_color(color).child(progress))
             .children(next)
             .children(next_review)
-            .children(choice)
+            .children(show_choice_of_groups(live, cx))
             .children(self.show_ways_to_talk(live, cx));
         div()
             .flex()
@@ -281,6 +286,7 @@ impl LoadedReview {
 
     /// To read and write what is said about the changes as a whole.
     fn show_ways_to_talk(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<Button> {
+        let repository = self.side_panel.read(cx).name_of(&live.listed);
         let discussions = self.comments.read(cx).discussions().len();
         let discussions = (discussions > 0).then(|| {
             Button::new("list-discussions")
@@ -292,7 +298,10 @@ impl LoadedReview {
         let comment = Button::new("comment-on-everything")
             .link()
             .small()
-            .label(t!("overview.comment").to_string())
+            .label(match &repository {
+                Some(name) => t!("overview.comment_in", name = name).to_string(),
+                None => t!("overview.comment").to_string(),
+            })
             .on_click(cx.listener(|review, _, window, cx| {
                 review.comment_on_everything(window, cx);
             }));
@@ -307,7 +316,10 @@ impl LoadedReview {
             Button::new("tell-agent-finished")
                 .link()
                 .small()
-                .label(t!("overview.tell_agent").to_string())
+                .label(match &repository {
+                    Some(name) => t!("overview.tell_agent_of", name = name).to_string(),
+                    None => t!("overview.tell_agent").to_string(),
+                })
                 .on_click(cx.listener(|review, _, window, cx| {
                     review.comments.update(cx, |comments, cx| {
                         let text = t!("overview.reviewed_everything").to_string();
@@ -363,7 +375,12 @@ impl LoadedReview {
     }
 }
 
-fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) -> AnyElement {
+fn show_group(
+    number: usize,
+    group: &ListedGroup,
+    position: Option<usize>,
+    cx: &Context<LoadedReview>,
+) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
     let is_reviewed = group.is_reviewed();
     // Beside the button of the group and not in it, because the names in the note are links.
@@ -382,7 +399,7 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
         .checked(is_reviewed)
         .accessibility_label(t!("review.reviewed").to_string())
         .on_change(cx.listener(move |review, _: &bool, _, cx| {
-            review.toggle_group_reviewed(number, cx);
+            review.toggle_group_reviewed(number, None, cx);
         }));
     let row = Button::new(("group", number))
         .ghost()
@@ -391,7 +408,7 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
         .py_1()
         .overflow_hidden()
         .accessibility_label(group.title.clone())
-        .child(show_group_title(group, cx))
+        .child(show_group_title(group, position, cx))
         .on_click(cx.listener(move |review, _, _, cx| review.show_group(number, cx)));
     let texts = div().flex_1().min_w_0().child(row).children(note);
     div()
@@ -404,7 +421,42 @@ fn show_group(number: usize, group: &ListedGroup, cx: &Context<LoadedReview>) ->
 }
 
 /// The number, name, folder and size of a group, on one line.
-fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
+/// Between the groups of the agent and those of Offleash. Null when an agent made none.
+fn show_choice_of_groups(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<Button> {
+    live.has_arranged_groups().then(|| {
+        let text = if live.shows_own_groups {
+            t!("overview.show_arranged")
+        } else {
+            t!("overview.show_own")
+        };
+        Button::new("toggle-own-groups")
+            .link()
+            .small()
+            .label(text.to_string())
+            .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
+    })
+}
+
+/// `repository` is null when there is only one.
+fn show_count_in(repository: Option<SharedString>, reviewed: usize, count: usize) -> String {
+    match repository {
+        Some(name) => t!(
+            "overview.progress_in",
+            reviewed = reviewed,
+            count = count,
+            name = name
+        ),
+        None => t!("overview.progress", reviewed = reviewed, count = count),
+    }
+    .to_string()
+}
+
+/// `position` is null for a group without an order.
+fn show_group_title(
+    group: &ListedGroup,
+    position: Option<usize>,
+    cx: &Context<LoadedReview>,
+) -> Div {
     let quiet = cx.theme().muted_foreground;
     let title_color = if group.is_reviewed() {
         quiet
@@ -422,7 +474,7 @@ fn show_group_title(group: &ListedGroup, cx: &Context<LoadedReview>) -> Div {
         .flex()
         .w_full()
         .gap_2()
-        .children(group.number.map(|number| small(number.to_string())))
+        .children(position.map(|number| small(number.to_string())))
         .child(
             div()
                 .min_w_0()

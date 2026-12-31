@@ -1,12 +1,13 @@
 //! Several reviews in one tab, such as the backend and the frontend of one ticket. Each keeps its own comments, agent and
 //! marks. They share the list beside the code.
 
-use gpui_kit::{Context, SharedString};
+use gpui_kit::{Context, Entity, SharedString};
 use offleash_core::inbox::{Worktree, title_together};
 
-use crate::review::{Opened, OpenedFrom};
+use crate::review::{Opened, OpenedFrom, Review};
 use crate::shell::Shell;
 use crate::shell::tab_strip::tell_apart;
+use crate::shell::tabs::OpenReview;
 use crate::side_panel::SidePanel;
 
 impl Shell {
@@ -78,45 +79,46 @@ impl Shell {
 
     /// Gives the reviews of each tab one list. A review that is still being read comes in it later.
     pub(super) fn share_lists(&mut self, cx: &mut Context<Self>) {
+        let mut before = std::mem::take(&mut self.shared_lists);
         for tab in self.tabs.in_strip() {
-            let reviews = self.tabs.reviews()[tab.clone()].iter();
-            let names = tell_apart(reviews.clone().map(|open| {
+            let reviews = &self.tabs.reviews()[tab];
+            let Some(together) = &reviews[0].together else {
+                share_list(reviews, None, cx);
+                continue;
+            };
+            let names = tell_apart(reviews.iter().map(|open| {
                 let review = open.review.read(cx);
                 (review.repository().clone(), review.name().clone())
             }));
-            let read = reviews.zip(names).filter_map(|(open, name)| {
-                let (listed, side_panel) = open.review.read(cx).list(cx)?;
-                Some((open.review.clone(), name, listed, side_panel))
+            let read = reviews.iter().zip(names).filter_map(|(open, name)| {
+                let (listed, _) = open.review.read(cx).list(cx)?;
+                Some((name, listed))
             });
             let read: Vec<_> = read.collect();
-            if tab.len() == 1 {
-                for (review, _, listed, panel) in read {
-                    let panel = panel.read(cx);
-                    // It was together with others before.
-                    if panel.has_more_reviews() {
-                        let own = SidePanel::open(listed, panel.file_list(), cx);
-                        review.update(cx, |review, cx| review.set_side_panel(own, cx));
-                    }
-                }
-                continue;
-            }
-            let shared = read
-                .iter()
-                .find(|(.., panel)| panel.read(cx).has_more_reviews());
-            let Some((_, _, _, shared)) = shared.or(read.first()).cloned() else {
-                continue;
+            let known = before.remove(&together.number);
+            let list = match (known, read.first()) {
+                (Some(list), _) => list,
+                (None, Some((_, first))) => SidePanel::open(first.clone(), cx),
+                (None, None) => continue,
             };
-            let listed = read
-                .iter()
-                .map(|(_, name, listed, _)| (name.clone(), listed.clone()));
-            let listed: Vec<_> = listed.collect();
-            shared.update(cx, |panel, cx| panel.show_reviews(&listed, cx));
-            for (review, _, _, panel) in &read {
-                if *panel != shared {
-                    let shared = shared.clone();
-                    review.update(cx, |review, cx| review.set_side_panel(shared, cx));
-                }
-            }
+            list.update(cx, |list, cx| list.show_reviews(&read, cx));
+            share_list(reviews, Some(&list), cx);
+            self.shared_lists.insert(together.number, list);
+        }
+    }
+}
+
+/// Null gives each review its own list.
+fn share_list(
+    reviews: &[OpenReview<Entity<Review>>],
+    shared: Option<&Entity<SidePanel>>,
+    cx: &mut Context<Shell>,
+) {
+    for open in reviews {
+        let shown = open.review.read(cx).list(cx);
+        if shown.is_some_and(|(_, list)| list.as_ref() != shared) {
+            let review = open.review.clone();
+            review.update(cx, |review, cx| review.share_list(shared.cloned(), cx));
         }
     }
 }

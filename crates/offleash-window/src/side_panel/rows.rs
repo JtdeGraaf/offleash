@@ -7,6 +7,7 @@ use gpui_kit::SharedString;
 use offleash_core::files::{FolderRow, TreeRow, put_in_folders, search_files, show_tree};
 use offleash_core::groups::{GroupPlace, find_next_to_review, join_groups};
 
+use crate::review::Step;
 use crate::side_panel::listed::{ListedChange, ListedGroup, ListedPage};
 
 /// One review, as it is now.
@@ -150,11 +151,44 @@ impl Listing {
         self.groups.iter().flatten().copied().collect()
     }
 
-    /// Null after the last one. Without a place it is the first.
-    pub(super) fn next_after(&self, place: Option<GroupPlace>) -> Option<GroupPlace> {
+    /// Null after the last one. Without a group it is the first of this review.
+    pub(super) fn next_after(&self, review: usize, group: Option<usize>) -> Option<GroupPlace> {
+        self.after(review, group).into_iter().next()
+    }
+
+    fn after(&self, review: usize, group: Option<usize>) -> Vec<GroupPlace> {
         let order = self.in_order();
-        let at = place.and_then(|place| order.iter().position(|one| *one == place));
-        order.get(at.map_or(0, |at| at + 1)).copied()
+        let is_there =
+            |one: &GroupPlace| one.review == review && group.is_none_or(|group| one.group == group);
+        let Some(at) = order.iter().position(is_there) else {
+            return Vec::new();
+        };
+        order[at + usize::from(group.is_some())..].to_vec()
+    }
+
+    /// The closest group in this direction with something to step to.
+    pub(super) fn to_step_to(
+        &self,
+        review: usize,
+        group: Option<usize>,
+        step: Step,
+    ) -> Option<GroupPlace> {
+        let has_stop =
+            |place: &GroupPlace| self.group_at(*place).is_some_and(ListedGroup::has_stop);
+        let after = self.after(review, group);
+        match step {
+            Step::Next => after.into_iter().find(has_stop),
+            Step::Previous => {
+                let order = self.in_order();
+                let at = (order.len() - after.len()).saturating_sub(1);
+                order[..at].iter().rev().copied().find(has_stop)
+            }
+        }
+    }
+
+    /// Whether a group in any of the reviews still has files to review.
+    pub(super) fn has_files_to_review(&self) -> bool {
+        (0..self.groups.len()).any(|group| self.reviewed(group) < self.count(group))
     }
 
     pub(super) fn previous_before(&self, place: GroupPlace) -> Option<GroupPlace> {
@@ -522,9 +556,12 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(listing.next_after(Some(backend)), Some(web));
-        assert_eq!(listing.next_after(Some(web)), None);
-        assert_eq!(listing.next_after(None), Some(first));
+        assert_eq!(
+            listing.next_after(backend.review, Some(backend.group)),
+            Some(web)
+        );
+        assert_eq!(listing.next_after(web.review, Some(web.group)), None);
+        assert_eq!(listing.next_after(0, None), Some(first));
         assert_eq!(listing.previous_before(web), Some(backend));
         assert_eq!(listing.previous_before(first), None);
         assert_eq!(listing.position_of(web), Some((2, 2)));
@@ -596,6 +633,7 @@ mod tests {
             state: ReviewState::ToReview,
             is_generated: false,
             status: DiffFileStatus::Modified,
+            has_stop: true,
         }
     }
 }

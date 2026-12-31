@@ -35,7 +35,7 @@ use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
-use offleash_core::open_tabs::SavedTab;
+use offleash_core::open_tabs::{SavedTab, SavedTogether};
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::Settings;
 use offleash_core::version::Version;
@@ -422,28 +422,26 @@ impl Review {
             && self.about.branch == opened.branch
     }
 
-    /// Null until it is read.
-    pub fn list(&self, cx: &App) -> Option<(Entity<ListedReview>, Entity<SidePanel>)> {
+    /// What it has for the list, and the list that it shares with others. Null until it is read.
+    pub fn list(&self, cx: &App) -> Option<(Entity<ListedReview>, Option<Entity<SidePanel>>)> {
         let loaded = self.loaded()?.read(cx);
-        Some((loaded.live.listed.clone(), loaded.side_panel.clone()))
+        Some((loaded.live.listed.clone(), loaded.shared_list().cloned()))
     }
 
-    pub fn set_side_panel(&self, side_panel: Entity<SidePanel>, cx: &mut Context<Self>) {
+    /// Null for a list of its own.
+    pub fn share_list(&self, shared: Option<Entity<SidePanel>>, cx: &mut Context<Self>) {
         if let Some(loaded) = self.loaded() {
-            loaded.update(cx, |loaded, cx| {
-                loaded.side_panel = side_panel;
-                cx.notify();
-            });
+            loaded.update(cx, |loaded, cx| loaded.share_list(shared, cx));
         }
     }
 
-    pub fn as_saved_tab(&self, together: Option<&SharedString>) -> SavedTab {
+    pub fn as_saved_tab(&self, together: Option<SavedTogether>) -> SavedTab {
         SavedTab {
             folder: self.about.folder.clone(),
             branch: self.about.branch.clone(),
             is_checked_out: self.about.version == Version::Worktree,
             base: self.about.base.clone(),
-            together: together.map(SharedString::to_string),
+            together,
         }
     }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
 use tempfile::TempDir;
 
 #[test]
@@ -14,7 +14,10 @@ fn the_last_saved_tabs_come_back_in_order() {
             tab(Some("login"), true),
             tab(None, true),
             SavedTab {
-                together: Some("SHOP-7".to_owned()),
+                together: Some(SavedTogether {
+                    number: 3,
+                    title: "SHOP-7".to_owned(),
+                }),
                 ..tab(Some("pay"), false)
             },
         ],

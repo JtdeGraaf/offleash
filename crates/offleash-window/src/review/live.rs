@@ -411,6 +411,8 @@ impl LiveChanges {
             .iter()
             .map(|change| {
                 let file = self.find_shown_file(&change.path);
+                let shown = self.find_shown_change(&change.path);
+                let has_lines = shown.is_some_and(|shown| !shown.change_starts().is_empty());
                 ListedChange {
                     path: change.path.clone().into(),
                     added: file.map_or(0, DiffFile::additions),
@@ -418,6 +420,7 @@ impl LiveChanges {
                     state: self.reviewed.state_of(change),
                     is_generated: change.is_generated,
                     status: file.map_or(DiffFileStatus::Modified, DiffFile::status),
+                    has_stop: has_lines || self.previewed_paths.contains(&change.path),
                 }
             })
             .collect();

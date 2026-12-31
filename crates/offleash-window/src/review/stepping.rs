@@ -8,6 +8,7 @@ use crate::jump::{diff_side, jump_to_line};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
+use crate::side_panel::PanelEvent;
 
 /// The change the reader stepped to.
 pub(super) struct CurrentChange {
@@ -107,30 +108,6 @@ impl LiveChanges {
         self.only_new_on_page(path)
             .or_else(|| self.find_shown_change(path))
     }
-
-    /// The closest group in this direction with something to step to.
-    fn group_to_step_to(&self, step: Step) -> Option<usize> {
-        let has_stops = |number: &usize| {
-            let mut files = self.listed_groups[*number].files.iter();
-            files.any(|file| {
-                let change = self.find_shown_change(&file.path);
-                !file.is_reviewed()
-                    && !file.is_generated
-                    && change.is_some_and(|change| {
-                        let has_preview = self.previewed_paths.contains(&change.path);
-                        has_preview || !change.change_starts().is_empty()
-                    })
-            })
-        };
-        let count = self.listed_groups.len();
-        match (&self.page, step) {
-            (Page::Group(shown), Step::Next) => (shown.number + 1..count).find(has_stops),
-            (Page::Group(shown), Step::Previous) => (0..shown.number).rev().find(has_stops),
-            (Page::Overview | Page::WebPages, Step::Next) => (0..count).find(has_stops),
-            (Page::Overview | Page::WebPages, Step::Previous)
-            | (Page::AllChanges | Page::SinceComments(_), _) => None,
-        }
-    }
 }
 
 impl LoadedReview {
@@ -140,11 +117,26 @@ impl LoadedReview {
             self.stop_at(line, window, cx);
             return;
         }
-        let live = &self.live;
-        let Some(number) = live.group_to_step_to(step) else {
+        let from = match (&self.live.page, step) {
+            (Page::Group(shown), _) => Some(shown.number),
+            (Page::Overview | Page::WebPages, Step::Next) => None,
+            _ => return,
+        };
+        let panel = self.side_panel.read(cx);
+        let Some(to) = panel.group_to_step_to(&self.live.listed, from, step, cx) else {
             return;
         };
-        self.show_group(number, cx);
+        if to.listed != self.live.listed {
+            let event = PanelEvent::GroupSteppedTo(to.group, step);
+            to.listed.update(cx, |_, cx| cx.emit(event));
+            return;
+        }
+        self.show_group(to.group, cx);
+        self.stop_at_end(step, window, cx);
+    }
+
+    /// At the first change of the page, or at the last one when the reader goes back.
+    pub(super) fn stop_at_end(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         let live = &self.live;
         let stops = live
             .shown_diff()

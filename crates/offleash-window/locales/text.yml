@@ -6,9 +6,9 @@ app:
     en: Close this message
 inbox:
   together:
-    en: "All together"
+    en: "Open together"
   together_hint:
-    en: "Review the work in all these repositories in one tab"
+    en: "All repositories of this ticket in one tab"
   version:
     en: "Offleash %{version}"
   tell_about_problem:
@@ -645,6 +645,14 @@ overview:
     en: "%{count} files"
   finished:
     en: Everything is reviewed
+  finished_one:
+    en: "%{name} is reviewed"
+  progress_in:
+    en: "%{reviewed} of %{count} files reviewed in %{name}"
+  comment_in:
+    en: "Comment on all changes in %{name}"
+  tell_agent_of:
+    en: "Tell the agent of %{name}"
   tell_agent:
     en: Tell the agent
   reviewed_everything:
@@ -968,6 +976,10 @@ panel:
 search:
   placeholder:
     en: Search all changes
+  placeholder_in:
+    en: "Search the changes in %{name}"
+  placeholder_all_files_in:
+    en: "Search all files in %{name}"
   in_opened_code:
     en: Search this code
   placeholder_all_files:

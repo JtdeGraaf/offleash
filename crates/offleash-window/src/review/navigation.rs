@@ -17,6 +17,7 @@ use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::scroll_to_top;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::side_panel::PanelEvent;
 
 /// A place in the code to come back to.
 pub(super) struct Spot {
@@ -489,6 +490,11 @@ impl LoadedReview {
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(before) = self.review_before().cloned() {
+            self.others.came_from = None;
+            before.update(cx, |_, cx| cx.emit(PanelEvent::ReturnWanted));
+            return;
+        }
         let Some(current) = self.current_spot(cx) else {
             return;
         };

@@ -117,6 +117,9 @@ impl Render for LoadedReview {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));
         }
+        if let Some(step) = self.others.wants_stop.take() {
+            self.stop_at_end(step, window, cx);
+        }
         if std::mem::take(&mut self.wants_focus_on_code) {
             match self.live.shown_diff() {
                 Some(diff) => diff.focus_handle(cx).focus(window, cx),
@@ -524,12 +527,13 @@ impl LoadedReview {
         let group = live.listed_groups.get(shown.number)?;
         let quiet = cx.theme().muted_foreground;
         let panel = self.side_panel.read(cx);
-        let position = panel.position_of(&live.listed, shown.number, cx);
+        let position = panel.position_of(&live.listed, shown.number);
         let position = position.map(|(number, count)| {
             let text = t!("group.position", number = number, count = count);
             div().flex_none().text_color(quiet).child(text.to_string())
         });
-        let next_group = panel.next_group(&live.listed, Some(shown.number), cx);
+        let repository = panel.name_of(&live.listed);
+        let is_last = panel.is_last_group(&live.listed, shown.number);
         let overview = Button::new("overview")
             .ghost()
             .small()
@@ -548,7 +552,7 @@ impl LoadedReview {
             .icon(IconName::ArrowDown)
             .tooltip(t!("group.next").to_string())
             .accessibility_label(t!("group.next").to_string())
-            .disabled(next_group.is_none())
+            .disabled(is_last)
             .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
         let finish = Button::new("finish-group")
             .primary()
@@ -568,6 +572,7 @@ impl LoadedReview {
                 .border_color(cx.theme().border)
                 .children(position)
                 .child(div().min_w_0().truncate().child(group.title.clone()))
+                .children(repository.map(|name| div().flex_none().child(name)))
                 .child(
                     div()
                         .flex_1()

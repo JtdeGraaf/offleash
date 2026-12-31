@@ -53,7 +53,18 @@ impl SidePanel {
         };
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
         // The rows above it tell the folder already.
-        let folder = if self.file_list.folders { "" } else { folder };
+        let folder = if Self::file_list(cx).folders {
+            ""
+        } else {
+            folder
+        };
+        let colors_type = Self::file_list(cx).color_by == ColorBy::FileType;
+        let (start, ending) = match name.rfind('.') {
+            Some(dot) if colors_type => name.split_at(dot),
+            _ => (name, ""),
+        };
+        let ending_color = color_of(listing.file_type_of(&path), cx.theme());
+        let ending = div().text_color(ending_color).child(ending.to_owned());
         let changed_again =
             (change.state == ReviewState::ChangedSince).then(|| show_changed_again(cx));
         let text = div()
@@ -62,12 +73,14 @@ impl SidePanel {
             .items_center()
             .gap_2()
             .line_height(relative(LINE_HEIGHT))
-            .children(self.show_color(shown, listing, cx))
+            .children(self.show_color(shown, cx))
             .child(
                 div()
+                    .flex()
                     .flex_none()
                     .text_color(name_color)
-                    .child(name.to_owned()),
+                    .child(start.to_owned())
+                    .child(ending),
             )
             .child(
                 div()
@@ -106,21 +119,13 @@ impl SidePanel {
             .into_any_element()
     }
 
-    /// Null when the user wants no colours.
-    fn show_color(
-        &self,
-        shown: &ShownChange,
-        listing: &Listing,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
+    /// What is in front of the name. Null when the user wants nothing there.
+    fn show_color(&self, shown: &ShownChange, cx: &Context<Self>) -> Option<Div> {
         let theme = cx.theme();
-        match self.file_list.color_by {
-            ColorBy::Nothing => None,
+        match Self::file_list(cx).color_by {
+            // The ending of the name has the colour then.
+            ColorBy::Nothing | ColorBy::FileType => None,
             ColorBy::Change => Some(show_status(shown.change.status, theme)),
-            ColorBy::FileType => {
-                let number = listing.file_type_of(&shown.change.path);
-                Some(show_dot(color_of(number, theme)))
-            }
             ColorBy::Repository => Some(show_dot(color_of(shown.review, theme))),
         }
     }
@@ -131,7 +136,7 @@ impl SidePanel {
         review: usize,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        (self.file_list.color_by == ColorBy::Repository)
+        (Self::file_list(cx).color_by == ColorBy::Repository)
             .then(|| show_dot(color_of(review, cx.theme())))
     }
 

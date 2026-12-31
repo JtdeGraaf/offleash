@@ -376,7 +376,12 @@ impl LoadedReview {
         }
     }
 
-    pub(super) fn toggle_group_reviewed(&mut self, number: usize, cx: &mut Context<Self>) {
+    pub(super) fn toggle_group_reviewed(
+        &mut self,
+        number: usize,
+        click: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let live = &self.live;
         let (Some(group), Some(listed)) = (live.groups.get(number), live.listed_groups.get(number))
         else {
@@ -384,7 +389,7 @@ impl LoadedReview {
         };
         let paths = group.paths.clone();
         let is_reviewed = listed.is_reviewed();
-        self.set_reviewed(&paths, !is_reviewed, cx);
+        self.set_reviewed(&paths, !is_reviewed, click, cx);
     }
 
     /// Marks the group on screen and goes to the next one that still needs a look, or else to the overview.
@@ -443,12 +448,17 @@ impl LoadedReview {
         };
         let new: Vec<String> = paths.iter().filter(is_new).cloned().collect();
         if !new.is_empty() {
-            self.set_reviewed(&new, true, cx);
+            self.set_reviewed(&new, true, None, cx);
         }
     }
 
-    /// Goes back to the files that were marked last, without their marks.
+    /// Goes back to the files that were marked last, without their marks. Also when that was in another review of the list.
     pub(super) fn undo_finish(&mut self, cx: &mut Context<Self>) {
+        self.side_panel
+            .update(cx, |panel, cx| panel.undo_marked(cx));
+    }
+
+    pub(super) fn undo_own_finish(&mut self, shows_files: bool, cx: &mut Context<Self>) {
         let Some(earlier) = self.finished.take() else {
             return;
         };
@@ -460,7 +470,7 @@ impl LoadedReview {
             move |store| store.put_back(&earlier),
             cx,
         );
-        if let Some(first) = paths.first() {
+        if let Some(first) = paths.first().filter(|_| shows_files) {
             self.show_file_in_group(first, cx);
         }
     }
