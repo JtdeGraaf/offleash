@@ -50,8 +50,12 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
-    /// How soon a change on GitHub shows.
+    /// How soon a change to a pull request shows.
     pub pull_request_refresh_seconds: u64,
+    /// Of each repository, the last changed ones.
+    pub most_pull_requests: usize,
+    /// Which host an own server is, by the name of the server. The names of the hosts are in `pull_requests`.
+    pub pull_request_hosts: HashMap<String, String>,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.
@@ -135,7 +139,7 @@ pub struct UpdateSettings {
     /// Whether to look for a newer version at all.
     pub check: bool,
     pub every_hours: u64,
-    /// Tells about the latest release, in the way of GitHub.
+    /// Tells about the latest release, as the host of Offleash writes it.
     pub source: String,
 }
 

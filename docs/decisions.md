@@ -3,6 +3,21 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · Offleash lists pull requests, and gets their code after a click
+
+The inbox lists the open pull requests of its repositories, and a review shows the description and what others said. Offleash
+asks a program that is logged in already: `gh` for GitHub and Atlassian's `twg` for Bitbucket Cloud. It never sees a password or token.
+Everything about one host is in one module, and the rest only knows a pull request host. It only reads there; agents
+still post the comments.
+After a click, Offleash itself fetches the code into a worktree without a branch, next to the repository. For that it may run
+three git commands that change something: `fetch`, `worktree add --detach` and `reset --keep`, without any script of the
+repository. Only `pull_requests/setting_up.rs` can, and it never touches a branch or a worktree that someone works in. An
+agent can still set one up from a link.
+This replaces "Offleash has no list of pull requests" and "Bitbucket has no such program" of 2026-12-23. For these three
+commands it also replaces that git only reads.
+**Why:** Jan wants to start a review from one place instead of copying links, and to see the description and the comments with
+the code. Fetching is always the same few steps. An agent would take a minute and cost tokens for it, and has to be open.
+
 ## 2026-12-31 · An agent reads what is filled in on a page, but no secrets
 
 It gets the value of fields and which buttons are disabled. Of a password, a code that was sent to the user and the details of a

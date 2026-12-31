@@ -113,6 +113,9 @@ impl Render for LoadedReview {
             self.notes
                 .update(cx, |notes, cx| notes.edit_by_hand(comment, window, cx));
         }
+        if std::mem::take(&mut self.wants_comment_list) {
+            self.list_comments(window, cx);
+        }
         if std::mem::take(&mut self.wants_focus_on_draft) {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));

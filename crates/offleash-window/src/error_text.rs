@@ -5,7 +5,7 @@ use offleash_core::git::GitError;
 use offleash_core::look::LookError;
 use offleash_core::next_review::NextReviewError;
 use offleash_core::notes::{PatternProblem, SharingError, TryError};
-use offleash_core::pull_requests::PullRequestError;
+use offleash_core::pull_requests::{PullRequestError, ReadingError, SetUpError};
 use offleash_core::rendering::RenderingError;
 use offleash_core::running::RunningError;
 use offleash_core::running::copies::CopyError;
@@ -50,10 +50,60 @@ impl ErrorText for LookError {
 impl ErrorText for PullRequestError {
     fn text(&self) -> String {
         match self {
-            Self::NotStarted(reason) => t!("error.github_not_started", reason = reason),
-            Self::Failed(reason) => t!("error.github_failed", reason = reason),
-            Self::NoAnswer(seconds) => t!("error.github_no_answer", seconds = seconds),
-            Self::NotUnderstood(reason) => t!("error.github_not_understood", reason = reason),
+            Self::NoProgram(program) => t!("error.host_no_program", program = program),
+            Self::NotLoggedIn { program, log_in } => {
+                t!(
+                    "error.host_not_logged_in",
+                    program = program,
+                    log_in = log_in
+                )
+            }
+            Self::NotStarted(program, reason) => {
+                t!("error.host_not_started", program = program, reason = reason)
+            }
+            Self::Failed(program, reason) => {
+                t!("error.host_failed", program = program, reason = reason)
+            }
+            Self::NoAnswer(program, seconds) => {
+                t!("error.host_no_answer", program = program, seconds = seconds)
+            }
+            Self::NotUnderstood(program, reason) => {
+                t!(
+                    "error.host_not_understood",
+                    program = program,
+                    reason = reason
+                )
+            }
+            Self::UnknownHost(name) => t!("error.host_unknown", name = name),
+        }
+        .to_string()
+    }
+}
+
+impl ErrorText for ReadingError {
+    fn text(&self) -> String {
+        match self {
+            Self::Host(error) => error.text(),
+            Self::Database(error) => error.text(),
+            Self::Comments(error) => error.text(),
+        }
+    }
+}
+
+impl ErrorText for SetUpError {
+    fn text(&self) -> String {
+        match self {
+            Self::Git(error) => return error.text(),
+            Self::Host(error) => return error.text(),
+            Self::Database(error) => return error.text(),
+            Self::Comments(error) => return error.text(),
+            Self::NoHost => t!("pull_requests.no_host"),
+            Self::InCopy(branch) => t!("error.branch_in_copy", branch = branch),
+            Self::OddName(name) => t!("error.odd_branch_name", name = name),
+            Self::FolderTaken(folder) => t!("error.folder_taken", folder = folder.display()),
+            Self::NotCommitted(folder) => {
+                t!("error.pull_request_has_edits", folder = folder.display())
+            }
         }
         .to_string()
     }

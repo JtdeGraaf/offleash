@@ -21,7 +21,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | --- | --- |
 | Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
 | The core has no window library, and the window uses no other library than the ones listed | `tests/architecture.rs` |
-| Every git command only reads | A list in `git.rs`, checked in every test that runs git |
+| Every git command only reads, except the three that get the code of a pull request | Two lists in `git.rs`, checked in every test that runs git, and `tests/architecture.rs` |
+| Only the module of a pull request host knows its name | `tests/architecture.rs` |
 | Only `database.rs` opens the database, and only `program.rs` and `platform/` start programs | `tests/architecture.rs` |
 | Only `platform.rs` knows whether it runs on Windows or Linux | `tests/architecture.rs` |
 | The window reads no files, and has no colours in code | `tests/architecture.rs` |
@@ -292,7 +293,16 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `shell/together.rs` puts reviews in one tab, for a ticket with work in more than one repository. They stay separate reviews, each
   with its own comments, marks, base and session. The ones with the same number in `Tabs` are together, whatever their title. The shell keeps
   the list they share by that number, and each review keeps one of its own for when it is alone again.
-- `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
+- `pull_requests.rs` has what a pull request is, and the trait `PullRequestHost`: list them, read one and read what was said.
+  Each host is a module (`github.rs`, `bitbucket.rs`) and a line in `HOSTS`. It asks a program that is logged in
+  already. Never handle a token here. What a host can't tell is in the types, such as `CommentCount::All`, so the window never
+  asks which host it is. `find_host` picks it by the server of the remote, or by `pullRequestHosts` in the settings.
+- `pull_requests/setting_up.rs` gets the code after a click, with `set_up_with_git`. Hooks are off there, and names from the host
+  have to be names of a branch. A worktree that someone works in is an error, never something to clean up.
+- `pull_requests/reading.rs` reads the one of an open review, and saves what others said through `discussions.rs`. In the window,
+  `pull_requests/list.rs` is the list in the inbox, and `pull_requests/in_review.rs` is on the start page. Both only ask
+  the host while they are on screen. What is on the pull request has the color and frame of `comments/discussions.rs` everywhere,
+  so nobody takes it for a comment of the user. Text of others is only shown: pictures are never loaded, and only `https` links open.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
 - `needs_user` on a comment is what the agent says about its own answer. Offleash never guesses it from the text.
@@ -301,8 +311,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   such a review through `open_review`; only the window can end it. The comments come with other instructions,
   `pull-request-comments.md`. The skill in `skills/offleash-pr` sets up the worktree and posts. Offleash itself posts
   nothing.
-- `discussions.rs` has what others said on the pull request before. An AI tool puts it in a file, and
-  `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
+- `discussions.rs` has what others said on the pull request before. `pull_requests/reading.rs` keeps it up to date. For
+  another host, an AI tool puts it in a file and `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
   become work for an agent. In the window, `comments/discussions.rs` finds its lines, and `review/marks.rs` draws the marks
   beside the code. A line has room for one mark, so a discussion goes before moved code.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind

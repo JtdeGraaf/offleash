@@ -195,6 +195,14 @@ pub(crate) fn find_checked_out(
     })
 }
 
+/// The folder with the repository itself, and not one of the worktrees that were added to it.
+pub(crate) fn find_main_folder(folder: &Path) -> Result<PathBuf, GitError> {
+    // Git lists the main one first.
+    let main = list_worktrees(folder)?.into_iter().next();
+    let main = main.ok_or_else(|| GitError::NotAWorktree(folder.to_owned()))?;
+    Ok(main.path)
+}
+
 /// Only reads the details of the one it finds. There can be a hundred others.
 fn find_listed(
     folder: &Path,

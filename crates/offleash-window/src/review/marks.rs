@@ -7,9 +7,9 @@ use gpui_kit::assets;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffGutterMarker, DiffLinePosition};
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{App, Entity, SharedString};
+use gpui_kit::{App, Entity, SharedString, Styled as _};
 
-use crate::comments::Comments;
+use crate::comments::{Comments, color_of_pull_request};
 
 pub(super) struct Mark {
     pub(super) position: DiffLinePosition,
@@ -26,12 +26,13 @@ pub(super) fn mark_discussions(
     cx: &App,
 ) -> Vec<Mark> {
     let discussed = comments.read(cx).mark_discussions(place_on_page);
+    let color = color_of_pull_request(cx);
     let marks = discussed.into_iter().map(|mark| {
         let comments = comments.clone();
         Mark {
             position: mark.position,
             text: mark.text,
-            icon: assets::IconName::MessageSquareText.into(),
+            icon: Icon::from(assets::IconName::MessageSquareText).text_color(color),
             open: Rc::new(move |cx| {
                 comments.update(cx, |comments, cx| {
                     comments.toggle_discussions(&mark.links, cx);

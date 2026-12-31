@@ -70,7 +70,7 @@ A pull request from Bitbucket Cloud or GitHub opens in the same review view, wit
 - **From the inbox or by link:** pick one from the list, or paste its address.
 - **No checkout:** the app fetches the branch into the existing clone, so your worktrees stay as they are.
 - **Existing comments** from the pull request are shown on their lines.
-- **Access to GitHub** goes through the GitHub CLI, which keeps the login. For Bitbucket this is still open.
+- **Access to GitHub** goes through the GitHub CLI, which keeps the login. Bitbucket goes through Atlassian's `twg`.
 
 **Out of scope for now:** posting comments to a pull request and approving it. The app only reads pull requests.
 

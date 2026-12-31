@@ -27,11 +27,12 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::inbox::{Inbox, TicketOpened, WorktreeOpened};
+use crate::inbox::{Inbox, PullRequestOpened, TicketOpened, WorktreeOpened};
 use crate::jump::Step;
 use crate::notes::{ListLeft, NoteList};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
+use crate::pull_requests::PullRequestReady;
 use crate::review::{
     ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, ScreenWanted, WorktreeMoved,
 };
@@ -103,7 +104,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let inbox = cx.new(|_| Inbox::new(data_folder.clone()));
+        let inbox = cx.new(|cx| Inbox::new(data_folder.clone(), cx));
         cx.subscribe(&inbox, |shell, _, event: &WorktreeOpened, cx| {
             let worktree = &event.0;
             let from = OpenedFrom::from(worktree);
@@ -120,6 +121,16 @@ impl Shell {
         cx.subscribe(&inbox, |shell, _, opened: &TicketOpened, cx| {
             let title = title_together(&opened.0).into();
             shell.open_together(title, &opened.0, cx);
+        })
+        .detach();
+        cx.subscribe(&inbox, |shell, _, opened: &PullRequestOpened, cx| {
+            let PullRequestReady { worktree, base } = &opened.0;
+            let request = WindowRequest {
+                base: base.clone(),
+                ..WindowRequest::default()
+            };
+            let opened = Opened::asked(worktree, request);
+            shell.open_asked(worktree, opened, base.is_some(), false, cx);
         })
         .detach();
 
@@ -522,7 +533,7 @@ impl Shell {
         self.notes = None;
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {
-            Some(_) => inbox.pause(),
+            Some(_) => inbox.pause(cx),
             None => inbox.keep_reading(cx),
         });
         for (index, open) in self.tabs.reviews().iter().enumerate() {

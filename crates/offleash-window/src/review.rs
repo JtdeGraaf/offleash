@@ -36,6 +36,7 @@ use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
 use offleash_core::open_tabs::{SavedTab, SavedTogether};
+use offleash_core::pull_requests::Code;
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::Settings;
 use offleash_core::version::Version;
@@ -45,6 +46,7 @@ use crate::background::run_in_background;
 use crate::comments::Comments;
 use crate::error_text::ErrorText as _;
 use crate::inbox::worktree_name;
+use crate::pull_requests::PullRequestInReview;
 use crate::review::comparing::Pickers;
 use crate::review::links::Links;
 use crate::review::live::{Opening, ReviewError, read_first};
@@ -69,6 +71,7 @@ pub struct Review {
     next_in_stack: Option<String>,
     choosing: Option<Task<()>>,
     links: Links,
+    pull_request: Entity<PullRequestInReview>,
     notice: Option<SharedString>,
     is_on_screen: bool,
     /// The comment to go to when the changes are read.
@@ -228,9 +231,17 @@ impl Review {
             let read = run_in_background(cx, move || read_first(read_from, &comparison)).await;
             let _ = review.update(cx, |review, cx| review.start(read, cx));
         });
-        let (folder, branch) = (opened.folder.clone(), opened.branch.clone());
+        let folder = opened.folder.clone();
+        let code = Code {
+            folder: folder.clone(),
+            branch: opened.branch.clone(),
+        };
+        let folder_of_data = data_folder.clone();
+        let pull_request = cx.new(|_| PullRequestInReview::new(folder_of_data, code));
+        cx.observe(&pull_request, |_, _, cx| cx.notify()).detach();
         let review = Self {
-            links: Links::keep_reading(&data_folder, folder, branch, cx),
+            links: Links::keep_reading(&data_folder, folder, cx),
+            pull_request,
             data_folder,
             about: opened,
             content: Content::Loading,
@@ -266,7 +277,12 @@ impl Review {
             }
         };
         let focus = self.focus.clone();
-        let loaded = cx.new(|cx| LoadedReview::new(read, files, events, focus, cx));
+        let pull_request = self.pull_request.clone();
+        let loaded = cx.new(|cx| {
+            let loaded = LoadedReview::new(read, files, events, focus, pull_request, cx);
+            loaded.connect_pull_request(cx);
+            loaded
+        });
         // The bar shows what is possible now, and the tab how many answers there are.
         cx.observe(&loaded, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&loaded, |review, _, event, cx| match event {
@@ -381,6 +397,11 @@ impl Review {
     }
 
     #[cfg(test)]
+    pub fn pull_request(&self) -> &Entity<PullRequestInReview> {
+        &self.pull_request
+    }
+
+    #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         matches!(self.content, Content::Failed(_))
     }
@@ -470,6 +491,8 @@ impl Review {
     pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
         self.is_on_screen = is_on_screen;
         self.wants_focus = is_on_screen;
+        self.pull_request
+            .update(cx, |shown, cx| shown.set_on_screen(is_on_screen, cx));
         if let Some(loaded) = self.loaded() {
             loaded.update(cx, |loaded, cx| loaded.set_on_screen(is_on_screen, cx));
         }

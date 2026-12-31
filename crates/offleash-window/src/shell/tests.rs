@@ -26,6 +26,10 @@ use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
 use offleash_core::page_requests::{
     PageRequest, PageRequests, Versions, WantedPages, WantedPicture,
 };
+use offleash_core::pull_requests::{
+    Check, ChecksState, CommentCount, Group, ListedPullRequest, PullRequest, PullRequestError,
+    ReviewedPullRequest, Stage,
+};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::settings::{ColorBy, FileListSettings};
@@ -40,6 +44,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::pull_requests::PullRequestList;
 use crate::side_panel::{ListedReview, PanelEvent, SidePanel};
 use repository::{commit, run_git, worktree_with_one_commit};
 
@@ -1439,6 +1444,114 @@ fn what_is_on_the_pull_request_opens_beside_its_line_and_in_the_list(cx: &mut Te
     });
     assert_eq!(is_whole_open, [true, true]);
     assert_eq!(program.count_held(&worktree), None);
+}
+
+#[gpui_kit::test]
+fn a_click_on_my_own_pull_request_opens_where_its_branch_is(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let address = "https://github.com/kim/shop.git";
+    run_git(worktree.path(), &["remote", "add", "origin", address]);
+    let mut program = Program::start(cx);
+    let mine = PullRequest {
+        is_mine: true,
+        branch: "first".to_owned(),
+        ..pull_request(1)
+    };
+    let not_there = PullRequest {
+        fetched_as: None,
+        ..pull_request(2)
+    };
+    let listed = |pull_request: &PullRequest, group: Group| ListedPullRequest {
+        pull_request: pull_request.clone(),
+        group,
+    };
+    let open = vec![
+        listed(&not_there, Group::NeedsMyReview),
+        listed(&mine, Group::Mine),
+        listed(&pull_request(3), Group::Other),
+    ];
+    program.show_pull_requests(&worktree, open);
+    let row = |number: u64| SharedString::from(format!("review {}", pull_request(number).link));
+    assert!(program.has(row(1)) && program.has(row(2)) && !program.has(row(3)));
+    program.click("other-pull-requests");
+    assert!(program.has(row(3)));
+
+    program.click(row(2));
+    let has_notice = |program: &mut Program| {
+        let list = program.pull_requests();
+        program.cx.update(|_, cx| list.read(cx).notice().is_some())
+    };
+    program.wait_until("the reason", has_notice);
+    assert_eq!(program.shown_tab(), None);
+
+    program.click(row(1));
+    program.wait_until("the review", |program| program.shown_tab().is_some());
+    program.wait_until("its files", |program| {
+        program.on_screen(|review, cx| review.comments(cx).is_some())
+    });
+}
+
+#[gpui_kit::test]
+fn a_host_without_its_program_is_only_told_about_in_the_list(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.show_pull_requests(&worktree, Vec::new());
+    let list = program.pull_requests();
+    let problems = |program: &mut Program, error: PullRequestError| {
+        program.cx.update(|_, cx| {
+            list.update(cx, |list, cx| list.show_problem(error, cx));
+            let list = list.read(cx);
+            (list.problems(false).len(), list.problems(true).len())
+        })
+    };
+
+    assert_eq!(
+        problems(&mut program, PullRequestError::NoProgram("a program")),
+        (0, 1)
+    );
+    let not_logged_in = PullRequestError::NotLoggedIn {
+        program: "a program",
+        log_in: "log in",
+    };
+    assert_eq!(problems(&mut program, not_logged_in), (1, 1));
+}
+
+#[gpui_kit::test]
+fn the_start_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.save_discussions(&worktree);
+    program.open(&worktree);
+    assert!(!program.has("catch-up"));
+
+    let review = program.shown_review();
+    let read = ReviewedPullRequest {
+        pull_request: pull_request(7),
+        description: "One\n\n".repeat(20),
+        failed_checks: vec![Check {
+            name: "Build".to_owned(),
+            state: ChecksState::Failed,
+            link: Some("https://example.com/build".to_owned()),
+        }],
+        has_newer_commits: true,
+        can_catch_up: true,
+        new_messages: 2,
+    };
+    program.cx.update(|_, cx| {
+        let shown = review.read(cx).pull_request().clone();
+        shown.update(cx, |shown, cx| shown.show_read(read, cx));
+    });
+
+    program.wait_for("the pull request", |window, _| {
+        window.try_find("catch-up").is_some()
+    });
+    assert!(program.has("pull-request") && program.has("whole-description"));
+    assert!(program.has(("failed-check", 0usize)));
+    program.click("new-comments");
+    program.wait_for("the comments", |window, _| {
+        window.try_find(("discussion place", 0usize)).is_some()
+    });
+    assert!(!program.has("new-comments"));
 }
 
 #[gpui_kit::test]
@@ -3220,6 +3333,30 @@ impl<'a> Program<'a> {
         })
     }
 
+    fn pull_requests(&mut self) -> Entity<PullRequestList> {
+        let shell = self.shell.clone();
+        self.cx
+            .update(|_, cx| shell.read(cx).inbox.read(cx).pull_requests().clone())
+    }
+
+    /// In the inbox, as if a host answered them for the repository of the worktree.
+    fn show_pull_requests(&mut self, worktree: &TempDir, open: Vec<ListedPullRequest>) {
+        let list = self.pull_requests();
+        let inbox = self.cx.update(|_, cx| self.shell.read(cx).inbox.clone());
+        self.cx.update(|_, cx| {
+            list.update(cx, |list, cx| list.show_read(worktree.path(), open, cx));
+            inbox.update(cx, |inbox, cx| inbox.choose_pull_requests(cx));
+        });
+    }
+
+    fn has(&mut self, id: impl Into<ElementId>) -> bool {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+    }
+
     fn on_screen<Answer>(&mut self, read: impl FnOnce(&Review, &App) -> Answer) -> Answer {
         self.cx.update(|_, cx| {
             let tabs = &self.shell.read(cx).tabs;
@@ -3341,6 +3478,30 @@ fn data_with_tabs(open: &[(&TempDir, &str)], shown: usize) -> TempDir {
 }
 
 /// With one changed line, compared with `main`.
+/// Of someone else, into `main`.
+fn pull_request(number: u64) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("Change {number}"),
+        link: format!("https://example.com/pull/{number}"),
+        author: "Sam".to_owned(),
+        is_mine: false,
+        stage: Stage::Open,
+        branch: format!("change-{number}"),
+        is_from_copy: false,
+        target: "main".to_owned(),
+        head_commit: String::new(),
+        fetched_as: Some(format!("refs/pull/{number}/head")),
+        checks: ChecksState::Passed,
+        is_approved: false,
+        approved_by: vec!["Kim".to_owned()],
+        changes_wanted_by: Vec::new(),
+        comments: CommentCount::Open(2),
+        updated_at: SystemTime::UNIX_EPOCH,
+        read_at: SystemTime::UNIX_EPOCH,
+    }
+}
+
 fn worktree_on_branch(name: &str) -> TempDir {
     let worktree = worktree_with_one_commit();
     switch_to_new_branch(&worktree, name);

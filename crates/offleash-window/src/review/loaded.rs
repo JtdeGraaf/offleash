@@ -36,6 +36,7 @@ use crate::jump::jump_to_line;
 use crate::notes::{NotesEvent, ReviewNotes};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
+use crate::pull_requests::{NewCommentsWanted, PullRequestInReview};
 use crate::rendering::{Enlarged, RenderedFiles, Tried};
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
@@ -92,6 +93,7 @@ pub struct LoadedReview {
     pub(super) rendered: Entity<RenderedFiles>,
     pub(super) pages: Entity<WebPages>,
     pub(super) notes: Entity<ReviewNotes>,
+    pub(super) pull_request: Entity<PullRequestInReview>,
     /// The picture that covers the page.
     pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
@@ -114,6 +116,8 @@ pub struct LoadedReview {
     /// The comment to write a note for. Its form needs the window.
     pub(super) wants_note_form: Option<i64>,
     pub(super) wants_focus_on_draft: bool,
+    /// Its tab needs the window.
+    pub(super) wants_comment_list: bool,
     /// What a chosen comment is about.
     pub(super) wants_web_page: Option<PagePlace>,
     /// What was known about the files the reader marked as reviewed last, to undo it.
@@ -158,6 +162,7 @@ impl LoadedReview {
         files: HashMap<String, DiffFile>,
         events: Receiver<WatchEvent>,
         focus: FocusHandle,
+        pull_request: Entity<PullRequestInReview>,
         cx: &mut Context<Self>,
     ) -> Self {
         let ReadReview {
@@ -180,18 +185,13 @@ impl LoadedReview {
         Self::listen_to(&diff, cx);
         let (listed, side_panel) = Self::list_review(source, read.settings.file_list, cx);
 
-        let (mut notice, mut updates) = (None, Vec::new());
         // A branch in git stays as it is.
-        if let Some(watch) = watch {
+        let (notice, updates) = watch.map_or_else(Default::default, |watch| {
             let from_agent = find_work_of_agent(&read, arrangements, summaries);
-            updates.push(Self::follow_agent(from_agent, refresh_time, cx));
-            match watch {
-                Ok(watch) => updates.push(Self::follow_edits(source.clone(), watch, events, cx)),
-                Err(reason) => {
-                    notice = Some(t!("review.not_watched", reason = reason).to_string().into());
-                }
-            }
-        }
+            let agent = Self::follow_agent(from_agent, refresh_time, cx);
+            let (notice, edits) = Self::follow_worktree(source.clone(), watch, events, cx);
+            (notice, iter::once(agent).chain(edits).collect())
+        });
 
         let mut live = LiveChanges::new(read, files, diff, listed);
         live.show_first(cx);
@@ -217,6 +217,7 @@ impl LoadedReview {
             rendered,
             pages,
             notes,
+            pull_request,
             large: None,
             is_following: false,
             notice,
@@ -230,6 +231,7 @@ impl LoadedReview {
             wants_focus_on_code: false,
             wants_note_form: None,
             wants_focus_on_draft: false,
+            wants_comment_list: false,
             wants_web_page: None,
             finished: None,
             wants_comment: None,
@@ -312,6 +314,16 @@ impl LoadedReview {
         })
         .detach();
         pages
+    }
+
+    pub fn connect_pull_request(&self, cx: &mut Context<Self>) {
+        let shown = &self.pull_request;
+        cx.observe(shown, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(shown, |review, _, _: &NewCommentsWanted, cx| {
+            review.wants_comment_list = true;
+            cx.notify();
+        })
+        .detach();
     }
 
     fn connect_notes(
@@ -509,6 +521,22 @@ impl LoadedReview {
             _ => {}
         })
         .detach();
+    }
+
+    /// Gives a notice when edits don't show by themselves.
+    fn follow_worktree(
+        source: Source,
+        watch: Result<WorktreeWatch, String>,
+        events: Receiver<WatchEvent>,
+        cx: &mut Context<Self>,
+    ) -> (Option<SharedString>, Option<Task<()>>) {
+        match watch {
+            Ok(watch) => (None, Some(Self::follow_edits(source, watch, events, cx))),
+            Err(reason) => {
+                let notice = t!("review.not_watched", reason = reason).to_string();
+                (Some(notice.into()), None)
+            }
+        }
     }
 
     /// Reads what every edit changed, for as long as the review is open.
@@ -843,5 +871,6 @@ fn find_comments(read: &ReadChanges, store: CommentStore, discussions: Discussio
             branch: source.branch.clone(),
         },
         known_version: None,
+        reads: 0,
     }
 }
