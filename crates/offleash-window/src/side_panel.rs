@@ -1,12 +1,14 @@
 mod changed_files;
 mod comments;
 mod listed;
+mod row_look;
 mod rows;
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::assets;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
@@ -14,10 +16,10 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Global, Hsla, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
-    div, relative, rems, transparent_black, uniform_list,
+    div, rems, uniform_list,
 };
 use offleash_core::comments::{Comment, CommentCounts};
 use offleash_core::files::TreeRow;
@@ -27,22 +29,22 @@ use rust_i18n::t;
 
 use crate::jump::Step;
 use crate::reviewed_mark::show_reviewed_mark;
-use crate::side_panel::changed_files::{
-    COLOR_BEHIND_SHOWN_ROW, ChangeList, ShownChange, show_colored,
-};
+use crate::side_panel::changed_files::{ChangeList, ShownChange};
 use crate::side_panel::comments::{show_comment, show_discussion};
+use crate::side_panel::row_look::{
+    show_arrow, show_column, show_depth, show_heading, show_name_on_color, show_row,
+    show_row_button,
+};
 use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};
 
 pub use crate::side_panel::listed::{
     ListedChange, ListedGroup, ListedPage, ListedReview, PanelEvent,
 };
 
-const INDENT_REMS: f32 = 0.75;
+/// So the names after 1 and 2 start at the same place.
+const NUMBER_REMS: f32 = 0.5;
 /// For text in a button, whose own line height cuts off letters such as g.
 pub const LINE_HEIGHT: f32 = 1.4;
-/// How much lower the text of a row is than the middle, so what is beside it is too.
-const DROP_REMS: f32 = 0.125;
-
 /// The list beside a review. Reviews that are together, such as the backend and the frontend of one ticket, share one.
 pub struct SidePanel {
     reviews: Vec<InList>,
@@ -481,30 +483,39 @@ impl SidePanel {
         listing: &Listing,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let page_row = |review: usize, page, id, text: String, event| {
+        let page_row = |review: usize, page, text: String, event: fn() -> PanelEvent| {
             let now = &listing.reviews[review];
             let is_shown = now.is_on_screen && now.page == page;
             let name = listing
                 .has_more_reviews()
                 .then(|| self.show_name(review, cx));
-            let row = show_page_row(id, text, name, &self.reviews[review].listed, event);
-            let color = self.color_of_repository(review, cx);
-            let row = show_marked(is_shown, color, cx).child(row);
-            let row = row.into_any_element();
+            let (id, icon) = match page {
+                ListedPage::WebPages => ("pages-row", assets::IconName::Globe),
+                _ => ("overview-row", assets::IconName::LayoutList),
+            };
+            let icon = Icon::new(icon)
+                .small()
+                .text_color(cx.theme().muted_foreground);
+            let shown = div().gap_2().child(text.clone()).children(name);
+            let button = show_row_button(id, shown, cx)
+                .accessibility_label(text)
+                .on_click(tell(&self.reviews[review].listed, event));
+            let row = show_row(is_shown, self.color_of_repository(review, cx), cx)
+                .child(show_column(Some(icon)))
+                .child(button)
+                .into_any_element();
             self.in_review(review, row)
         };
         match row {
             GroupRow::Overview(review) => {
                 let text = t!("panel.overview").to_string();
                 let event = || PanelEvent::OverviewChosen;
-                let page = ListedPage::Overview;
-                Some(page_row(*review, page, "overview-row", text, event))
+                Some(page_row(*review, ListedPage::Overview, text, event))
             }
             GroupRow::WebPages(review) => {
                 let text = t!("panel.pages").to_string();
                 let event = || PanelEvent::PagesChosen;
-                let page = ListedPage::WebPages;
-                Some(page_row(*review, page, "pages-row", text, event))
+                Some(page_row(*review, ListedPage::WebPages, text, event))
             }
             GroupRow::Group(group) => self.show_group(*group, listing, cx),
             GroupRow::Part(place) => {
@@ -532,25 +543,12 @@ impl SidePanel {
         let review = place.review;
         let group = place.group;
         let name = listing.reviews[review].name.clone();
-        let text = div()
-            .flex()
-            .w_full()
-            .items_center()
-            .gap_2()
-            .line_height(relative(LINE_HEIGHT))
-            .child(name.clone());
-        let row = Button::new(("part", group))
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+        let row = show_row_button(("part", group), div().child(name.clone()), cx)
             .accessibility_label(name)
-            .child(text)
             .on_click(tell(&self.reviews[review].listed, move || {
                 PanelEvent::GroupChosen(group)
             }));
-        show_marked(is_shown, self.color_of_repository(review, cx), cx)
+        show_row(is_shown, self.color_of_repository(review, cx), cx)
             .children(show_depth(1, cx))
             .child(row)
             .into_any_element()
@@ -583,7 +581,7 @@ impl SidePanel {
                 // The row has the colour already when it is of one repository.
                 let color = color.filter(|_| places.len() > 1);
                 let name = self.show_name(place.review, cx);
-                show_colored(color).w_auto().flex_none().px_1().child(name)
+                show_name_on_color(color, name, cx.theme())
             }))
         } else {
             // Names such as `bar` or `loaded` say little without it.
@@ -594,14 +592,11 @@ impl SidePanel {
         let files = places.iter().filter_map(|place| listing.group_at(*place));
         let files: usize = files.map(|part| part.files.len()).sum();
         let text = div()
-            .flex()
-            .w_full()
             .gap_2()
-            .line_height(relative(LINE_HEIGHT))
             .children(
                 listing
                     .number_of(number)
-                    .map(|number| small(number.to_string())),
+                    .map(|number| small(number.to_string()).min_w(rems(NUMBER_REMS))),
             )
             .child(
                 div()
@@ -618,15 +613,9 @@ impl SidePanel {
             }));
         let first = self.as_target(listing.first_to_read(number)?);
         let group_number = first.group;
-        let row = Button::new(("group", number))
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+        let row = show_row_button(("group", number), text, cx)
             .accessibility_label(group.title.clone())
             .tooltip(group.title.clone())
-            .child(text)
             .on_click(tell(&first.listed, move || {
                 PanelEvent::GroupChosen(group_number)
             }));
@@ -638,10 +627,9 @@ impl SidePanel {
             [only] => self.color_of_repository(only.review, cx),
             _ => None,
         };
-        let row = show_marked(is_shown, color, cx)
-            .items_center()
-            .pl_1()
-            .child(self.show_mark_of_group(number, listing, cx))
+        let mark = self.show_mark_of_group(number, listing, cx);
+        let row = show_row(is_shown, color, cx)
+            .child(show_column(Some(mark)))
             .child(row);
         Some(row.into_any_element())
     }
@@ -655,16 +643,15 @@ impl SidePanel {
             part.is_some_and(|part| part.is_reviewed() == is_reviewed)
         });
         let to_toggle: Vec<GroupInList> = to_toggle.map(|place| self.as_target(place)).collect();
-        show_reviewed_mark(("group reviewed", number), is_reviewed, cx)
-            .relative()
-            .top(rems(DROP_REMS))
-            .on_click(cx.listener(move |panel, _, _, cx| {
+        show_reviewed_mark(("group reviewed", number), is_reviewed, cx).on_click(cx.listener(
+            move |panel, _, _, cx| {
                 panel.clicks += 1;
                 for GroupInList { listed, group } in &to_toggle {
                     let event = PanelEvent::GroupReviewToggled(*group, panel.clicks);
                     listed.update(cx, |_, cx| cx.emit(event));
                 }
-            }))
+            },
+        ))
     }
 
     fn show_name(&self, review: usize, cx: &Context<Self>) -> Div {
@@ -677,10 +664,7 @@ impl SidePanel {
     /// The name of a repository above what is in it.
     fn show_repository(&self, review: usize, cx: &Context<Self>) -> AnyElement {
         let name = self.show_name(review, cx);
-        show_colored(self.color_of_repository(review, cx))
-            .px_2()
-            .child(name)
-            .into_any_element()
+        show_heading(name, self.color_of_repository(review, cx), cx).into_any_element()
     }
 
     fn show_comment_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
@@ -705,7 +689,7 @@ impl SidePanel {
             .flex_col()
             .gap_2()
             .size_full()
-            .p_1()
+            .px_2()
             .overflow_y_scroll()
             .children(shown)
             .into_any_element()
@@ -743,7 +727,9 @@ impl SidePanel {
     ) -> AnyElement {
         match row {
             ChangeRow::Repository(review) => self.show_repository(*review, cx),
-            ChangeRow::GeneratedHeading => show_quiet_text(t!("panel.generated").to_string(), cx),
+            ChangeRow::GeneratedHeading => {
+                show_heading(t!("panel.generated").to_string(), None, cx).into_any_element()
+            }
             ChangeRow::Folder(folder) => {
                 self.in_review(folder.review, self.show_folder(folder, cx))
             }
@@ -813,23 +799,15 @@ impl SidePanel {
             cx.theme().foreground
         };
         let text = div()
-            .flex()
-            .w_full()
-            .items_center()
             .gap_1()
             .text_color(color)
-            .child(show_arrow(row.is_open))
-            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
+            .child(show_arrow(row.is_open, cx))
+            .child(div().min_w_0().truncate().child(row.name.clone()));
         let is_folder = row.is_open.is_some();
         let chosen_path = path.clone();
-        let button = Button::new(path.clone())
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+        let button = show_row_button(path.clone(), text, cx)
+            .pl_0()
             .accessibility_label(path)
-            .child(text)
             .on_click(cx.listener(move |panel, _, _, cx| {
                 if is_folder {
                     panel.toggle_folder(review, &chosen_path, cx);
@@ -840,7 +818,7 @@ impl SidePanel {
                     .listed
                     .update(cx, |_, cx| cx.emit(event));
             }));
-        show_colored(self.color_of_repository(review, cx))
+        show_row(false, self.color_of_repository(review, cx), cx)
             .children(show_depth(row.depth, cx))
             .child(button)
             .into_any_element()
@@ -968,7 +946,7 @@ impl Render for SidePanel {
                     .child(div().flex_1().min_w_0().child(search))
                     .children(options),
             )
-            .child(div().flex_1().min_h_0().px_1().pb_1().child(list))
+            .child(div().flex_1().min_h_0().pb_2().child(list))
     }
 }
 
@@ -1026,53 +1004,6 @@ fn toggle(folders: &mut HashSet<String>, path: &str) {
     }
 }
 
-/// Of a page that is no group. `repository` is null when there is only one.
-fn show_page_row(
-    id: &'static str,
-    text: String,
-    repository: Option<Div>,
-    listed: &Entity<ListedReview>,
-    event: fn() -> PanelEvent,
-) -> Button {
-    let shown = div().flex().w_full().gap_2().child(text.clone());
-    Button::new(id)
-        .ghost()
-        .small()
-        .w_full()
-        .accessibility_label(text)
-        .child(shown.children(repository))
-        .on_click(tell(listed, event))
-}
-
-/// An arrow for a folder, or the room of one for a file.
-fn show_arrow(is_open: Option<bool>) -> Div {
-    let arrow = is_open.map(|is_open| {
-        let name = if is_open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
-        Icon::new(name).xsmall()
-    });
-    div()
-        .relative()
-        .top(rems(DROP_REMS))
-        .w_4()
-        .flex_none()
-        .children(arrow)
-}
-
-/// A row that stands out when its page is on screen. `color` is null when the colours don't tell anything about it.
-fn show_marked(is_shown: bool, color: Option<Hsla>, cx: &Context<SidePanel>) -> Div {
-    let theme = cx.theme();
-    let row = show_colored(color).border_l_2();
-    if !is_shown {
-        return row.border_color(transparent_black());
-    }
-    let background = color.map_or(theme.accent, |color| color.opacity(COLOR_BEHIND_SHOWN_ROW));
-    row.border_color(theme.list_active_border).bg(background)
-}
-
 fn last_folder_of(path: &str) -> SharedString {
     path.rsplit('/').next().unwrap_or(path).to_owned().into()
 }
@@ -1097,20 +1028,6 @@ pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> Option<Div> {
         .child(count(theme.success, format!("+{added}")))
         .child(count(theme.danger, format!("−{removed}")));
     Some(counts)
-}
-
-/// One vertical line for each level above a row, so rows of the same level are easy to tell apart.
-fn show_depth(depth: usize, cx: &Context<SidePanel>) -> impl Iterator<Item = Div> + use<> {
-    let color = cx.theme().input;
-    (0..depth).map(move |_| {
-        div()
-            .flex_none()
-            .w(rems(INDENT_REMS))
-            .self_stretch()
-            .ml(rems(INDENT_REMS / 2.))
-            .border_l_1()
-            .border_color(color)
-    })
 }
 
 fn show_nothing_found(cx: &Context<SidePanel>) -> AnyElement {

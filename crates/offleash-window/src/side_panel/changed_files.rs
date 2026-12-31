@@ -1,27 +1,23 @@
 //! The rows for changed files and their folders, with what the colour in front of a file tells.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::DiffFileStatus;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
-    div, relative, rems,
+    div, rems,
 };
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::ColorBy;
 
 use crate::reviewed_mark::show_reviewed_mark;
 use crate::side_panel::listed::{ListedChange, PanelEvent};
-use crate::side_panel::rows::{ListedFolder, Listing};
-use crate::side_panel::{
-    DROP_REMS, LINE_HEIGHT, SidePanel, show_arrow, show_changed_again, show_counts, show_depth,
-    tell,
+use crate::side_panel::row_look::{
+    show_arrow, show_column, show_count_columns, show_depth, show_row, show_row_button,
 };
+use crate::side_panel::rows::{ListedFolder, Listing};
+use crate::side_panel::{SidePanel, show_changed_again, tell};
 
 const LETTER_REMS: f32 = 0.75;
-/// Only a hint. The names have the attention.
-const COLOR_BEHIND_ROW: f32 = 0.09;
-pub(super) const COLOR_BEHIND_SHOWN_ROW: f32 = 0.2;
 /// Of the whole circle of colours.
 const STEP_IN_BETWEEN: f32 = 0.09;
 
@@ -69,15 +65,12 @@ impl SidePanel {
         let letter = (Self::file_list(cx).color_by == ColorBy::Change)
             .then(|| show_status(change.status, cx.theme()));
         let text = div()
-            .flex()
-            .w_full()
-            .items_center()
             .gap_2()
-            .line_height(relative(LINE_HEIGHT))
             .children(letter)
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_color(name_color)
                     .child(name.to_owned()),
             )
@@ -90,16 +83,10 @@ impl SidePanel {
                     .child(folder.to_owned()),
             )
             .children(changed_again)
-            .children(show_counts(change.added, change.removed, cx.theme()));
+            .children(show_count_columns(change.added, change.removed, cx.theme()));
         let chosen_path = path.clone();
-        let row = Button::new(path.clone())
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+        let row = show_row_button(path.clone(), text, cx)
             .accessibility_label(path.clone())
-            .child(text)
             .on_click(tell(listed, move || {
                 let path = chosen_path.clone();
                 match list {
@@ -107,18 +94,13 @@ impl SidePanel {
                     ChangeList::AllChanges => PanelEvent::ChangeChosen(path),
                 }
             }));
-        show_colored(self.color_of_change(shown, listing, cx))
-            .items_center()
-            .pl_1()
+        let mark = show_reviewed_mark(format!("reviewed {path}"), is_reviewed, cx)
+            .on_click(tell(listed, move || {
+                PanelEvent::ReviewToggled(path.clone())
+            }));
+        show_row(false, self.color_of_change(shown, listing, cx), cx)
             .children(show_depth(shown.depth, cx))
-            .child(
-                show_reviewed_mark(format!("reviewed {path}"), is_reviewed, cx)
-                    .relative()
-                    .top(rems(DROP_REMS))
-                    .on_click(tell(listed, move || {
-                        PanelEvent::ReviewToggled(path.clone())
-                    })),
-            )
+            .child(show_column(Some(mark)))
             .child(row)
             .into_any_element()
     }
@@ -145,35 +127,20 @@ impl SidePanel {
     }
 
     pub(super) fn show_folder(&self, folder: &ListedFolder, cx: &Context<Self>) -> AnyElement {
+        let name = div().min_w_0().truncate().child(folder.name.clone());
         let text = div()
-            .flex()
-            .w_full()
-            .items_center()
             .gap_1()
-            .line_height(relative(LINE_HEIGHT))
             .text_color(cx.theme().muted_foreground)
-            .child(show_arrow(Some(folder.is_open)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(folder.name.clone()),
-            );
+            .child(show_arrow(Some(folder.is_open), cx))
+            .child(name);
         let (review, path) = (folder.review, folder.path.clone());
-        let button = Button::new(SharedString::from(format!("folder {path}")))
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+        let button = show_row_button(SharedString::from(format!("folder {path}")), text, cx)
+            .pl_0()
             .accessibility_label(path.clone())
-            .child(text)
             .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.toggle_changed_folder(review, &path, cx);
             }));
-        show_colored(self.color_of_repository(folder.review, cx))
-            .pl_1()
+        show_row(false, self.color_of_repository(folder.review, cx), cx)
             .children(show_depth(folder.depth, cx))
             .child(button)
             .into_any_element()
@@ -196,15 +163,6 @@ fn look_of_status(status: DiffFileStatus, theme: &Theme) -> (&'static str, Hsla)
         DiffFileStatus::Renamed => ("R", theme.link),
         DiffFileStatus::Conflicted => ("!", theme.danger),
         _ => ("M", theme.warning),
-    }
-}
-
-/// A row with this colour behind all of it.
-pub(super) fn show_colored(color: Option<Hsla>) -> Div {
-    let row = div().flex().w_full();
-    match color {
-        Some(color) => row.bg(color.opacity(COLOR_BEHIND_ROW)),
-        None => row,
     }
 }
 

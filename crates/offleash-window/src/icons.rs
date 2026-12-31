@@ -13,6 +13,8 @@ icon_assets!(
         CircleCheck,
         Columns2,
         ExternalLink,
+        Globe,
+        LayoutList,
         MessageSquareText,
         MousePointer2,
         Pilcrow,

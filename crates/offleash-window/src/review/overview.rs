@@ -411,7 +411,7 @@ fn show_group(
         .flex()
         .w_full()
         .items_start()
-        .child(div().pt_1().child(mark))
+        .child(div().pt_1p5().child(mark))
         .child(texts)
         .into_any_element()
 }
