@@ -33,10 +33,11 @@ const READING: [&str; 17] = [
 
 /// What it does after the user clicked on a pull request, only for `pull_requests/setting_up.rs`. None of them changes a
 /// branch, or a worktree with a branch.
-const SETTING_UP: [&str; 3] = [
+const SETTING_UP: [&str; 4] = [
     "fetch --no-tags --no-prune",
-    "reset --keep",
-    "worktree add --detach",
+    "worktree add --detach --no-checkout",
+    "checkout --quiet --detach --no-overwrite-ignore",
+    "update-ref",
 ];
 /// Getting a large repository up to date takes a while on a slow connection.
 const LONGEST_SETTING_UP: Duration = Duration::from_secs(10 * 60);
@@ -160,6 +161,9 @@ pub(crate) fn set_up_with_git(folder: &Path, arguments: &[&str]) -> Result<(), G
     let running = hidden_git(folder)
         // Scripts of the repository would run otherwise, and the pull request can bring its own along.
         .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "submodule.recurse=false"])
+        // The pull request can say from which server large files come, and nobody said yes to that.
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
         .args(arguments)
         .stdin(Stdio::null())
         .spawn()

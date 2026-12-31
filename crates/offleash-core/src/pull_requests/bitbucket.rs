@@ -1,8 +1,9 @@
 //! Pull requests on Bitbucket Cloud, through Atlassian's own program `twg`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,7 +31,24 @@ const MOST_AT_ONCE: usize = 25;
 const MOST_COMMENTS: &str = "500";
 /// Bitbucket allows a thousand questions in an hour, and each pull request in the list takes two. One that didn't change is
 /// only read again after this long.
-const LONGEST_WITHOUT_READING: Duration = Duration::from_secs(10 * 60);
+const LONGEST_WITHOUT_READING: Duration = Duration::from_secs(30 * 60);
+/// A check that starts late or runs again doesn't count as a change of the pull request.
+const LONGEST_WITHOUT_CHECKS: Duration = Duration::from_secs(3 * 60);
+/// A merged one only matters for the branch that is left behind.
+const LONGEST_WITHOUT_MERGED: Duration = Duration::from_secs(10 * 60);
+
+/// What hardly changes, so it isn't asked every time.
+static KEPT: Mutex<Kept> = Mutex::new(Kept {
+    me: None,
+    merged: BTreeMap::new(),
+});
+
+struct Kept {
+    /// The account of the user.
+    me: Option<String>,
+    /// By the path of the repository, with when it was read.
+    merged: BTreeMap<String, (Instant, Vec<DonePullRequest>)>,
+}
 
 pub(super) struct Bitbucket;
 
@@ -51,13 +69,15 @@ impl PullRequestHost for Bitbucket {
         known: &[ListedPullRequest],
     ) -> Result<HostList, PullRequestError> {
         let (open, done, me) = thread::scope(|scope| {
-            let done = scope.spawn(|| query(place, "MERGED", most, &[]));
+            let done = scope.spawn(|| read_merged(place, most));
             let me = scope.spawn(|| find_me(place));
             let open = query(place, "OPEN", most, &[]);
             let never = "asking never panics";
             (open, done.join().expect(never), me.join().expect(never))
         });
-        let (rows, me) = (open?, me.as_deref());
+        // Without it, a review that waits for the user would look like one of others.
+        let (rows, me) = (open?, me?);
+        let me = Some(me.as_str());
         let now = SystemTime::now();
         let known: HashMap<u64, &ListedPullRequest> = known
             .iter()
@@ -69,13 +89,14 @@ impl PullRequestHost for Bitbucket {
         let mut details = read_details(place, &changed)?;
         let open = rows.into_iter().map(|row| match known.get(&row.id) {
             Some(known) => (*known).clone(),
-            // What the list itself says is better than nothing.
-            None => details.remove(&row.id).unwrap_or(row).into_listed(me),
+            None => match details.remove(&row.id) {
+                Some(given) => given.into_listed(me),
+                None => row.into_listed_in_part(me),
+            },
         });
-        let done = done?.into_iter().filter(|one| !one.is_from_copy());
         Ok(HostList {
             open: open.collect(),
-            done: done.map(GivenPullRequest::into_done).collect(),
+            done: done?,
         })
     }
 
@@ -105,7 +126,7 @@ impl PullRequestHost for Bitbucket {
         Ok(HostPage {
             checks,
             description: page.description.take().unwrap_or_default(),
-            pull_request: page.into_listed(me.as_deref()).pull_request,
+            pull_request: page.into_listed(Some(&me?)).pull_request,
         })
     }
 
@@ -134,16 +155,50 @@ impl PullRequestHost for Bitbucket {
 /// Whether what was read before still holds.
 fn is_still_right(known: &PullRequest, rows: &[GivenPullRequest], now: SystemTime) -> bool {
     let mut rows = rows.iter();
-    let is_same = rows.any(|row| row.id == known.number && row.changed_at(now) == known.updated_at);
-    let age = now.duration_since(known.read_at).unwrap_or_default();
-    is_same && known.checks != ChecksState::Running && age < LONGEST_WITHOUT_READING
+    let is_same = rows.any(|row| {
+        let comments = CommentCount::All(row.comment_count.unwrap_or_default());
+        row.id == known.number
+            && row.changed_at(now) == known.updated_at
+            && comments == known.comments
+    });
+    let longest = match known.checks {
+        ChecksState::Running => return false,
+        ChecksState::Nothing | ChecksState::Failed => LONGEST_WITHOUT_CHECKS,
+        ChecksState::Passed => LONGEST_WITHOUT_READING,
+    };
+    // The clock can have been set back.
+    let age = now.duration_since(known.read_at);
+    is_same && age.is_ok_and(|age| age < longest)
 }
 
-/// The account of the user. Null when the program doesn't tell, and then nothing counts as the user's own.
-fn find_me(place: &Place) -> Option<String> {
-    let me = ask(place, &["user", "get"]).ok()?;
-    let me: Me = PROGRAM.understand(me).ok()?;
-    Some(me.account_id)
+fn kept() -> MutexGuard<'static, Kept> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The account of the user.
+fn find_me(place: &Place) -> Result<String, PullRequestError> {
+    let known = kept().me.clone();
+    if let Some(me) = known {
+        return Ok(me);
+    }
+    let me: Me = PROGRAM.understand(ask(place, &["user", "get"])?)?;
+    kept().me = Some(me.account_id.clone());
+    Ok(me.account_id)
+}
+
+fn read_merged(place: &Place, most: usize) -> Result<Vec<DonePullRequest>, PullRequestError> {
+    let path = place.remote.path();
+    let known = kept().merged.get(&path).cloned();
+    if let Some((read_at, merged)) = known
+        && read_at.elapsed() < LONGEST_WITHOUT_MERGED
+    {
+        return Ok(merged);
+    }
+    let merged = query(place, "MERGED", most, &[])?;
+    let merged = merged.into_iter().filter(|one| !one.is_from_copy());
+    let merged: Vec<DonePullRequest> = merged.map(GivenPullRequest::into_done).collect();
+    kept().merged.insert(path, (Instant::now(), merged.clone()));
+    Ok(merged)
 }
 
 /// The last changed first.
@@ -218,6 +273,8 @@ fn read_answer(is_success: bool, answer: &[u8], reason: String) -> Result<Value,
     if answer.get("ok") == Some(&Value::Bool(false)) {
         let Problem { error } = PROGRAM.understand(answer)?;
         if error.status_code == Some(401) {
+            // Someone else can log in next.
+            kept().me = None;
             return Err(PROGRAM.not_logged_in());
         }
         return Err(as_problem(&error.code.unwrap_or_default(), error.message));
@@ -235,7 +292,10 @@ fn read_answer(is_success: bool, answer: &[u8], reason: String) -> Result<Value,
 }
 
 fn as_problem(code: &str, message: String) -> PullRequestError {
-    let is_not_logged_in = code.contains("AUTH") || message.contains("twg login");
+    let is_not_logged_in = code.contains("AUTH")
+        || ["twg login", "twg setup"]
+            .iter()
+            .any(|command| message.contains(command));
     if is_not_logged_in {
         PROGRAM.not_logged_in()
     } else {
@@ -457,6 +517,16 @@ impl GivenPullRequest {
         }
     }
 
+    /// When only the list could be read. It is read again the next time, and until then it is not hidden.
+    fn into_listed_in_part(self, me: Option<&str>) -> ListedPullRequest {
+        let mut listed = self.into_listed(me);
+        listed.pull_request.read_at = SystemTime::UNIX_EPOCH;
+        if listed.group == Group::Other {
+            listed.group = Group::NeedsMyReview;
+        }
+        listed
+    }
+
     /// `me` is the account of the user, when that is known.
     fn into_listed(self, me: Option<&str>) -> ListedPullRequest {
         let now = SystemTime::now();
@@ -468,7 +538,8 @@ impl GivenPullRequest {
         let wants_changes = |one: &Participant| one.state.as_deref() == Some("changes_requested");
         let needs_me = participants.iter().any(|one| {
             let is_reviewer = one.role.as_deref() == Some("REVIEWER") && is_me(&one.user);
-            is_reviewer && !one.approved && !wants_changes(one)
+            // Also after the user asked for changes: then the next look is theirs.
+            is_reviewer && !one.approved
         });
         let who = |has_done: &dyn Fn(&Participant) -> bool| -> Vec<String> {
             let found = participants.iter().filter(|one| has_done(one));
@@ -633,7 +704,30 @@ mod tests {
         let approved = json!([reviewer("sam", true, json!("approved"))]);
         assert_eq!(group(approved, Some("sam")), Group::Other);
         let refused = json!([reviewer("sam", false, json!("changes_requested"))]);
-        assert_eq!(group(refused, Some("sam")), Group::Other);
+        assert_eq!(group(refused, Some("sam")), Group::NeedsMyReview);
+        // Nobody knows who has to review it.
+        let row = given::<GivenPullRequest>(pull_request(json!({})));
+        let in_part = row.into_listed_in_part(Some("sam"));
+        assert_eq!(in_part.group, Group::NeedsMyReview);
+    }
+
+    #[test]
+    fn one_is_read_again_when_something_can_have_changed() {
+        let now = SystemTime::now();
+        let is_right = |state: &str, minutes: u64, comments: usize| {
+            let checks = json!({ "_statuses": [{ "key": "ci", "state": state }] });
+            let mut known = listed(checks, None).pull_request;
+            known.read_at = now - Duration::from_secs(minutes * 60);
+            let rows = [given(pull_request(json!({ "comment_count": comments })))];
+            is_still_right(&known, &rows, now)
+        };
+
+        assert!(is_right("SUCCESSFUL", 29, 3));
+        assert!(!is_right("SUCCESSFUL", 31, 3));
+        assert!(!is_right("SUCCESSFUL", 1, 4));
+        assert!(is_right("FAILED", 2, 3));
+        assert!(!is_right("FAILED", 4, 3));
+        assert!(!is_right("INPROGRESS", 0, 3));
     }
 
     #[test]
@@ -719,6 +813,9 @@ mod tests {
         let limited = r#"{"ok": false, "error": {"message": "too many", "statusCode": 429}}"#;
         assert_eq!(read(false, limited), "twg failed: too many");
         assert_eq!(read(false, ""), "twg failed: stopped");
+        let reason = "Run `twg setup bitbucket`".to_owned();
+        let told = read_answer(false, b"", reason).unwrap_err().to_string();
+        assert_eq!(told, not_logged_in);
         assert!(read(true, "hello").starts_with("twg answered something unexpected"));
     }
 

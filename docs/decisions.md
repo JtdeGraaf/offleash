@@ -10,8 +10,9 @@ asks a program that is logged in already: `gh` for GitHub and Atlassian's `twg` 
 Everything about one host is in one module, and the rest only knows a pull request host. It only reads there; agents
 still post the comments.
 After a click, Offleash itself fetches the code into a worktree without a branch, next to the repository. For that it may run
-three git commands that change something: `fetch`, `worktree add --detach` and `reset --keep`, without any script of the
-repository. Only `pull_requests/setting_up.rs` can, and it never touches a branch or a worktree that someone works in. An
+four git commands that change something: `fetch`, `worktree add --detach`, `checkout --detach` and `update-ref` for names
+under `refs/offleash`, without any script of the repository. It stops when that would lose commits, edits, ignored files or
+a rebase that is not finished. Only `pull_requests/setting_up.rs` can, and it never touches a branch or a worktree that someone works in. An
 agent can still set one up from a link.
 This replaces "Offleash has no list of pull requests" and "Bitbucket has no such program" of 2026-12-23. For these three
 commands it also replaces that git only reads.

@@ -10,9 +10,19 @@ use crate::comments::{CommentError, CommentStore, WorktreeKey};
 use crate::database::DatabaseError;
 use crate::git::{GitError, find_commit, read_git, set_up_with_git};
 use crate::inbox::{Worktree, find_checked_out, find_main_folder, find_worktree};
-use crate::pull_requests::place::is_branch_name;
+use crate::pull_requests::place::{Place, is_branch_name};
 use crate::pull_requests::{Code, OpenedPullRequests, PullRequest, PullRequestError, find_host};
 use crate::settings::Settings;
+
+/// What git keeps while someone is in the middle of something.
+const UNFINISHED: [&str; 6] = [
+    "rebase-merge",
+    "rebase-apply",
+    "BISECT_LOG",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+];
 
 #[derive(Debug, Error)]
 pub enum SetUpError {
@@ -34,6 +44,10 @@ pub enum SetUpError {
     FolderTaken(PathBuf),
     #[error("{} has changes that are not committed", .0.display())]
     NotCommitted(PathBuf),
+    #[error("{} has commits that are on no branch", .0.display())]
+    OwnCommits(PathBuf),
+    #[error("{} is in the middle of a rebase, merge or search", .0.display())]
+    Unfinished(PathBuf),
 }
 
 pub struct ReadyToReview {
@@ -56,7 +70,6 @@ pub fn set_up_pull_request(
         return Err(SetUpError::OddName(target.clone()));
     }
     let base = format!("{remote}/{target}");
-    let get_target = format!("+refs/heads/{target}:refs/remotes/{base}");
 
     if pull_request.is_mine && !pull_request.is_from_copy {
         let own = find_checked_out(repository, &pull_request.branch, settings)?;
@@ -66,43 +79,68 @@ pub fn set_up_pull_request(
                 return Ok(ReadyToReview { worktree, base });
             }
             if find_commit(repository, &base).is_err() {
-                fetch(repository, remote, &[&get_target])?;
+                fetch(repository, remote, &[&get_target(remote, target)])?;
             }
             let base = Some(base);
             return Ok(ReadyToReview { worktree, base });
         }
     }
 
-    let source = pull_request.fetched_as.as_ref();
-    let source = source.ok_or_else(|| SetUpError::InCopy(pull_request.branch.clone()))?;
-    if !is_branch_name(source) {
-        return Err(SetUpError::OddName(source.clone()));
-    }
-    let kept_as = format!("refs/offleash/pull/{}", pull_request.number);
     let folder = folder_for(repository, pull_request.number)?;
     let has_worktree = folder.exists();
     if has_worktree {
         expect_made_for(&folder, repository)?;
     }
-    fetch(
-        repository,
-        remote,
-        &[&format!("+{source}:{kept_as}"), &get_target],
-    )?;
-    if has_worktree {
-        catch_up(&folder, &kept_as)?;
-    } else {
+    let fetched = fetch_pull_request(repository, &place, pull_request)?;
+    if !has_worktree {
         let path = folder.to_string_lossy();
         // Git can still know a worktree that the user deleted.
-        set_up_with_git(
-            repository,
-            &["worktree", "add", "--detach", "--force", &path, &kept_as],
-        )?;
+        let add = ["worktree", "add", "--detach", "--no-checkout", "--force"];
+        set_up_with_git(repository, &[&add[..], &[&path, &fetched]].concat())?;
     }
+    // Before its code is there. When something goes wrong later, it still counts as someone else's.
     remember(&folder, pull_request, data_folder)?;
+    move_to(&folder, pull_request.number, &fetched)?;
     let worktree = find_worktree(&folder, settings)?;
     let base = Some(base);
     Ok(ReadyToReview { worktree, base })
+}
+
+/// In the worktree that was made for it, also when its branch is checked out somewhere else.
+pub fn get_newest_commits(
+    folder: &Path,
+    pull_request: &PullRequest,
+    settings: &Settings,
+) -> Result<(), SetUpError> {
+    let (_, place) = find_host(folder, settings)?.ok_or(SetUpError::NoHost)?;
+    expect_made_for(folder, folder)?;
+    let fetched = fetch_pull_request(folder, &place, pull_request)?;
+    move_to(folder, pull_request.number, &fetched)
+}
+
+/// Gives the name under which git now has the newest commit.
+fn fetch_pull_request(
+    repository: &Path,
+    place: &Place,
+    pull_request: &PullRequest,
+) -> Result<String, SetUpError> {
+    let source = pull_request.fetched_as.as_ref();
+    let source = source.ok_or_else(|| SetUpError::InCopy(pull_request.branch.clone()))?;
+    for name in [source, &pull_request.target] {
+        if !is_branch_name(name) {
+            return Err(SetUpError::OddName(name.clone()));
+        }
+    }
+    let fetched = format!("refs/offleash/fetched/{}", pull_request.number);
+    let get_source = format!("+{source}:{fetched}");
+    let remote = &place.remote.name;
+    let get_target = get_target(remote, &pull_request.target);
+    fetch(repository, remote, &[&get_source, &get_target])?;
+    Ok(fetched)
+}
+
+fn get_target(remote: &str, target: &str) -> String {
+    format!("+refs/heads/{target}:refs/remotes/{remote}/{target}")
 }
 
 /// Whether this is a worktree for that pull request, in which nobody works.
@@ -149,14 +187,46 @@ fn fetch(repository: &Path, remote: &str, wanted: &[&str]) -> Result<(), GitErro
     set_up_with_git(repository, &[&fetch, wanted].concat())
 }
 
-fn catch_up(folder: &Path, commit: &str) -> Result<(), SetUpError> {
-    if find_commit(folder, "HEAD")? == find_commit(folder, commit)? {
-        return Ok(());
+/// Puts the worktree on the commit that was fetched. Refuses when that would lose anything someone made there.
+fn move_to(folder: &Path, number: u64, fetched: &str) -> Result<(), SetUpError> {
+    let state = read_git(
+        folder,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    )?;
+    let state = Path::new(state.trim_end());
+    let newest = find_commit(folder, fetched)?;
+    // Without this file, nothing was ever put in the folder.
+    if state.join("index").exists() {
+        if find_commit(folder, "HEAD")? != newest {
+            if UNFINISHED.iter().any(|name| state.join(name).exists()) {
+                return Err(SetUpError::Unfinished(folder.to_owned()));
+            }
+            let has_own = ["for-each-ref", "--count=1", "--contains", "HEAD"];
+            if read_git(folder, &has_own)?.is_empty() {
+                let has_newest = ["for-each-ref", "--merged", "HEAD", fetched];
+                return if read_git(folder, &has_newest)?.is_empty() {
+                    Err(SetUpError::OwnCommits(folder.to_owned()))
+                } else {
+                    Ok(())
+                };
+            }
+            if !read_git(folder, &["status", "--porcelain"])?.is_empty() {
+                return Err(SetUpError::NotCommitted(folder.to_owned()));
+            }
+            check_out(folder, &newest)?;
+        }
+    } else {
+        check_out(folder, &newest)?;
     }
-    if !read_git(folder, &["status", "--porcelain"])?.is_empty() {
-        return Err(SetUpError::NotCommitted(folder.to_owned()));
-    }
-    Ok(set_up_with_git(folder, &["reset", "--keep", commit])?)
+    // Only now, so the commit that the worktree was on keeps a name until it has left it.
+    let shown = format!("refs/offleash/pull/{number}");
+    Ok(set_up_with_git(folder, &["update-ref", &shown, &newest])?)
+}
+
+/// Git writes over a file that it ignores without a word, such as one with secrets, unless it is told not to.
+fn check_out(folder: &Path, commit: &str) -> Result<(), GitError> {
+    let check_out = ["checkout", "--quiet", "--detach", "--no-overwrite-ignore"];
+    set_up_with_git(folder, &[&check_out[..], &[commit, "--"]].concat())
 }
 
 /// Someone else's work needs a yes before anything of it runs, and comments on it wait for the end of the review.

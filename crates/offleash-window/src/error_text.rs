@@ -101,6 +101,12 @@ impl ErrorText for SetUpError {
             Self::InCopy(branch) => t!("error.branch_in_copy", branch = branch),
             Self::OddName(name) => t!("error.odd_branch_name", name = name),
             Self::FolderTaken(folder) => t!("error.folder_taken", folder = folder.display()),
+            Self::OwnCommits(folder) => {
+                t!("error.pull_request_has_commits", folder = folder.display())
+            }
+            Self::Unfinished(folder) => {
+                t!("error.pull_request_unfinished", folder = folder.display())
+            }
             Self::NotCommitted(folder) => {
                 t!("error.pull_request_has_edits", folder = folder.display())
             }

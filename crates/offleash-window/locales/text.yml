@@ -1332,6 +1332,10 @@ error:
     en: "%{name} can't be the name of a branch."
   folder_taken:
     en: "%{folder} is there already, and it is not a worktree for this pull request."
+  pull_request_has_commits:
+    en: "%{folder} has commits that are on no branch. Make a branch for them first, so they don't get lost."
+  pull_request_unfinished:
+    en: "%{folder} is in the middle of a rebase, merge or search. Finish that first."
   pull_request_has_edits:
     en: "%{folder} has changes that are not committed. Offleash leaves it as it is."
   git_not_started:

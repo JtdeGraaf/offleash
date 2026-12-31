@@ -1492,6 +1492,46 @@ fn a_click_on_my_own_pull_request_opens_where_its_branch_is(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_pull_request_that_took_a_while_opens_behind_what_the_user_does_now(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    let shown = |program: &mut Program| {
+        let shell = program.shell.clone();
+        program.cx.update(|_, cx| {
+            let tabs = &shell.read(cx).tabs;
+            (tabs.reviews().len(), tabs.shown())
+        })
+    };
+    let settings = SettingsFile::in_folder(program.data.path());
+    let settings = run_slow_work(|| settings.read().unwrap());
+    let worktree = run_slow_work(|| find_worktree(second.path(), &settings).unwrap());
+    let finish = |program: &mut Program| {
+        let list = program.pull_requests();
+        let worktree = worktree.clone();
+        program.cx.update(|_, cx| {
+            list.update(cx, |_, cx| {
+                cx.emit(PullRequestReady {
+                    worktree,
+                    base: None,
+                });
+            });
+        });
+        program.cx.run_until_parked();
+    };
+
+    finish(&mut program);
+    assert_eq!(shown(&mut program), (2, Some(0)));
+
+    let shell = program.shell.clone();
+    program
+        .cx
+        .update(|_, cx| shell.update(cx, |shell, cx| shell.show_inbox(cx)));
+    finish(&mut program);
+    assert_eq!(shown(&mut program), (2, Some(1)));
+}
+
+#[gpui_kit::test]
 fn a_host_without_its_program_is_only_told_about_in_the_list(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);

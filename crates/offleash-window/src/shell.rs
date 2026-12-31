@@ -130,7 +130,10 @@ impl Shell {
                 ..WindowRequest::default()
             };
             let opened = Opened::asked(worktree, request);
-            shell.open_asked(worktree, opened, base.is_some(), false, cx);
+            // Getting the code can take a while. Whoever went on with something else stays there.
+            let is_elsewhere =
+                shell.tabs.shown().is_some() || shell.web_apps.is_some() || shell.notes.is_some();
+            shell.open_asked(worktree, opened, base.is_some(), is_elsewhere, cx);
         })
         .detach();
 

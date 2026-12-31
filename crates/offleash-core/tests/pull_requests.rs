@@ -8,7 +8,7 @@ use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::git::read_git;
 use offleash_core::pull_requests::{
     ChecksState, CommentCount, OpenedPullRequests, PullRequest, ReadyToReview, SetUpError, Stage,
-    set_up_pull_request,
+    get_newest_commits, set_up_pull_request,
 };
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
@@ -160,6 +160,128 @@ fn opening_it_again_gets_the_newest_commits_but_never_over_an_edit() {
     assert!(matches!(refused, SetUpError::NotCommitted(_)), "{refused}");
     assert_eq!(read(&folder, "login.txt"), "newer");
     assert_eq!(read(&folder, "mine.txt"), "mine");
+}
+
+#[test]
+fn commits_that_someone_made_there_are_never_left_behind() {
+    let shop = Shop::new();
+    shop.open(&login()).unwrap();
+    let folder = shop.folder_of_pull_request();
+    fs::write(folder.join("mine.txt"), "mine").unwrap();
+    commit(&folder);
+    let before = read_git(&folder, &["rev-parse", "HEAD"]).unwrap();
+
+    shop.push("newer");
+    let refused = shop.open(&login()).err().unwrap();
+
+    assert!(matches!(refused, SetUpError::OwnCommits(_)), "{refused}");
+    assert_eq!(read_git(&folder, &["rev-parse", "HEAD"]).unwrap(), before);
+
+    // With a branch on them, nothing gets lost.
+    run_git(&folder, &["branch", "kept"]);
+    shop.open(&login()).unwrap();
+    assert_eq!(read(&folder, "login.txt"), "newer");
+}
+
+#[test]
+fn a_file_that_git_ignores_is_never_written_over() {
+    let shop = Shop::new();
+    shop.open(&login()).unwrap();
+    let folder = shop.folder_of_pull_request();
+    fs::write(shop.folder().join(".git/info/exclude"), "secret.env\n").unwrap();
+    fs::write(folder.join("secret.env"), "mine").unwrap();
+
+    fs::write(shop.server.path().join("secret.env"), "theirs").unwrap();
+    shop.push("newer");
+    for _ in 0..2 {
+        let refused = shop.open(&login()).err().unwrap();
+        assert!(matches!(refused, SetUpError::Git(_)), "{refused}");
+        assert_eq!(read(&folder, "secret.env"), "mine");
+        assert_eq!(read(&folder, "login.txt"), "login");
+    }
+
+    fs::remove_file(folder.join("secret.env")).unwrap();
+    shop.open(&login()).unwrap();
+    assert_eq!(read(&folder, "secret.env"), "theirs");
+}
+
+#[test]
+fn a_rebase_that_is_not_finished_stays_as_it_is() {
+    let shop = Shop::new();
+    shop.open(&login()).unwrap();
+    let folder = shop.folder_of_pull_request();
+    let state = read_git(
+        &folder,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "rebase-merge",
+        ],
+    );
+    fs::create_dir(state.unwrap().trim_end()).unwrap();
+
+    shop.push("newer");
+    let refused = shop.open(&login()).err().unwrap();
+
+    assert!(matches!(refused, SetUpError::Unfinished(_)), "{refused}");
+    assert_eq!(read(&folder, "login.txt"), "login");
+}
+
+#[test]
+fn one_that_was_only_half_made_is_finished_and_still_someone_elses() {
+    let shop = Shop::new();
+    let folder = shop.folder_of_pull_request();
+    run_git(
+        &shop.folder(),
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            "--no-checkout",
+            folder.to_str().unwrap(),
+        ],
+    );
+
+    shop.open(&login()).unwrap();
+
+    assert_eq!(read(&folder, "login.txt"), "login");
+    assert!(shop.is_someone_elses(&folder));
+}
+
+#[test]
+fn a_forced_push_is_followed() {
+    let shop = Shop::new();
+    shop.push("wrong");
+    shop.open(&login()).unwrap();
+    run_git(
+        shop.server.path(),
+        &["branch", "--force", "login", "login~1"],
+    );
+    shop.push("right");
+
+    shop.open(&login()).unwrap();
+
+    assert_eq!(read(&shop.folder_of_pull_request(), "login.txt"), "right");
+}
+
+#[test]
+fn my_own_gets_its_newest_commits_while_its_branch_is_somewhere_else() {
+    let shop = Shop::new();
+    let mine = PullRequest {
+        is_mine: true,
+        ..login()
+    };
+    shop.open(&mine).unwrap();
+    let folder = shop.folder_of_pull_request();
+    run_git(&shop.folder(), &["switch", "--quiet", "-c", "login"]);
+    shop.push("newer");
+
+    let settings = SettingsFile::in_folder(shop.data.path()).read().unwrap();
+    get_newest_commits(&folder, &mine, &settings).unwrap();
+
+    assert_eq!(read(&folder, "login.txt"), "newer");
 }
 
 #[test]

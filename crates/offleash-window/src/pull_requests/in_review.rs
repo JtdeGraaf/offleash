@@ -13,7 +13,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
 };
 use offleash_core::pull_requests::{
-    Code, PullRequestStatus, ReviewedPullRequest, read_reviewed, set_up_pull_request,
+    Code, PullRequestStatus, ReviewedPullRequest, get_newest_commits, read_reviewed,
 };
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use rust_i18n::t;
@@ -154,8 +154,7 @@ impl PullRequestInReview {
         let getting = run_in_background(cx, move || {
             let settings = SettingsFile::in_folder(&data_folder).read();
             let settings = settings.map_err(|error| error.text())?;
-            let ready = set_up_pull_request(&folder, &pull_request, &data_folder, &settings);
-            ready.map(|_| ()).map_err(|error| error.text())
+            get_newest_commits(&folder, &pull_request, &settings).map_err(|error| error.text())
         });
         cx.spawn(async move |shown, cx| {
             let got = getting.await;

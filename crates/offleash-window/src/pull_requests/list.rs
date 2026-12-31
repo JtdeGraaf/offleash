@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
@@ -37,6 +37,8 @@ pub struct PullRequestList {
     /// Why the last one could not be opened.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
+    /// When the last round was done.
+    asked_at: Option<Instant>,
 }
 
 /// The code of a pull request is in a worktree.
@@ -108,6 +110,7 @@ impl PullRequestList {
             opening: None,
             notice: None,
             reading: None,
+            asked_at: None,
         }
     }
 
@@ -128,9 +131,14 @@ impl PullRequestList {
                 let started = list.update(cx, |list, cx| {
                     list.start_round(&settings);
                     cx.notify();
+                    list.left_to_wait(&settings)
                 });
-                if started.is_err() {
+                let Ok(left) = started else {
                     return;
+                };
+                if !left.is_zero() {
+                    cx.background_executor().timer(left).await;
+                    continue;
                 }
                 let folders = settings.repositories.iter();
                 let readings: Vec<Task<()>> = folders
@@ -139,10 +147,25 @@ impl PullRequestList {
                 for reading in readings {
                     reading.await;
                 }
+                let done = list.update(cx, |list, _| list.asked_at = Some(Instant::now()));
+                if done.is_err() {
+                    return;
+                }
                 let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
                 cx.background_executor().timer(pause).await;
             }
         }));
+    }
+
+    /// Going back and forth between the tabs doesn't ask the hosts every time.
+    fn left_to_wait(&self, settings: &Settings) -> Duration {
+        let mut repositories = self.repositories.iter();
+        let has_new = repositories.any(|one| matches!(one.state, State::NotRead));
+        let Some(asked) = self.asked_at.filter(|_| !has_new) else {
+            return Duration::ZERO;
+        };
+        let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
+        pause.saturating_sub(asked.elapsed())
     }
 
     fn start_round(&mut self, settings: &Settings) {

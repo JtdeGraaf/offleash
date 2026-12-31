@@ -23,6 +23,8 @@ const PROGRAM: HostProgram = HostProgram {
     removed_environment: &["GH_FORCE_TTY", "GH_DEBUG", "CLICOLOR_FORCE"],
 };
 const SERVER: &str = "github.com";
+/// For whoever can only use the port of websites.
+const SSH_SERVER: &str = "ssh.github.com";
 /// It gives no more at once.
 const MOST_AT_ONCE: usize = 100;
 /// What it calls an author that is gone.
@@ -49,7 +51,12 @@ query($owner: String!, $repository: String!, $most: Int!, $asked: String!) {
       nodes { number url state headRefName isCrossRepository }
     }
   }
-  asked: search(type: ISSUE, first: 100, query: $asked) { nodes { ... on PullRequest { number } } }
+  asked: search(type: ISSUE, first: 100, query: $asked) {
+    nodes { ... on PullRequest {
+      ...fields
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    } }
+  }
 }";
 const OF_BRANCH: &str = "
 query($owner: String!, $repository: String!, $branch: String!) {
@@ -101,7 +108,7 @@ impl PullRequestHost for GitHub {
 
     fn has_server(&self, server: &str) -> bool {
         // An own server of a company, or a name from the settings of SSH.
-        server.starts_with("github.") || server.ends_with(".ghe.com")
+        server.starts_with("github.") || server == SSH_SERVER || server.ends_with(".ghe.com")
     }
 
     fn list(
@@ -221,7 +228,7 @@ fn ask_pages<T: DeserializeOwned>(
 ) -> Result<Vec<T>, PullRequestError> {
     let remote = &place.remote;
     // SSH can have another name for the server, such as `github.com-work`.
-    let is_public = remote.server.starts_with(SERVER);
+    let is_public = remote.server.starts_with(SERVER) || remote.server == SSH_SERVER;
     let server = if is_public { SERVER } else { &remote.server };
     // The program can be behind a script of Windows, which takes no more than one line.
     let query: Vec<&str> = query.split_whitespace().collect();
@@ -267,19 +274,13 @@ struct InRepository<T> {
 #[derive(Deserialize)]
 struct ListedRepository {
     repository: OpenAndDone,
-    asked: Nodes<Number>,
+    asked: Nodes<GivenPullRequest>,
 }
 
 #[derive(Deserialize)]
 struct OpenAndDone {
     open: Nodes<GivenPullRequest>,
     done: Nodes<ShortPullRequest>,
-}
-
-#[derive(Deserialize)]
-struct Number {
-    /// Null for something else than a pull request.
-    number: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -425,8 +426,15 @@ struct GivenComment {
 
 impl ListedRepository {
     fn into_list(self) -> HostList {
-        let asked: Vec<u64> = self.asked.nodes.iter().filter_map(|it| it.number).collect();
-        let open = self.repository.open.nodes.into_iter().map(|given| {
+        let asked: Vec<u64> = self.asked.nodes.iter().map(|it| it.number).collect();
+        let mut open = self.repository.open.nodes;
+        // One that waits for the user can be older than all that are listed.
+        for one in self.asked.nodes {
+            if open.iter().all(|known| known.number != one.number) {
+                open.push(one);
+            }
+        }
+        let open = open.into_iter().map(|given| {
             let pull_request = given.into_pull_request();
             let group = if pull_request.is_mine {
                 Group::Mine
@@ -624,7 +632,7 @@ mod tests {
     fn list(open: Vec<Value>, done: Vec<Value>, asked: &[u64]) -> PullRequests {
         let asked: Vec<Value> = asked
             .iter()
-            .map(|number| json!({ "number": number }))
+            .map(|number| given(*number, json!({})))
             .collect();
         let answer = json!({ "data": {
             "repository": { "open": { "nodes": open }, "done": { "nodes": done } },
@@ -632,6 +640,18 @@ mod tests {
         } });
         let read: Read<ListedRepository> = serde_json::from_value(answer).unwrap();
         read.data.into_list().into()
+    }
+
+    #[test]
+    fn one_that_waits_for_me_is_listed_however_old_it_is() {
+        let read = list(vec![given(9, json!({}))], Vec::new(), &[2]);
+
+        let found: Vec<(u64, Group)> = read
+            .open
+            .iter()
+            .map(|one| (one.pull_request.number, one.group))
+            .collect();
+        assert_eq!(found, [(2, Group::NeedsMyReview), (9, Group::Other)]);
     }
 
     fn status(more: Value) -> PullRequestStatus {
