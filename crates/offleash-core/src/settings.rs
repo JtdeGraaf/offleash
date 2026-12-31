@@ -301,7 +301,8 @@ pub struct WebSettings {
     /// To choose from, for pages that the user can use.
     pub live_widths: Vec<PageWidth>,
     /// For a window, to sign in or to look at a page. `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The
-    /// browser has to open `{server}` when it is asked for `{site}`.
+    /// browser has to open `{server}` when it is asked for `{site}`. An argument with `{server}` is left out for a version that
+    /// runs somewhere already.
     pub window_arguments: Vec<String>,
     /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
@@ -388,6 +389,26 @@ pub struct WebApp {
     pub address: String,
     /// Such as `/settings`.
     pub pages: Vec<String>,
+    /// Versions that run somewhere already.
+    #[serde(default, skip_serializing_if = "DeployedApp::is_nowhere")]
+    pub deployed: DeployedApp,
+}
+
+/// Where an app runs already, such as in a shared test environment. Offleash doesn't start a version that has an address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default, rename_all = "camelCase")]
+pub struct DeployedApp {
+    /// Such as `https://test.shop.example`. Empty for a version that Offleash starts.
+    pub before: String,
+    pub now: String,
+    /// The page that has the commit it runs, such as `/version.json`. Empty when the app doesn't tell.
+    pub commit_page: String,
+}
+
+impl DeployedApp {
+    fn is_nowhere(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A program that can make a picture of a file.

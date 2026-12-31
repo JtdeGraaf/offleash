@@ -5,10 +5,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _, assets, div, px};
+use offleash_core::comments::Side;
 use offleash_core::page_requests::SeenPage;
 use offleash_core::settings::WebApp;
 use offleash_core::spot::Spot;
 use offleash_core::web_apps::acting::Action;
+use offleash_core::web_apps::deployed::DeployedCommit;
 use offleash_core::web_apps::elements::{Gesture, Target};
 use offleash_core::web_apps::live::Input;
 
@@ -156,12 +158,21 @@ impl ShownPage {
         can_read.then(|| self.page.run(move |page| page.read_text()))
     }
 
-    pub(in crate::web_pages) fn describe_for_agent(&self, app: &WebApp, text: String) -> SeenPage {
+    /// `deployed` is as in `SeenPage`.
+    pub(in crate::web_pages) fn describe_for_agent(
+        &self,
+        app: &WebApp,
+        side: Side,
+        deployed: Option<DeployedCommit>,
+        text: String,
+    ) -> SeenPage {
         SeenPage {
-            address: app.page_at(&self.address).to_owned(),
+            address: app.page_at(side, &self.address).to_owned(),
             text,
             error: self.error.as_ref().map(ToString::to_string),
             question: self.question.as_ref().map(|one| one.text.clone()),
+            deployed,
+            has_no_answer: self.no_answer.is_some(),
         }
     }
 

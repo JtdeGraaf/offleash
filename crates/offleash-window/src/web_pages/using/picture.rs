@@ -14,7 +14,9 @@ use gpui_kit::{
     ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     SharedString, Styled as _, Task, Window, assets, div, rems,
 };
+use offleash_core::comments::Side;
 use offleash_core::running::progress::Sides;
+use offleash_core::settings::WebApp;
 use offleash_core::web_apps::shots::{
     Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart, pictures_folder,
     save_picture, save_picture_for_agent,
@@ -24,6 +26,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::side_by_side::show_large_box;
 use crate::web_pages::WebPages;
+use crate::web_pages::deployed::title_of;
 use crate::web_pages::live_page::{PickFor, ShownPage};
 use crate::web_pages::using::{OpenPages, UsedPages};
 
@@ -64,10 +67,11 @@ impl OpenPages {
     }
 }
 
-fn texts() -> ComparisonTexts {
+/// Others get the picture, so it has no addresses.
+fn texts_for(app: &WebApp) -> ComparisonTexts {
     ComparisonTexts {
-        before: t!("preview.before").to_string(),
-        now: t!("preview.now").to_string(),
+        before: title_of(app, Side::Old),
+        now: title_of(app, Side::New),
         missing: t!("preview.not_here").to_string(),
     }
 }
@@ -177,6 +181,7 @@ impl WebPages {
         };
         let (before, now) = (take(&open.sides.before), take(&open.sides.now));
         let drawer = open.marked_page()?.clone();
+        let texts = texts_for(&open.app);
         let data_folder = self.source.data_folder.clone();
         let how = Comparison {
             kind: ComparisonKind::SideBySide,
@@ -194,7 +199,7 @@ impl WebPages {
                 None => None,
             };
             let shots = Arc::new(Sides { before, now });
-            let drawing = drawer.read_with(&cx, |page, _| page.compare_shots(shots, how, texts()));
+            let drawing = drawer.read_with(&cx, |page, _| page.compare_shots(shots, how, texts));
             let picture = drawing.await?;
             let saving =
                 run_in_background(&cx, move || save_picture_for_agent(&data_folder, &picture));
@@ -273,7 +278,9 @@ impl WebPages {
             strength: taken.strength.read(cx).value().end(),
             sharpness,
         };
-        let drawing = page.read(cx).compare_shots(shots, how, texts());
+        let drawing = page
+            .read(cx)
+            .compare_shots(shots, how, texts_for(&open.app));
         taken.working = Some(cx.spawn(async move |pages, cx| {
             let drawn = drawing.await;
             // The review can be closed by now.

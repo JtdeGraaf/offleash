@@ -4,7 +4,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, div};
 use offleash_core::look::Source;
-use offleash_core::running::progress::{Step, Working};
+use offleash_core::running::progress::{Sides, Step, Working};
 use offleash_core::settings::{RenderingSettings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
 use offleash_core::web_apps::{
@@ -14,13 +14,18 @@ use rust_i18n::t;
 
 use crate::following::Following;
 use crate::web_pages::WebPages;
+use crate::web_pages::deployed::with_chosen_code;
 use crate::web_pages::pictures::PageWork;
 
 /// Goes to the thread of the apps, and comes back with the settings that were used.
 #[derive(Clone)]
 pub(super) struct AskedApp {
     pub(super) source: Source,
+    /// As it runs in this review.
     pub(super) app: WebApp,
+    /// As in the settings.
+    saved: WebApp,
+    runs_code: Sides<bool>,
     pub(super) settings: RenderingSettings,
     allowed: Option<Trust>,
     pub(super) used_by: UsedBy,
@@ -36,7 +41,8 @@ impl AskedApp {
             let apps = find_web_apps(&self.source.root, &rendering.web).unwrap_or_default();
             let same = apps.into_iter().find(|app| app.folder == self.app.folder);
             if let Some(app) = same {
-                self.app = app;
+                self.app = with_chosen_code(&app, &self.runs_code);
+                self.saved = app;
                 self.settings = rendering;
             }
         }
@@ -59,14 +65,16 @@ impl AskedApp {
 impl WebPages {
     /// Null without an app.
     pub(super) fn ask_app(&mut self, cx: &App) -> Option<AskedApp> {
-        let app = self.app.clone()?;
+        let saved = self.app.clone()?;
         let working = Working::default();
         self.works.retain(Working::is_shared);
         self.works.push(working.clone());
         let programs = self.programs.read(cx);
         Some(AskedApp {
             source: self.source.clone(),
-            app,
+            app: with_chosen_code(&saved, &self.runs_code),
+            saved,
+            runs_code: self.runs_code.clone(),
             settings: programs.settings.clone(),
             allowed: programs.allowed,
             used_by: self.used_by,
@@ -81,7 +89,7 @@ impl WebPages {
         other_browser: Option<OtherBrowser>,
         cx: &mut Context<Self>,
     ) {
-        self.app = Some(asked.app);
+        self.app = Some(asked.saved);
         self.other_browser = other_browser;
         self.programs
             .update(cx, |programs, _| programs.settings = asked.settings);

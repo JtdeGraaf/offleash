@@ -14,6 +14,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, relative,
 };
+use offleash_core::comments::Side;
 use offleash_core::page_requests::PageRequests;
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Step, Working};
@@ -600,11 +601,15 @@ impl WebAppList {
             |browser| browser.name.clone(),
         );
         let start = div().font_family(theme.mono_font_family.clone());
-        let start = start.truncate().child(write_command(&app.start));
+        let start = if app.can_run_code() {
+            start.truncate().child(write_command(&app.start))
+        } else {
+            div().truncate().child(t!("web_apps.deployed").to_string())
+        };
         let cells = [
             div().truncate().child(name),
             start,
-            div().truncate().child(app.address.clone()),
+            div().truncate().child(app.address_of(Side::New, "")),
             div().truncate().child(app.pages.join(", ")),
             div().truncate().child(browser),
             div().text_color(color).child(status.to_string()),

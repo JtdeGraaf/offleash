@@ -14,7 +14,7 @@ use crate::running::failed;
 use crate::running::progress::Working;
 use crate::spot::Spot;
 use crate::web_apps::connection::{Connection, Event, Running};
-use crate::web_apps::elements::Pressed;
+use crate::web_apps::elements::{Pressed, script_for};
 use crate::web_apps::keys::Key;
 use crate::web_apps::pictures::read_error;
 use crate::web_apps::starting::{Start, Started, no_browser};
@@ -22,12 +22,22 @@ use crate::web_apps::starting::{Start, Started, no_browser};
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
 pub(super) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 const PICTURE_QUALITY: u8 = 85;
+/// Until then nobody sees the other version either.
+const LONGEST_FIRST_ANSWER: Duration = Duration::from_secs(5);
 
 /// Of the part of a page that is on screen, in pixels of the page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSize {
     pub width: f32,
     pub height: f32,
+}
+
+/// What happens when nobody answers at the address of a page that opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithoutAnswer {
+    Fails,
+    /// The browser tells about it with `LiveEvent::NoAnswer`, and the user can try again.
+    StaysOpen,
 }
 
 /// What the user does with a page.
@@ -49,6 +59,8 @@ pub enum LiveEvent {
     Picture(Vec<u8>),
     /// Where the page is now, such as `http://localhost:5173/cart`.
     Address(String),
+    /// Nobody answers there. The address comes first.
+    NoAnswer,
     /// Whether the user has to wait for the page.
     Loading(bool),
     /// An error that the page did not handle.
@@ -87,6 +99,24 @@ pub struct Answerer {
     session: String,
 }
 
+/// Reads something else of the app. It stands apart, because the user doesn't have to wait for it.
+#[derive(Clone)]
+pub struct Reader {
+    browser: Connection,
+    session: String,
+}
+
+impl Reader {
+    /// As the user who is signed in. Null when the app of the open page has nothing to read there.
+    pub fn read(&self, address: &str) -> Option<String> {
+        let script = script_for("readFrom", &[json!(address)]);
+        let asked = json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
+        let session = Some(self.session.as_str());
+        let answer = self.browser.ask(session, "Runtime.evaluate", asked).ok()?;
+        answer["result"]["value"].as_str().map(ToOwned::to_owned)
+    }
+}
+
 /// `answer` is what the browser says after it went to a page.
 fn is_there(answer: &Value) -> Result<(), String> {
     match answer["errorText"].as_str() {
@@ -102,8 +132,13 @@ impl LivePage {
         address: &str,
         size: PageSize,
         listen: Listener,
+        without_answer: WithoutAnswer,
     ) -> Result<Self, RunningError> {
         let working = start.working.clone();
+        let longest = match without_answer {
+            WithoutAnswer::Fails => start.longest_answer,
+            WithoutAnswer::StaysOpen => LONGEST_FIRST_ANSWER,
+        };
         let Started {
             name,
             log,
@@ -118,17 +153,22 @@ impl LivePage {
             pressed: Mutex::default(),
             is_lost: AtomicBool::default(),
         };
-        let Err(reason) = page.show(address, size, &working) else {
+        let shown = page.prepare(size);
+        let shown = shown.and_then(|()| page.show_first(address, longest, &working));
+        let Err(reason) = shown else {
             return Ok(page);
         };
         working.check()?;
         if page.browser.is_silent() {
             return Err(no_browser(&name, &reason, &log));
         }
-        Err(failed(&name, &reason))
+        match without_answer {
+            WithoutAnswer::Fails => Err(failed(&name, &reason)),
+            WithoutAnswer::StaysOpen => Ok(page),
+        }
     }
 
-    fn show(&self, address: &str, size: PageSize, working: &Working) -> Result<(), String> {
+    fn prepare(&self, size: PageSize) -> Result<(), String> {
         // Without it the page thinks that the user is somewhere else.
         self.ask(
             "Emulation.setFocusEmulationEnabled",
@@ -136,10 +176,18 @@ impl LivePage {
         )?;
         self.ask("Page.enable", json!({}))?;
         self.ask("Runtime.enable", json!({}))?;
-        self.resize(size)?;
+        self.resize(size)
+    }
+
+    fn show_first(
+        &self,
+        address: &str,
+        longest: Duration,
+        working: &Working,
+    ) -> Result<(), String> {
         let (session, to) = (&self.session, json!({ "url": address }));
         let browser = &self.browser;
-        is_there(&browser.ask_while_wanted(session, "Page.navigate", to, working)?)
+        is_there(&browser.ask_while_wanted(session, "Page.navigate", to, longest, working)?)
     }
 
     /// The page moves its content to fit, as in a window of this size.
@@ -254,6 +302,25 @@ impl LivePage {
         self.tell("Input.dispatchKeyEvent", event);
     }
 
+    /// What the browser says when nobody answers, such as `ERR_CONNECTION_REFUSED`. Null when it doesn't tell.
+    pub fn why_no_answer(&self) -> Option<String> {
+        let started = Instant::now();
+        loop {
+            // The page that tells it needs a moment too.
+            match self.call("whyNoAnswer", &[]) {
+                None if started.elapsed() < LONGEST_SWITCH => thread::sleep(TIME_BETWEEN_TRIES),
+                reason => return reason,
+            }
+        }
+    }
+
+    pub fn reader(&self) -> Reader {
+        Reader {
+            browser: self.browser.clone(),
+            session: self.session.clone(),
+        }
+    }
+
     pub fn answerer(&self) -> Answerer {
         Answerer {
             browser: self.browser.clone(),
@@ -306,8 +373,13 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
                 browser.tell(&session, "Page.screencastFrameAck", shown);
             }
             "Page.frameNavigated" if params["frame"]["parentId"].is_null() => {
-                if let Some(address) = params["frame"]["url"].as_str() {
+                // The browser shows a page of its own when nobody answers.
+                let missed = params["frame"]["unreachableUrl"].as_str();
+                if let Some(address) = missed.or(params["frame"]["url"].as_str()) {
                     listen(LiveEvent::Address(address.to_owned()));
+                }
+                if missed.is_some() {
+                    listen(LiveEvent::NoAnswer);
                 }
             }
             // Another page inside of the page can load for as long as it wants.
@@ -480,7 +552,14 @@ mod tests {
                 longest_answer: LONGEST_START,
                 working: Working::default(),
             };
-            let page = LivePage::open(start, &address, size(800., 600.), listen).unwrap();
+            let page = LivePage::open(
+                start,
+                &address,
+                size(800., 600.),
+                listen,
+                WithoutAnswer::Fails,
+            )
+            .unwrap();
             let opened = Self {
                 page,
                 events,

@@ -23,12 +23,13 @@ use offleash_core::notes::{
     NewNote, Note, NoteMatch, NotePlace, NoteStore, Proposal, Verdict, WrittenPattern,
 };
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
-use offleash_core::page_requests::{PageRequest, PageRequests, WantedPages};
+use offleash_core::page_requests::{PageRequest, PageRequests, Versions, WantedPages};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::settings::{ColorBy, FileListSettings};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
+use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::repository_of;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
@@ -1869,7 +1870,7 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
     program.wait_until("the way to the pages", |program| program.shows("see pages"));
 
     // The whole form has to be on screen to click on it.
-    program.cx.simulate_resize(size(px(1300.), px(1200.)));
+    program.cx.simulate_resize(size(px(1300.), px(1600.)));
     program.click("see pages");
     program.wait_until("the form", |program| program.shows("save app"));
     program.click("app Start");
@@ -2002,6 +2003,85 @@ fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
     assert!(ask(PageRequest::Look).contains("has to allow"));
     // The user sees the question, although the agent asked.
     assert!(program.shows("render once pages"));
+}
+
+/// An app that runs somewhere already, with the same page everywhere.
+fn deploy(page: &'static str) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    thread::spawn(move || {
+        for visitor in server.incoming() {
+            let mut visitor = visitor.unwrap();
+            thread::spawn(move || {
+                let lines = BufReader::new(visitor.try_clone().unwrap()).lines();
+                lines.map_while(Result::ok).find(|line| line.is_empty());
+                let length = page.len();
+                let head = format!("Content-Length: {length}\r\nConnection: close");
+                // The browser can be gone already.
+                let _ = write!(
+                    visitor,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{head}\r\n\r\n{page}"
+                );
+            });
+        }
+    });
+    address
+}
+
+#[gpui_kit::test]
+fn an_agent_only_looks_at_a_deployed_version_until_the_user_says_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let page = "<button onclick='textContent = \"Bought\"'>Buy</button>";
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["not-on-this-pc"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+        "deployed": { "before": deploy(page), "now": deploy(page) },
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    program.open_pages();
+    let requests = run_slow_work(|| PageRequests::open(program.data.path()).unwrap());
+    let ask = |program: &mut Program, request: PageRequest| {
+        let id = run_slow_work(|| requests.ask(&key_of(&worktree), &request).unwrap());
+        let mut answer = None;
+        program.wait_until("the answer", |_| {
+            answer = run_slow_work(|| requests.take_answer(id).unwrap());
+            answer.is_some()
+        });
+        answer.unwrap()
+    };
+    let buy = || {
+        let on = "Buy".to_owned();
+        PageRequest::Act(Versions::Before, Action::Click { on })
+    };
+
+    // Nothing of the repository runs, so nobody has to allow that.
+    let opened = ask(&mut program, PageRequest::Open(WantedPages::default()));
+    assert!(opened.contains("This is a deployed version"), "{opened}");
+    assert!(opened.contains(">Buy<"), "{opened}");
+    assert!(!program.shows("let agent use deployed"));
+
+    let refused = ask(&mut program, buy());
+    assert!(refused.starts_with("Between") && refused.contains("has to allow"));
+    assert!(!refused.contains("Bought"), "{refused}");
+    // Looking goes on while the user has the question.
+    let seen = ask(&mut program, PageRequest::Look);
+    assert!(!seen.contains("has to allow"), "{seen}");
+    program.click("keep agent from deployed");
+    assert!(!program.shows("let agent use deployed"));
+    ask(&mut program, buy());
+    program.click("let agent use deployed");
+    let done = ask(&mut program, buy());
+    assert!(
+        done.contains(">Bought<") && done.contains(">Buy<"),
+        "{done}"
+    );
+
+    // The exact version is code of the repository again.
+    program.click("run code Old");
+    program.wait_until("the question", |program| program.shows("render once pages"));
 }
 
 #[gpui_kit::test]

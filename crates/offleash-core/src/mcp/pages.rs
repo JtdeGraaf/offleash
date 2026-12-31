@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::comments::WorktreeKey;
 use crate::mcp::{OffleashTools, as_text, ask_for_window, find_key};
 use crate::page_requests::{PageRequest, PageRequests, Versions, WantedPages};
-use crate::settings::{SettingsFile, WebApp};
+use crate::settings::{DeployedApp, SettingsFile, WebApp};
 use crate::web_apps::acting::Action;
 use crate::web_apps::setup::{check, with_own_values};
 use crate::web_apps::{find_web_apps, repository_of};
@@ -56,15 +56,25 @@ struct ProposeWebApp {
     /// The names of the folders that the build makes, such as dist, so they are kept.
     built_folders: Option<Vec<String>>,
     /// The command that starts the server for developing. Offleash fills in {port}, because both versions run at the same
-    /// time. Without a shell, so give `cmd /c` or `sh -c` yourself where that is needed.
+    /// time. Without a shell, so give `cmd /c` or `sh -c` yourself where that is needed. Empty only when both versions run
+    /// somewhere already.
     start: Vec<String>,
     /// More environment for the commands. {port} is filled in here too. Only for what is not secret: leave out a name to
     /// let the user fill in its value or keep the value they have.
     environment: Option<BTreeMap<String, String>>,
     /// The address that the user opens the app at, such as http://localhost:5173. The browser goes to the right version.
+    /// Empty only when both versions run somewhere already.
     address: String,
     /// The pages to compare, such as / and /settings. The first one is opened for a test.
     pages: Vec<String>,
+    /// Only when the version before the change runs somewhere already, such as in a shared test environment: its address, such
+    /// as https://test.shop.example. Offleash opens it there, and starts nothing for it. Never the one that customers use.
+    deployed_before: Option<String>,
+    /// The same for the version with the change, such as one that the pipeline made for a pull request.
+    deployed_now: Option<String>,
+    /// A page of the deployed app that answers with the commit it runs, such as /version.json, so the user sees how far it is
+    /// from this branch. Leave out when there is none.
+    commit_page: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -215,6 +225,11 @@ impl OffleashTools {
             environment: asked.environment.unwrap_or_default(),
             address: asked.address,
             pages: asked.pages,
+            deployed: DeployedApp {
+                before: asked.deployed_before.unwrap_or_default(),
+                now: asked.deployed_now.unwrap_or_default(),
+                commit_page: asked.commit_page.unwrap_or_default(),
+            },
             browser: String::new(),
         };
         refuse_hidden_letters(&proposed)?;
@@ -233,7 +248,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Runs the web app of this repository as the user set it up: installs, builds and starts it, and opens its first page. Tells which step failed, with what the programs said."
+        description = "Runs the web app of this repository as the user set it up: installs, builds and starts it unless it is deployed, and opens its first page. Tells which step failed, with what the programs said."
     )]
     async fn test_web_app(
         &self,
@@ -250,7 +265,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Shows the user the pages of the web app in Offleash, as they were before the change beside how they are now. Starts the app when needed. Use it again to go to another page, or to change how the pages are shown. Gives back the text on both pages."
+        description = "Shows the user the pages of the web app in Offleash, as they were before the change beside how they are now. Starts the app when needed. A version can also be deployed: then others use it too, and the answer says so. Use it again to go to another page, or to change how the pages are shown. Gives back the text on both pages."
     )]
     async fn open_pages(
         &self,
@@ -292,7 +307,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Uses the pages that are open in Offleash, in both versions at once: clicks, types, chooses or scrolls. The user sees it happen. Gives back the text on both pages after it."
+        description = "Uses the pages that are open in Offleash, in both versions at once: clicks, types, chooses or scrolls. The user sees it happen. In a deployed version, the user has to allow clicking and typing first. Gives back the text on both pages after it."
     )]
     async fn use_pages(&self, Parameters(asked): Parameters<UsePage>) -> Result<String, String> {
         let versions = asked.versions.map_or(Versions::Both, Versions::from);
@@ -333,7 +348,12 @@ fn refuse_hidden_letters(app: &WebApp) -> Result<(), String> {
             )
             || matches!(letter, '\u{e0000}'..='\u{e0fff}')
     };
-    let written = [&app.folder, &app.address].into_iter();
+    let DeployedApp {
+        before,
+        now,
+        commit_page,
+    } = &app.deployed;
+    let written = [&app.folder, &app.address, before, now, commit_page].into_iter();
     let written = written
         .chain(&app.install)
         .chain(&app.install_when_changed)
@@ -464,5 +484,8 @@ mod tests {
         assert!(refuse_hidden_letters(&app("npm\nrm")).is_err());
         assert!(refuse_hidden_letters(&app("npm\u{202e}mr")).is_err());
         assert!(refuse_hidden_letters(&app("npm\u{e0072}")).is_err());
+        let mut deployed = app("npm");
+        deployed.deployed.now = "https://test\u{200b}.shop".to_owned();
+        assert!(refuse_hidden_letters(&deployed).is_err());
     }
 }

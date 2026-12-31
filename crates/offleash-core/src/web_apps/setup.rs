@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::running::copies::find_inside;
-use crate::settings::{WebApp, make_file_patterns};
+use crate::settings::{DeployedApp, WebApp, make_file_patterns};
 use crate::web_apps::repository_of;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -25,6 +25,9 @@ pub enum SetupProblem {
     NoPort,
     #[error("the address has to start with http:// or https://")]
     NoAddress,
+    /// Such as one with a page or a password in it.
+    #[error("this has to be only an address, such as https://test.shop.example: {0}")]
+    NotOnlyAddress(String),
     #[error("a page has to start with a slash: {0}")]
     NoPage(String),
     #[error("a quote is not closed: {0}")]
@@ -49,6 +52,9 @@ pub enum SetupField {
     Environment,
     Address,
     Pages,
+    DeployedBefore,
+    DeployedNow,
+    CommitPage,
 }
 
 /// What is wrong, and where to change it.
@@ -74,6 +80,9 @@ pub struct WrittenApp {
     pub environment: String,
     pub address: String,
     pub pages: String,
+    pub deployed_before: String,
+    pub deployed_now: String,
+    pub commit_page: String,
     pub browser: String,
 }
 
@@ -93,6 +102,9 @@ impl From<&WebApp> for WrittenApp {
             environment: environment.collect::<Vec<_>>().join("\n"),
             address: app.address.clone(),
             pages: app.pages.join(", "),
+            deployed_before: app.deployed.before.clone(),
+            deployed_now: app.deployed.now.clone(),
+            commit_page: app.deployed.commit_page.clone(),
             browser: app.browser.clone(),
         }
     }
@@ -126,8 +138,13 @@ impl WrittenApp {
                 SetupField::Environment,
                 &mut mistakes,
             ),
-            address: self.address.trim().trim_end_matches('/').to_owned(),
+            address: read_address(&self.address),
             pages,
+            deployed: DeployedApp {
+                before: read_address(&self.deployed_before),
+                now: read_address(&self.deployed_now),
+                commit_page: self.commit_page.trim().to_owned(),
+            },
             browser: self.browser.clone(),
         };
         for mistake in check(&app).err().into_iter().flatten() {
@@ -148,6 +165,10 @@ impl WrittenApp {
             Err(mistakes)
         }
     }
+}
+
+fn read_address(written: &str) -> String {
+    written.trim().trim_end_matches('/').to_owned()
 }
 
 /// Goes on without a value, so the other fields are looked at too.
@@ -185,10 +206,47 @@ pub fn with_own_values(mut proposed: WebApp, own: Option<&WebApp>) -> WebApp {
     proposed
 }
 
-/// Whether the app can be started like this.
+fn is_web(address: &str) -> bool {
+    let mut starts = ["http://", "https://"].into_iter();
+    starts.any(|start| address.len() > start.len() && address.starts_with(start))
+}
+
+/// The user has to see where it leads, and a page comes behind it. Before an `@` could be the name of another site.
+fn is_only_address(address: &str) -> bool {
+    let is_plain =
+        |letter: char| letter.is_ascii_graphic() && !matches!(letter, '@' | '?' | '#' | '\\');
+    let site = address.split_once("://").map_or("", |(_, site)| site);
+    is_web(address) && !site.starts_with(['/', ':']) && address.chars().all(is_plain)
+}
+
+fn check_deployed(app: &WebApp) -> impl Iterator<Item = Mistake> {
+    let DeployedApp {
+        before,
+        now,
+        commit_page,
+    } = &app.deployed;
+    let not_only_address = |address: &String| {
+        let is_wrong = !address.is_empty() && !is_only_address(address);
+        is_wrong.then(|| SetupProblem::NotOnlyAddress(address.clone()))
+    };
+    let is_page = commit_page.is_empty() || commit_page.starts_with('/');
+    let found = [
+        (SetupField::DeployedBefore, not_only_address(before)),
+        (SetupField::DeployedNow, not_only_address(now)),
+        (
+            SetupField::CommitPage,
+            (!is_page).then(|| SetupProblem::NoPage(commit_page.clone())),
+        ),
+    ];
+    let found = found.into_iter();
+    found.filter_map(|(field, problem)| problem.map(|problem| Mistake { field, problem }))
+}
+
+/// Whether the app can be started like this, or opened where it runs already.
 pub fn check(app: &WebApp) -> Result<(), Vec<Mistake>> {
     let is_inside = |path: &&String| find_inside(&app.folder, path).is_some();
-    let is_web = |start: &str| app.address.len() > start.len() && app.address.starts_with(start);
+    // With a command, a version that is deployed can be started too.
+    let is_started = app.runs_code() || app.can_run_code();
     let mut texts = app.start.iter().chain(app.environment.values());
     let mut read = app.install_when_changed.iter();
     let mut built = app.built_folders.iter();
@@ -200,12 +258,12 @@ pub fn check(app: &WebApp) -> Result<(), Vec<Mistake>> {
     let out = read.find(|file| !is_inside(file));
     let path = built.find(|name| name.contains(['/', '\\']));
     let start = if app.start.is_empty() {
-        Some(SetupProblem::NoStart)
+        is_started.then_some(SetupProblem::NoStart)
     } else {
         let has_port = texts.any(|text| text.contains("{port}"));
         (!has_port).then_some(SetupProblem::NoPort)
     };
-    let has_address = is_web("http://") || is_web("https://");
+    let has_address = is_web(&app.address) || (app.address.is_empty() && !is_started);
     let page = pages.find(|page| !page.starts_with('/'));
     let pattern = make_file_patterns(&app.build_when_changed).err();
 
@@ -243,7 +301,7 @@ pub fn check(app: &WebApp) -> Result<(), Vec<Mistake>> {
     let found = found.into_iter();
     let mistakes =
         found.filter_map(|(field, problem)| problem.map(|problem| Mistake { field, problem }));
-    let mistakes: Vec<Mistake> = mistakes.collect();
+    let mistakes: Vec<Mistake> = mistakes.chain(check_deployed(app)).collect();
     if mistakes.is_empty() {
         Ok(())
     } else {
@@ -507,8 +565,49 @@ mod tests {
         assert_eq!(no_value, SetupProblem::NoValue("KEY".to_owned()));
         let open = problem_with(|app| app.environment = "KEY=\"a\nB=2".to_owned());
         assert_eq!(open, SetupProblem::OpenQuote("KEY=\"a".to_owned()));
+        for wrong in [
+            "test.shop",
+            "https://shop@evil.test",
+            "https://test.shop?a=1",
+            "https://test.shop /",
+            "https://tést.shop",
+            "https:///cart",
+        ] {
+            let mut typed = written(&repository);
+            typed.deployed_before = wrong.to_owned();
+            let mistake = Mistake {
+                field: SetupField::DeployedBefore,
+                problem: SetupProblem::NotOnlyAddress(wrong.trim_end_matches('/').to_owned()),
+            };
+            assert_eq!(typed.read(), Err(vec![mistake]));
+        }
+        let no_page = problem_with(|app| app.commit_page = "version".to_owned());
+        assert_eq!(no_page, SetupProblem::NoPage("version".to_owned()));
         let more = problem_with(|app| app.environment = "KEY=\"a\" b".to_owned());
         assert_eq!(more, SetupProblem::NoValue("KEY=\"a\" b".to_owned()));
+    }
+
+    #[test]
+    fn an_app_that_runs_already_needs_no_commands() {
+        let repository = repository();
+        let mut typed = WrittenApp {
+            repository: repository.path().display().to_string(),
+            deployed_before: " https://test.shop/ ".to_owned(),
+            deployed_now: "http://localhost:3000".to_owned(),
+            commit_page: "/version.json".to_owned(),
+            ..Default::default()
+        };
+
+        let app = typed.read().unwrap();
+        assert_eq!(app.deployed.before, "https://test.shop");
+        assert_eq!(app.deployed.now, "http://localhost:3000");
+        assert_eq!(app.deployed.commit_page, "/version.json");
+        assert_eq!(WrittenApp::from(&app).read().unwrap(), app);
+
+        typed.deployed_now.clear();
+        let mistakes = typed.read().unwrap_err().into_iter();
+        let problems: Vec<_> = mistakes.map(|mistake| mistake.problem).collect();
+        assert_eq!(problems, [SetupProblem::NoStart, SetupProblem::NoAddress]);
     }
 
     #[test]

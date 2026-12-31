@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{Context, Div, Entity, ParentElement as _, Styled as _, Window, div, rems};
 use offleash_core::page_requests::PageRequests;
-use offleash_core::settings::WebApp;
+use offleash_core::settings::{DeployedApp, WebApp};
 use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values, write_command};
 use rust_i18n::t;
 
@@ -57,10 +57,19 @@ fn rows_of(app: &WebApp) -> Vec<(String, String)> {
         environment,
         address,
         pages,
+        deployed:
+            DeployedApp {
+                before,
+                now,
+                commit_page,
+            },
         // An agent can't choose it.
         browser: _,
     } = app;
     let rows = [
+        (t!("web_apps.deployed_before"), before.clone()),
+        (t!("web_apps.deployed_now"), now.clone()),
+        (t!("web_apps.commit_page"), commit_page.clone()),
         (t!("web_apps.install"), write_command(install)),
         (t!("web_apps.install_when"), install_when_changed.join(", ")),
         (t!("web_apps.build"), write_command(build)),

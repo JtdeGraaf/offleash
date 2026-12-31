@@ -356,6 +356,19 @@
         asksPassword: passwords.some((field) => field.getClientRects().length > 0),
       }
     },
+    // As the user who is signed in. Null when the app of this page has nothing to read there.
+    async readFrom(address) {
+      try {
+        const answer = await fetch(address, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+        return answer.ok ? (await answer.text()).slice(0, 200_000) : null
+      } catch {
+        return null
+      }
+    },
+    // The page of the browser itself has it when nobody answers.
+    whyNoAnswer() {
+      return document.documentElement.innerText.match(/\bERR_\w+/)?.[0] ?? null
+    },
     selectedText() {
       const field = document.activeElement
       if (field?.type === 'password') return ''

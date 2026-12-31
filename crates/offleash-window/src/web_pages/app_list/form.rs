@@ -21,12 +21,15 @@ const LABEL_WIDTH_REMS: f32 = 13.;
 const MOST_VALUES_IN_SIGHT: usize = 8;
 
 /// In the order of the form, except the environment, which has more than one line.
-const FIELDS: [SetupField; 10] = [
+const FIELDS: [SetupField; 13] = [
     SetupField::Repository,
     SetupField::Install,
     SetupField::Start,
     SetupField::Address,
     SetupField::Pages,
+    SetupField::DeployedBefore,
+    SetupField::DeployedNow,
+    SetupField::CommitPage,
     SetupField::Folder,
     SetupField::InstallWhenChanged,
     SetupField::Build,
@@ -42,7 +45,10 @@ fn is_extra(field: SetupField) -> bool {
         | SetupField::Start
         | SetupField::Address
         | SetupField::Pages => false,
-        SetupField::Folder
+        SetupField::DeployedBefore
+        | SetupField::DeployedNow
+        | SetupField::CommitPage
+        | SetupField::Folder
         | SetupField::InstallWhenChanged
         | SetupField::Build
         | SetupField::BuildWhenChanged
@@ -51,9 +57,13 @@ fn is_extra(field: SetupField) -> bool {
     }
 }
 
-fn is_needed(field: SetupField) -> bool {
-    use SetupField::{Address, Repository, Start};
-    matches!(field, Repository | Start | Address)
+/// `is_started` is whether Offleash starts a version of the app.
+fn is_needed(field: SetupField, is_started: bool) -> bool {
+    match field {
+        SetupField::Repository => true,
+        SetupField::Start | SetupField::Address => is_started,
+        _ => false,
+    }
 }
 
 fn is_command(field: SetupField) -> bool {
@@ -125,6 +135,21 @@ fn texts_of(field: SetupField) -> FieldTexts {
             t!("web_apps.pages_example"),
             t!("web_apps.pages_hint"),
         ),
+        SetupField::DeployedBefore => (
+            t!("web_apps.deployed_before"),
+            t!("web_apps.deployed_before_example"),
+            t!("web_apps.deployed_before_hint"),
+        ),
+        SetupField::DeployedNow => (
+            t!("web_apps.deployed_now"),
+            t!("web_apps.deployed_now_example"),
+            t!("web_apps.deployed_now_hint"),
+        ),
+        SetupField::CommitPage => (
+            t!("web_apps.commit_page"),
+            t!("web_apps.commit_page_example"),
+            t!("web_apps.commit_page_hint"),
+        ),
     };
     FieldTexts {
         name: name.to_string(),
@@ -146,6 +171,9 @@ fn text_of(field: SetupField, app: &mut WrittenApp) -> &mut String {
         SetupField::Environment => &mut app.environment,
         SetupField::Address => &mut app.address,
         SetupField::Pages => &mut app.pages,
+        SetupField::DeployedBefore => &mut app.deployed_before,
+        SetupField::DeployedNow => &mut app.deployed_now,
+        SetupField::CommitPage => &mut app.commit_page,
     }
 }
 
@@ -359,7 +387,10 @@ impl AppForm {
     fn show_row(&self, field: SetupField, input: AnyElement, cx: &App) -> Div {
         let theme = cx.theme();
         let FieldTexts { name, hint, .. } = texts_of(field);
-        let name = if is_needed(field) {
+        let written = self.written(cx);
+        let addresses = [&written.deployed_before, &written.deployed_now];
+        let is_started = addresses.iter().any(|address| address.trim().is_empty());
+        let name = if is_needed(field, is_started) {
             t!("web_apps.needed", name = name).to_string()
         } else {
             name
@@ -469,6 +500,9 @@ pub(super) fn tell_setup_problem(problem: &SetupProblem) -> String {
         SetupProblem::NoStart => t!("web_apps.no_start"),
         SetupProblem::NoPort => t!("web_apps.no_port"),
         SetupProblem::NoAddress => t!("web_apps.no_address"),
+        SetupProblem::NotOnlyAddress(address) => {
+            t!("web_apps.not_only_address", address = address)
+        }
         SetupProblem::NoPage(page) => t!("web_apps.no_page", page = page),
         SetupProblem::OpenQuote(text) => t!("web_apps.open_quote", text = text),
         SetupProblem::NoValue(line) => t!("web_apps.no_value", line = line),

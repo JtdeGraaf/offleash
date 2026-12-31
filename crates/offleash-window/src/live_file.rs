@@ -228,6 +228,10 @@ impl LiveFileView {
 
         let working = Working::default();
         let steps = steps_to_open(renderer);
+        let steps = Sides {
+            before: steps.clone(),
+            now: steps,
+        };
         let (looked_at, lines) = (working.clone(), live.shown_log_lines);
         let look = move || looked_at.look(lines, str::to_owned);
         let following = cx.new(|cx| Following::new(working.clone(), steps, look, cx));

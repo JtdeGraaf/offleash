@@ -1,4 +1,5 @@
-//! A list to choose from, and a question of a page. A browser shows them outside of the page, so Offleash shows its own.
+//! A list to choose from, a question of a page, and that nobody answers. A browser shows them outside of the page, so
+//! Offleash shows its own.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
@@ -156,6 +157,28 @@ impl ShownPage {
             .children(rows);
         let place = anchored().position(self.bounds.origin + inside);
         Some(deferred(place.snap_to_window().child(list)))
+    }
+
+    /// Instead of the page of the browser itself, which offers things that don't work here.
+    pub(super) fn show_no_answer(&self, cx: &Context<Self>) -> Option<Div> {
+        let reason = self.no_answer.as_ref()?;
+        let text = t!("pages.address_without_answer", address = self.address);
+        let reason = div()
+            .text_color(cx.theme().muted_foreground)
+            .child(reason.clone());
+        let again = Button::new("ask address again").outline().small();
+        let again = again
+            .label(t!("pages.ask_again").to_string())
+            .on_click(cx.listener(|shown, _, _, cx| shown.follow(Did::Reload, cx)));
+        let around = div().absolute().inset_0().occlude().p_4();
+        let around = around.bg(cx.theme().background).flex().flex_col().gap_2();
+        let text = div().whitespace_normal().child(text.to_string());
+        Some(
+            around
+                .child(text)
+                .child(reason)
+                .child(div().flex().child(again)),
+        )
     }
 
     pub(super) fn show_question(&self, cx: &Context<Self>) -> Option<Div> {

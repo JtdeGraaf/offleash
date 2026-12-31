@@ -476,11 +476,61 @@ pages:
   show:
     en: "Show before and now"
   not_trusted:
-    en: "This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+    en: "This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this app. This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+    en: "Others worked on this app. This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+  for_both:
+    en: "for the app as it was and as it is now"
+  for_before:
+    en: "for the app as it was"
+  for_now:
+    en: "for the app as it is now"
   busy:
-    en: "Starting the app before and now, and making pictures. The first time takes longer."
+    en: "Starting the app and making pictures. The first time takes longer."
+  busy_with_pictures:
+    en: "Making pictures."
+  deployed_title:
+    en: "%{side} · Deployed version"
+  commit_unknown:
+    en: "Its version is not known"
+  commit_not_here:
+    en: "Runs commit %{commit}, which is not in this repository yet"
+  commit_same:
+    en: "The same as %{expected}"
+  commit_newer:
+    en: "%{newer} newer than %{expected}"
+  commit_older:
+    en: "%{missing} older than %{expected}"
+  commit_apart:
+    en: "%{newer} newer than %{expected}, but misses %{missing}"
+  one_commit:
+    en: "1 commit"
+  commits:
+    en: "%{count} commits"
+  branch_start:
+    en: "where your branch started"
+  last_commit:
+    en: "your last commit"
+  run_code:
+    en: "Run the exact version instead"
+  use_deployed:
+    en: "Use the deployed version"
+  from_your_code:
+    en: "Started from the code"
+  same_in_deployed:
+    en: "What you click and type also counts in the deployed version. Others may use it too."
+  agent_wants_to_use:
+    en: "Your agent wants to click and type in the deployed version, at %{address}. Others may use it too, and what it does there is real. A yes counts for this review."
+  let_agent_use:
+    en: "Let it click and type"
+  no_answer:
+    en: "the address gives no answer (%{reason})"
+  address_without_answer:
+    en: "%{address} gives no answer. Can this PC reach it, such as over a VPN?"
+  ask_again:
+    en: "Try again"
+  sign_in_at:
+    en: "Sign in at %{address}…"
   changed:
     en: "The code changed. Make the pictures again"
   went_to:
@@ -1270,7 +1320,7 @@ web_apps:
   proposed:
     en: "An agent filled in how to run %{name}"
   proposed_hint:
-    en: "Read this first. After you save it, Offleash runs these commands on your PC to show the pages, and an agent can ask for that. Nothing runs before."
+    en: "Read this first. After you save it, Offleash runs these commands on your PC and opens these addresses, to show the pages, and an agent can ask for that. Nothing runs before."
   proposed_nothing:
     en: "Nothing any more. Now it is: %{now}"
   proposed_changes:
@@ -1387,16 +1437,36 @@ web_apps:
     en: "/, /settings"
   pages_hint:
     en: "The pages to compare, with a comma between them"
+  deployed:
+    en: "Runs somewhere already"
+  deployed_before:
+    en: "Before runs at"
+  deployed_before_example:
+    en: "https://test.shop.example"
+  deployed_before_hint:
+    en: "Where the app from before your change runs already, such as a test environment. Then Offleash doesn't start it. Not the one that customers use"
+  deployed_now:
+    en: "Now runs at"
+  deployed_now_example:
+    en: "https://pull-12.shop.example"
+  deployed_now_hint:
+    en: "The same for the app with your change. With both addresses, the fields for starting can stay empty"
+  commit_page:
+    en: "Page with its commit"
+  commit_page_example:
+    en: "/version.json"
+  commit_page_hint:
+    en: "Where the deployed app answers with the commit it runs. Then you see how far it is from your branch"
   browser:
     en: "Browser"
   any_browser:
     en: "Any"
   form_hint:
-    en: "Offleash runs a copy of the app as it was and as it is now. It needs the fields with a star. Your agent can also fill this in: ask it to set up this app in Offleash."
+    en: "Offleash runs a copy of the app as it was and as it is now. It needs the fields with a star. Does a version run somewhere already? Fill in its address under \"More\". Your agent can also fill this in: ask it to set up this app in Offleash."
   needed:
     en: "%{name} *"
   more:
-    en: "More: environment, building, folder and browser"
+    en: "More: environment, a deployed version, building, folder and browser"
   mistakes:
     en: "Not saved yet. Look at the red lines above"
   back:
@@ -1425,6 +1495,8 @@ web_apps:
     en: "Put {port} in the start command, or in a value of the environment"
   no_address:
     en: "Fill in the address that you open the app at. It has to start with http:// or https://"
+  not_only_address:
+    en: "Fill in only an address, such as https://test.shop.example: %{address}"
   no_page:
     en: "A page has to start with a slash: %{page}"
   open_quote:

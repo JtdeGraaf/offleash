@@ -108,6 +108,23 @@ All of it is in the settings file too:
   development keep working. Your own app can run at the same time.
 - Open "Pages" in a review, and say yes to running the code. You see each step for both versions, with its time and what the
   program says, and you can stop it.
+- **A version that runs somewhere already**, such as in a test environment, can be one side. Fill in its address under "More", or
+  in the settings as below. Offleash opens it there and starts nothing for it. With both addresses nothing is copied, installed or
+  started, and the commands can stay empty.
+
+  ```json
+  "deployed": { "before": "https://test.shop.example", "now": "", "commitPage": "/version.json" }
+  ```
+
+  - It is called "Deployed version", with its address. It can have work of others, or miss work that is merged. When
+    `commitPage` is a page that answers with the commit it runs, you see how far that is from where your branch started, or from your
+    last commit. It can be JSON, text or a page, as long as the commit is in what the server sends. Otherwise its version is not known.
+  - "Run the exact version instead" starts that side from the code, for this review, when the setup has the commands.
+  - "Sign in…" beside its address opens a window of the browser at that address. You stay signed in there, for each address apart.
+  - What you click and type there is real, so "Same in both" is off at first. An agent can look at it, and asks you before
+    it clicks or types there. Your yes counts for this review.
+  - It works best when both versions use the same backend, because otherwise you see other data too. Don't fill in the address
+    that customers use.
 - The whole page is compared, up to 12000 pixels down (`rendering.web.comparedHeight`). When the first change is further down,
   the pictures start there. What changed in a small box that scrolls is not seen.
 - A page that looks the same as before is one line. When the app went to another page, such as to sign in, or the page has an error,

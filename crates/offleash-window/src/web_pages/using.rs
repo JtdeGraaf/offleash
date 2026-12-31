@@ -15,15 +15,19 @@ use gpui_kit::{
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Step, Working};
-use offleash_core::settings::PageWidth;
+use offleash_core::settings::{PageWidth, WebApp};
 use offleash_core::trust::Trust;
+use offleash_core::web_apps::deployed::DeployedCommit;
 use offleash_core::web_apps::live::PageSize;
 use offleash_core::web_apps::shots::ShotPart;
 use offleash_core::web_apps::{AskedPage, LiveAnswer};
 use rust_i18n::t;
 
 use crate::error_text::ErrorText as _;
-use crate::web_pages::live_page::{Did, NewCodeWanted, PickFor, Picked, ShownPage, Used, listen};
+use crate::web_pages::deployed::title_of;
+use crate::web_pages::live_page::{
+    Did, Loaded, NewCodeWanted, PickFor, Picked, ShownPage, Used, listen,
+};
 use crate::web_pages::pictures::Shown;
 use crate::web_pages::using::picture::TakenPicture;
 use crate::web_pages::{NotOpened, WebPages};
@@ -34,11 +38,15 @@ pub(super) enum UsedPages {
         working: Working,
         _task: Task<()>,
     },
-    Open(OpenPages),
+    Open(Box<OpenPages>),
     Problem(SharedString),
 }
 
 pub(super) struct OpenPages {
+    /// As these run.
+    pub(super) app: WebApp,
+    /// What a deployed version runs. Null until it is known, and for one that Offleash started.
+    pub(super) commits: Sides<Option<DeployedCommit>>,
     /// Null for a version that has no such app.
     sides: Sides<Option<Entity<ShownPage>>>,
     /// The only one that is shown.
@@ -50,7 +58,7 @@ pub(super) struct OpenPages {
     /// What the field above was filled with last. The user can have typed something else since.
     filled_in: SharedString,
     /// What the user does in one is also done in the other.
-    does_same: bool,
+    pub(super) does_same: bool,
     /// Null when a page is as wide as there is room for.
     width: Option<PageWidth>,
     /// Which code the pages have. Another one than that of the review after an edit.
@@ -72,6 +80,22 @@ impl OpenPages {
     fn shown(&self) -> impl Iterator<Item = (Side, &Entity<ShownPage>)> {
         let is_shown = |side| self.only.is_none_or(|only| only == side);
         self.all().filter(move |(side, _)| is_shown(*side))
+    }
+
+    pub(super) fn side_of(&self, page: &Entity<ShownPage>) -> Option<Side> {
+        let mut all = self.all();
+        all.find(|(_, one)| *one == page).map(|(side, _)| side)
+    }
+
+    pub(super) fn shows_both(&self) -> bool {
+        self.only.is_none()
+    }
+
+    pub(super) fn commit_of(&self, side: Side) -> Option<&DeployedCommit> {
+        match side {
+            Side::Old => self.commits.before.as_ref(),
+            Side::New => self.commits.now.as_ref(),
+        }
     }
 
     /// Where the marked version is, such as `/cart`.
@@ -127,6 +151,7 @@ impl WebPages {
         };
         // It would lie over the page.
         self.leave_setup(cx);
+        self.agents.wants_to_use.clear();
         // One that still opens isn't wanted any more.
         if let Some(UsedPages::Opening { working, .. }) = &self.used {
             working.cancel();
@@ -158,6 +183,7 @@ impl WebPages {
                     width: web.width as f32,
                     height: web.height as f32,
                 };
+                let running = app.app.clone();
                 pages.remember_app(app, other_browser, cx);
                 let has_failed = answer
                     .as_ref()
@@ -172,9 +198,9 @@ impl WebPages {
                             before: show(sides.before, news_before),
                             now: show(sides.now, news_now),
                         };
-                        Some(UsedPages::Open(Self::connect_pages(
-                            sides, code, window, cx,
-                        )))
+                        Some(UsedPages::Open(Box::new(Self::connect_pages(
+                            running, sides, code, window, cx,
+                        ))))
                     }
                     Ok(LiveAnswer::NeedsTrust(trust)) => {
                         pages.ask_before(wanted, trust, cx);
@@ -204,6 +230,7 @@ impl WebPages {
     }
 
     fn connect_pages(
+        app: WebApp,
         sides: Sides<Option<Entity<ShownPage>>>,
         code: u64,
         window: &mut Window,
@@ -220,14 +247,17 @@ impl WebPages {
                 pages.load_new_code(cx)
             })
             .detach();
+            cx.subscribe(page, |pages, page, _: &Loaded, cx| {
+                pages.look_up_commit(&page, cx)
+            })
+            .detach();
             cx.subscribe_in(page, window, Self::take_over_picked)
                 .detach();
             cx.subscribe(page, |pages, used, _: &Used, cx| {
-                if let Some(UsedPages::Open(open)) = &mut pages.used {
-                    let side = open.all().find(|(_, page)| **page == used);
-                    if let Some((side, _)) = side {
-                        open.mark(side, cx);
-                    }
+                if let Some(UsedPages::Open(open)) = &mut pages.used
+                    && let Some(side) = open.side_of(&used)
+                {
+                    open.mark(side, cx);
                 }
             })
             .detach();
@@ -247,6 +277,8 @@ impl WebPages {
             Side::Old
         };
         let mut open = OpenPages {
+            app,
+            commits: Sides::default(),
             sides,
             only: None,
             marked,
@@ -265,13 +297,14 @@ impl WebPages {
 
     /// Shows where the marked version is, after it went somewhere.
     fn fill_in_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
+        let Some(UsedPages::Open(open)) = &mut self.used else {
             return;
         };
         let Some(page) = open.marked_page() else {
             return;
         };
-        let page = SharedString::from(app.page_at(&page.read(cx).address));
+        let page = open.app.page_at(open.marked, &page.read(cx).address);
+        let page = SharedString::from(page);
         if page != open.filled_in {
             open.filled_in = page.clone();
             let field = open.address.clone();
@@ -308,13 +341,13 @@ impl WebPages {
 
     /// The keys stay where the user uses them.
     fn go_to_in_both(&mut self, page: &str, cx: &Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&mut self.used, &self.app) else {
+        let Some(UsedPages::Open(open)) = &mut self.used else {
             return;
         };
         // So the field shows where the page is, also when that is where it was.
         open.filled_in = SharedString::default();
-        for (_, shown) in open.all() {
-            shown.read(cx).go_to(app.address_of(page));
+        for (side, shown) in open.all() {
+            shown.read(cx).go_to(open.app.address_of(side, page));
         }
     }
 
@@ -422,16 +455,15 @@ impl WebPages {
             }
             Picked::Comment(element) => element,
         };
-        let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
+        let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
-        let side = open.all().find(|(_, one)| *one == page);
-        let Some((side, _)) = side else {
+        let Some(side) = open.side_of(page) else {
             return;
         };
         let shown = page.read(cx);
         let place = PagePlace {
-            page: app.page_at(&shown.address).to_owned(),
+            page: open.app.page_at(side, &shown.address).to_owned(),
             side,
             width: shown.page_width(),
             element: element.clone(),
@@ -460,14 +492,14 @@ impl WebPages {
 
     /// The page of the marked version, in the browser of the user.
     fn open_in_browser(&self, cx: &mut Context<Self>) {
-        let (Some(UsedPages::Open(open)), Some(app)) = (&self.used, &self.app) else {
+        let Some(UsedPages::Open(open)) = &self.used else {
             return;
         };
         let Some(page) = open.marked_page() else {
             return;
         };
-        let page = app.page_at(&page.read(cx).address).to_owned();
-        let (app, side) = (app.clone(), open.marked);
+        let (app, side) = (open.app.clone(), open.marked);
+        let page = app.page_at(side, &page.read(cx).address).to_owned();
         let settings = &self.programs.read(cx).settings;
         let (settings, limits) = (settings.web.clone(), settings.limits());
         let (running, used_by) = (&self.running, self.used_by);
@@ -496,45 +528,53 @@ impl WebPages {
                 all.child(reason.text_color(cx.theme().danger))
                     .children(self.following.clone())
             }
-            UsedPages::Open(OpenPages {
-                picture: Some(taken),
-                ..
-            }) => self.show_picture(taken, cx),
             UsedPages::Open(open) => {
+                if let Some(taken) = &open.picture {
+                    return Self::show_around(self.show_picture(taken, cx));
+                }
                 let sides = open.shown();
-                let sides = sides.map(|(side, page)| self.show_used_side(side, page, cx));
+                let sides = sides.map(|(side, page)| self.show_used_side(open, side, page, cx));
                 let sides = div().flex().flex_1().min_h_0().gap_4().children(sides);
                 let page = div().flex().flex_col().size_full().gap_3();
                 page.child(self.fill_bar(bar, open, cx))
+                    .children(self.warn_about_same(open, cx))
+                    .children(self.ask_for_agent(cx))
                     .children(self.tell_other_browser(cx))
                     .child(sides)
             }
         };
+        Self::show_around(shown)
+    }
+
+    fn show_around(shown: Div) -> Stateful<Div> {
         let around = div().id("used pages").size_full();
         around.text_sm().p_4().child(shown)
     }
 
-    fn show_used_side(&self, side: Side, page: &Entity<ShownPage>, cx: &Context<Self>) -> Div {
-        let title = match side {
-            Side::Old => t!("preview.before"),
-            Side::New => t!("preview.now"),
-        };
+    fn show_used_side(
+        &self,
+        open: &OpenPages,
+        side: Side,
+        page: &Entity<ShownPage>,
+        cx: &Context<Self>,
+    ) -> Div {
         let shown = page.read(cx);
-        let quiet = cx.theme().muted_foreground;
-        let app = self.app.as_ref();
-        let address = app.map(|app| app.page_at(&shown.address).to_owned());
-        let address = address.map(|address| {
-            let address = div().min_w_0().truncate().child(address);
-            address.text_color(quiet)
-        });
+        let address = match open.app.deployed_at(side) {
+            Some(_) => shown.address.to_string(),
+            None => open.app.page_at(side, &shown.address).to_owned(),
+        };
+        let address = div().min_w_0().truncate().child(address);
+        let address = address.text_color(cx.theme().muted_foreground);
         let lost = shown.is_lost.then(|| {
             let text = t!("pages.not_here").to_string();
             div().flex_none().text_color(cx.theme().warning).child(text)
         });
         let heading = div().flex().flex_none().items_center().gap_2();
-        let title = div().flex_none().child(title.to_string());
+        let title = div().flex_none().child(title_of(&open.app, side));
+        let state = self.show_deployed_state(open, side, cx);
         let side = div().flex().flex_col().flex_1().min_w_0().gap_1();
-        side.child(heading.child(title).children(address).children(lost))
+        side.child(heading.child(title).child(address).children(lost))
+            .children(state)
             .child(div().flex_1().min_h_0().child(page.clone()))
     }
 }
