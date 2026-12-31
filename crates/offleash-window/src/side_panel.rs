@@ -15,7 +15,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Global, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Global, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
     div, relative, rems, transparent_black, uniform_list,
@@ -27,7 +27,9 @@ use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
 use crate::jump::Step;
-use crate::side_panel::changed_files::{ChangeList, ShownChange};
+use crate::side_panel::changed_files::{
+    COLOR_BEHIND_SHOWN_ROW, ChangeList, ShownChange, show_colored,
+};
 use crate::side_panel::comments::{show_comment, show_discussion};
 use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};
 
@@ -484,7 +486,9 @@ impl SidePanel {
                 .has_more_reviews()
                 .then(|| self.show_name(review, cx));
             let row = show_page_row(id, text, name, &self.reviews[review].listed, event);
-            let row = show_marked(is_shown, cx).child(row).into_any_element();
+            let color = self.color_of_repository(review, cx);
+            let row = show_marked(is_shown, color, cx).child(row);
+            let row = row.into_any_element();
             self.in_review(review, row)
         };
         match row {
@@ -532,7 +536,6 @@ impl SidePanel {
             .items_center()
             .gap_2()
             .line_height(relative(LINE_HEIGHT))
-            .children(self.show_color_of_repository(review, cx))
             .child(name.clone());
         let row = Button::new(("part", group))
             .ghost()
@@ -545,7 +548,7 @@ impl SidePanel {
             .on_click(tell(&self.reviews[review].listed, move || {
                 PanelEvent::GroupChosen(group)
             }));
-        show_marked(is_shown, cx)
+        show_marked(is_shown, self.color_of_repository(review, cx), cx)
             .children(show_depth(1, cx))
             .child(row)
             .into_any_element()
@@ -573,7 +576,13 @@ impl SidePanel {
             .then(|| show_changed_again(cx));
         let place = div().flex().flex_1().gap_2().min_w_0().overflow_hidden();
         let place = if listing.has_more_reviews() {
-            place.children(places.iter().map(|place| self.show_name(place.review, cx)))
+            place.children(places.iter().map(|place| {
+                let color = self.color_of_repository(place.review, cx);
+                // The row has the colour already when it is of one repository.
+                let color = color.filter(|_| places.len() > 1);
+                let name = self.show_name(place.review, cx);
+                show_colored(color).w_auto().flex_none().px_1().child(name)
+            }))
         } else {
             // Names such as `bar` or `loaded` say little without it.
             let folder = last_folder_of(&group.folder);
@@ -623,7 +632,11 @@ impl SidePanel {
         let is_shown = listing
             .shown_group()
             .is_some_and(|shown| places.as_slice() == [shown]);
-        let row = show_marked(is_shown, cx)
+        let color = match places.as_slice() {
+            [only] => self.color_of_repository(only.review, cx),
+            _ => None,
+        };
+        let row = show_marked(is_shown, color, cx)
             .items_center()
             .pl_1()
             .child(self.show_mark_of_group(number, listing, cx))
@@ -653,22 +666,20 @@ impl SidePanel {
             }))
     }
 
-    /// The name of a repository, with its colour when the files have that too.
     fn show_name(&self, review: usize, cx: &Context<Self>) -> Div {
         div()
-            .flex()
             .flex_none()
-            .items_center()
-            .gap_1()
             .text_color(cx.theme().muted_foreground)
-            .children(self.show_color_of_repository(review, cx))
             .child(self.reviews[review].name.clone())
     }
 
     /// The name of a repository above what is in it.
     fn show_repository(&self, review: usize, cx: &Context<Self>) -> AnyElement {
         let name = self.show_name(review, cx);
-        div().px_2().child(name).into_any_element()
+        show_colored(self.color_of_repository(review, cx))
+            .px_2()
+            .child(name)
+            .into_any_element()
     }
 
     fn show_comment_list(&self, search: &str, cx: &Context<Self>) -> AnyElement {
@@ -828,9 +839,7 @@ impl SidePanel {
                     .listed
                     .update(cx, |_, cx| cx.emit(event));
             }));
-        div()
-            .flex()
-            .w_full()
+        show_colored(self.color_of_repository(review, cx))
             .children(show_depth(row.depth, cx))
             .child(button)
             .into_any_element()
@@ -1047,21 +1056,15 @@ fn show_arrow(is_open: Option<bool>) -> Div {
     div().w_4().flex_none().children(arrow)
 }
 
-/// A row that stands out when its page is on screen.
-fn show_marked(is_shown: bool, cx: &Context<SidePanel>) -> Div {
+/// A row that stands out when its page is on screen. `color` is null when the colours don't tell anything about it.
+fn show_marked(is_shown: bool, color: Option<Hsla>, cx: &Context<SidePanel>) -> Div {
     let theme = cx.theme();
-    let (background, edge) = if is_shown {
-        (theme.accent, theme.list_active_border)
-    } else {
-        (transparent_black(), transparent_black())
-    };
-    div()
-        .flex()
-        .w_full()
-        .rounded(theme.radius)
-        .border_l_2()
-        .border_color(edge)
-        .bg(background)
+    let row = show_colored(color).border_l_2();
+    if !is_shown {
+        return row.border_color(transparent_black());
+    }
+    let background = color.map_or(theme.accent, |color| color.opacity(COLOR_BEHIND_SHOWN_ROW));
+    row.border_color(theme.list_active_border).bg(background)
 }
 
 fn last_folder_of(path: &str) -> SharedString {

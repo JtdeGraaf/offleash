@@ -156,8 +156,8 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 The button beside the search field changes how the files look, in "Review" and in "Changes":
 
 - **Files in folders** puts them under their folders. Click a folder to close it.
-- **Colour by** gives each file a colour for the kind of change, the type of file, or the repository. A kind of change also
-  has a letter: A for new, M for changed, D for deleted and R for renamed. The type of file colours the ending of the name.
+- **Colour by** gives the whole row of a file a colour for the kind of change, the type of file, or the repository. A kind of change also
+  has a letter: A for new, M for changed, D for deleted and R for renamed.
 
 Offleash remembers it, as `fileList` in `settings.json`.
 
