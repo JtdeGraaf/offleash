@@ -1,22 +1,24 @@
 //! The bar above a review. Where you are is on the left, and how to look at it on the right.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, assets, div,
+    Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, assets, div,
 };
 use rust_i18n::t;
 
 use crate::jump::Step;
+use crate::menus::menu_item;
 use crate::notice::show_closable_notice;
 use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
-use crate::review::view::show_message;
+use crate::review::view::{NextChange, NextGroup, PreviousChange, PreviousGroup, show_message};
 use crate::review::{Content, Review};
 
 impl Render for Review {
@@ -60,8 +62,7 @@ impl Review {
         let is_on_page = |page: &Page| matches!(page, Page::PullRequest);
         let away = loaded.clone();
         let away = away.filter(|loaded| !is_on_page(&loaded.read(cx).live.page));
-        let tools =
-            loaded.map(|loaded| loaded.update(cx, |loaded, cx| loaded.show_tools(has_room, cx)));
+        let tools = loaded.map(|loaded| loaded.update(cx, |loaded, cx| loaded.show_tools(cx)));
         let shown = self.pull_request.read(cx);
         let state = shown.show_state(cx);
         let newer = shown.has_newer_commits().then(|| {
@@ -75,14 +76,13 @@ impl Review {
                 .child(div().text_color(cx.theme().warning).child(text))
         });
         let ways_to_it = away.map(|loaded| {
-            let ways = [state, newer].into_iter().flatten();
-            ways.map(move |way| {
+            // Both lead to the same page, and newer commits matter more.
+            newer.or(state).map(move |way| {
                 let loaded = loaded.clone();
                 way.on_click(move |_, _, cx| {
                     loaded.update(cx, |loaded, cx| loaded.show_pull_request(cx));
                 })
             })
-            .collect::<Vec<_>>()
         });
         div()
             .flex()
@@ -138,53 +138,7 @@ impl LoadedReview {
             .child(go_forward)
     }
 
-    fn show_tools(&self, has_room: bool, cx: &Context<Self>) -> Vec<AnyElement> {
-        let previous_change = show_icon(
-            "previous-change",
-            IconName::ChevronUp,
-            t!("review.previous_change"),
-        )
-        .on_click(cx.listener(|review, _, window, cx| {
-            review.step(Step::Previous, window, cx);
-        }));
-        let next_change = show_icon(
-            "next-change",
-            IconName::ChevronDown,
-            t!("review.next_change"),
-        )
-        .on_click(cx.listener(|review, _, window, cx| {
-            review.step(Step::Next, window, cx);
-        }));
-        let hides_spaces = self.live.settings.hide_spaces;
-        let hide_spaces = show_choice(
-            "hide-spaces",
-            assets::IconName::Pilcrow,
-            t!("review.hide_spaces"),
-            hides_spaces,
-        )
-        .on_click(cx.listener(move |review, _, _, cx| {
-            review.set_hide_spaces(!hides_spaces, cx);
-        }));
-        let is_split = self.live.settings.side_by_side;
-        let side_by_side = show_choice(
-            "side-by-side",
-            assets::IconName::Columns2,
-            t!("review.side_by_side"),
-            is_split,
-        )
-        .on_click(cx.listener(move |review, _, _, cx| {
-            review.set_side_by_side(!is_split, cx);
-        }));
-        // Without code on screen they would do nothing.
-        let how_to_look = self.live.shown_diff().is_some().then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .child(previous_change)
-                .child(next_change)
-                .child(hide_spaces)
-                .child(side_by_side)
-        });
+    fn show_tools(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         // The overview has the next step itself.
         let is_elsewhere = !matches!(self.live.page, Page::Overview);
         let send = self
@@ -196,12 +150,14 @@ impl LoadedReview {
         let since_comments = since_comments.map(IntoElement::into_any_element);
         let is_own = self.comments.read(cx).pull_request().is_none();
         let can_follow = self.is_live() && is_own && !matches!(self.live.page, Page::WebPages);
-        let follow = can_follow.then(|| self.show_follow(has_room, cx));
+        // Whoever follows has to see that, and how to stop.
+        let follow = (can_follow && self.is_following).then(|| Self::show_follow(cx));
+        let view = self.show_view_menu(can_follow, cx);
         send.into_iter()
             .chain(since_comments)
             .chain(self.show_undo(cx).map(IntoElement::into_any_element))
-            .chain(how_to_look.map(IntoElement::into_any_element))
             .chain(follow.map(IntoElement::into_any_element))
+            .chain(view)
             .collect()
     }
 
@@ -263,30 +219,91 @@ impl LoadedReview {
         }
     }
 
-    fn show_follow(&self, has_room: bool, cx: &Context<Self>) -> Button {
-        let text = t!("review.follow").to_string();
+    fn show_follow(cx: &Context<Self>) -> Button {
         Button::new("follow")
             .ghost()
             .small()
             .icon(assets::IconName::Radio)
-            .when(has_room, |button| button.label(text.clone()))
-            .accessibility_label(text)
-            .selected(self.is_following)
+            .label(t!("review.follow").to_string())
+            .selected(true)
             .tooltip(t!("review.follow_hint").to_string())
-            .on_click(cx.listener(|review, _, _, cx| {
-                review.set_following(!review.is_following, cx);
-            }))
+            .on_click(cx.listener(|review, _, _, cx| review.set_following(false, cx)))
     }
-}
 
-/// A way of looking at the code that is on or off.
-fn show_choice(
-    id: &'static str,
-    icon: assets::IconName,
-    text: impl ToString,
-    is_on: bool,
-) -> Button {
-    show_icon(id, icon, text).selected(is_on)
+    /// How to look at the code, and where to go in it. Null when none of that works on this page.
+    fn show_view_menu(&self, can_follow: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let has_code = self.live.shown_diff().is_some();
+        if !has_code && !can_follow {
+            return None;
+        }
+        let review = cx.entity();
+        // Null when the page is not a group.
+        let is_last_group = match &self.live.page {
+            Page::Group(shown) => {
+                let panel = self.side_panel.read(cx);
+                Some(panel.is_last_group(&self.live.listed, shown.number))
+            }
+            _ => None,
+        };
+        let (is_split, hides_spaces, is_following) = (
+            self.live.settings.side_by_side,
+            self.live.settings.hide_spaces,
+            self.is_following,
+        );
+        let menu = Button::new("view")
+            .ghost()
+            .small()
+            .flex_none()
+            .label(t!("review.view").to_string())
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let menu = menu.when(has_code, |menu| {
+                    let split =
+                        menu_item(t!("review.side_by_side"), &review, move |review, _, cx| {
+                            review.set_side_by_side(!is_split, cx);
+                        });
+                    let spaces =
+                        menu_item(t!("review.hide_spaces"), &review, move |review, _, cx| {
+                            review.set_hide_spaces(!hides_spaces, cx);
+                        });
+                    menu.item(split.checked(is_split))
+                        .item(spaces.checked(hides_spaces))
+                });
+                let menu = menu.when(can_follow, |menu| {
+                    let follow = menu_item(t!("review.follow"), &review, move |review, _, cx| {
+                        review.set_following(!is_following, cx);
+                    });
+                    menu.item(follow.checked(is_following))
+                });
+                let menu = menu.when(has_code, |menu| {
+                    let next =
+                        menu_item(t!("review.next_change"), &review, |review, window, cx| {
+                            review.step(Step::Next, window, cx);
+                        });
+                    let previous = menu_item(
+                        t!("review.previous_change"),
+                        &review,
+                        |review, window, cx| {
+                            review.step(Step::Previous, window, cx);
+                        },
+                    );
+                    menu.separator()
+                        .item(next.action(Box::new(NextChange)))
+                        .item(previous.action(Box::new(PreviousChange)))
+                });
+                menu.when_some(is_last_group, |menu, is_last| {
+                    let next = menu_item(t!("group.next"), &review, |review, _, cx| {
+                        review.show_next_group(cx);
+                    });
+                    let previous = menu_item(t!("group.previous"), &review, |review, _, cx| {
+                        review.show_previous_group(cx);
+                    });
+                    menu.item(next.action(Box::new(NextGroup)).disabled(is_last))
+                        .item(previous.action(Box::new(PreviousGroup)))
+                })
+            });
+        Some(menu.into_any_element())
+    }
 }
 
 fn show_icon(id: &'static str, icon: impl Into<Icon>, text: impl ToString) -> Button {

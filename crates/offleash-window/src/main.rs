@@ -12,6 +12,7 @@ mod icons;
 mod inbox;
 mod jump;
 mod live_file;
+mod menus;
 mod notes;
 mod notice;
 mod notifying;

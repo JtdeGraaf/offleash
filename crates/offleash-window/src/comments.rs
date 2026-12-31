@@ -10,11 +10,12 @@ use std::time::{Duration, SystemTime};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter,
-    Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
+    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity,
+    EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use offleash_core::comments::{
     About, AnswerOrder, Comment, CommentCounts, CommentError, CommentPlace, PagePlace, Side,
@@ -31,6 +32,7 @@ use crate::comments::places::{AnswerPlace, find_places, show_places};
 use crate::comments::saved_in::ReadComments;
 pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
+use crate::menus::{menu_item, show_more};
 use crate::time::text_for_age;
 
 const DRAFT_ID: &str = "draft";
@@ -79,6 +81,11 @@ type Remember = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 pub enum Remembering {
     /// The user has something open for it already.
     Busy,
+    Done,
+}
+
+enum WayToRemember {
+    Offered(Remember),
     Done,
 }
 
@@ -888,14 +895,7 @@ impl Comments {
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    {
-                        let remembering = self.remembering.get(&saved.comment.id);
-                        let remember = self.remember.as_ref();
-                        let remember = remember.and_then(|remember| {
-                            show_remember(&saved.comment, remember, remembering, cx)
-                        });
-                        show_saved(saved, self.session, remember, cx)
-                    }
+                    show_saved(saved, self.session, self.way_to_remember(comment), cx)
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
@@ -907,6 +907,24 @@ impl Comments {
             .gap_2()
             .child(content)
             .into_any_element()
+    }
+
+    /// Null when it is not about code, or when the user is remembering it.
+    fn way_to_remember(&self, comment: &Comment) -> Option<WayToRemember> {
+        let remember = self.remember.as_ref()?;
+        comment.about.path()?;
+        match self.remembering.get(&comment.id) {
+            Some(Remembering::Busy) => None,
+            Some(Remembering::Done) => Some(WayToRemember::Done),
+            None => Some(WayToRemember::Offered(remember.clone())),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn offers_to_remember(&self, id: i64) -> bool {
+        let comment = self.find(id);
+        let way = comment.and_then(|comment| self.way_to_remember(comment));
+        matches!(way, Some(WayToRemember::Offered(_)))
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
@@ -1118,55 +1136,26 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
         .into_any_element()
 }
 
-/// Null when it is not about code, or when the user is remembering it.
-fn show_remember(
-    comment: &Comment,
-    remember: &Remember,
-    remembering: Option<&Remembering>,
-    cx: &App,
-) -> Option<AnyElement> {
-    comment.about.path()?;
-    match remembering {
-        Some(Remembering::Busy) => return None,
-        Some(Remembering::Done) => {
-            let quiet = div().text_color(cx.theme().muted_foreground);
-            let text = t!("comment.remembered").to_string();
-            return Some(quiet.child(text).into_any_element());
-        }
-        None => {}
-    }
-    let (id, remember) = (comment.id, remember.clone());
-    let button = Button::new(("remember-comment", id as usize))
-        .ghost()
-        .small()
-        .label(t!("comment.remember").to_string())
-        .tooltip(t!("comment.remember_reason").to_string())
-        .on_click(move |_, window, cx| remember(id, window, cx));
-    Some(button.into_any_element())
-}
-
 fn show_saved(
     saved: &SavedComment,
     session: Option<SessionStatus>,
-    remember: Option<AnyElement>,
+    remember: Option<WayToRemember>,
     cx: &Context<Comments>,
 ) -> AnyElement {
     let comment = &saved.comment;
     let id = comment.id;
     let number = id as usize;
-    // One that was never sent asks nothing of anyone.
-    let close_text = if comment.is_held {
-        t!("comment.delete")
-    } else {
-        t!("comment.close")
-    };
-    let close = Button::new(("close-comment", number))
-        .ghost()
-        .small()
-        .label(close_text.to_string())
-        .on_click(cx.listener(move |comments, _, _, cx| {
-            comments.change(id, CommentChange::Close, cx);
-        }));
+    let can_edit = comment.can_be_edited();
+    // Whoever can still change it wants that more often.
+    let close = (!can_edit).then(|| {
+        Button::new(("close-comment", number))
+            .ghost()
+            .small()
+            .label(close_text(comment))
+            .on_click(cx.listener(move |comments, _, _, cx| {
+                comments.change(id, CommentChange::Close, cx);
+            }))
+    });
     let reply = comment.answer.as_ref().map(|_| {
         Button::new(("reply-to-comment", number))
             .ghost()
@@ -1176,7 +1165,7 @@ fn show_saved(
                 comments.reply(id, window, cx);
             }))
     });
-    let edit = comment.can_be_edited().then(|| {
+    let edit = can_edit.then(|| {
         Button::new(("edit-comment", number))
             .ghost()
             .small()
@@ -1185,14 +1174,9 @@ fn show_saved(
                 comments.edit(id, window, cx);
             }))
     });
-    let link = comment.answer.as_deref().and_then(find_link);
-    let open = link.map(|link| {
-        let link = link.to_owned();
-        Button::new(("open-link", number))
-            .ghost()
-            .small()
-            .label(t!("comment.open_link").to_string())
-            .on_click(move |_, _, cx| cx.open_url(&link))
+    let remembered = matches!(&remember, Some(WayToRemember::Done)).then(|| {
+        let quiet = div().text_color(cx.theme().muted_foreground);
+        quiet.child(t!("comment.remembered").to_string())
     });
     let place = comment.about.lines();
     let place = place.filter(|place| place.lines_above > 0);
@@ -1222,13 +1206,76 @@ fn show_saved(
                 .items_center()
                 .gap_2()
                 .child(show_comment_status(comment, session, cx))
-                .children(open)
-                .children(remember)
+                .children(remembered)
                 .children(edit)
                 .children(reply)
-                .child(close),
+                .children(close)
+                .children(show_rest(id, Rest::of(comment, remember), cx)),
         )
         .into_any_element()
+}
+
+/// What is in the menu of a comment.
+struct Rest {
+    remember: Option<Remember>,
+    link: Option<String>,
+    /// Null when it has a button.
+    close: Option<String>,
+}
+
+impl Rest {
+    fn of(comment: &Comment, remember: Option<WayToRemember>) -> Self {
+        let link = comment.answer.as_deref().and_then(find_link);
+        Self {
+            remember: match remember {
+                Some(WayToRemember::Offered(remember)) => Some(remember),
+                Some(WayToRemember::Done) | None => None,
+            },
+            link: link.map(str::to_owned),
+            close: comment.can_be_edited().then(|| close_text(comment)),
+        }
+    }
+}
+
+/// One that was never sent asks nothing of anyone.
+fn close_text(comment: &Comment) -> String {
+    let text = if comment.is_held {
+        t!("comment.delete")
+    } else {
+        t!("comment.close")
+    };
+    text.to_string()
+}
+
+/// Null when there is nothing in it.
+fn show_rest(id: i64, rest: Rest, cx: &Context<Comments>) -> Option<AnyElement> {
+    let Rest {
+        remember,
+        link,
+        close,
+    } = rest;
+    if remember.is_none() && link.is_none() && close.is_none() {
+        return None;
+    }
+    let comments = cx.entity();
+    let more = show_more(("more for comment", id as usize));
+    let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let remember = remember.clone().map(|remember| {
+            let item = PopupMenuItem::new(t!("comment.remember").to_string());
+            item.on_click(move |_, window, cx| remember(id, window, cx))
+        });
+        let open = link
+            .clone()
+            .map(|link| PopupMenuItem::link(t!("comment.open_link").to_string(), link));
+        let close = close.as_ref().map(|text| {
+            menu_item(text, &comments, move |comments, _, cx| {
+                comments.change(id, CommentChange::Close, cx);
+            })
+        });
+        let items = [remember, open, close].into_iter().flatten();
+        items.fold(menu, |menu, item| menu.item(item))
+    });
+    Some(more.into_any_element())
 }
 
 impl From<Comment> for SavedComment {

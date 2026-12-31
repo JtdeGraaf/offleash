@@ -7,13 +7,12 @@ use gpui_kit::component::diff::{
     DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
+    Anchor, AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
     NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
@@ -25,6 +24,7 @@ use rust_i18n::t;
 use crate::comments::{BetweenCode, Comments};
 use crate::jump::Step;
 use crate::jump::jump_to_line;
+use crate::menus::{menu_item, show_more};
 use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
@@ -541,27 +541,6 @@ impl LoadedReview {
             div().flex_none().text_color(quiet).child(text.to_string())
         });
         let repository = panel.name_of(&live.listed);
-        let is_last = panel.is_last_group(&live.listed, shown.number);
-        let overview = Button::new("overview")
-            .ghost()
-            .small()
-            .label(t!("panel.overview").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)));
-        let previous = Button::new("previous-group")
-            .ghost()
-            .small()
-            .icon(IconName::ArrowUp)
-            .tooltip(t!("group.previous").to_string())
-            .accessibility_label(t!("group.previous").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.show_previous_group(cx)));
-        let next = Button::new("next-group")
-            .ghost()
-            .small()
-            .icon(IconName::ArrowDown)
-            .tooltip(t!("group.next").to_string())
-            .accessibility_label(t!("group.next").to_string())
-            .disabled(is_last)
-            .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
         let finish = Button::new("finish-group")
             .primary()
             .small()
@@ -590,8 +569,6 @@ impl LoadedReview {
                         .text_color(quiet)
                         .child(group.folder.clone()),
                 )
-                .child(overview)
-                .child(div().flex().flex_none().child(previous).child(next))
                 .child(finish),
         )
     }
@@ -723,14 +700,14 @@ impl LoadedReview {
             .render_header_suffix(move |file, _, cx| {
                 let path = file.path().clone();
                 let is_since_review = since_review.contains(&path);
-                let choice = (is_since_review || shown_whole.contains(path.as_str()))
-                    .then(|| show_since_review_choice(path.clone(), is_since_review, &review));
+                let can_choose = is_since_review || shown_whole.contains(path.as_str());
+                let shows_new_only = can_choose.then_some(is_since_review);
                 let moved = moved_counts.get(&path).map(|count| {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
                 let can_edit = is_live && is_own && file.status() != DiffFileStatus::Deleted;
-                let buttons = show_file_buttons(&path, can_edit, &review);
+                let more = show_file_menu(&path, can_edit, shows_new_only, &review);
                 let said = said_in.get(path.as_str());
                 let said = said.map(|&count| show_way_to_said(&path, count, &review, quiet));
                 let review = review.clone();
@@ -749,10 +726,9 @@ impl LoadedReview {
                             .text_color(quiet)
                             .child(t!("review.since_review").to_string())
                     }))
-                    .children(choice)
                     .children(said)
-                    .child(buttons)
                     .child(mark)
+                    .child(more)
             });
         let diff = show_marks(diff, mark_ways_to_moved(live, &cx.entity()));
         div()
@@ -797,61 +773,39 @@ fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<imp
     )
 }
 
-fn show_file_buttons(path: &SharedString, can_edit: bool, review: &Entity<LoadedReview>) -> Div {
-    let edit = can_edit.then(|| show_edit_button(path.clone(), review));
-    div()
-        .flex()
-        .gap_2()
-        .child(show_comment_button(path.clone(), review))
-        .children(edit)
-}
-
-fn show_comment_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
-    let review = review.clone();
-    Button::new(SharedString::from(format!("comment on {path}")))
-        .ghost()
-        .xsmall()
-        .label(t!("review.comment").to_string())
-        .tooltip(t!("review.comment_reason").to_string())
-        .on_click(move |_, window, cx| {
-            review.update(cx, |review, cx| {
-                review.comment_on_file(path.clone(), window, cx);
-            });
-        })
-}
-
-fn show_edit_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
-    let review = review.clone();
-    Button::new(SharedString::from(format!("edit {path}")))
-        .ghost()
-        .xsmall()
-        .label(t!("review.edit").to_string())
-        .tooltip(t!("review.edit_reason").to_string())
-        .on_click(move |_, _, cx| {
-            review.update(cx, |review, cx| review.open_in_editor(Some(&path), cx));
-        })
-}
-
-fn show_since_review_choice(
-    path: SharedString,
-    is_since_review: bool,
+/// `shows_new_only` is null when there is no choice between the whole change and what is new.
+fn show_file_menu(
+    path: &SharedString,
+    can_edit: bool,
+    shows_new_only: Option<bool>,
     review: &Entity<LoadedReview>,
-) -> Button {
-    let review = review.clone();
-    let text = if is_since_review {
-        t!("review.show_whole_change")
-    } else {
-        t!("review.show_since_review")
-    };
-    Button::new(SharedString::from(format!("since review {path}")))
-        .link()
-        .small()
-        .label(text.to_string())
-        .on_click(move |_, _, cx| {
-            review.update(cx, |review, cx| {
-                review.show_whole_change(&path, is_since_review, cx);
+) -> impl IntoElement + use<> {
+    let (path, review) = (path.clone(), review.clone());
+    let id = SharedString::from(format!("more for {path}"));
+    show_more(id).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let (commented, edited, chosen) = (path.clone(), path.clone(), path.clone());
+        let comment = menu_item(t!("review.comment"), &review, move |review, window, cx| {
+            review.comment_on_file(commented.clone(), window, cx)
+        });
+        let edit = can_edit.then(|| {
+            let edit = menu_item(t!("review.edit"), &review, move |review, _, cx| {
+                review.open_in_editor(Some(&edited), cx);
             });
-        })
+            edit.action(Box::new(OpenInEditor))
+        });
+        let choice = shows_new_only.map(|is_new_only| {
+            let text = if is_new_only {
+                t!("review.show_whole_change")
+            } else {
+                t!("review.show_since_review")
+            };
+            menu_item(text, &review, move |review, _, cx| {
+                review.show_whole_change(&chosen, is_new_only, cx);
+            })
+        });
+        let items = [Some(comment), edit, choice].into_iter().flatten();
+        items.fold(menu, |menu, item| menu.item(item))
+    })
 }
 
 pub(super) fn show_message(text: SharedString) -> AnyElement {

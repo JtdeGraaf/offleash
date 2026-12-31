@@ -435,7 +435,7 @@ fn the_keys_still_work_after_going_back_to_the_start_page(cx: &mut TestAppContex
     let mut program = Program::start(cx);
     program.open(&worktree);
     program.click("start-review");
-    program.click("overview");
+    program.click("overview-row");
 
     program.press("f7");
 
@@ -459,18 +459,18 @@ fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
     program.press("alt-c");
     save(&mut program, "Too much at once");
     program.wait_for("the comment on the start page", |window, _| {
-        window.try_find(("close-comment", 1usize)).is_some()
+        window.try_find(("edit-comment", 1usize)).is_some()
     });
 
     program.press("f7");
     program.wait_for("the file", |window, _| {
-        window.try_find("comment on notes.txt").is_some()
+        window.try_find("more for notes.txt").is_some()
     });
-    program.click("comment on notes.txt");
+    program.choose("more for notes.txt", 1);
     save(&mut program, "Split this file");
     program.wait_for("the comment at the file", |window, _| {
-        window.try_find(("close-comment", 2usize)).is_some()
-            && window.try_find(("close-comment", 1usize)).is_none()
+        window.try_find(("edit-comment", 2usize)).is_some()
+            && window.try_find(("edit-comment", 1usize)).is_none()
     });
 
     let saved = run_slow_work(|| {
@@ -873,9 +873,9 @@ fn side_by_side_is_remembered(cx: &mut TestAppContext) {
     program.open(&worktree);
 
     // There is no code on the start page.
-    assert!(!program.shows("side-by-side"));
+    assert!(!program.shows("more for notes.txt"));
     program.click("start-review");
-    program.click("side-by-side");
+    program.choose("view", 1);
 
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
@@ -907,14 +907,14 @@ fn changes_in_spaces_can_be_hidden_and_come_back(cx: &mut TestAppContext) {
     let count = |program: &mut Program| program.on_screen(Review::count_added_lines);
     let all = count(&mut program);
 
-    program.click("hide-spaces");
+    program.choose("view", 2);
     assert_eq!(count(&mut program), all - 1);
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
         run_slow_work(|| settings.read().unwrap().hide_spaces)
     });
 
-    program.click("hide-spaces");
+    program.choose("view", 2);
     assert_eq!(count(&mut program), all);
 }
 
@@ -1651,7 +1651,8 @@ fn its_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext) {
     program.wait_for("the pull request", |window, _| {
         window.try_find("newer-commits").is_some()
     });
-    assert!(program.has("pull-request") && !program.has("catch-up"));
+    // Both would lead to the same page.
+    assert!(!program.has("pull-request") && !program.has("catch-up"));
     let new_messages = |program: &mut Program| {
         let shown = review.clone();
         program
@@ -2265,9 +2266,9 @@ fn a_setup_of_an_agent_is_only_saved_by_the_user(cx: &mut TestAppContext) {
     assert!(apps().is_empty());
 
     propose("npm");
-    program.wait_for("another proposal", shows("save proposal"));
+    program.wait_for("another proposal", shows("more for proposal"));
     assert!(apps().is_empty());
-    program.click(("save proposal", 0usize));
+    program.choose(("more for proposal", 0usize), 1);
     program.wait_until("the app", |_| apps().len() == 1);
     assert_eq!(apps()[0].start, ["npm", "{port}"]);
     program.wait_until("no proposal any more", |_| proposals() == 0);
@@ -2433,13 +2434,11 @@ fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
     program.click("settings");
     program.wait_until("the menu", |program| program.shows("open web apps"));
     program.click("open web apps");
-    let remove = ("remove app", 0usize);
-    program.wait_for("the app", move |window, _| {
-        window.try_find(remove).is_some()
-    });
-    program.click(remove);
+    let more = ("more for app", 0usize);
+    program.wait_for("the app", move |window, _| window.try_find(more).is_some());
+    program.choose(more, 2);
     assert_eq!(count(), 1);
-    program.click(remove);
+    program.click(("remove app", 0usize));
 
     program.wait_until("no app", |_| count() == 0);
 }
@@ -2475,7 +2474,7 @@ fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
     program.click("change setup");
     program.wait_until("the form", |program| program.shows("save app"));
     // Another form doesn't take its place.
-    program.click(("edit app", 0usize));
+    program.choose(("more for app", 0usize), 1);
     program.click("close app form");
     assert!(program.shows("save app"));
     program.click("close app form");
@@ -2483,7 +2482,7 @@ fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
     assert!(!program.shows("save app"));
     assert!(program.shows("add app"));
     // There is nothing to lose now.
-    program.click(("edit app", 0usize));
+    program.choose(("more for app", 0usize), 1);
     assert!(program.shows("save app"));
     program.click("close app form");
     assert!(!program.shows("save app"));
@@ -2799,10 +2798,10 @@ fn an_agent_that_proposes_nothing_says_why(cx: &mut TestAppContext) {
     program.wait_until("the comment", |program| !program.is_writing());
     program.ask_to_remember();
     program.cx.update(|window, _| {
-        // It would ask for the same twice.
-        assert!(window.try_find(("remember-comment", 1usize)).is_none());
         assert!(window.try_find(("ask again", 1usize)).is_none());
     });
+    // It would ask for the same twice.
+    assert!(!program.offers_to_remember());
     let answer = |program: &Program, request: i64| {
         run_slow_work(|| {
             let mut store = CommentStore::open(program.data.path()).unwrap();
@@ -2868,9 +2867,7 @@ fn a_double_click_saves_a_note_once(cx: &mut TestAppContext) {
     });
     assert_eq!(program.read_notes().len(), 1);
     // It is remembered, so there is nothing to ask for any more.
-    program.cx.update(|window, _| {
-        assert!(window.try_find(("remember-comment", 1usize)).is_none());
-    });
+    assert!(!program.offers_to_remember());
 }
 
 #[gpui_kit::test]
@@ -2956,7 +2953,7 @@ fn a_comment_that_a_note_finds_already_counts_with_it(cx: &mut TestAppContext) {
     // The note is on the same line, until the user answers.
     program.wait_for("both", |window, _| {
         window.try_find(("send note", 0usize)).is_some()
-            && window.try_find(("remember-comment", 1usize)).is_some()
+            && window.try_find(("more for comment", 1usize)).is_some()
     });
 
     program.click_remember();
@@ -2990,7 +2987,7 @@ fn a_note_becomes_a_comment_with_one_click(cx: &mut TestAppContext) {
     assert_eq!(program.comments(&worktree), [sent]);
     program.wait_for("only the comment", |window, _| {
         window.try_find(("send note", 0usize)).is_none()
-            && window.try_find(("close-comment", 1usize)).is_some()
+            && window.try_find(("edit-comment", 1usize)).is_some()
     });
 }
 
@@ -3096,7 +3093,7 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     program.remember(&worktree, "on first");
     program.open_notes();
 
-    program.click(("change note", 1usize));
+    program.choose(("more for note", 1usize), 1);
     program.cx.update(|window, cx| window.input(" now", cx));
     assert!(!program.shows("note pattern"));
     program.click("show note pattern");
@@ -3110,10 +3107,10 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     let pattern = &program.read_notes()[0].pattern;
     assert_eq!(*pattern, written("on first$", "*.txt"));
     program.wait_for("the end of the form", |window, _| {
-        window.try_find(("delete note", 1usize)).is_some()
+        window.try_find(("more for note", 1usize)).is_some()
     });
 
-    program.click(("delete note", 1usize));
+    program.choose(("more for note", 1usize), 2);
     assert_eq!(program.read_notes().len(), 1);
     program.click(("delete note", 1usize));
     program.wait_until("no note", |program| program.read_notes().is_empty());
@@ -3174,7 +3171,7 @@ fn notes_are_exported_and_imported(cx: &mut TestAppContext) {
     program.wait_until("the file", |_| {
         fs::read_to_string(&file).is_ok_and(|text| text.contains("on first"))
     });
-    program.click(("delete note", 1usize));
+    program.choose(("more for note", 1usize), 2);
     program.click(("delete note", 1usize));
     program.wait_until("no note", |program| program.read_notes().is_empty());
 
@@ -3257,16 +3254,25 @@ impl<'a> Program<'a> {
         self.wait_until("the menu", |program| program.shows("open notes"));
         self.click("open notes");
         self.wait_for("the note", |window, _| {
-            window.try_find(("change note", 1usize)).is_some()
+            window.try_find(("more for note", 1usize)).is_some()
         });
     }
 
     /// For the first comment.
     fn click_remember(&mut self) {
-        self.wait_for("the way to remember", |window, _| {
-            window.try_find(("remember-comment", 1usize)).is_some()
+        self.wait_until("the way to remember", Self::offers_to_remember);
+        self.wait_for("its menu", |window, _| {
+            window.try_find(("more for comment", 1usize)).is_some()
         });
-        self.click(("remember-comment", 1usize));
+        self.choose(("more for comment", 1usize), 1);
+    }
+
+    /// Whether that is in the menu of the first comment.
+    fn offers_to_remember(&mut self) -> bool {
+        self.on_screen(|review, cx| {
+            let comments = review.comments(cx);
+            comments.is_some_and(|comments| comments.offers_to_remember(1))
+        })
     }
 
     /// Until an agent has to propose something.
@@ -3439,7 +3445,12 @@ impl<'a> Program<'a> {
 
     /// What is at this place in the menu with the rest.
     fn choose_for_notes(&mut self, place: usize) {
-        self.click("more for notes");
+        self.choose("more for notes", place);
+    }
+
+    /// What is at this place in a menu, counted from 1.
+    fn choose(&mut self, menu: impl Into<ElementId>, place: usize) {
+        self.click(menu);
         for _ in 0..place {
             self.press("down");
         }

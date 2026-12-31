@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative, rems,
+    Anchor, App, AppContext as _, Context, Div, Entity, EventEmitter, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
 };
 use offleash_core::comments::Side;
 use offleash_core::page_requests::PageRequests;
@@ -30,6 +31,7 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::following::Following;
+use crate::menus::{menu_item, show_more};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::sections::WIDEST_REMS;
 use crate::web_pages::SharedWebApps;
@@ -660,36 +662,32 @@ impl WebAppList {
             .tooltip(t!("web_apps.test_hint").to_string())
             .disabled(is_busy)
             .on_click(cx.listener(move |list, _, _, cx| list.test(tested.clone(), cx)));
-        let edit = Button::new(("edit app", number))
-            .ghost()
-            .xsmall()
-            .label(t!("web_apps.edit").to_string())
-            .on_click(cx.listener(move |list, _, window, cx| {
-                list.open_form(Some(&edited), window, cx);
-            }));
-        let is_sure = self.removing.as_ref() == Some(&place);
-        let text = if is_sure {
-            t!("web_apps.surely_remove")
+        let list = cx.entity();
+        // The question whether it can go takes the place of the menu.
+        let rest = if self.removing.as_ref() == Some(&place) {
+            Button::new(("remove app", number))
+                .danger()
+                .xsmall()
+                .label(t!("web_apps.surely_remove").to_string())
+                .on_click(cx.listener(move |list, _, _, cx| list.remove(place.clone(), cx)))
+                .into_any_element()
         } else {
-            t!("web_apps.remove")
+            show_more(("more for app", number))
+                .xsmall()
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    let (edited, place) = (edited.clone(), place.clone());
+                    let edit = menu_item(t!("web_apps.edit"), &list, move |list, window, cx| {
+                        list.open_form(Some(&edited), window, cx);
+                    });
+                    let remove = menu_item(t!("web_apps.remove"), &list, move |list, _, cx| {
+                        list.removing = Some(place.clone());
+                        cx.notify();
+                    });
+                    menu.item(edit).item(remove)
+                })
+                .into_any_element()
         };
-        let remove = Button::new(("remove app", number)).xsmall();
-        let remove = if is_sure {
-            remove.danger()
-        } else {
-            remove.ghost()
-        };
-        let remove = remove
-            .label(text.to_string())
-            .on_click(cx.listener(move |list, _, _, cx| {
-                if list.removing.as_ref() == Some(&place) {
-                    list.remove(place.clone(), cx);
-                } else {
-                    list.removing = Some(place.clone());
-                    cx.notify();
-                }
-            }));
-        div().flex().gap_1().child(test).child(edit).child(remove)
+        div().flex().gap_1().child(test).child(rest)
     }
 }
 
