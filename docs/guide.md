@@ -191,7 +191,7 @@ the ticket. It opens all of it in one tab. An agent that worked in more than one
 - You see the code of one repository at a time. The next group brings you to the other one by itself.
 - Each repository keeps its own comments, marks and agent. An agent only gets the comments on the repository it opened.
 - Alt+Left brings you back to the repository you came from. Ctrl+Z takes back your last mark, also in the other one.
-- "Send comments" sends the comments of all repositories, each to its own agent. Search looks in the repository on screen.
+- "Send to your agent" sends the comments of all repositories, each to its own agent. Search looks in the repository on screen.
 - To split them, right-click the tab and choose "Show each repository in its own tab".
 
 ## Comments
@@ -203,7 +203,7 @@ the ticket. It opens all of it in one tab. An agent that worked in more than one
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
-When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
+When the agent changed something after your comments, "See what changed" appears at the top. It shows only what is new.
 When you send a new comment, only the files that you marked as reviewed leave it.
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
@@ -242,7 +242,7 @@ whether the code changed after it. A note never stops you or your agent.
 - **Add note** without a comment. Leave the pattern empty, and your agent proposes one after it opens a review. You see what it
   finds, and choose "Use it" or "Don't use it"
 - **Export** the notes you see to a file. It has the names of your repositories, but not where they are on your PC
-- **Import** a file. You see every new note before it is saved, and what you have already is left out. With all notes on screen each
+- **Import** a file, from the menu beside "Add note". You see every new note before it is saved, and what you have already is left out. With all notes on screen each
   one goes to your repository with the same name. Choose one repository, or all, to import everything into that
 
 ## What comes next
@@ -357,7 +357,8 @@ You can also give your agent the link of a pull request. It then sets it up for 
 
 For someone else's pull request:
 
-- Your agent gets your comments only after you click "Finish review".
+- Your agent gets your comments only after you click "Send to your agent". When no agent is connected to the review, what to ask
+  is copied, so you can paste it to yours.
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
   "post it anyway" and finish the review again.
 - It is told not to change the code, and never to approve or ask for changes.

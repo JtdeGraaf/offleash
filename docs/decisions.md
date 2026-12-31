@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · One next step on each screen
+
+Only one button on a screen is filled: the next step. A link goes somewhere, a button without a frame is for one row, and
+a framed button is a second choice. The toolbar only has what works on the page below it, and what is rarely needed is in
+a menu.
+**Why:** every feature had added its own buttons, so nobody could see what to do next.
+
 ## 2026-12-31 · The user's agent says which pull requests are ready
 
 Offleash has no rules for when a pull request is ready to review. The user gives them to their agent, which reads the list

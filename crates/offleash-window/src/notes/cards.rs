@@ -347,7 +347,7 @@ pub(super) fn show_card(content: Div, cx: &App) -> Div {
         .border_1()
         .border_color(theme.border)
         .font_family(theme.font_family.clone())
-        .text_size(theme.font_size)
+        .text_sm()
         .child(content)
 }
 

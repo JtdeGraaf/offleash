@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable 
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative,
+    Styled as _, Window, div, relative, rems,
 };
 use offleash_core::comments::Side;
 use offleash_core::page_requests::PageRequests;
@@ -31,6 +31,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::following::Following;
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
+use crate::sections::WIDEST_REMS;
 use crate::web_pages::SharedWebApps;
 use crate::web_pages::app_list::form::{AppForm, tell_setup_problem};
 use crate::web_pages::app_list::proposals::forget_proposal;
@@ -785,6 +786,7 @@ impl Render for WebAppList {
                     .flex_col()
                     .gap_4()
                     .w_full()
+                    .max_w(rems(WIDEST_REMS))
                     .p_4()
                     .child(
                         div()

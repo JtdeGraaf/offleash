@@ -911,7 +911,7 @@ impl Comments {
             .p_3()
             .rounded(cx.theme().radius_lg)
             .font_family(cx.theme().font_family.clone())
-            .text_size(cx.theme().font_size);
+            .text_sm();
         let content = match (id, &self.draft) {
             (ElementId::NamedInteger(name, number), _) if *name == DISCUSSION_ID => {
                 let content = self.show_open_discussion(*number as usize, cx);
@@ -1155,12 +1155,17 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
             .on_click(cx.listener(move |comments, _, _, cx| {
                 comments.change(id, CommentChange::UndoClose, cx)
             }));
+    let closed = if comment.is_held {
+        t!("comment.deleted")
+    } else {
+        t!("comment.closed")
+    };
     div()
         .flex()
         .items_center()
         .gap_2()
         .text_color(cx.theme().muted_foreground)
-        .child(div().flex_1().child(t!("comment.closed").to_string()))
+        .child(div().flex_1().child(closed.to_string()))
         .child(undo)
         .into_any_element()
 }
@@ -1201,10 +1206,16 @@ fn show_saved(
     let comment = &saved.comment;
     let id = comment.id;
     let number = id as usize;
+    // One that was never sent asks nothing of anyone.
+    let close_text = if comment.is_held {
+        t!("comment.delete")
+    } else {
+        t!("comment.close")
+    };
     let close = Button::new(("close-comment", number))
         .ghost()
         .small()
-        .label(t!("comment.close").to_string())
+        .label(close_text.to_string())
         .on_click(cx.listener(move |comments, _, _, cx| {
             comments.change(id, CommentChange::Close, cx);
         }));

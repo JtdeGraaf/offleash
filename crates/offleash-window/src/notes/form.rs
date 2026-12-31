@@ -78,6 +78,8 @@ pub(super) struct NoteForm {
     /// The folders of those that the user can choose. Empty when it is only this one or all of them.
     repositories: Vec<String>,
     starts_with: FirstField,
+    /// The agent proposes one, so nobody has to know what it is.
+    shows_pattern: bool,
     /// What it was filled in with. What the user didn't change makes place for something better.
     filled_in: FilledIn,
     /// Something about where the pattern comes from.
@@ -134,6 +136,7 @@ impl NoteForm {
             repository: note.repository,
             repositories: Vec::new(),
             starts_with,
+            shows_pattern: matches!(starts_with, FirstField::Pattern),
             filled_in,
             hint: None,
             tried_on: None,
@@ -375,6 +378,27 @@ impl Render for NoteForm {
         let hint = hint.map(|hint| div().text_color(theme.muted_foreground).child(hint));
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(theme.danger).child(text));
+        let pattern = self.shows_pattern.then(|| {
+            let name = t!("notes.pattern").to_string();
+            field("note pattern", name, &code_font, &self.code)
+        });
+        let files = self.shows_pattern.then(|| {
+            let name = t!("notes.files").to_string();
+            field("note files", name, &code_font, &self.files)
+        });
+        let text = if self.shows_pattern {
+            t!("notes.hide_pattern")
+        } else {
+            t!("notes.show_pattern")
+        };
+        let toggle = Button::new("show note pattern")
+            .link()
+            .small()
+            .label(text.to_string())
+            .on_click(cx.listener(|form, _, _, cx| {
+                form.shows_pattern = !form.shows_pattern;
+                cx.notify();
+            }));
         div()
             .flex()
             .flex_col()
@@ -394,18 +418,9 @@ impl Render for NoteForm {
                 &ui_font,
                 &self.text,
             ))
-            .child(field(
-                "note pattern",
-                t!("notes.pattern").to_string(),
-                &code_font,
-                &self.code,
-            ))
-            .child(field(
-                "note files",
-                t!("notes.files").to_string(),
-                &code_font,
-                &self.files,
-            ))
+            .children(pattern)
+            .children(files)
+            .child(div().flex().child(toggle))
             .children(self.tried.as_ref().map(|tried| show_tried(tried, cx)))
             .children(self.show_scope(cx))
             .children(problem)
