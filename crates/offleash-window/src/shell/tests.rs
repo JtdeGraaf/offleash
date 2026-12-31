@@ -1877,6 +1877,78 @@ fn f8_goes_to_the_review_that_waits_for_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn f8_goes_to_a_pull_request_when_no_review_waits(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    // Without a place to get it from, the list says why it does not open.
+    let listed = |number: u64, group: Group| ListedPullRequest {
+        pull_request: PullRequest {
+            fetched_as: None,
+            updated_at: SystemTime::UNIX_EPOCH + Duration::from_secs(number),
+            ..pull_request(number)
+        },
+        group,
+    };
+    let open = vec![
+        listed(1, Group::NeedsMyReview),
+        listed(3, Group::Other),
+        listed(2, Group::NeedsMyReview),
+    ];
+    program.open(&worktree);
+    let list = program.pull_requests();
+    let tried = |program: &mut Program, name: &'static str| {
+        // The inbox asked the host again when it came on screen.
+        program.show_pull_requests(&worktree, open.clone());
+        program.press("f8");
+        program.wait_for(name, |_, cx| {
+            let notice = list.read(cx).notice();
+            notice.is_some_and(|notice| notice.contains(name))
+        });
+        assert_eq!(program.shown_tab(), None);
+    };
+
+    // The newest is at the top of the list.
+    tried(&mut program, "#2");
+    // The one that did not open is not in the way of the others.
+    tried(&mut program, "#1");
+}
+
+#[gpui_kit::test]
+fn a_tab_has_the_title_of_someone_elses_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("whose it is", |window, _| {
+        window.try_find("end-pull-request").is_some()
+    });
+    let titles = |program: &mut Program| {
+        let shell = program.shell.clone();
+        program.cx.update(|_, cx| shell.read(cx).tab_titles(cx))
+    };
+    assert_eq!(titles(&mut program), ["first"]);
+
+    let read = ReviewedPullRequest {
+        pull_request: PullRequest {
+            title: "Add login".to_owned(),
+            ..pull_request(7)
+        },
+        description: String::new(),
+        failed_checks: Vec::new(),
+        has_newer_commits: false,
+        can_catch_up: false,
+        new_messages: 0,
+    };
+    let review = program.shown_review();
+    program.cx.update(|_, cx| {
+        let shown = review.read(cx).pull_request().clone();
+        shown.update(cx, |shown, cx| shown.show_read(read, cx));
+    });
+
+    assert_eq!(titles(&mut program), ["Add login"]);
+}
+
+#[gpui_kit::test]
 fn f8_goes_to_every_answer_in_a_review_before_it_goes_on(cx: &mut TestAppContext) {
     let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
     let mut program = Program::start(cx);

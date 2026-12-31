@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · F8 also opens the next pull request
+
+Only when no review here waits for the user. It takes the first one that needs their review, or that their agent calls ready, and
+leaves out those with their newest code here already. This adds to "F8 goes through everything before it starts again".
+**Why:** after a review, the user had to go back to the inbox and choose the next pull request there.
+
 ## 2026-12-31 · What is on a pull request has a page of its own
 
 Its description, state and conversation are on "Pull request", above the overview. The start page, the code and the list of

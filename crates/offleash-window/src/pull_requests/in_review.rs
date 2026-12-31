@@ -196,6 +196,12 @@ impl PullRequestInReview {
         Some(button.accessibility_label(text).child(label))
     }
 
+    /// Null until the host answered.
+    pub fn title(&self) -> Option<SharedString> {
+        let read = self.read.as_ref()?;
+        Some(read.pull_request.title.clone().into())
+    }
+
     /// Since the user last looked.
     pub fn new_messages(&self) -> usize {
         self.new_messages

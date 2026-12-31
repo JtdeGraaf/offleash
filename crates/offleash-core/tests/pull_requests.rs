@@ -8,7 +8,7 @@ use offleash_core::comments::{CommentStore, WorktreeKey};
 use offleash_core::git::read_git;
 use offleash_core::pull_requests::{
     ChecksState, CommentCount, OpenedPullRequests, PullRequest, ReadyToReview, SetUpError, Stage,
-    get_newest_commits, set_up_pull_request,
+    get_newest_commits, has_newest_code, set_up_pull_request,
 };
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
@@ -359,4 +359,23 @@ fn names_that_git_could_misread_are_refused() {
         ..login()
     };
     assert!(matches!(shop.open(&copy), Err(SetUpError::InCopy(_))));
+}
+
+#[test]
+fn its_newest_code_is_here_until_there_is_another_commit() {
+    let shop = Shop::new();
+    let newest = || {
+        let head = read_git(shop.server.path(), &["rev-parse", "login"]).unwrap();
+        PullRequest {
+            head_commit: head.trim_end().to_owned(),
+            ..login()
+        }
+    };
+    assert!(!has_newest_code(&shop.folder(), &newest()));
+
+    shop.open(&newest()).unwrap();
+    assert!(has_newest_code(&shop.folder(), &newest()));
+
+    shop.push("more");
+    assert!(!has_newest_code(&shop.folder(), &newest()));
 }

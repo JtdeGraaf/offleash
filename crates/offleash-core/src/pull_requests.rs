@@ -30,7 +30,7 @@ pub use crate::pull_requests::opened::OpenedPullRequests;
 use crate::pull_requests::place::{Place, Remote, read_remotes};
 pub use crate::pull_requests::reading::{Code, ReadingError, ReviewedPullRequest, read_reviewed};
 pub use crate::pull_requests::setting_up::{
-    ReadyToReview, SetUpError, get_newest_commits, set_up_pull_request,
+    ReadyToReview, SetUpError, get_newest_commits, has_newest_code, set_up_pull_request,
 };
 
 #[derive(Debug, Error)]
