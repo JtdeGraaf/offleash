@@ -1038,7 +1038,8 @@ mod tests {
         old.click_in_both(&new, "first");
         letter("c");
 
-        assert_eq!(new.find("first.value"), "ac");
+        // The page can still be busy with the last letter.
+        new.wait_for("first.value", "ac");
     }
 
     #[test]
