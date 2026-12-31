@@ -14,11 +14,12 @@ use offleash_core::look::Source;
 use offleash_core::search::SearchedText;
 use rust_i18n::t;
 
+use crate::jump::Step;
 use crate::jump::jump_to_line;
 use crate::peek::{PeekContent, ReadCode};
 use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
-use crate::review::stepping::{Step, TopOfScreen};
+use crate::review::stepping::TopOfScreen;
 
 const FIELD_WIDTH_REMS: f32 = 20.;
 

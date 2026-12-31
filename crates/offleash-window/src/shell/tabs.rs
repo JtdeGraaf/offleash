@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 
-use crate::review::{OpenedFrom, Step};
+use crate::jump::Step;
+use crate::review::OpenedFrom;
 
 pub struct OpenReview<Review> {
     pub from: OpenedFrom,

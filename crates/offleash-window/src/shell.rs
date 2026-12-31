@@ -28,12 +28,12 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, TicketOpened, WorktreeOpened};
+use crate::jump::Step;
 use crate::notes::{ListLeft, NoteList};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
 use crate::review::{
-    ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, ScreenWanted, Step,
-    WorktreeMoved,
+    ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, ScreenWanted, WorktreeMoved,
 };
 use crate::setup::{NotesAsked, RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};

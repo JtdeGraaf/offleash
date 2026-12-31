@@ -9,10 +9,10 @@ use offleash_core::look::GroupedChanges;
 use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
+use crate::jump::Step;
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
-use crate::review::stepping::Step;
 use crate::side_panel::{GroupInList, ListedChange, ListedGroup, ListedPage, PanelEvent};
 
 /// What the main part of the review shows.

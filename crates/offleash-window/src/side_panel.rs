@@ -26,7 +26,7 @@ use offleash_core::groups::GroupPlace;
 use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
-use crate::review::Step;
+use crate::jump::Step;
 use crate::side_panel::changed_files::{ChangeList, ShownChange};
 use crate::side_panel::comments::{show_comment, show_discussion};
 use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};

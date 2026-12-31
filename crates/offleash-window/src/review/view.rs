@@ -24,6 +24,7 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{BetweenCode, Comments};
+use crate::jump::Step;
 use crate::jump::jump_to_line;
 use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
@@ -36,7 +37,6 @@ use crate::review::marks::{mark_discussions, show_marks};
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
-use crate::review::stepping::Step;
 
 actions!(
     review,

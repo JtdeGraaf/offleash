@@ -15,7 +15,7 @@ use offleash_core::version::Version;
 
 use crate::background::run_in_background;
 use crate::comments::{CommentChange, ShownDiscussion};
-use crate::review::Step;
+use crate::jump::Step;
 
 /// The groups to review, the changed files, the comments, and all files of the repository.
 pub struct ListedReview {

@@ -4,7 +4,7 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, Context, SharedString, Window};
 use offleash_core::changes::FileChange;
 
-use crate::jump::{diff_side, jump_to_line};
+use crate::jump::{Step, diff_side, jump_to_line};
 use crate::review::groups::Page;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
@@ -15,12 +15,6 @@ pub(super) struct CurrentChange {
     pub(super) line: DiffLinePosition,
     /// What was at the top of the screen then, to notice that the reader moved on. Null until it is drawn.
     top: Option<TopOfScreen>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Next,
-    Previous,
 }
 
 /// The start of a change on a page.

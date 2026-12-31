@@ -31,13 +31,13 @@ use crate::comments::{Comments, CommentsSent, PlaceChosen, SavedIn, ShownCode, f
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
+use crate::jump::Step;
 use crate::jump::jump_to_line;
 use crate::notes::{NotesEvent, ReviewNotes};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
 use crate::rendering::{Enlarged, RenderedFiles, Tried};
 use crate::review::ShownPlace;
-use crate::review::Step;
 use crate::review::arranging::FromAgent;
 use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};

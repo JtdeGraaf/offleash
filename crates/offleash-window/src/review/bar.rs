@@ -12,9 +12,9 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use crate::jump::Step;
 use crate::notice::show_closable_notice;
 use crate::review::loaded::LoadedReview;
-use crate::review::stepping::Step;
 use crate::review::view::show_message;
 use crate::review::{Content, Review};
 

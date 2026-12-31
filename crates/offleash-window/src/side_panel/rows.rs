@@ -7,7 +7,7 @@ use gpui_kit::SharedString;
 use offleash_core::files::{FolderRow, TreeRow, put_in_folders, search_files, show_tree};
 use offleash_core::groups::{GroupPlace, find_next_to_review, join_groups};
 
-use crate::review::Step;
+use crate::jump::Step;
 use crate::side_panel::listed::{ListedChange, ListedGroup, ListedPage};
 
 /// One review, as it is now.
