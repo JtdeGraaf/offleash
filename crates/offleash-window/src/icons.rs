@@ -9,6 +9,8 @@ icon_assets!(
     ExtraIcons,
     [
         Camera,
+        Circle,
+        CircleCheck,
         Columns2,
         ExternalLink,
         MessageSquareText,

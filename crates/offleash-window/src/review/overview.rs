@@ -1,7 +1,6 @@
 //! The start page of a review.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
@@ -20,6 +19,7 @@ use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
+use crate::reviewed_mark::show_reviewed_mark;
 use crate::sections::show_section;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
@@ -394,13 +394,9 @@ fn show_group(
             .text_color(quiet)
             .child(show_linked_text(id.into(), note, cx))
     });
-    let checkbox = Checkbox::new(("group reviewed", number))
-        .small()
-        .checked(is_reviewed)
-        .accessibility_label(t!("review.reviewed").to_string())
-        .on_change(cx.listener(move |review, _: &bool, _, cx| {
-            review.toggle_group_reviewed(number, None, cx);
-        }));
+    let mark = show_reviewed_mark(("group reviewed", number), is_reviewed, cx).on_click(
+        cx.listener(move |review, _, _, cx| review.toggle_group_reviewed(number, None, cx)),
+    );
     let row = Button::new(("group", number))
         .ghost()
         .w_full()
@@ -415,12 +411,11 @@ fn show_group(
         .flex()
         .w_full()
         .items_start()
-        .child(div().pt_1p5().child(checkbox))
+        .child(div().pt_1().child(mark))
         .child(texts)
         .into_any_element()
 }
 
-/// The number, name, folder and size of a group, on one line.
 /// Between the groups of the agent and those of Offleash. Null when an agent made none.
 fn show_choice_of_groups(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<Button> {
     live.has_arranged_groups().then(|| {
@@ -451,6 +446,7 @@ fn show_count_in(repository: Option<SharedString>, reviewed: usize, count: usize
     .to_string()
 }
 
+/// The number, name, folder and size of a group, on one line.
 /// `position` is null for a group without an order.
 fn show_group_title(
     group: &ListedGroup,

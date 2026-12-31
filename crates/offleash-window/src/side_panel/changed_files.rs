@@ -1,27 +1,27 @@
 //! The rows for changed files and their folders, with what the colour in front of a file tells.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::DiffFileStatus;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, Hsla, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, relative, rems,
+    AnyElement, Context, Div, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    div, relative, rems,
 };
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::ColorBy;
-use rust_i18n::t;
 
-use crate::side_panel::listed::{ListedChange, ListedReview, PanelEvent};
+use crate::reviewed_mark::show_reviewed_mark;
+use crate::side_panel::listed::{ListedChange, PanelEvent};
 use crate::side_panel::rows::{ListedFolder, Listing};
 use crate::side_panel::{
-    LINE_HEIGHT, SidePanel, show_arrow, show_changed_again, show_counts, show_depth, tell,
+    DROP_REMS, LINE_HEIGHT, SidePanel, show_arrow, show_changed_again, show_counts, show_depth,
+    tell,
 };
 
 const LETTER_REMS: f32 = 0.75;
-/// Strong enough to see at once, and weak enough to read the text on it.
-const COLOR_BEHIND_ROW: f32 = 0.22;
-pub(super) const COLOR_BEHIND_SHOWN_ROW: f32 = 0.45;
+/// Only a hint. The names have the attention.
+const COLOR_BEHIND_ROW: f32 = 0.09;
+pub(super) const COLOR_BEHIND_SHOWN_ROW: f32 = 0.2;
 /// Of the whole circle of colours.
 const STEP_IN_BETWEEN: f32 = 0.09;
 
@@ -111,7 +111,14 @@ impl SidePanel {
             .items_center()
             .pl_1()
             .children(show_depth(shown.depth, cx))
-            .child(show_mark(listed, path, is_reviewed))
+            .child(
+                show_reviewed_mark(format!("reviewed {path}"), is_reviewed, cx)
+                    .relative()
+                    .top(rems(DROP_REMS))
+                    .on_click(tell(listed, move || {
+                        PanelEvent::ReviewToggled(path.clone())
+                    })),
+            )
             .child(row)
             .into_any_element()
     }
@@ -171,18 +178,6 @@ impl SidePanel {
             .child(button)
             .into_any_element()
     }
-}
-
-fn show_mark(listed: &Entity<ListedReview>, path: SharedString, is_reviewed: bool) -> Checkbox {
-    let told = tell(listed, {
-        let path = path.clone();
-        move || PanelEvent::ReviewToggled(path.clone())
-    });
-    Checkbox::new(SharedString::from(format!("reviewed {path}")))
-        .small()
-        .checked(is_reviewed)
-        .accessibility_label(t!("review.reviewed").to_string())
-        .on_change(told)
 }
 
 fn show_status(status: DiffFileStatus, theme: &Theme) -> Div {

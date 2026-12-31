@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffDecoration, DiffFileStatus, DiffHunkSeparator, DiffLinePosition,
     DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
@@ -37,6 +36,7 @@ use crate::review::marks::{mark_discussions, show_marks};
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
+use crate::reviewed_mark::show_reviewed_mark;
 
 actions!(
     review,
@@ -704,7 +704,7 @@ impl LoadedReview {
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
             .decorations(marked_lines)
-            .render_header_suffix(move |file, _, _| {
+            .render_header_suffix(move |file, _, cx| {
                 let path = file.path().clone();
                 let is_since_review = since_review.contains(&path);
                 let choice = (is_since_review || shown_whole.contains(path.as_str()))
@@ -716,11 +716,10 @@ impl LoadedReview {
                 let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
                 let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
-                let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
-                    .small()
+                let is_reviewed = reviewed.contains(path.as_str());
+                let mark = show_reviewed_mark(format!("review {path}"), is_reviewed, cx)
                     .label(t!("review.reviewed").to_string())
-                    .checked(reviewed.contains(path.as_str()))
-                    .on_change(move |_, _, cx| {
+                    .on_click(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });
                 div()
@@ -735,7 +734,7 @@ impl LoadedReview {
                     }))
                     .children(choice)
                     .child(buttons)
-                    .child(checkbox)
+                    .child(mark)
             });
         let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
         let review = cx.entity();

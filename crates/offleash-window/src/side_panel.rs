@@ -8,7 +8,6 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -27,6 +26,7 @@ use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
 use crate::jump::Step;
+use crate::reviewed_mark::show_reviewed_mark;
 use crate::side_panel::changed_files::{
     COLOR_BEHIND_SHOWN_ROW, ChangeList, ShownChange, show_colored,
 };
@@ -40,6 +40,8 @@ pub use crate::side_panel::listed::{
 const INDENT_REMS: f32 = 0.75;
 /// For text in a button, whose own line height cuts off letters such as g.
 pub const LINE_HEIGHT: f32 = 1.4;
+/// How much lower the text of a row is than the middle, so what is beside it is too.
+const DROP_REMS: f32 = 0.125;
 
 /// The list beside a review. Reviews that are together, such as the backend and the frontend of one ticket, share one.
 pub struct SidePanel {
@@ -645,7 +647,7 @@ impl SidePanel {
     }
 
     /// For what every repository has in the group.
-    fn show_mark_of_group(&self, number: usize, listing: &Listing, cx: &Context<Self>) -> Checkbox {
+    fn show_mark_of_group(&self, number: usize, listing: &Listing, cx: &Context<Self>) -> Button {
         let is_reviewed = listing.is_reviewed(number);
         let places = listing.groups[number].iter().copied();
         let to_toggle = places.filter(|place| {
@@ -653,11 +655,10 @@ impl SidePanel {
             part.is_some_and(|part| part.is_reviewed() == is_reviewed)
         });
         let to_toggle: Vec<GroupInList> = to_toggle.map(|place| self.as_target(place)).collect();
-        Checkbox::new(("group reviewed", number))
-            .small()
-            .checked(is_reviewed)
-            .accessibility_label(t!("review.reviewed").to_string())
-            .on_change(cx.listener(move |panel, _: &bool, _, cx| {
+        show_reviewed_mark(("group reviewed", number), is_reviewed, cx)
+            .relative()
+            .top(rems(DROP_REMS))
+            .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.clicks += 1;
                 for GroupInList { listed, group } in &to_toggle {
                     let event = PanelEvent::GroupReviewToggled(*group, panel.clicks);
@@ -1053,7 +1054,12 @@ fn show_arrow(is_open: Option<bool>) -> Div {
         };
         Icon::new(name).xsmall()
     });
-    div().w_4().flex_none().children(arrow)
+    div()
+        .relative()
+        .top(rems(DROP_REMS))
+        .w_4()
+        .flex_none()
+        .children(arrow)
 }
 
 /// A row that stands out when its page is on screen. `color` is null when the colours don't tell anything about it.
