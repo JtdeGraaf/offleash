@@ -307,6 +307,25 @@ impl LoadedReview {
         live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         // Folding moves the view.
         scroll_to_top(&diff, cx);
+        self.tell_file(paths.first().map(String::as_str), cx);
+    }
+
+    /// The list marks the file the reader is at.
+    pub(super) fn tell_file(&self, path: Option<&str>, cx: &mut Context<Self>) {
+        let file = path.map(|path| SharedString::from(path.to_owned()));
+        let listed = &self.live.listed;
+        listed.update(cx, |listed, cx| listed.show_file(file, cx));
+    }
+
+    pub(super) fn tell_file_at_top(&self, cx: &mut Context<Self>) {
+        let Some(diff) = self.live.shown_diff() else {
+            return;
+        };
+        let top = diff.read(cx).top_visible_line(DiffSide::Modified);
+        // Null for a moment after the code changed.
+        if let Some(top) = top {
+            self.tell_file(Some(top.path()), cx);
+        }
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -315,6 +334,7 @@ impl LoadedReview {
         let live = &mut self.live;
         live.page = page;
         live.list_changes(cx);
+        self.tell_file(None, cx);
         self.close_peek();
         self.link = None;
         self.hovered_links = None;
@@ -337,6 +357,7 @@ impl LoadedReview {
                 diff.set_file_collapsed(path, false, cx);
                 diff.scroll_to_file(path, cx);
             });
+            self.tell_file(Some(path), cx);
         }
     }
 

@@ -1,6 +1,8 @@
 //! How a row of the list looks. Every list uses the same columns, so marks, arrows and lines are below each other.
 
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::button::{
+    Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
+};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme};
 use gpui_kit::{
     App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -14,13 +16,14 @@ const COLUMN_REMS: f32 = 1.25;
 /// Half a column, without half of the line.
 const BEFORE_LINE_REMS: f32 = 0.5625;
 const SIDE_REMS: f32 = 0.5;
-const COUNT_REMS: f32 = 2.;
+/// Of a digit or a sign.
+const CHARACTER_REMS: f32 = 0.53;
 /// The middle of small letters is lower than the middle of the row.
 const DROP_REMS: f32 = 0.0625;
 /// Only a hint. The names have the attention.
 const COLOR_BEHIND_ROW: f32 = 0.09;
-const COLOR_BEHIND_HOVERED_ROW: f32 = 0.15;
-const COLOR_BEHIND_SHOWN_ROW: f32 = 0.2;
+const COLOR_BEHIND_HOVERED_ROW: f32 = 0.13;
+const COLOR_BEHIND_SHOWN_ROW: f32 = 0.16;
 const STRENGTH_OF_LINES: f32 = 0.5;
 
 /// `color` is null when the colours don't tell anything about it.
@@ -36,6 +39,19 @@ pub(super) fn show_row(is_shown: bool, color: Option<Hsla>, cx: &App) -> Div {
     show_empty_row()
         .bg(behind(COLOR_BEHIND_ROW, transparent_black()))
         .hover(move |row| row.bg(hovered))
+}
+
+/// Of the file the reader is at. Quieter than the row of its group.
+pub(super) fn show_file_row(is_shown: bool, color: Option<Hsla>, cx: &App) -> Div {
+    let row = show_row(false, color, cx);
+    if !is_shown {
+        return row;
+    }
+    let theme = cx.theme();
+    let background = color.map_or(theme.list_hover, |color| {
+        color.opacity(COLOR_BEHIND_HOVERED_ROW)
+    });
+    row.border_color(theme.list_active_border).bg(background)
 }
 
 /// Above the rows it is about. A click on it does nothing.
@@ -74,6 +90,9 @@ pub(super) fn show_row_button(id: impl Into<ElementId>, text: Div, cx: &App) -> 
         .min_w_0()
         .pl_1()
         .pr(rems(SIDE_REMS))
+        // Makes the line of the keyboard focus fall inside the row, where nothing cuts it off.
+        .border_1()
+        .rounded(ButtonRounded::None)
         .overflow_hidden()
         .child(text)
 }
@@ -118,25 +137,33 @@ pub(super) fn show_depth(depth: usize, cx: &App) -> impl Iterator<Item = Div> + 
     })
 }
 
-/// Below each other in all rows. Null for a file without lines, such as a picture.
-pub(super) fn show_count_columns(added: usize, removed: usize, theme: &Theme) -> Option<Div> {
+/// Below each other in all rows, with room for the `most` lines of one file.
+/// Null for a file without lines, such as a picture.
+pub(super) fn show_count_columns(
+    (added, removed): (usize, usize),
+    most: (usize, usize),
+    theme: &Theme,
+) -> Option<Div> {
     if (added, removed) == (0, 0) {
         return None;
     }
-    let column = |color, sign, count| {
+    let column = |color, sign, count, most: usize| {
+        let characters = most.checked_ilog10().map_or(0, |tens| tens + 2);
         let text = (count > 0).then(|| format!("{sign}{count}"));
         div()
             .flex()
             .justify_end()
-            .min_w(rems(COUNT_REMS))
+            .min_w(rems(characters as f32 * CHARACTER_REMS))
             .text_color(color)
             .children(text)
     };
     let counts = div()
         .flex()
         .flex_none()
-        .child(column(theme.success, "+", added))
-        .child(column(theme.danger, "−", removed));
+        .ml_auto()
+        .gap_2()
+        .child(column(theme.success, "+", added, most.0))
+        .child(column(theme.danger, "−", removed, most.1));
     Some(counts)
 }
 

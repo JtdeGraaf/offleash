@@ -19,7 +19,7 @@ use crate::review::loaded::{LoadedEvent, LoadedReview};
 use crate::review::outline::show_outline;
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
-use crate::reviewed_mark::show_reviewed_mark;
+use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::sections::show_section;
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
@@ -382,7 +382,7 @@ fn show_group(
     cx: &Context<LoadedReview>,
 ) -> AnyElement {
     let quiet = cx.theme().muted_foreground;
-    let is_reviewed = group.is_reviewed();
+    let mark = Mark::of_files(group.is_reviewed(), group.reviewed());
     // Beside the button of the group and not in it, because the names in the note are links.
     let note = group.note.as_ref().map(|note| {
         let id = format!("note on overview {number}");
@@ -394,7 +394,7 @@ fn show_group(
             .text_color(quiet)
             .child(show_linked_text(id.into(), note, cx))
     });
-    let mark = show_reviewed_mark(("group reviewed", number), is_reviewed, cx).on_click(
+    let mark = show_reviewed_mark(("group reviewed", number), mark, cx).on_click(
         cx.listener(move |review, _, _, cx| review.toggle_group_reviewed(number, None, cx)),
     );
     let row = Button::new(("group", number))
@@ -411,7 +411,7 @@ fn show_group(
         .flex()
         .w_full()
         .items_start()
-        .child(div().pt_1p5().child(mark))
+        .child(div().pt_1().child(mark))
         .child(texts)
         .into_any_element()
 }

@@ -36,7 +36,7 @@ use crate::review::marks::{mark_discussions, show_marks};
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
-use crate::reviewed_mark::show_reviewed_mark;
+use crate::reviewed_mark::{Mark, show_reviewed_mark_with_text};
 
 actions!(
     review,
@@ -158,6 +158,9 @@ impl Render for LoadedReview {
 }
 
 const OPENED_CODE: &str = "opened code";
+
+/// A narrower list has no room for names.
+const NARROWEST_PANEL: f32 = 240.;
 
 impl LoadedReview {
     /// Between the code, for a comment or a note.
@@ -508,6 +511,7 @@ impl LoadedReview {
         }
         let files = resizable_panel()
             .size(px(live.settings.side_panel_width as f32))
+            .size_range(px(NARROWEST_PANEL)..Pixels::MAX)
             // Drawn again only when it changes, not on every scroll through the code.
             .child(
                 AnyView::from(self.side_panel.clone())
@@ -716,9 +720,8 @@ impl LoadedReview {
                 let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
                 let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
-                let is_reviewed = reviewed.contains(path.as_str());
-                let mark = show_reviewed_mark(format!("review {path}"), is_reviewed, cx)
-                    .label(t!("review.reviewed").to_string())
+                let mark = Mark::of(reviewed.contains(path.as_str()));
+                let mark = show_reviewed_mark_with_text(format!("review {path}"), mark, cx)
                     .on_click(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });

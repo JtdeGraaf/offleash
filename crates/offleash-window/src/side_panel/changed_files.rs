@@ -1,25 +1,30 @@
 //! The rows for changed files and their folders, with what the colour in front of a file tells.
 
+use gpui_kit::assets;
 use gpui_kit::component::diff::DiffFileStatus;
-use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     div, rems,
 };
 use offleash_core::reviewed::ReviewState;
 use offleash_core::settings::ColorBy;
+use rust_i18n::t;
 
-use crate::reviewed_mark::show_reviewed_mark;
+use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::side_panel::listed::{ListedChange, PanelEvent};
 use crate::side_panel::row_look::{
-    show_arrow, show_column, show_count_columns, show_depth, show_row, show_row_button,
+    show_arrow, show_column, show_count_columns, show_depth, show_file_row, show_row,
+    show_row_button,
 };
 use crate::side_panel::rows::{ListedFolder, Listing};
-use crate::side_panel::{SidePanel, show_changed_again, tell};
+use crate::side_panel::{SidePanel, tell};
 
+/// What a long name keeps in a narrow list.
+const NAME_REMS: f32 = 4.;
+/// About, for a name that is shorter than that.
+const LETTER_IN_NAME_REMS: f32 = 0.4;
 const LETTER_REMS: f32 = 0.75;
-/// Of the whole circle of colours.
-const STEP_IN_BETWEEN: f32 = 0.09;
 
 /// Where a changed file is listed, which decides where a click goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,14 +58,35 @@ impl SidePanel {
             cx.theme().foreground
         };
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        let letters = name.chars().count() as f32;
+        let least_room = (letters * LETTER_IN_NAME_REMS).min(NAME_REMS);
         // The rows above it tell the folder already.
         let folder = if Self::file_list(cx).folders {
             ""
         } else {
             folder
         };
-        let changed_again =
-            (change.state == ReviewState::ChangedSince).then(|| show_changed_again(cx));
+        let folder = (!folder.is_empty()).then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(quiet)
+                .child(folder.to_owned())
+        });
+        // The tooltip has the words. They would leave no room for the name.
+        let has_changed_again = change.state == ReviewState::ChangedSince;
+        let changed_again = has_changed_again.then(|| {
+            Icon::new(assets::IconName::RotateCw)
+                .xsmall()
+                .flex_none()
+                .text_color(cx.theme().warning)
+        });
+        let tooltip = if has_changed_again {
+            format!("{path}\n{}", t!("panel.changed_since"))
+        } else {
+            path.to_string()
+        };
         // Not everyone can tell the colours apart.
         let letter = (Self::file_list(cx).color_by == ColorBy::Change)
             .then(|| show_status(change.status, cx.theme()));
@@ -69,24 +95,22 @@ impl SidePanel {
             .children(letter)
             .child(
                 div()
-                    .min_w_0()
+                    .min_w(rems(least_room))
                     .truncate()
                     .text_color(name_color)
                     .child(name.to_owned()),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(quiet)
-                    .child(folder.to_owned()),
-            )
+            .children(folder)
             .children(changed_again)
-            .children(show_count_columns(change.added, change.removed, cx.theme()));
+            .children(show_count_columns(
+                (change.added, change.removed),
+                listing.most_lines,
+                cx.theme(),
+            ));
         let chosen_path = path.clone();
         let row = show_row_button(path.clone(), text, cx)
-            .accessibility_label(path.clone())
+            .accessibility_label(tooltip.clone())
+            .tooltip(tooltip)
             .on_click(tell(listed, move || {
                 let path = chosen_path.clone();
                 match list {
@@ -94,11 +118,12 @@ impl SidePanel {
                     ChangeList::AllChanges => PanelEvent::ChangeChosen(path),
                 }
             }));
-        let mark = show_reviewed_mark(format!("reviewed {path}"), is_reviewed, cx)
+        let mark = show_reviewed_mark(format!("reviewed {path}"), Mark::of(is_reviewed), cx)
             .on_click(tell(listed, move || {
                 PanelEvent::ReviewToggled(path.clone())
             }));
-        show_row(false, self.color_of_change(shown, listing, cx), cx)
+        let is_shown = listing.is_file_on_screen(shown.review, &change.path);
+        show_file_row(is_shown, self.color_of_change(shown, listing, cx), cx)
             .children(show_depth(shown.depth, cx))
             .child(show_column(Some(mark)))
             .child(row)
@@ -137,6 +162,7 @@ impl SidePanel {
         let button = show_row_button(SharedString::from(format!("folder {path}")), text, cx)
             .pl_0()
             .accessibility_label(path.clone())
+            .tooltip(path.clone())
             .on_click(cx.listener(move |panel, _, _, cx| {
                 panel.toggle_changed_folder(review, &path, cx);
             }));
@@ -166,18 +192,20 @@ fn look_of_status(status: DiffFileStatus, theme: &Theme) -> (&'static str, Hsla)
     }
 }
 
-/// When there are more things than colours, the next ones are in between.
+/// They start again when there are more things than colours.
+/// Red and green are left out, because those are for removed and added code.
 fn color_of(number: usize, theme: &Theme) -> Hsla {
+    let mut violet = theme.blue;
+    violet.h = f32::midpoint(theme.blue.h, theme.magenta.h);
+    let mut orange = theme.yellow;
+    orange.h /= 2.;
     let colors = [
         theme.blue,
         theme.magenta,
         theme.yellow,
         theme.cyan,
-        theme.green,
-        theme.red,
+        violet,
+        orange,
     ];
-    let mut color = colors[number % colors.len()];
-    let round = number / colors.len();
-    color.h = (color.h + round as f32 * STEP_IN_BETWEEN).fract();
-    color
+    colors[number % colors.len()]
 }

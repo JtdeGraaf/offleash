@@ -206,6 +206,7 @@ impl LoadedReview {
                 diff.scroll_to_file(line.path(), cx);
             }
         });
+        self.tell_file(Some(line.path()), cx);
         self.stand_at(line, window, cx);
     }
 

@@ -27,6 +27,8 @@ pub struct ListedReview {
     /// In the order to review them.
     pub(super) groups: Rc<[ListedGroup]>,
     pub(super) page: ListedPage,
+    /// The one the reader is at. Null when the page has no files.
+    pub(super) file: Option<SharedString>,
     /// Whether the review has code of a web app.
     pub(super) has_pages: bool,
     pub(super) changes: Rc<[ListedChange]>,
@@ -179,6 +181,7 @@ impl ListedReview {
             is_on_screen: false,
             groups: Rc::new([]),
             page: ListedPage::Overview,
+            file: None,
             has_pages: false,
             changes: Rc::new([]),
             comments: Vec::new(),
@@ -201,6 +204,13 @@ impl ListedReview {
             self.read_files(cx);
         }
         cx.notify();
+    }
+
+    pub fn show_file(&mut self, file: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.file != file {
+            self.file = file;
+            cx.notify();
+        }
     }
 
     pub fn show_pages(&mut self, has_pages: bool, cx: &mut Context<Self>) {

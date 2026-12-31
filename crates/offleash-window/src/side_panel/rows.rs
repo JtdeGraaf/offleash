@@ -18,6 +18,7 @@ pub(super) struct ListedNow {
     pub(super) is_on_screen: bool,
     pub(super) groups: Rc<[ListedGroup]>,
     pub(super) page: ListedPage,
+    pub(super) file: Option<SharedString>,
     pub(super) has_pages: bool,
     pub(super) changes: Rc<[ListedChange]>,
     pub(super) closed_folders: HashSet<String>,
@@ -29,6 +30,8 @@ pub(super) struct Listing {
     pub(super) groups: Vec<Vec<GroupPlace>>,
     /// The endings of the changed files.
     file_types: Vec<String>,
+    /// The most lines added and removed in one file, so all rows leave the same room.
+    pub(super) most_lines: (usize, usize),
 }
 
 /// One row in the review. Reviews and groups go by their place in the listing.
@@ -87,11 +90,15 @@ impl Listing {
             })
             .collect();
         let groups = join_groups(&titles);
-        let changes = reviews.iter().flat_map(|review| review.changes.iter());
-        let file_types: BTreeSet<String> = changes.map(|change| type_of(&change.path)).collect();
+        let changes = || reviews.iter().flat_map(|review| review.changes.iter());
+        let file_types: BTreeSet<String> = changes().map(|change| type_of(&change.path)).collect();
+        let added = changes().map(|change| change.added).max();
+        let removed = changes().map(|change| change.removed).max();
+        let most_lines = (added.unwrap_or(0), removed.unwrap_or(0));
         Self {
             groups,
             file_types: file_types.into_iter().collect(),
+            most_lines,
             reviews,
         }
     }
@@ -228,6 +235,11 @@ impl Listing {
             part.is_some_and(|part| !part.is_reviewed())
         });
         to_review.or(places.first()).copied()
+    }
+
+    pub(super) fn is_file_on_screen(&self, review: usize, path: &str) -> bool {
+        let review = &self.reviews[review];
+        review.is_on_screen && review.file.as_deref() == Some(path)
     }
 
     /// Null on another page than that of a group.
@@ -601,6 +613,32 @@ mod tests {
         assert!(mixed.is_reviewed());
     }
 
+    #[test]
+    fn marks_the_file_of_the_review_on_screen() {
+        let mut shown = review(&[("Cart", &["cart.rs", "total.rs"])]);
+        shown.file = Some("cart.rs".into());
+        let mut other = shown.clone();
+        other.is_on_screen = false;
+
+        let listing = Listing::new(vec![shown, other]);
+
+        assert!(listing.is_file_on_screen(0, "cart.rs"));
+        assert!(!listing.is_file_on_screen(0, "total.rs"));
+        assert!(!listing.is_file_on_screen(1, "cart.rs"));
+    }
+
+    #[test]
+    fn knows_the_most_lines_of_all_files() {
+        let mut shown = review(&[]);
+        let (mut long, mut old) = (listed("long.rs"), listed("old.rs"));
+        (long.added, long.removed) = (1200, 3);
+        (old.added, old.removed) = (0, 45);
+        shown.changes = Rc::new([long, old]);
+
+        assert_eq!(Listing::new(vec![shown]).most_lines, (1200, 45));
+        assert_eq!(Listing::new(vec![review(&[])]).most_lines, (0, 0));
+    }
+
     fn review(groups: &[(&'static str, &[&'static str])]) -> ListedNow {
         let groups = groups.iter().map(|(title, paths)| group(title, paths));
         ListedNow {
@@ -608,6 +646,7 @@ mod tests {
             is_on_screen: true,
             groups: groups.collect(),
             page: ListedPage::Overview,
+            file: None,
             has_pages: false,
             changes: Rc::new([]),
             closed_folders: HashSet::new(),

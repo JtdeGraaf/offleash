@@ -28,7 +28,7 @@ use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
 use crate::jump::Step;
-use crate::reviewed_mark::show_reviewed_mark;
+use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::side_panel::changed_files::{ChangeList, ShownChange};
 use crate::side_panel::comments::{show_comment, show_discussion};
 use crate::side_panel::row_look::{
@@ -201,6 +201,7 @@ impl SidePanel {
                 is_on_screen: listed.is_on_screen,
                 groups: listed.groups.clone(),
                 page: listed.page,
+                file: listed.file.clone(),
                 has_pages: listed.has_pages,
                 changes: listed.changes.clone(),
                 closed_folders: one.closed_folders.clone(),
@@ -637,13 +638,14 @@ impl SidePanel {
     /// For what every repository has in the group.
     fn show_mark_of_group(&self, number: usize, listing: &Listing, cx: &Context<Self>) -> Button {
         let is_reviewed = listing.is_reviewed(number);
+        let mark = Mark::of_files(is_reviewed, listing.reviewed(number));
         let places = listing.groups[number].iter().copied();
         let to_toggle = places.filter(|place| {
             let part = listing.group_at(*place);
             part.is_some_and(|part| part.is_reviewed() == is_reviewed)
         });
         let to_toggle: Vec<GroupInList> = to_toggle.map(|place| self.as_target(place)).collect();
-        show_reviewed_mark(("group reviewed", number), is_reviewed, cx).on_click(cx.listener(
+        show_reviewed_mark(("group reviewed", number), mark, cx).on_click(cx.listener(
             move |panel, _, _, cx| {
                 panel.clicks += 1;
                 for GroupInList { listed, group } in &to_toggle {
@@ -656,7 +658,8 @@ impl SidePanel {
 
     fn show_name(&self, review: usize, cx: &Context<Self>) -> Div {
         div()
-            .flex_none()
+            .min_w_0()
+            .truncate()
             .text_color(cx.theme().muted_foreground)
             .child(self.reviews[review].name.clone())
     }
@@ -807,7 +810,8 @@ impl SidePanel {
         let chosen_path = path.clone();
         let button = show_row_button(path.clone(), text, cx)
             .pl_0()
-            .accessibility_label(path)
+            .accessibility_label(path.clone())
+            .tooltip(path)
             .on_click(cx.listener(move |panel, _, _, cx| {
                 if is_folder {
                     panel.toggle_folder(review, &chosen_path, cx);
@@ -827,6 +831,8 @@ impl SidePanel {
     /// How the files look.
     fn show_options(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (now, panel) = (Self::file_list(cx), cx.weak_entity());
+        // All files are always in folders, and have no kind of change.
+        let lists_all = self.view == View::AllFiles;
         let mut colors = vec![
             (ColorBy::Nothing, t!("panel.color_nothing").to_string()),
             (ColorBy::Change, t!("panel.color_change").to_string()),
@@ -856,10 +862,13 @@ impl SidePanel {
                     folders: !now.folders,
                     ..now
                 };
-                let menu = menu
-                    .item(item(t!("panel.folders").to_string(), now.folders, folders))
-                    .separator()
-                    .label(t!("panel.color_by").to_string());
+                let menu = if lists_all {
+                    menu
+                } else {
+                    menu.item(item(t!("panel.folders").to_string(), now.folders, folders))
+                        .separator()
+                };
+                let menu = menu.label(t!("panel.color_by").to_string());
                 colors.iter().fold(menu, |menu, (color_by, text)| {
                     let color_by = *color_by;
                     let list = FileListSettings { color_by, ..now };
@@ -927,8 +936,13 @@ impl Render for SidePanel {
             View::AllFiles => self.show_all_files(&searched, cx),
             View::Comments => self.show_comment_list(&searched, cx),
         };
-        let lists_changes = matches!(self.view, View::Review | View::Changes);
-        let options = lists_changes.then(|| self.show_options(cx));
+        let has_options = match self.view {
+            View::Review | View::Changes => true,
+            // Only the colours of the repositories are shown there.
+            View::AllFiles => self.has_more_reviews(),
+            View::Comments => false,
+        };
+        let options = has_options.then(|| self.show_options(cx));
         let search = Input::new(&search).small().cleanable(true);
         div()
             .flex()
@@ -1020,13 +1034,15 @@ pub fn show_counts(added: usize, removed: usize, theme: &Theme) -> Option<Div> {
     if (added, removed) == (0, 0) {
         return None;
     }
-    let count = |color, text| div().text_color(color).child(text);
+    let show = |color, sign, count: usize| {
+        (count > 0).then(|| div().text_color(color).child(format!("{sign}{count}")))
+    };
     let counts = div()
         .flex()
         .flex_none()
         .gap_2()
-        .child(count(theme.success, format!("+{added}")))
-        .child(count(theme.danger, format!("−{removed}")));
+        .children(show(theme.success, "+", added))
+        .children(show(theme.danger, "−", removed));
     Some(counts)
 }
 
@@ -1036,7 +1052,10 @@ fn show_nothing_found(cx: &Context<SidePanel>) -> AnyElement {
 
 fn show_quiet_text(text: String, cx: &Context<SidePanel>) -> AnyElement {
     div()
-        .px_2()
+        // Below the names of the repositories.
+        .px(rems(0.625))
+        .py_1()
+        .text_sm()
         .child(Label::new(text).text_color(cx.theme().muted_foreground))
         .into_any_element()
 }

@@ -501,7 +501,10 @@ impl LoadedReview {
 
     pub(super) fn listen_to(diff: &Entity<DiffState>, cx: &mut Context<Self>) {
         cx.subscribe(diff, |review, _, event, cx| match event {
-            DiffEvent::Scrolled => review.pause_following(cx),
+            DiffEvent::Scrolled => {
+                review.pause_following(cx);
+                review.tell_file_at_top(cx);
+            }
             DiffEvent::SelectionEnded(lines) => review.toggle_origin(lines, cx),
             _ => {}
         })

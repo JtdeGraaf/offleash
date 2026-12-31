@@ -323,6 +323,7 @@ impl LoadedReview {
                     self.show_whole_change(position.path(), true, cx);
                 }
             }
+            self.tell_file(Some(position.path()), cx);
             if let Some(diff) = self.live.shown_diff() {
                 let lines_above = self.live.settings.lines_above_edit;
                 diff.update(cx, |diff, cx| {
@@ -355,6 +356,7 @@ impl LoadedReview {
             diff.set_file_collapsed(path, false, cx);
             diff.scroll_to_file(path, cx);
         });
+        self.tell_file(Some(path), cx);
         self.close_peek();
         self.pause_following(cx);
         cx.notify();

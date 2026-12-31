@@ -11,6 +11,7 @@ icon_assets!(
         Camera,
         Circle,
         CircleCheck,
+        CircleDot,
         Columns2,
         ExternalLink,
         Globe,
