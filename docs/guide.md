@@ -239,7 +239,7 @@ whether the code changed after it. A note never stops you or your agent.
 "Notes" behind the gear lists all of them, to change or delete. There you can also:
 
 - choose which ones you see: all notes, those for all repositories, or those of one repository
-- **Add note** without a comment. Leave the pattern empty, and your agent proposes one after it opens a review. You see what it
+- **Add note** without a comment. Your agent proposes how to find it after it opens a review, unless you fill in the pattern yourself. You see what it
   finds, and choose "Use it" or "Don't use it"
 - **Export** the notes you see to a file. It has the names of your repositories, but not where they are on your PC
 - **Import** a file, from the menu beside "Add note". You see every new note before it is saved, and what you have already is left out. With all notes on screen each
@@ -360,9 +360,9 @@ For someone else's pull request:
 - Your agent gets your comments only after you click "Send to your agent". When no agent is connected to the review, what to ask
   is copied, so you can paste it to yours.
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
-  "post it anyway" and finish the review again.
+  "post it anyway" and send it to your agent again.
 - It is told not to change the code, and never to approve or ask for changes.
-- Is it your own work after all? Click the cross next to "Someone else's pull request".
+- Is it your own work after all? Click "This is my own work" on the start page.
 
 Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They have a blue
 frame and "On the pull request" above them. Your own are filled, with "Yours, in Offleash".
