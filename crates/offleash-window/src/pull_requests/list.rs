@@ -15,13 +15,14 @@ use gpui_kit::{
 };
 use offleash_core::inbox::Worktree;
 use offleash_core::pull_requests::{
-    BranchPullRequest, CommentCount, Group, ListedPullRequest, PullRequest, PullRequestError,
-    PullRequests, ReadyToReview, read_pull_requests, set_up_pull_request,
+    BranchPullRequest, CommentCount, Group, ListedPullRequest, Mark, Marks, PullRequest,
+    PullRequestError, PullRequestMarks, PullRequests, ReadyToReview, read_pull_requests,
+    set_up_pull_request,
 };
 use offleash_core::settings::{Settings, SettingsFile};
 use rust_i18n::t;
 
-use crate::background::run_in_background;
+use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::pull_requests::{about_text, pull_request_color, status_text};
 use crate::sections::show_section;
@@ -39,6 +40,17 @@ pub struct PullRequestList {
     reading: Option<Task<()>>,
     /// When the last round was done.
     asked_at: Option<Instant>,
+    /// What the user's agent says about them.
+    marks: Marks,
+    reading_marks: Option<Task<()>>,
+}
+
+/// Why a pull request is where it is in the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The user's agent says so.
+    Ready,
+    Of(Group),
 }
 
 /// The code of a pull request is in a worktree.
@@ -111,15 +123,19 @@ impl PullRequestList {
             notice: None,
             reading: None,
             asked_at: None,
+            marks: Marks::new(),
+            reading_marks: None,
         }
     }
 
     /// A pull request that is being opened goes on.
     pub fn pause(&mut self) {
         self.reading = None;
+        self.reading_marks = None;
     }
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
+        self.reading_marks = Some(keep_reading_marks(self.data_folder.clone(), cx));
         let data_folder = self.data_folder.clone();
         self.reading = Some(cx.spawn(async move |list, cx| {
             loop {
@@ -194,9 +210,54 @@ impl PullRequestList {
         }
     }
 
+    /// With an agent that marks them, only what it calls ready.
     pub fn count_to_review(&self) -> usize {
-        let open = self.repositories.iter().flat_map(ReadRepository::open);
-        open.filter(|one| one.group == Group::NeedsMyReview).count()
+        let open = || self.repositories.iter().flat_map(ReadRepository::open);
+        let has_marks = open().any(|one| self.mark_of(&one.pull_request).is_some());
+        let counted = if has_marks {
+            Part::Ready
+        } else {
+            Part::Of(Group::NeedsMyReview)
+        };
+        open().filter(|one| self.part_of(one) == counted).count()
+    }
+
+    /// Null without one, and when it is about an older commit.
+    fn mark_of(&self, pull_request: &PullRequest) -> Option<&Mark> {
+        let mark = self.marks.get(&pull_request.link)?;
+        mark.is_about(pull_request).then_some(mark)
+    }
+
+    fn part_of(&self, listed: &ListedPullRequest) -> Part {
+        match self.mark_of(&listed.pull_request) {
+            Some(mark) if mark.is_ready => Part::Ready,
+            _ => Part::Of(listed.group),
+        }
+    }
+
+    /// What the agent says about it, for below its title.
+    fn text_of_mark(&self, pull_request: &PullRequest) -> Option<String> {
+        let age = |mark: &Mark| text_for_age(Some(mark.marked_at), SystemTime::now());
+        let text = match self.mark_of(pull_request) {
+            None if self.marks.contains_key(&pull_request.link) => t!("pull_requests.look_again"),
+            None => return None,
+            Some(mark) if !mark.is_ready => {
+                t!(
+                    "pull_requests.not_ready",
+                    reason = mark.reason,
+                    age = age(mark)
+                )
+            }
+            Some(mark) if mark.reason.is_empty() => return None,
+            Some(mark) => {
+                t!(
+                    "pull_requests.ready_because",
+                    reason = mark.reason,
+                    age = age(mark)
+                )
+            }
+        };
+        Some(text.to_string())
     }
 
     /// Where it could not be read, by what is wrong. Without the program of a host, that is only told when `is_asked`.
@@ -268,25 +329,26 @@ impl PullRequestList {
             let text = text.to_lowercase();
             search.split_whitespace().all(|word| text.contains(word))
         };
-        let in_group = |group: Group| -> Vec<(&ReadRepository, &PullRequest)> {
+        let in_part = |part: Part| -> Vec<(&ReadRepository, &PullRequest)> {
             let mut found = Vec::new();
             for repository in &self.repositories {
-                let listed = repository.open().iter().filter(|one| one.group == group);
+                let listed = repository.open().iter();
+                let listed = listed.filter(|one| self.part_of(one) == part);
                 let listed = listed.map(|one| (repository, &one.pull_request));
                 found.extend(listed.filter(|(repository, one)| is_found(repository, one)));
             }
             found.sort_by_key(|(_, one)| std::cmp::Reverse(one.updated_at));
             found
         };
-        let show_group = |title: String, group: Group| {
-            let found = in_group(group);
+        let show_part = |title: String, part: Part| {
+            let found = in_part(part);
             let rows = found
                 .into_iter()
                 .map(|(repository, one)| self.show_row(repository, one, cx));
             let rows: Vec<Div> = rows.collect();
             (!rows.is_empty()).then(|| show_section(title, cx).pt_3().children(rows))
         };
-        let others = in_group(Group::Other).len();
+        let others = in_part(Part::Of(Group::Other)).len();
         // Nobody searches for something to be told that it is hidden.
         let shows_others = self.shows_others || !search.is_empty();
         let quiet = cx.theme().muted_foreground;
@@ -310,17 +372,26 @@ impl PullRequestList {
             .overflow_y_scroll()
             .children(told)
             .children(self.show_what_is_missing(search, cx))
-            .children(show_group(
-                t!("pull_requests.needs_review").to_string(),
-                Group::NeedsMyReview,
+            .children(show_part(
+                t!("pull_requests.ready").to_string(),
+                Part::Ready,
             ))
-            .children(show_group(
+            .children(show_part(
+                t!("pull_requests.needs_review").to_string(),
+                Part::Of(Group::NeedsMyReview),
+            ))
+            .children(show_part(
                 t!("pull_requests.mine").to_string(),
-                Group::Mine,
+                Part::Of(Group::Mine),
             ))
             .children(
                 shows_others
-                    .then(|| show_group(t!("pull_requests.others").to_string(), Group::Other))
+                    .then(|| {
+                        show_part(
+                            t!("pull_requests.others").to_string(),
+                            Part::Of(Group::Other),
+                        )
+                    })
                     .flatten(),
             )
             .children((others > 0 && search.is_empty()).then(|| self.show_toggle(others, cx)))
@@ -415,6 +486,8 @@ impl PullRequestList {
             .text_color(quiet)
             .child(div().flex_1().min_w_0().truncate().child(about))
             .child(div().w_40().flex_none().child(age));
+        let mark = self.text_of_mark(one);
+        let mark = mark.map(|text| div().w_full().truncate().text_color(quiet).child(text));
         let chosen = (repository.folder.clone(), one.clone());
         let open = Button::new(SharedString::from(format!("review {}", one.link)))
             .ghost()
@@ -432,7 +505,8 @@ impl PullRequestList {
                     // A button has lines without room for a tail, such as the one of a g.
                     .line_height(relative(1.3))
                     .child(first)
-                    .child(second),
+                    .child(second)
+                    .children(mark),
             )
             .on_click(cx.listener(move |list, _, _, cx| {
                 let (repository, pull_request) = chosen.clone();
@@ -478,6 +552,54 @@ fn count_text(one: &PullRequest) -> Option<String> {
     (!counts.is_empty()).then(|| counts.join(" · "))
 }
 
+/// An agent can mark them at any moment.
+fn keep_reading_marks(data_folder: Arc<Path>, cx: &Context<PullRequestList>) -> Task<()> {
+    cx.spawn(async move |list, cx| {
+        loop {
+            let folder = data_folder.clone();
+            let opened = run_in_background(cx, move || {
+                let settings = SettingsFile::in_folder(&folder).read().ok()?;
+                let marks = PullRequestMarks::open(&folder).ok()?;
+                Some((marks, settings.refresh_milliseconds))
+            });
+            // It is also not there while another process is busy with the database.
+            let Some((marks, pause)) = opened.await else {
+                cx.background_executor().timer(TIME_UNTIL_RETRY).await;
+                continue;
+            };
+            let marks = cx.update(|cx| BackgroundStore::new(marks, cx));
+            let mut known_version = None;
+            loop {
+                let read = marks.run(move |marks| {
+                    let version = marks.version().ok()?;
+                    let is_new = known_version != Some(version);
+                    let read = if is_new {
+                        Some(marks.read().ok()?)
+                    } else {
+                        None
+                    };
+                    Some((version, read))
+                });
+                // What it said before stays on screen, and it is tried again.
+                if let Some((version, read)) = read.await {
+                    known_version = Some(version);
+                    let shown = list.update(cx, |list, cx| {
+                        if let Some(read) = read {
+                            list.marks = read;
+                            cx.notify();
+                        }
+                    });
+                    if shown.is_err() {
+                        return;
+                    }
+                }
+                let pause = Duration::from_millis(pause);
+                cx.background_executor().timer(pause).await;
+            }
+        }
+    })
+}
+
 fn read_aside(
     list: WeakEntity<PullRequestList>,
     folder: &Path,
@@ -519,7 +641,7 @@ impl PullRequestList {
         open: Vec<ListedPullRequest>,
         cx: &mut Context<Self>,
     ) {
-        self.pause();
+        self.reading = None;
         self.repositories = vec![ReadRepository {
             folder: folder.to_owned(),
             state: State::Read(PullRequests {

@@ -795,7 +795,10 @@ pub(crate) fn as_time(seconds: i64) -> SystemTime {
 }
 
 pub(crate) fn seconds_now() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
+    as_seconds(SystemTime::now())
+}
+
+pub(crate) fn as_seconds(time: SystemTime) -> i64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |time| time.as_secs() as i64)
 }

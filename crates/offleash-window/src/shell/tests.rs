@@ -27,8 +27,8 @@ use offleash_core::page_requests::{
     PageRequest, PageRequests, Versions, WantedPages, WantedPicture,
 };
 use offleash_core::pull_requests::{
-    Check, ChecksState, CommentCount, Group, ListedPullRequest, PullRequest, PullRequestError,
-    ReviewedPullRequest, Stage,
+    Check, ChecksState, CommentCount, Group, ListedPullRequest, Mark, PullRequest,
+    PullRequestError, PullRequestMarks, ReviewedPullRequest, Stage,
 };
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
@@ -1532,6 +1532,52 @@ fn a_pull_request_that_took_a_while_opens_behind_what_the_user_does_now(cx: &mut
 }
 
 #[gpui_kit::test]
+fn what_an_agent_calls_ready_counts_until_there_are_newer_commits(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    let listed = |number: u64, head_commit: &str, group: Group| ListedPullRequest {
+        pull_request: PullRequest {
+            head_commit: head_commit.to_owned(),
+            ..pull_request(number)
+        },
+        group,
+    };
+    let open = |last: &str| {
+        vec![
+            listed(1, "aaaaaaa1", Group::NeedsMyReview),
+            listed(2, "bbbbbbb1", Group::NeedsMyReview),
+            // Without a mark, this one is folded.
+            listed(3, last, Group::Other),
+        ]
+    };
+    program.show_pull_requests(&worktree, open("ccccccc1"));
+    let row = SharedString::from(format!("review {}", pull_request(3).link));
+    assert_eq!(program.count_to_review(), 2);
+    assert!(!program.has(row.clone()));
+
+    let mark = |number: u64, is_ready: bool, head_commit: &str| {
+        let mark = Mark {
+            is_ready,
+            reason: "The build fails".to_owned(),
+            head_commit: head_commit.to_owned(),
+            marked_at: SystemTime::now(),
+        };
+        (pull_request(number).link, mark)
+    };
+    run_slow_work(|| {
+        let mut marks = PullRequestMarks::open(program.data.path()).unwrap();
+        let given = [mark(1, false, "aaaaaaa1"), mark(3, true, "ccccccc1")];
+        marks.save(&given).unwrap();
+    });
+    program.wait_until("the mark", |program| program.has(row.clone()));
+    assert_eq!(program.count_to_review(), 1);
+
+    program.show_pull_requests(&worktree, open("ccccccc2"));
+    assert!(!program.has(row));
+    assert_eq!(program.count_to_review(), 0);
+}
+
+#[gpui_kit::test]
 fn a_host_without_its_program_is_only_told_about_in_the_list(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
@@ -2263,6 +2309,9 @@ fn an_agent_only_looks_at_a_deployed_version_until_the_user_says_yes(cx: &mut Te
     ask(&mut program, open());
 
     // The exact version is code of the repository again.
+    program.wait_until("the way to the exact version", |program| {
+        program.shows("run code Old")
+    });
     program.click("run code Old");
     program.wait_until("the question", |program| program.shows("render once pages"));
 }
@@ -3377,6 +3426,11 @@ impl<'a> Program<'a> {
         let shell = self.shell.clone();
         self.cx
             .update(|_, cx| shell.read(cx).inbox.read(cx).pull_requests().clone())
+    }
+
+    fn count_to_review(&mut self) -> usize {
+        let list = self.pull_requests();
+        self.cx.update(|_, cx| list.read(cx).count_to_review())
     }
 
     /// In the inbox, as if a host answered them for the repository of the worktree.

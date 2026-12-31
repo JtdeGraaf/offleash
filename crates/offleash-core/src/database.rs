@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 27] = [
+const STEPS: [&str; 28] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -39,6 +39,7 @@ const STEPS: [&str; 27] = [
     include_str!("../database/25-together.sql"),
     include_str!("../database/26-pictures-of-pages.sql"),
     include_str!("../database/27-opened-pull-requests.sql"),
+    include_str!("../database/28-pull-request-marks.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -188,6 +189,7 @@ mod tests {
         "0a265ba9d27ec107",
         "4729f82532144406",
         "e435b912448d274b",
+        "98c304a5bcc7b40a",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -198,7 +200,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 15] = [
+    const SAVED: [Saved; 16] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -302,6 +304,13 @@ mod tests {
             insert: "INSERT INTO opened_pull_requests (worktree, link) VALUES ('shop-pr-7', 'https://a/7')",
             read: "SELECT worktree || link FROM opened_pull_requests",
             expected: "shop-pr-7https://a/7",
+        },
+        Saved {
+            version: 28,
+            insert: "INSERT INTO pull_request_marks (link, is_ready, reason, head_commit, marked_at)
+                     VALUES ('https://a/7', 1, 'Fine', 'abcdef1', 9)",
+            read: "SELECT link || is_ready || reason || head_commit || marked_at FROM pull_request_marks",
+            expected: "https://a/71Fineabcdef19",
         },
     ];
 

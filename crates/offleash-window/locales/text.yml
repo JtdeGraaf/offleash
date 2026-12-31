@@ -269,6 +269,14 @@ pull_request:
   changes_wanted_by:
     en: "Changes requested by %{names}"
 pull_requests:
+  ready:
+    en: Ready for you, says your agent
+  ready_because:
+    en: "%{reason} · %{age}"
+  not_ready:
+    en: "Not ready yet: %{reason} · %{age}"
+  look_again:
+    en: There are newer commits than your agent looked at
   needs_review:
     en: Needs my review
   mine:
@@ -276,7 +284,7 @@ pull_requests:
   others:
     en: Others
   show_others:
-    en: "Show %{count} others"
+    en: "Show the others: %{count}"
   hide_others:
     en: Hide the others
   loading:

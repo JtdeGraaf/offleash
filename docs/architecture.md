@@ -297,6 +297,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   Each host is a module (`github.rs`, `bitbucket.rs`) and a line in `HOSTS`. It asks a program that is logged in
   already. Never handle a token here. What a host can't tell is in the types, such as `CommentCount::All`, so the window never
   asks which host it is. `find_host` picks it by the server of the remote, or by `pullRequestHosts` in the settings.
+- `pull_requests/marks.rs` has what the user's agent says about a pull request, saved by `mcp/pull_requests.rs`. The rules
+  for it are never in Offleash. A mark counts for one commit.
 - `pull_requests/setting_up.rs` gets the code after a click, with `set_up_with_git`. Hooks are off there, and names from the host
   have to be names of a branch. A worktree that someone works in is an error, never something to clean up.
 - `pull_requests/reading.rs` reads the one of an open review, and saves what others said through `discussions.rs`. In the window,
