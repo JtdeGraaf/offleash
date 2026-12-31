@@ -18,6 +18,7 @@ use crate::running::failed;
 use crate::settings::WebSettings;
 use crate::web_apps::connection::{Answer, Connection, Event, Running, lock};
 use crate::web_apps::elements::script_for;
+use crate::web_apps::happening::Errors;
 use crate::web_apps::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES};
 use crate::web_apps::starting::{Start, Started};
 
@@ -322,32 +323,22 @@ fn find_problem(ended: HowItEnded, error: Option<String>) -> Option<PageProblem>
     went_to.or(status).or(sign_in).or(error)
 }
 
-/// `about` is what the browser tells about an error that the page did not handle.
-pub(super) fn read_error(about: &Value) -> String {
-    let said = about["exception"]["description"].as_str();
-    let said = said.or_else(|| about["exception"]["value"].as_str());
-    let said = said.or_else(|| about["text"].as_str());
-    // The lines below it tell where in the code it was.
-    let first = said.and_then(|said| said.lines().next());
-    first.unwrap_or_default().to_owned()
-}
-
 fn follow(
     time_is_up: Sender<()>,
     page: Arc<Mutex<OpenPage>>,
 ) -> impl FnMut(&Connection, Option<Event>) + Send {
+    let mut errors = Errors::default();
     move |browser, event| {
         let Some(event) = event else {
             return;
         };
+        if let Some(said) = errors.take_over(&event) {
+            lock(&page).error.get_or_insert(said);
+        }
         match event.method.as_str() {
             "Emulation.virtualTimeBudgetExpired" => {
                 // Nobody waits any more after it took too long.
                 let _ = time_is_up.send(());
-            }
-            "Runtime.exceptionThrown" => {
-                let said = read_error(&event.params["exceptionDetails"]);
-                lock(&page).error.get_or_insert(said);
             }
             // A page inside of the page has a parent.
             "Page.frameNavigated" if event.params["frame"]["parentId"].is_null() => {

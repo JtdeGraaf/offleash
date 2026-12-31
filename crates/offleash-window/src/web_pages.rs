@@ -19,6 +19,7 @@ use gpui_kit::{
 use offleash_core::changes::Changes;
 use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
+use offleash_core::page_requests::WhyClosed;
 use offleash_core::running::progress::{Sides, Working};
 use offleash_core::settings::{SettingsFile, WebApp};
 use offleash_core::web_apps::{
@@ -279,6 +280,9 @@ impl WebPages {
     pub fn stop_using(&mut self, cx: &mut Context<Self>) {
         if let Some(UsedPages::Opening { working, .. }) = &self.used {
             working.cancel();
+        }
+        if self.used.is_some() {
+            self.agents.why_closed = Some(WhyClosed::ByUser);
         }
         self.set_used(None, cx);
         self.following = None;

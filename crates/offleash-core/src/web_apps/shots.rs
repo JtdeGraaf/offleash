@@ -10,8 +10,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::web_apps::acting::NotOne;
 use crate::web_apps::connection::Connection;
-use crate::web_apps::elements::Target;
+use crate::web_apps::elements::{Place, Target};
 use crate::web_apps::live::LivePage;
 
 const COMPARISON: &str = include_str!("comparison.html");
@@ -24,6 +25,8 @@ pub enum ShotPart {
     /// Also what is further down.
     Whole,
     Element(Target),
+    /// What an agent calls so, as in `Action`.
+    Named(String),
 }
 
 /// Of one version.
@@ -65,6 +68,17 @@ struct Part {
     height: f64,
 }
 
+impl From<Place> for Part {
+    fn from(place: Place) -> Self {
+        Self {
+            x: place.x.into(),
+            y: place.y.into(),
+            width: place.width.into(),
+            height: place.height.into(),
+        }
+    }
+}
+
 impl Part {
     fn has(&self, other: &Self) -> bool {
         other.x >= self.x
@@ -75,12 +89,19 @@ impl Part {
 }
 
 impl Shot {
+    /// A picture of this version alone.
+    pub fn to_png(&self) -> Result<Vec<u8>, String> {
+        let picture = STANDARD.decode(&self.picture);
+        picture.map_err(|error| error.to_string())
+    }
+
     #[cfg(test)]
     pub(super) fn picture(&self) -> &str {
         &self.picture
     }
 }
 
+const LONGEST_SIDE_FOR_AGENT: f32 = 1568.;
 /// Of pictures for agents.
 const LONGEST_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -134,8 +155,40 @@ pub fn save_picture(file: &Path, picture: &[u8]) -> io::Result<()> {
     fs::write(file, picture)
 }
 
-/// The last ones stay for a day, so the agent can still look at them.
-pub fn save_picture_for_agent(data_folder: &Path, picture: &[u8]) -> io::Result<PathBuf> {
+/// A picture that an agent asked for, in files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPicture {
+    /// As sharp as those of the user.
+    pub file: PathBuf,
+    /// The same for the agent to see, which can be smaller.
+    pub seen: PathBuf,
+    /// The page itself is larger than what the agent sees, so small text can be too small to read.
+    pub is_small: bool,
+}
+
+impl Sharpness {
+    /// AI models make a larger picture smaller themselves.
+    pub fn for_agent(self) -> Self {
+        Self {
+            wanted: self.wanted,
+            longest_side: self.longest_side.min(LONGEST_SIDE_FOR_AGENT),
+        }
+    }
+}
+
+/// How wide a PNG is. Zero for anything else.
+fn width_of(picture: &[u8]) -> f32 {
+    let read = png::Decoder::new(io::Cursor::new(picture)).read_info();
+    read.map_or(0., |read| read.info().width as f32)
+}
+
+/// The last ones stay for a day, so the agent can still look at them. `seen` is the same picture for the agent.
+pub fn save_picture_for_agent(
+    data_folder: &Path,
+    picture: &[u8],
+    seen: &[u8],
+    sharpness: Sharpness,
+) -> io::Result<AgentPicture> {
     let folder = data_folder.join("agent-pictures");
     fs::create_dir_all(&folder)?;
     for file in fs::read_dir(&folder)?.flatten() {
@@ -147,9 +200,15 @@ pub fn save_picture_for_agent(data_folder: &Path, picture: &[u8]) -> io::Result<
         }
     }
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
-    let file = folder.join(format!("{}.png", time.unwrap_or_default().as_millis()));
-    save_picture(&file, picture)?;
-    Ok(file)
+    let name = time.unwrap_or_default().as_millis();
+    let saved = AgentPicture {
+        file: folder.join(format!("{name}.png")),
+        seen: folder.join(format!("{name}-seen.png")),
+        is_small: width_of(seen) * sharpness.wanted < width_of(picture),
+    };
+    save_picture(&saved.file, picture)?;
+    save_picture(&saved.seen, seen)?;
+    Ok(saved)
 }
 
 impl LivePage {
@@ -170,6 +229,11 @@ impl LivePage {
             ShotPart::Element(target) => match self.call("partOf", &[json!(target)]) {
                 Some(part) => part,
                 None => return Ok(None),
+            },
+            ShotPart::Named(name) => match self.find_named(name) {
+                Ok(named) => named.place.into(),
+                Err(NotOne::Nothing) => return Ok(None),
+                Err(several) => return Err(several.describe(name)),
             },
         };
         // The page itself can be sharper than the screen it was made for already.

@@ -3,6 +3,13 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · An agent reads what is filled in on a page, but no secrets
+
+It gets the value of fields and which buttons are disabled. Of a password, a code that was sent to the user and the details of a
+card, it only gets that something is filled in. This replaces that everything typed in a field was left out.
+**Why:** an agent could only see in a picture that a date was not taken over. A field that a page doesn't mark as a password can
+still show one, just as on screen.
+
 ## 2026-12-31 · A deployed app tells its commit on a page of its own
 
 The setup names a page of the app, such as `/version.json`. Offleash reads it as the user who is signed in, and takes the first

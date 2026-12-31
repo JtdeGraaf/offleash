@@ -1,7 +1,6 @@
 //! One picture of both versions as they are now, to show to others.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -15,11 +14,12 @@ use gpui_kit::{
     SharedString, Styled as _, Task, Window, assets, div, rems,
 };
 use offleash_core::comments::Side;
+use offleash_core::page_requests::Versions;
 use offleash_core::running::progress::Sides;
 use offleash_core::settings::WebApp;
 use offleash_core::web_apps::shots::{
-    Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart, pictures_folder,
-    save_picture, save_picture_for_agent,
+    AgentPicture, Comparison, ComparisonKind, ComparisonTexts, Sharpness, Shot, ShotPart,
+    pictures_folder, save_picture, save_picture_for_agent,
 };
 use rust_i18n::t;
 
@@ -74,6 +74,18 @@ fn texts_for(app: &WebApp) -> ComparisonTexts {
         now: title_of(app, Side::New),
         missing: t!("preview.not_here").to_string(),
     }
+}
+
+type TakenShot = Result<Option<Shot>, String>;
+
+async fn take_all(
+    shots: Vec<impl Future<Output = TakenShot>>,
+) -> Result<Vec<Option<Shot>>, String> {
+    let mut taken = Vec::new();
+    for shot in shots {
+        taken.push(shot.await?);
+    }
+    Ok(taken)
 }
 
 impl WebPages {
@@ -160,14 +172,15 @@ impl WebPages {
         page.read(cx).take_shot(part.clone(), sharpness)
     }
 
-    /// Both versions beside each other, in a file for an agent. The user keeps seeing the pages. Null when they can't give
-    /// a picture now.
+    /// Both versions beside each other or one of them, in files for an agent. The user keeps seeing the pages. Null when they
+    /// can't give a picture now.
     pub(super) fn save_picture_of(
         &self,
-        part: &ShotPart,
+        part: ShotPart,
+        versions: Versions,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Option<impl Future<Output = Result<PathBuf, String>> + use<>> {
+    ) -> Option<impl Future<Output = Result<AgentPicture, String>> + use<>> {
         let sharpness = self.sharpness(window, cx)?;
         let Some(UsedPages::Open(open)) = &self.used else {
             return None;
@@ -175,34 +188,58 @@ impl WebPages {
         if !open.can_take_picture(cx) {
             return None;
         }
-        let take = |page: &Option<Entity<_>>| {
-            let page = page.as_ref()?;
-            Some(Self::take_shot(page, part, sharpness, cx))
+        // One that is alone is not drawn again, so the smaller one has to come from the page too.
+        let sizes = match versions {
+            Versions::Both => vec![sharpness],
+            Versions::Before | Versions::Now => vec![sharpness, sharpness.for_agent()],
         };
-        let (before, now) = (take(&open.sides.before), take(&open.sides.now));
+        let take = |page: &Option<Entity<_>>, is_wanted: bool| {
+            let page = page.as_ref().filter(|_| is_wanted);
+            let shots = page.into_iter().flat_map(|page| {
+                let sizes = sizes.iter();
+                sizes.map(|size| Self::take_shot(page, &part, *size, cx))
+            });
+            shots.collect::<Vec<_>>()
+        };
+        let before = take(&open.sides.before, versions != Versions::Now);
+        let now = take(&open.sides.now, versions != Versions::Before);
         let drawer = open.marked_page()?.clone();
         let texts = texts_for(&open.app);
         let data_folder = self.source.data_folder.clone();
-        let how = Comparison {
-            kind: ComparisonKind::SideBySide,
-            strength: FIRST_STRENGTH,
-            sharpness,
-        };
         let cx = cx.to_async();
         Some(async move {
-            let before = match before {
-                Some(before) => before.await?,
-                None => None,
+            let (before, now) = (take_all(before).await?, take_all(now).await?);
+            if before.iter().chain(&now).all(Option::is_none) {
+                return Err(match part {
+                    ShotPart::Named(name) => format!("there is no \"{name}\" on the page"),
+                    _ => "this version has no such app".to_owned(),
+                });
+            }
+            let (picture, seen) = if versions == Versions::Both {
+                let first = |shots: Vec<Option<Shot>>| shots.into_iter().next().flatten();
+                let shots = Arc::new(Sides {
+                    before: first(before),
+                    now: first(now),
+                });
+                let draw = |sharpness| {
+                    let how = Comparison {
+                        kind: ComparisonKind::SideBySide,
+                        strength: FIRST_STRENGTH,
+                        sharpness,
+                    };
+                    let (shots, texts) = (shots.clone(), texts.clone());
+                    drawer.read_with(&cx, |page, _| page.compare_shots(shots, how, texts))
+                };
+                let (picture, seen) = (draw(sharpness), draw(sharpness.for_agent()));
+                (picture.await?, seen.await?)
+            } else {
+                let mut shots = before.into_iter().chain(now).flatten();
+                let mut next = || shots.next().ok_or("it gave no picture")?.to_png();
+                (next()?, next()?)
             };
-            let now = match now {
-                Some(now) => now.await?,
-                None => None,
-            };
-            let shots = Arc::new(Sides { before, now });
-            let drawing = drawer.read_with(&cx, |page, _| page.compare_shots(shots, how, texts));
-            let picture = drawing.await?;
-            let saving =
-                run_in_background(&cx, move || save_picture_for_agent(&data_folder, &picture));
+            let saving = run_in_background(&cx, move || {
+                save_picture_for_agent(&data_folder, &picture, &seen, sharpness)
+            });
             saving.await.map_err(|error| error.to_string())
         })
     }

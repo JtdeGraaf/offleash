@@ -216,7 +216,7 @@ that the user uses, and `app_list.rs` how the apps are set up.
   stops with the server of that version.
 - A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
   in one line, and never tells what was typed in a field.
-- `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
+- `web_apps/page.js` and `web_apps/agent.js` are the only code that runs inside a page. The first one tells what the user points at, and finds the same thing
   in the other version.
 - "Same in both" passes on the whole gesture of the mouse (`Gesture` in `web_apps/elements.rs`). Each one has the element
   under the mouse and the place inside of it. The other version finds its own element first, and uses the same place in
@@ -230,7 +230,13 @@ that the user uses, and `app_list.rs` how the apps are set up.
 - **An agent uses the pages through the window**, so the user sees all of it. Its tools (`mcp/pages.rs`) save a request in the
   database, and the review of that worktree does it and answers (`page_requests.rs`, `web_pages/using/agents.rs`). A request
   nobody took in time is dropped. An agent names a button by its text (`web_apps/acting.rs`), and two with the same text are no
-  answer.
+  answer. Then it gets an id for each, made of the role, the name and the text around it. So the same button has the same id in
+  both versions, and an id never comes to mean another button.
+- **An agent reads what is new, not everything again** (`page_requests/changes.rs`). The same text in both versions is told once,
+  and a dialog comes without the page behind it. `web_apps/agent.js` reads the page and finds what the agent names. It uses the
+  functions of `page.js`, and never gives back a secret that is filled in.
+- An agent gets a page when it is ready (`web_apps/looking.rs`): nothing changes, and no request is open. `web_apps/happening.rs`
+  follows the requests. It also leaves out errors of extensions and of the browser itself, which say nothing about the app.
 - **An agent never lets something run that the user didn't approve.** The setup it fills in is kept apart from the settings
   until the user saves it, with every command in sight. Running still needs the same yes as when the user does it. Values of
   the environment are taken out of everything it gets (`WebApp::hide_values`).

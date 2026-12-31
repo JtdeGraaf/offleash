@@ -17,7 +17,8 @@ use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::deployed::{DeployedCommit, find_deployed_commit};
-use offleash_core::web_apps::live::{Listener, LiveEvent};
+use offleash_core::web_apps::live::{Listener, LiveEvent, LivePage};
+use offleash_core::web_apps::looking::{Looked, Looking, NotReady, Until, Waiting};
 use offleash_core::web_apps::{
     AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, TestAnswer, UsedBy, WebApps,
     find_same_app, find_web_apps, first_to_look_at, look_at,
@@ -525,18 +526,14 @@ fn a_page_that_takes_long_is_no_reason_for_another_browser() {
     assert_eq!(apps.browser_used_instead(), None);
 }
 
-#[test]
-fn an_agent_uses_a_page_by_the_text_on_it() {
+/// The version with the changes, with this page.
+fn open_page(page: &str, use_it: impl FnOnce(&LivePage)) {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
-    let page = "<button onclick=\"told.textContent = 'Hi ' + who.value + ' from ' + city.value\">Greet</button>\
-        <button onclick=\"confirm('Sure?')\">Delete</button>\
-        <label>Name <input id=who></label><select aria-label=City id=city><option>Oslo<option>Rome</select>\
-        <button>Same</button><button>Same</button><p id=told></p>";
     fs::write(root.join("web/page.txt"), page).unwrap();
     let settings = settings_with(&app_in(root));
     let mut apps = WebApps::new(data.path().to_owned());
-    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let listeners: Sides<Listener> = Sides {
         before: Box::new(|_| {}),
         now: Box::new(|_| {}),
@@ -550,26 +547,182 @@ fn an_agent_uses_a_page_by_the_text_on_it() {
     let LiveAnswer::Opened(Sides { now: Some(now), .. }) = opened else {
         panic!("it opens");
     };
+    use_it(&now);
+}
 
-    let on = |name: &str| name.to_owned();
-    now.act(&Action::Click { on: on("Name") }).unwrap();
-    now.act(&Action::Type("Ada".to_owned())).unwrap();
-    let choose = |option: &str| Action::Choose {
-        on: on("city"),
-        option: on(option),
-    };
-    now.act(&choose("Rome")).unwrap();
-    assert!(now.act(&choose("Paris")).is_err());
-    let clicked = now.act(&Action::Click { on: on("greet") }).unwrap();
-    assert!(clicked.is_some());
-    assert!(now.read_text().contains("Hi Ada from Rome"));
+fn look(page: &LivePage, looking: &Looking) -> Looked {
+    page.look(looking).expect("the page asks nothing")
+}
 
-    let problem = now.act(&Action::Click { on: on("Same") }).unwrap_err();
-    assert!(problem.contains("2 of"), "{problem}");
-    let problem = now.act(&Action::Click { on: on("Nothing") }).unwrap_err();
-    assert!(problem.contains("no \"Nothing\""), "{problem}");
-    now.act(&Action::Click { on: on("#told") }).unwrap();
-    drop(turn);
+fn read(page: &LivePage) -> String {
+    look(page, &Looking::default()).read.text
+}
+
+fn click(on: &str) -> Action {
+    Action::Click { on: on.to_owned() }
+}
+
+#[test]
+fn an_agent_uses_a_page_by_the_text_on_it() {
+    let page = "<button onclick=\"told.textContent = 'Hi ' + who.value + ' from ' + city.value\">Greet</button>\
+        <label>Name <input id=who></label><select aria-label=City id=city><option>Oslo<option>Rome</select>\
+        <label for=size>Size</label><input id=size>\
+        <button>Same</button><button>Same</button><p id=told></p>";
+    open_page(page, |now| {
+        now.act(&click("Name")).unwrap();
+        now.act(&Action::Type("Ada".to_owned())).unwrap();
+        let choose = |option: &str| Action::Choose {
+            on: "city".to_owned(),
+            option: option.to_owned(),
+        };
+        now.act(&choose("Rome")).unwrap();
+        assert!(now.act(&choose("Paris")).is_err());
+        assert!(now.act(&click("button \"greet\"")).unwrap().is_some());
+        assert!(read(now).contains("Hi Ada from Rome"));
+        // The label and the field are one thing.
+        now.act(&click("Size")).unwrap();
+        now.act(&Action::Paste("large one".to_owned())).unwrap();
+        now.act(&Action::Press("2".to_owned())).unwrap();
+        let text = read(now);
+        assert!(
+            text.contains("[textbox] Size = \"large one2\" (focused)"),
+            "{text}"
+        );
+
+        let problem = now.act(&click("Nothing")).unwrap_err();
+        assert!(problem.contains("no \"Nothing\""), "{problem}");
+        now.act(&click("#told")).unwrap();
+    });
+}
+
+#[test]
+fn an_agent_gets_an_id_for_each_of_the_same_buttons() {
+    let page = "<ul><li>Shoes <button onclick=\"told.textContent = 'no shoes'\">Delete</button></li>\
+        <li>Hat <button onclick=\"told.textContent = 'no hat'\">Delete</button></li></ul>\
+        <div style='cursor: pointer' onclick=\"told.textContent = 'opened'\">More</div><p id=told></p>";
+    open_page(page, |now| {
+        let problem = now.act(&click("Delete")).unwrap_err();
+        assert!(problem.contains("there are 2 of \"Delete\""), "{problem}");
+        let id_of = |text: &str, name: &str| {
+            let line = text.lines().find(|line| line.contains(name)).unwrap();
+            line.split(' ').next().unwrap().to_owned()
+        };
+        now.act(&click(&id_of(&problem, "Hat"))).unwrap();
+        assert!(read(now).contains("no hat"));
+
+        let list = |within: Option<&str>| {
+            let looking = Looking {
+                within: within.map(ToOwned::to_owned),
+                lists_elements: true,
+                wait_for: None,
+            };
+            look(now, &looking).read
+        };
+        let all = list(None).text;
+        assert_eq!(all.lines().count(), 3, "{all}");
+        now.act(&click(&id_of(&all, "More"))).unwrap();
+        assert!(read(now).contains("opened"));
+        assert_eq!(list(Some("ul")).text.lines().count(), 2);
+        assert!(list(Some("#none")).is_missing);
+    });
+}
+
+#[test]
+fn a_field_that_reads_keys_gets_every_key() {
+    // Just as date fields of some libraries, it only takes digits, and only from keys.
+    let page = "<label>Date <input id=date></label><button id=search disabled>Find</button><script>\
+        date.addEventListener('keydown', (event) => {\
+          event.preventDefault();\
+          if (!/^[0-9]$/.test(event.key) || event.code !== 'Digit' + event.key) return;\
+          const all = date.value.replaceAll('-', '') + event.key;\
+          date.value = [all.slice(0, 4), all.slice(4, 6), all.slice(6)].filter(Boolean).join('-');\
+          search.disabled = all.length < 8\
+        })</script>";
+    open_page(page, |now| {
+        assert!(read(now).contains("[button] Find (disabled)"));
+        now.act(&click("Date")).unwrap();
+        now.act(&Action::Type("20200101".to_owned())).unwrap();
+        let text = read(now);
+        assert!(
+            text.starts_with("[textbox] Date = \"2020-01-01\""),
+            "{text}"
+        );
+        assert!(text.ends_with("[button] Find"), "{text}");
+    });
+}
+
+#[test]
+fn a_list_that_a_page_draws_itself_has_one_name() {
+    // The frame around it has the label for a second time, which nobody sees.
+    let page = "<label id=l>Size</label><div role=combobox tabindex=0 aria-labelledby='l v' id=v onclick='told.textContent = 1'>Ten</div>\
+        <fieldset><legend><span style='opacity: 0'>Size</span></legend></fieldset><p id=told></p>";
+    open_page(page, |now| {
+        assert_eq!(read(now), "[combobox] Size = \"Ten\"");
+        now.act(&click("Size")).unwrap();
+        assert!(read(now).ends_with('1'));
+    });
+}
+
+#[test]
+fn an_agent_never_reads_a_password() {
+    let page = "<input type=password aria-label=Password value=very-secret><input aria-label=Code autocomplete=one-time-code value=1234>\
+        <input type=checkbox aria-label=Stay checked>";
+    open_page(page, |now| {
+        let expected =
+            "[password] Password = (filled in)\n[textbox] Code = (filled in)\n[checkbox] Stay = on";
+        assert_eq!(read(now), expected);
+    });
+}
+
+#[test]
+fn an_agent_reads_a_dialog_without_the_page_behind_it() {
+    let page = "<p>Behind</p><button onclick='sure.showModal()'>Open</button><button disabled style='pointer-events: none'>Buy</button>\
+        <dialog id=sure><p id=rows>One</p><button onclick=\"rows.textContent = 'Two'\">Next</button></dialog>";
+    open_page(page, |now| {
+        let problem = now.act(&click("Buy")).unwrap_err();
+        assert_eq!(problem, "\"Buy\" is disabled");
+        now.act(&click("Open")).unwrap();
+        now.act(&click("Next")).unwrap();
+
+        let front = look(now, &Looking::default()).read;
+        assert!(front.hides_page);
+        assert_eq!(front.text, "Two\n[button] Next (focused)");
+        let problem = now.act(&click("Behind")).unwrap_err();
+        assert!(problem.contains("lies over \"Behind\": <"), "{problem}");
+    });
+}
+
+#[test]
+fn an_agent_waits_for_a_page_without_a_pause() {
+    let page = "<button onclick=\"told.textContent = 'Loading'; \
+        setTimeout(() => fetch('/slow').then(() => told.textContent = 'Paid'), 300)\">Pay</button>\
+        <button onclick='confirm(\"Sure?\")'>Ask</button><p id=told></p>";
+    open_page(page, |now| {
+        let wait = |until: Until| {
+            let wait_for = Waiting {
+                until,
+                longest_seconds: 2,
+            };
+            let looking = Looking {
+                wait_for: Some(wait_for),
+                ..Looking::default()
+            };
+            look(now, &looking)
+        };
+        now.act(&click("Pay")).unwrap();
+        assert!(read(now).contains("Paid"));
+        now.act(&click("Pay")).unwrap();
+        let gone = wait(Until::IsGone("loading".to_owned()));
+        assert!(gone.not_ready.is_none() && gone.read.text.contains("Paid"));
+        let shown = wait(Until::Shows("Refunded".to_owned()));
+        let expected = NotReady::Waited(Until::Shows("Refunded".to_owned()), 2);
+        assert_eq!(shown.not_ready, Some(expected));
+
+        // The page does nothing until the user answers, and then nobody may wait for it.
+        now.act(&click("Ask")).unwrap();
+        assert_eq!(now.look(&Looking::default()), None);
+        now.answerer().answer(false);
+    });
 }
 
 #[test]
@@ -960,7 +1113,7 @@ fn a_deployed_version_without_an_answer_leaves_the_other_one_open() {
     let why = sides.before.unwrap().why_no_answer();
     assert_eq!(why.as_deref(), Some("ERR_CONNECTION_REFUSED"));
     let now = sides.now.unwrap();
-    assert_eq!(now.read_text(), "Cart");
+    assert_eq!(read(&now), "Cart");
     let version = settings.rendering.web.apps[0].address_of(Side::New, "/version");
     assert_eq!(now.reader().read(&version).as_deref(), Some("abc1234"));
 }

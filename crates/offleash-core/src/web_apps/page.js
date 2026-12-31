@@ -223,7 +223,16 @@
     return { spot: { x: left, y: bottom }, options, chosen: element.selectedIndex }
   }
 
+  const tagOf = (element) => {
+    const told = ['id', 'class', 'name', 'type', 'href', 'aria-label', 'placeholder', 'data-testid']
+    const attributes = told.filter((name) => element.hasAttribute(name))
+      .map((name) => ` ${name}="${element.getAttribute(name).slice(0, 80)}"`)
+    return `<${element.localName}${attributes.join('')}>${textOf(element).split('\n')[0].slice(0, 80)}`
+  }
+
   return {
+    // For `agent.js`.
+    parts: { roles, canBeUsed, everywhere, isShown, hasHand, textOf, labelOf, textAround, targetAt, choicesOf, spotIn, topAt, tagOf },
     pointAt(x, y) {
       const element = at(x, y)
       return element && { target: targetAt(element, x, y), choices: choicesOf(element) }
@@ -246,45 +255,6 @@
       }
       return target.at
     },
-    // What an agent calls by the text on it. More than one is no answer, because the wrong button can delete something.
-    findNamed(name) {
-      const wanted = name.trim().toLowerCase()
-      const namesOf = (element) => [
-        textOf(element), labelOf(element), element.getAttribute('aria-label'), element.getAttribute('placeholder'),
-        element.getAttribute('title'), element.getAttribute('name'), ['button', 'submit', 'reset'].includes(element.type) ? element.value : '',
-      ].filter(Boolean).map((one) => one.trim().toLowerCase())
-      const shown = (selector) => everywhere(selector).filter(isShown)
-      const isInner = (element, _, all) => !all.some((other) => other !== element && element.contains(other))
-      const bySelector = () => {
-        try {
-          return shown(name)
-        } catch {
-          return []
-        }
-      }
-      const tries = [
-        () => shown(canBeUsed).filter((element) => namesOf(element).includes(wanted)).filter(isInner),
-        () => shown('body *').filter((element) => textOf(element).toLowerCase() === wanted).filter(isInner),
-        () => shown(canBeUsed).filter((element) => namesOf(element).some((one) => one.includes(wanted))).filter(isInner),
-        bySelector,
-      ]
-      let found = []
-      for (const look of tries) {
-        found = look()
-        if (found.length) break
-      }
-      if (found.length !== 1) return { count: found.length, pointed: null, spot: null }
-      const [element] = found
-      element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-      const { left, top, width, height } = element.getBoundingClientRect()
-      const pointed = { target: targetAt(element, left + width / 2, top + height / 2), choices: choicesOf(element) }
-      return { count: 1, pointed, spot: spotIn(element, { x: 0.5, y: 0.5 }) }
-    },
-    // Null while the page is loading.
-    readText() {
-      if (document.readyState !== 'complete') return null
-      return (document.body?.innerText ?? '').trim()
-    },
     middle: () => ({ x: innerWidth / 2, y: innerHeight / 2 }),
     pickAt(x, y) {
       const element = seenAt(x, y)
@@ -303,10 +273,7 @@
     describeAt(x, y) {
       const element = seenAt(x, y)
       if (!element || element === document.body || element === document.documentElement) return ''
-      const told = ['id', 'class', 'name', 'type', 'href', 'aria-label', 'placeholder', 'data-testid']
-      const attributes = told.filter((name) => element.hasAttribute(name))
-        .map((name) => ` ${name}="${element.getAttribute(name).slice(0, 80)}"`)
-      return `<${element.localName}${attributes.join('')}>${textOf(element).split('\n')[0].slice(0, 80)}`
+      return tagOf(element)
     },
     choose(target, text) {
       const list = find(target)

@@ -1,10 +1,12 @@
 //! How agents use the pages of a web app. Their tools run in another program, so they ask the window for it.
 
 mod answers;
+mod changes;
 mod proposals;
 
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
@@ -12,20 +14,24 @@ use serde::{Deserialize, Serialize};
 use crate::comments::WorktreeKey;
 use crate::database::{Database, DatabaseError, open_database, read_version};
 use crate::web_apps::acting::Action;
+use crate::web_apps::looking::Looking;
 
-pub use crate::page_requests::answers::{PageAnswer, SeenPage};
+pub use crate::page_requests::answers::{PageAnswer, SeenPage, WhyClosed};
+pub use crate::page_requests::changes::{PageText, ToldText};
 
 /// The agent doesn't wait any more then.
 const LONGEST_USE: Duration = Duration::from_secs(120);
+/// Another program can be writing.
+const LONGEST_WAIT_TO_ANSWER: Duration = Duration::from_secs(10);
+const PAUSE_BETWEEN_TRIES: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PageRequest {
     /// Tells what is on the pages, or how far the app is.
-    Look,
-    Open(WantedPages),
-    Act(Versions, Action),
-    /// Of both versions beside each other. Whether it is of the whole page.
-    TakePicture(bool),
+    Look(Looking),
+    Open(WantedPages, Looking),
+    Act(Versions, Action, Looking),
+    TakePicture(WantedPicture),
     Close,
     /// Shows the user what an agent filled in.
     ShowProposal,
@@ -62,6 +68,24 @@ pub enum Versions {
     Both,
     Before,
     Now,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WantedPicture {
+    /// Both are beside each other.
+    pub versions: Versions,
+    /// Also what is further down than the screen.
+    pub is_whole: bool,
+    /// What an agent calls one thing on the page, as in `Action`. Null for the page.
+    pub of: Option<String>,
+}
+
+/// For an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    /// The file of a PNG.
+    pub picture: Option<PathBuf>,
 }
 
 /// Where the requests wait, and the answers.
@@ -118,18 +142,39 @@ impl PageRequests {
         Ok(is_taken.optional()?.unwrap_or_default())
     }
 
-    pub fn answer(&self, id: i64, answer: &str) -> Result<(), DatabaseError> {
-        let change = "UPDATE page_requests SET answer = ?2 WHERE id = ?1";
-        self.0.execute(change, params![id, answer])?;
-        Ok(())
+    /// The agent would wait for nothing without it, so it is tried again while another program writes.
+    pub fn answer(&self, id: i64, answer: &Answer) -> Result<(), DatabaseError> {
+        let change = "UPDATE page_requests SET answer = ?2, picture = ?3 WHERE id = ?1";
+        let picture = answer.picture.as_ref().map(|file| file.to_string_lossy());
+        let until = Instant::now() + LONGEST_WAIT_TO_ANSWER;
+        loop {
+            let saved = self.0.execute(change, params![id, answer.text, picture]);
+            match saved.map_err(DatabaseError::from) {
+                Err(error) if error.is_busy() && Instant::now() < until => {
+                    sleep(PAUSE_BETWEEN_TRIES);
+                }
+                saved => return saved.map(drop),
+            }
+        }
     }
 
     /// Null until there is one. The request is gone after it.
-    pub fn take_answer(&self, id: i64) -> Result<Option<String>, DatabaseError> {
+    pub fn take_answer(&self, id: i64) -> Result<Option<Answer>, DatabaseError> {
+        // Reading first, because deleting keeps others from writing, and agents look here all the time.
         let question =
-            "DELETE FROM page_requests WHERE id = ?1 AND answer IS NOT NULL RETURNING answer";
-        let answer = self.0.query_row(question, [id], |row| row.get(0));
-        Ok(answer.optional()?)
+            "SELECT answer, picture FROM page_requests WHERE id = ?1 AND answer IS NOT NULL";
+        let answer = self.0.query_row(question, [id], |row| {
+            let picture: Option<String> = row.get(1)?;
+            Ok(Answer {
+                text: row.get(0)?,
+                picture: picture.map(PathBuf::from),
+            })
+        });
+        let answer = answer.optional()?;
+        if answer.is_some() {
+            self.forget(id)?;
+        }
+        Ok(answer)
     }
 
     /// When the agent stops waiting.
@@ -164,23 +209,28 @@ mod tests {
         let ((_shop, shop), (_other, other)) = (worktree(), worktree());
         let agent = PageRequests::open(data.path()).unwrap();
         let window = PageRequests::open(data.path()).unwrap();
-        let first = agent.ask(&shop, &PageRequest::Look).unwrap();
+        let look = PageRequest::Look(Looking::default());
+        let first = agent.ask(&shop, &look).unwrap();
         let click = Action::Click {
             on: "Country".to_owned(),
         };
-        let click = PageRequest::Act(Versions::Now, click);
+        let click = PageRequest::Act(Versions::Now, click, Looking::default());
         let second = agent.ask(&shop, &click).unwrap();
 
         assert!(window.take(&other).unwrap().is_empty());
         assert!(!agent.is_taken(first).unwrap());
         let taken = window.take(&shop).unwrap();
-        assert_eq!(taken, [(first, PageRequest::Look), (second, click)]);
+        assert_eq!(taken, [(first, look), (second, click)]);
         assert!(window.take(&shop).unwrap().is_empty());
         assert!(agent.is_taken(first).unwrap());
 
         assert_eq!(agent.take_answer(first).unwrap(), None);
-        window.answer(first, "closed").unwrap();
-        assert_eq!(agent.take_answer(first).unwrap().unwrap(), "closed");
+        let answer = Answer {
+            text: "closed".to_owned(),
+            picture: Some("shop.png".into()),
+        };
+        window.answer(first, &answer).unwrap();
+        assert_eq!(agent.take_answer(first).unwrap(), Some(answer));
         assert_eq!(agent.take_answer(first).unwrap(), None);
     }
 
