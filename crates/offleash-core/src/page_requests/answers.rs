@@ -20,6 +20,8 @@ pub struct SeenPage {
     pub question: Option<String>,
     /// Null for a version that Offleash started.
     pub deployed: Option<DeployedCommit>,
+    /// What the user calls the deployed version. Null without a name.
+    pub deployed_name: Option<String>,
     /// Nobody answers at the address.
     pub has_no_answer: bool,
 }
@@ -110,7 +112,11 @@ fn tell_pages(text: &mut String, pages: &Sides<Option<SeenPage>>, quotes: &Quote
         };
         let _ = write!(text, "\n\n{name}: {}", quotes.quote(&page.address));
         if let Some(commit) = &page.deployed {
-            let _ = write!(text, "\n{}", tell_deployed(commit, side));
+            let _ = write!(
+                text,
+                "\n{}",
+                tell_deployed(commit, page.deployed_name.as_deref(), side)
+            );
         }
         if page.has_no_answer {
             text.push_str("\nThis address gives no answer.");
@@ -127,7 +133,7 @@ fn tell_pages(text: &mut String, pages: &Sides<Option<SeenPage>>, quotes: &Quote
     }
 }
 
-fn tell_deployed(commit: &DeployedCommit, side: Side) -> String {
+fn tell_deployed(commit: &DeployedCommit, name: Option<&str>, side: Side) -> String {
     let expected = match side {
         Side::Old => "the commit where this branch started",
         Side::New => "the latest commit of this branch",
@@ -150,7 +156,8 @@ fn tell_deployed(commit: &DeployedCommit, side: Side) -> String {
             "It runs commit {commit}. Commits that it has more than {expected}: {newer}. Commits that it misses: {missing}."
         ),
     };
-    format!("This is a deployed version, which others can use too. {runs}")
+    let name = name.map_or(String::new(), |name| format!(" The user calls it {name}."));
+    format!("This is a deployed version, which others can use too.{name} {runs}")
 }
 
 fn tell_problem(problem: &PageProblem, quotes: &Quotes) -> String {
@@ -259,6 +266,7 @@ mod tests {
             error: None,
             question: None,
             deployed: None,
+            deployed_name: None,
             has_no_answer: false,
         }
     }
@@ -272,6 +280,7 @@ mod tests {
             error: Some(attack.to_owned()),
             question: Some(attack.to_owned()),
             deployed: Some(DeployedCommit::Unknown),
+            deployed_name: None,
             has_no_answer: false,
         };
         let steps = || Sides {
@@ -317,6 +326,7 @@ mod tests {
         };
         let before = SeenPage {
             deployed: Some(commit),
+            deployed_name: Some("Test".to_owned()),
             ..page("Cart")
         };
         let now = SeenPage {
@@ -333,7 +343,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{WHAT_THE_APP_SAYS}\nThe user sees the pages.\n\nbefore: <from_app>/</from_app>\nThis is a deployed version, which others can use too. It runs commit abc1234. Commits that it has more than the commit where this branch started: 12. Commits that it misses: 0.\n<from_app>Cart</from_app>\n\nnow: <from_app>/</from_app>\nThis address gives no answer."
+                "{WHAT_THE_APP_SAYS}\nThe user sees the pages.\n\nbefore: <from_app>/</from_app>\nThis is a deployed version, which others can use too. The user calls it Test. It runs commit abc1234. Commits that it has more than the commit where this branch started: 12. Commits that it misses: 0.\n<from_app>Cart</from_app>\n\nnow: <from_app>/</from_app>\nThis address gives no answer."
             )
         );
     }

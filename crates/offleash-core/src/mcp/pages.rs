@@ -72,6 +72,10 @@ struct ProposeWebApp {
     deployed_before: Option<String>,
     /// The same for the version with the change, such as one that the pipeline made for a pull request.
     deployed_now: Option<String>,
+    /// What the team calls the deployed version before the change, such as Test or Staging. The user sees it in short titles.
+    before_name: Option<String>,
+    /// The same for the deployed version with the change.
+    now_name: Option<String>,
     /// A page of the deployed app that answers with the commit it runs, such as /version.json, so the user sees how far it is
     /// from this branch. Leave out when there is none.
     commit_page: Option<String>,
@@ -228,6 +232,8 @@ impl OffleashTools {
             deployed: DeployedApp {
                 before: asked.deployed_before.unwrap_or_default(),
                 now: asked.deployed_now.unwrap_or_default(),
+                before_name: asked.before_name.unwrap_or_default(),
+                now_name: asked.now_name.unwrap_or_default(),
                 commit_page: asked.commit_page.unwrap_or_default(),
             },
             browser: String::new(),
@@ -351,9 +357,20 @@ fn refuse_hidden_letters(app: &WebApp) -> Result<(), String> {
     let DeployedApp {
         before,
         now,
+        before_name,
+        now_name,
         commit_page,
     } = &app.deployed;
-    let written = [&app.folder, &app.address, before, now, commit_page].into_iter();
+    let written = [
+        &app.folder,
+        &app.address,
+        before,
+        now,
+        before_name,
+        now_name,
+        commit_page,
+    ]
+    .into_iter();
     let written = written
         .chain(&app.install)
         .chain(&app.install_when_changed)
@@ -487,5 +504,8 @@ mod tests {
         let mut deployed = app("npm");
         deployed.deployed.now = "https://test\u{200b}.shop".to_owned();
         assert!(refuse_hidden_letters(&deployed).is_err());
+        let mut named = app("npm");
+        named.deployed.now_name = "Te\u{200b}st".to_owned();
+        assert!(refuse_hidden_letters(&named).is_err());
     }
 }

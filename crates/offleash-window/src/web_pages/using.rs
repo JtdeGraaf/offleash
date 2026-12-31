@@ -10,7 +10,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, Focusable as _, InteractiveElement as _,
-    ParentElement as _, SharedString, Stateful, Styled as _, Task, Window, div,
+    ParentElement as _, SharedString, Stateful, Styled as _, Task, Window, div, relative,
 };
 use offleash_core::comments::{PagePlace, Side};
 use offleash_core::running::RunningError;
@@ -570,7 +570,8 @@ impl WebPages {
             div().flex_none().text_color(cx.theme().warning).child(text)
         });
         let heading = div().flex().flex_none().items_center().gap_2();
-        let title = div().flex_none().child(title_of(&open.app, side));
+        let title = div().flex_shrink_0().max_w(relative(0.6)).truncate();
+        let title = title.child(title_of(&open.app, side));
         let state = self.show_deployed_state(open, side, cx);
         let side = div().flex().flex_col().flex_1().min_w_0().gap_1();
         side.child(heading.child(title).child(address).children(lost))

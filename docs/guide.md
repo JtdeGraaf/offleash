@@ -113,10 +113,12 @@ All of it is in the settings file too:
   started, and the commands can stay empty.
 
   ```json
-  "deployed": { "before": "https://test.shop.example", "now": "", "commitPage": "/version.json" }
+  "deployed": { "before": "https://test.shop.example", "beforeName": "Test", "now": "", "commitPage": "/version.json" }
   ```
 
-  - It is called "Deployed version", with its address. It can have work of others, or miss work that is merged. When
+  - Give it a name if you like, such as "Test", beside its address or as `beforeName` and `nowName`. You see that name above the pages
+    and in the pictures you copy. Without one it is called "Deployed version". Above the pages you also see its address.
+  - It can have work of others, or miss work that is merged. When
     `commitPage` is a page that answers with the commit it runs, you see how far that is from where your branch started, or from your
     last commit. It can be JSON, text or a page, as long as the commit is in what the server sends. Otherwise its version is not known.
   - "Run the exact version instead" starts that side from the code, for this review, when the setup has the commands.

@@ -29,10 +29,17 @@ pub(super) fn title_of(app: &WebApp, side: Side) -> String {
         Side::Old => t!("preview.before"),
         Side::New => t!("preview.now"),
     };
-    match app.deployed_at(side) {
-        Some(_) => t!("pages.deployed_title", side = side_name).to_string(),
-        None => side_name.into_owned(),
+    match (app.deployed_name(side), app.deployed_at(side)) {
+        (Some(name), _) => format!("{side_name} · {name}"),
+        (None, Some(_)) => t!("pages.deployed_title", side = side_name).to_string(),
+        (None, None) => side_name.into_owned(),
     }
+}
+
+/// In a sentence.
+fn name_in_text(app: &WebApp, side: Side) -> String {
+    let name = app.deployed_name(side).map(ToOwned::to_owned);
+    name.unwrap_or_else(|| t!("pages.the_deployed_version").into_owned())
 }
 
 /// With its address.
@@ -174,7 +181,7 @@ impl WebPages {
             Side::New => self.runs_code.now,
         };
         let text = if runs_code {
-            t!("pages.use_deployed")
+            t!("pages.use_deployed", version = name_in_text(saved, side))
         } else {
             t!("pages.run_code")
         };
@@ -277,8 +284,16 @@ impl WebPages {
     pub(super) fn warn_about_same(&self, open: &OpenPages, cx: &App) -> Option<Div> {
         let counts_there = open.does_same && open.shows_both() && open.app.has_deployed();
         counts_there.then(|| {
+            let deployed = SIDES
+                .iter()
+                .filter(|side| open.app.deployed_at(**side).is_some());
+            let mut names: Vec<_> = deployed
+                .map(|side| name_in_text(&open.app, *side))
+                .collect();
+            names.dedup();
+            let names = names.join(t!("pages.and").as_ref());
             let warning = div().whitespace_normal().text_color(cx.theme().warning);
-            warning.child(t!("pages.same_in_deployed").to_string())
+            warning.child(t!("pages.same_in_deployed", versions = names).to_string())
         })
     }
 
@@ -288,7 +303,15 @@ impl WebPages {
         if wanted.is_empty() {
             return None;
         }
-        let text = t!("pages.agent_wants_to_use", address = wanted.join(", "));
+        let app = self.app.as_ref()?;
+        let wanted = wanted.iter().map(|address| {
+            let mut sides = SIDES.into_iter();
+            let side = sides.find(|side| app.deployed_at(*side) == Some(address));
+            let name = side.and_then(|side| app.deployed_name(side));
+            name.map_or_else(|| address.clone(), |name| format!("{name} ({address})"))
+        });
+        let wanted = wanted.collect::<Vec<_>>().join(t!("pages.and").as_ref());
+        let text = t!("pages.agent_wants_to_use", versions = wanted);
         let yes = Button::new("let agent use deployed").outline().small();
         let yes = yes
             .label(t!("pages.let_agent_use").to_string())
@@ -334,6 +357,28 @@ impl WebPages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deployed_version_is_called_what_the_user_calls_it() {
+        let app = |name: &str| -> WebApp {
+            serde_json::from_value(serde_json::json!({
+                "repository": "C:/shop", "folder": "", "install": [], "installWhenChanged": [], "start": [],
+                "environment": {}, "address": "", "pages": ["/"],
+                "deployed": { "before": "https://test.shop", "beforeName": name },
+            }))
+            .unwrap()
+        };
+        let (named, unnamed) = (app("Test"), app(""));
+        assert_eq!(title_of(&named, Side::Old), "Before · Test");
+        assert_eq!(
+            whole_title_of(&named, Side::Old),
+            "Before · Test, https://test.shop"
+        );
+        assert_eq!(title_of(&unnamed, Side::Old), "Before · Deployed version");
+        assert_eq!(title_of(&named, Side::New), "Now");
+        assert_eq!(name_in_text(&named, Side::Old), "Test");
+        assert_eq!(name_in_text(&unnamed, Side::Old), "the deployed version");
+    }
 
     #[test]
     fn a_deployed_version_tells_how_far_it_is() {

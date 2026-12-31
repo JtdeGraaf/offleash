@@ -401,6 +401,9 @@ pub struct DeployedApp {
     /// Such as `https://test.shop.example`. Empty for a version that Offleash starts.
     pub before: String,
     pub now: String,
+    /// What the user calls it, such as `Test`. Can be empty.
+    pub before_name: String,
+    pub now_name: String,
     /// The page that has the commit it runs, such as `/version.json`. Empty when the app doesn't tell.
     pub commit_page: String,
 }

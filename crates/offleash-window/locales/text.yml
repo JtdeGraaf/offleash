@@ -514,13 +514,17 @@ pages:
   run_code:
     en: "Run the exact version instead"
   use_deployed:
-    en: "Use the deployed version"
+    en: "Use %{version}"
+  the_deployed_version:
+    en: "the deployed version"
+  and:
+    en: " and "
   from_your_code:
     en: "Started from the code"
   same_in_deployed:
-    en: "What you click and type also counts in the deployed version. Others may use it too."
+    en: "What you click and type also counts in %{versions}. Others may use it too."
   agent_wants_to_use:
-    en: "Your agent wants to click and type in the deployed version, at %{address}. Others may use it too, and what it does there is real. A yes counts for this review."
+    en: "Your agent wants to click and type in a deployed version: %{versions}. Others may use it too, and what it does there is real. A yes counts for this review."
   let_agent_use:
     en: "Let it click and type"
   no_answer:
@@ -1445,6 +1449,14 @@ web_apps:
     en: "https://test.shop.example"
   deployed_before_hint:
     en: "Where the app from before your change runs already, such as a test environment. Then Offleash doesn't start it. Not the one that customers use"
+  before_name:
+    en: "Name of before"
+  before_name_example:
+    en: "Its name, such as Test"
+  now_name:
+    en: "Name of now"
+  now_name_example:
+    en: "Its name, such as Preview"
   deployed_now:
     en: "Now runs at"
   deployed_now_example:

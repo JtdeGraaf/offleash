@@ -61,6 +61,8 @@ fn rows_of(app: &WebApp) -> Vec<(String, String)> {
             DeployedApp {
                 before,
                 now,
+                before_name,
+                now_name,
                 commit_page,
             },
         // An agent can't choose it.
@@ -68,7 +70,9 @@ fn rows_of(app: &WebApp) -> Vec<(String, String)> {
     } = app;
     let rows = [
         (t!("web_apps.deployed_before"), before.clone()),
+        (t!("web_apps.before_name"), before_name.clone()),
         (t!("web_apps.deployed_now"), now.clone()),
+        (t!("web_apps.now_name"), now_name.clone()),
         (t!("web_apps.commit_page"), commit_page.clone()),
         (t!("web_apps.install"), write_command(install)),
         (t!("web_apps.install_when"), install_when_changed.join(", ")),

@@ -118,6 +118,16 @@ impl WebApp {
         (!address.is_empty()).then_some(address)
     }
 
+    /// What the user calls it. Null without a name, and for a version that Offleash starts.
+    pub fn deployed_name(&self, side: Side) -> Option<&str> {
+        self.deployed_at(side)?;
+        let name = match side {
+            Side::Old => &self.deployed.before_name,
+            Side::New => &self.deployed.now_name,
+        };
+        (!name.is_empty()).then_some(name)
+    }
+
     pub fn has_deployed(&self) -> bool {
         [Side::Old, Side::New]
             .iter()
@@ -748,6 +758,11 @@ mod tests {
     fn code_only_runs_for_a_version_without_an_address() {
         let mut app = app_in("");
         app.deployed.before = "https://test.shop".to_owned();
+        assert_eq!(app.deployed_name(Side::Old), None);
+        app.deployed.before_name = "Test".to_owned();
+        assert_eq!(app.deployed_name(Side::Old), Some("Test"));
+        let exact = app.clone().with_code_of(Side::Old);
+        assert_eq!(exact.deployed_name(Side::Old), None);
         assert!(app.runs_code());
         let steps = steps_of(&app, &[Step::Opening]);
         assert_eq!(steps.before, [Step::Opening]);

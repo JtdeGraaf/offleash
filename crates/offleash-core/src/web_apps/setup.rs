@@ -54,6 +54,8 @@ pub enum SetupField {
     Pages,
     DeployedBefore,
     DeployedNow,
+    BeforeName,
+    NowName,
     CommitPage,
 }
 
@@ -82,6 +84,8 @@ pub struct WrittenApp {
     pub pages: String,
     pub deployed_before: String,
     pub deployed_now: String,
+    pub before_name: String,
+    pub now_name: String,
     pub commit_page: String,
     pub browser: String,
 }
@@ -104,6 +108,8 @@ impl From<&WebApp> for WrittenApp {
             pages: app.pages.join(", "),
             deployed_before: app.deployed.before.clone(),
             deployed_now: app.deployed.now.clone(),
+            before_name: app.deployed.before_name.clone(),
+            now_name: app.deployed.now_name.clone(),
             commit_page: app.deployed.commit_page.clone(),
             browser: app.browser.clone(),
         }
@@ -143,6 +149,8 @@ impl WrittenApp {
             deployed: DeployedApp {
                 before: read_address(&self.deployed_before),
                 now: read_address(&self.deployed_now),
+                before_name: read_name(&self.before_name),
+                now_name: read_name(&self.now_name),
                 commit_page: self.commit_page.trim().to_owned(),
             },
             browser: self.browser.clone(),
@@ -165,6 +173,12 @@ impl WrittenApp {
             Err(mistakes)
         }
     }
+}
+
+/// It is shown on one line.
+fn read_name(written: &str) -> String {
+    let words: Vec<&str> = written.split_whitespace().collect();
+    words.join(" ")
 }
 
 fn read_address(written: &str) -> String {
@@ -224,6 +238,9 @@ fn check_deployed(app: &WebApp) -> impl Iterator<Item = Mistake> {
         before,
         now,
         commit_page,
+        // It can be anything.
+        before_name: _,
+        now_name: _,
     } = &app.deployed;
     let not_only_address = |address: &String| {
         let is_wrong = !address.is_empty() && !is_only_address(address);
@@ -594,6 +611,7 @@ mod tests {
             repository: repository.path().display().to_string(),
             deployed_before: " https://test.shop/ ".to_owned(),
             deployed_now: "http://localhost:3000".to_owned(),
+            before_name: " Test\n  server ".to_owned(),
             commit_page: "/version.json".to_owned(),
             ..Default::default()
         };
@@ -602,6 +620,8 @@ mod tests {
         assert_eq!(app.deployed.before, "https://test.shop");
         assert_eq!(app.deployed.now, "http://localhost:3000");
         assert_eq!(app.deployed.commit_page, "/version.json");
+        assert_eq!(app.deployed.before_name, "Test server");
+        assert_eq!(app.deployed.now_name, "");
         assert_eq!(WrittenApp::from(&app).read().unwrap(), app);
 
         typed.deployed_now.clear();

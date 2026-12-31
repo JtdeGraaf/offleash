@@ -172,6 +172,7 @@ impl ShownPage {
             error: self.error.as_ref().map(ToString::to_string),
             question: self.question.as_ref().map(|one| one.text.clone()),
             deployed,
+            deployed_name: app.deployed_name(side).map(ToOwned::to_owned),
             has_no_answer: self.no_answer.is_some(),
         }
     }
