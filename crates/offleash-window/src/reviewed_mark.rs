@@ -1,10 +1,14 @@
 //! The mark for what the user reviewed. A list has one in every row, so it is quieter than a checkbox.
 
-use gpui_kit::assets;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{App, ElementId, ParentElement as _, Styled as _, div, rems};
 use rust_i18n::t;
+
+// As round as the buttons, which the squares of the kit are not.
+const TO_REVIEW: &[u8] = include_bytes!("../assets/marks/to-review.svg");
+const PARTLY: &[u8] = include_bytes!("../assets/marks/partly.svg");
+const REVIEWED: &[u8] = include_bytes!("../assets/marks/reviewed.svg");
 
 /// As wide as it is high.
 const MARK_REMS: f32 = 1.25;
@@ -55,10 +59,10 @@ fn show_mark(id: impl Into<ElementId>, mark: Mark, cx: &App) -> Button {
     let (icon, color, hovered) = match mark {
         Mark::ToReview => {
             let color = quiet.opacity(STRENGTH_OF_EMPTY);
-            (assets::IconName::Circle, color, theme.foreground)
+            (TO_REVIEW, color, theme.foreground)
         }
-        Mark::Partly => (assets::IconName::CircleDot, quiet, theme.foreground),
-        Mark::Reviewed => (assets::IconName::CircleCheck, theme.success, theme.success),
+        Mark::Partly => (PARTLY, quiet, theme.foreground),
+        Mark::Reviewed => (REVIEWED, theme.success, theme.success),
     };
     let look = ButtonCustomVariant::new(cx)
         .foreground(color)
@@ -67,7 +71,7 @@ fn show_mark(id: impl Into<ElementId>, mark: Mark, cx: &App) -> Button {
         .custom(look)
         .xsmall()
         // As an icon of the button it would be smaller.
-        .child(Icon::new(icon).size(rems(ICON_REMS)))
+        .child(Icon::empty().data(icon).size(rems(ICON_REMS)))
         .toggled(mark == Mark::Reviewed)
         .accessibility_label(t!("review.reviewed").to_string())
 }

@@ -9,9 +9,6 @@ icon_assets!(
     ExtraIcons,
     [
         Camera,
-        Circle,
-        CircleCheck,
-        CircleDot,
         Columns2,
         ExternalLink,
         Globe,
