@@ -302,9 +302,10 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `pull_requests/setting_up.rs` gets the code after a click, with `set_up_with_git`. Hooks are off there, and names from the host
   have to be names of a branch. A worktree that someone works in is an error, never something to clean up.
 - `pull_requests/reading.rs` reads the one of an open review, and saves what others said through `discussions.rs`. In the window,
-  `pull_requests/list.rs` is the list in the inbox, and `pull_requests/in_review.rs` is on the start page. Both only ask
-  the host while they are on screen. What is on the pull request has the color and frame of `comments/discussions.rs` everywhere,
-  so nobody takes it for a comment of the user. Text of others is only shown: pictures are never loaded, and only `https` links open.
+  `pull_requests/list.rs` is the list in the inbox, and `pull_requests/in_review.rs` has the description and state. Both only ask
+  the host while they are on screen. `review/conversation.rs` is the page of the pull request, with a type of its own. It is the
+  only place that shows what others said, so nobody takes it for a comment of the user. Show their text with `show_written`: it
+  never loads pictures, and only opens `https` links.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
 - `needs_user` on a comment is what the agent says about its own answer. Offleash never guesses it from the text.
@@ -315,8 +316,8 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   nothing.
 - `discussions.rs` has what others said on the pull request before. `pull_requests/reading.rs` keeps it up to date. For
   another host, an AI tool puts it in a file and `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
-  become work for an agent. In the window, `comments/discussions.rs` finds its lines, and `review/marks.rs` draws the marks
-  beside the code. A line has room for one mark, so a discussion goes before moved code.
+  become work for an agent. In the window, `comments/discussions.rs` finds its lines, for the code that the page of the
+  pull request shows with it.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind
   it. The inbox compares it with the last edit.
 - The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them

@@ -14,7 +14,7 @@ use offleash_core::settings::FileListSettings;
 use offleash_core::version::Version;
 
 use crate::background::run_in_background;
-use crate::comments::{CommentChange, ShownDiscussion};
+use crate::comments::CommentChange;
 use crate::jump::Step;
 
 /// The groups to review, the changed files, the comments, and all files of the repository.
@@ -33,8 +33,8 @@ pub struct ListedReview {
     pub(super) has_pages: bool,
     pub(super) changes: Rc<[ListedChange]>,
     pub(super) comments: Vec<Comment>,
-    /// What others said on the pull request before.
-    pub(super) discussions: Vec<ShownDiscussion>,
+    /// Null without one.
+    pub(super) pull_request: Option<ListedPullRequest>,
     /// What the session that gets the comments does. Null when that is not known.
     pub(super) session: Option<SessionStatus>,
     /// Whether the comments are for a pull request of someone else.
@@ -57,6 +57,15 @@ pub struct ListedChange {
     pub has_stop: bool,
 }
 
+/// How much was said on a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedPullRequest {
+    /// Not resolved yet.
+    pub open: usize,
+    /// Since the user last looked.
+    pub new: usize,
+}
+
 /// Files to read as one piece.
 #[derive(Debug, Clone)]
 pub struct ListedGroup {
@@ -73,6 +82,7 @@ pub struct ListedGroup {
 /// What is on screen next to the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListedPage {
+    PullRequest,
     Overview,
     WebPages,
     Group(usize),
@@ -84,8 +94,7 @@ pub enum ListedPage {
 pub enum PanelEvent {
     CommentChosen(i64),
     CommentChanged(i64, CommentChange),
-    /// The link of the discussion.
-    DiscussionChosen(String),
+    PullRequestChosen,
     OverviewChosen,
     PagesChosen,
     GroupChosen(usize),
@@ -185,7 +194,7 @@ impl ListedReview {
             has_pages: false,
             changes: Rc::new([]),
             comments: Vec::new(),
-            discussions: Vec::new(),
+            pull_request: None,
             session: None,
             is_someone_elses: false,
             files: Rc::new([]),
@@ -244,9 +253,23 @@ impl ListedReview {
         cx.notify();
     }
 
-    pub fn show_discussions(&mut self, discussions: Vec<ShownDiscussion>, cx: &mut Context<Self>) {
-        self.discussions = discussions;
-        cx.notify();
+    pub fn is_at_pull_request(&self) -> bool {
+        matches!(self.page, ListedPage::PullRequest)
+    }
+
+    pub fn has_reviewed_files(&self) -> bool {
+        self.groups.iter().any(|group| group.reviewed() > 0)
+    }
+
+    pub fn show_pull_request(
+        &mut self,
+        pull_request: Option<ListedPullRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pull_request != pull_request {
+            self.pull_request = pull_request;
+            cx.notify();
+        }
     }
 
     pub(super) fn list_files(&mut self, lists_files: bool, cx: &Context<Self>) {

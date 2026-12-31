@@ -8,7 +8,7 @@ use offleash_core::files::{FolderRow, TreeRow, put_in_folders, search_files, sho
 use offleash_core::groups::{GroupPlace, find_next_to_review, join_groups};
 
 use crate::jump::Step;
-use crate::side_panel::listed::{ListedChange, ListedGroup, ListedPage};
+use crate::side_panel::listed::{ListedChange, ListedGroup, ListedPage, ListedPullRequest};
 
 /// One review, as it is now.
 #[derive(Clone)]
@@ -19,6 +19,8 @@ pub(super) struct ListedNow {
     pub(super) groups: Rc<[ListedGroup]>,
     pub(super) page: ListedPage,
     pub(super) file: Option<SharedString>,
+    /// Null without one.
+    pub(super) pull_request: Option<ListedPullRequest>,
     pub(super) has_pages: bool,
     pub(super) changes: Rc<[ListedChange]>,
     pub(super) closed_folders: HashSet<String>,
@@ -37,6 +39,7 @@ pub(super) struct Listing {
 /// One row in the review. Reviews and groups go by their place in the listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum GroupRow {
+    PullRequest(usize),
     Overview(usize),
     WebPages(usize),
     Group(usize),
@@ -257,6 +260,8 @@ impl Listing {
         let mut rows = Vec::new();
         if !is_searching {
             for (number, review) in self.reviews.iter().enumerate() {
+                let pull_request = review.pull_request;
+                rows.extend(pull_request.map(|_| GroupRow::PullRequest(number)));
                 rows.push(GroupRow::Overview(number));
                 rows.extend(review.has_pages.then_some(GroupRow::WebPages(number)));
             }
@@ -456,6 +461,16 @@ mod tests {
     }
 
     #[test]
+    fn the_pull_request_comes_before_the_overview() {
+        let mut review = review(&[("Page", &["src/Page.java"])]);
+        review.pull_request = Some(ListedPullRequest { open: 0, new: 0 });
+
+        let rows = Listing::new(vec![review]).group_rows("", false);
+
+        assert_eq!(rows[..2], [GroupRow::PullRequest(0), GroupRow::Overview(0)]);
+    }
+
+    #[test]
     fn files_are_listed_under_the_open_group_or_where_a_search_finds_them() {
         let mut review = review(&[
             ("Page", &["src/Page.java", "src/PageTest.java"]),
@@ -647,6 +662,7 @@ mod tests {
             groups: groups.collect(),
             page: ListedPage::Overview,
             file: None,
+            pull_request: None,
             has_pages: false,
             changes: Rc::new([]),
             closed_folders: HashSet::new(),

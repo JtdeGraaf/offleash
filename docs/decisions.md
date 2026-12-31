@@ -3,6 +3,16 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · What is on a pull request has a page of its own
+
+Its description, state and conversation are on "Pull request", above the overview. The start page, the code and the list of
+comments only have what is of the user. A file only tells how much was said about it, and that leads to the page. The words differ
+too: "comments" are the user's in Offleash, and a "conversation" is on the pull request. Someone else's pull request opens on
+this page, and the user's own work on the overview.
+This replaces that the start page shows the description and what others said, of "Offleash lists pull requests", and the marks
+beside the code.
+**Why:** both kinds of comments were on the same screens, and a colour was not enough to tell them apart.
+
 ## 2026-12-31 · One next step on each screen
 
 Only one button on a screen is filled: the next step. A link goes somewhere, a button without a frame is for one row, and

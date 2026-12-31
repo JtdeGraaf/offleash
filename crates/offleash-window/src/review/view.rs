@@ -28,11 +28,12 @@ use crate::jump::jump_to_line;
 use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
+use crate::review::conversation::{count_said_in_files, show_way_to_said};
 use crate::review::groups::Page;
 use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::marks::{mark_discussions, show_marks};
+use crate::review::marks::show_marks;
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
@@ -598,6 +599,9 @@ impl LoadedReview {
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let page = match live.shown_diff() {
             _ if self.is_trying() => div().into_any_element(),
+            _ if matches!(live.page, Page::PullRequest) => {
+                self.pull_request_page.clone().into_any_element()
+            }
             _ if live.changes.files().is_empty() => show_message(
                 t!("review.empty", base = live.source.base)
                     .to_string()
@@ -701,13 +705,16 @@ impl LoadedReview {
         let since_review = live.files_since_review();
         let shown_whole = match live.page {
             Page::Group(_) => live.shown_whole.clone(),
-            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => {
-                HashSet::new()
-            }
+            Page::PullRequest
+            | Page::Overview
+            | Page::WebPages
+            | Page::AllChanges
+            | Page::SinceComments(_) => HashSet::new(),
         };
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();
         let commented = review.clone();
+        let said_in = count_said_in_files(self.comments.read(cx));
         let is_live = self.is_live();
         let is_own = self.comments.read(cx).pull_request().is_none();
         let diff = self
@@ -724,6 +731,8 @@ impl LoadedReview {
                 });
                 let can_edit = is_live && is_own && file.status() != DiffFileStatus::Deleted;
                 let buttons = show_file_buttons(&path, can_edit, &review);
+                let said = said_in.get(path.as_str());
+                let said = said.map(|&count| show_way_to_said(&path, count, &review, quiet));
                 let review = review.clone();
                 let mark = Mark::of(reviewed.contains(path.as_str()));
                 let mark = show_reviewed_mark_with_text(format!("review {path}"), mark, cx)
@@ -741,15 +750,11 @@ impl LoadedReview {
                             .child(t!("review.since_review").to_string())
                     }))
                     .children(choice)
+                    .children(said)
                     .child(buttons)
                     .child(mark)
             });
-        let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
-        let review = cx.entity();
-        let marks = discussed
-            .into_iter()
-            .chain(mark_ways_to_moved(live, &review));
-        let diff = show_marks(diff, marks);
+        let diff = show_marks(diff, mark_ways_to_moved(live, &cx.entity()));
         div()
             .size_full()
             // Any way of moving through the code means the reader takes over.

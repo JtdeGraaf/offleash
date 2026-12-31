@@ -1,6 +1,7 @@
 mod arranging;
 mod bar;
 mod comparing;
+mod conversation;
 mod enlarging;
 mod groups;
 mod linked_text;
@@ -278,11 +279,7 @@ impl Review {
         };
         let focus = self.focus.clone();
         let pull_request = self.pull_request.clone();
-        let loaded = cx.new(|cx| {
-            let loaded = LoadedReview::new(read, files, events, focus, pull_request, cx);
-            loaded.connect_pull_request(cx);
-            loaded
-        });
+        let loaded = cx.new(|cx| LoadedReview::new(read, files, events, focus, pull_request, cx));
         // The bar shows what is possible now, and the tab how many answers there are.
         cx.observe(&loaded, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&loaded, |review, _, event, cx| match event {

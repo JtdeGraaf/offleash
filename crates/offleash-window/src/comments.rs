@@ -24,11 +24,7 @@ use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
-pub use crate::comments::discussions::{
-    DiscussionMark, ShownDiscussion, color_of_pull_request, frame_discussion, show_author,
-    show_messages,
-};
-use crate::comments::discussions::{find_marks, show_discussion};
+pub use crate::comments::discussions::{ShownDiscussion, show_message};
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::{ShownAbout, follow_line};
 use crate::comments::places::{AnswerPlace, find_places, show_places};
@@ -39,7 +35,6 @@ use crate::time::text_for_age;
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
-const DISCUSSION_ID: &str = "discussion";
 
 /// The text field grows with its text up to here, and scrolls after that.
 const MOST_LINES_IN_FIELD: usize = 8;
@@ -266,26 +261,6 @@ impl Comments {
         &self.discussions
     }
 
-    /// The places of discussions on this page, for a small mark beside the line.
-    pub fn mark_discussions(
-        &self,
-        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
-    ) -> Vec<DiscussionMark> {
-        find_marks(&self.discussions, place_on_page)
-    }
-
-    /// Opens the discussions of one line, or closes them when all are open.
-    pub fn toggle_discussions(&mut self, links: &[String], cx: &mut Context<Self>) {
-        let is_chosen =
-            |one: &ShownDiscussion| links.iter().any(|link| link == one.discussion.link());
-        let mut chosen = self.discussions.iter().filter(|one| is_chosen(one));
-        let is_open = !chosen.all(|one| one.is_open);
-        for one in self.discussions.iter_mut().filter(|one| is_chosen(one)) {
-            one.is_open = is_open;
-        }
-        cx.notify();
-    }
-
     pub fn session(&self) -> Option<SessionStatus> {
         self.session
     }
@@ -437,13 +412,7 @@ impl Comments {
             .draft
             .iter()
             .filter_map(|draft| draft.about.annotation(DRAFT_ID.into(), &place_on_page));
-        let discussions = self.discussions.iter().enumerate();
-        let discussions = discussions
-            .filter(|(_, one)| one.is_open)
-            .filter_map(|(number, one)| {
-                one.annotation((DISCUSSION_ID, number).into(), &place_on_page)
-            });
-        discussions.chain(saved).chain(draft).collect()
+        saved.chain(draft).collect()
     }
 
     /// The text field takes the place of what is being edited.
@@ -913,11 +882,6 @@ impl Comments {
             .font_family(cx.theme().font_family.clone())
             .text_sm();
         let content = match (id, &self.draft) {
-            (ElementId::NamedInteger(name, number), _) if *name == DISCUSSION_ID => {
-                let content = self.show_open_discussion(*number as usize, cx);
-                // Not filled, so it looks different from the user's own comments.
-                return frame_discussion(card, cx).child(content).into_any_element();
-            }
             (ElementId::NamedInteger(_, number), _) => {
                 let saved = &self.saved[*number as usize];
                 let comment = &saved.comment;
@@ -937,28 +901,12 @@ impl Comments {
             (_, Some(draft)) => self.show_draft(draft, cx),
             (_, None) => return div().into_any_element(),
         };
-        // Without comments of others, there is nothing to tell apart.
-        let whose = (!self.discussions.is_empty()).then(|| {
-            let text = t!("comment.yours").to_string();
-            div().text_color(cx.theme().muted_foreground).child(text)
-        });
         card.bg(cx.theme().muted)
             .flex()
             .flex_col()
             .gap_2()
-            .children(whose)
             .child(content)
             .into_any_element()
-    }
-
-    fn show_open_discussion(&self, number: usize, cx: &Context<Self>) -> Div {
-        let shown = &self.discussions[number];
-        let links = [shown.discussion.link().to_owned()];
-        let comments = cx.entity();
-        let close = move |cx: &mut App| {
-            comments.update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
-        };
-        show_discussion(shown, number, close, cx)
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {

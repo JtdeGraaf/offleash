@@ -195,7 +195,7 @@ impl CommentedLine {
         }
     }
 
-    fn lines_in(&self, files: &[DiffFile]) -> Vec<(usize, SharedString)> {
+    pub(super) fn lines_in(&self, files: &[DiffFile]) -> Vec<(usize, SharedString)> {
         files
             .iter()
             .filter(|file| file.path() == self.position.path())
@@ -203,6 +203,10 @@ impl CommentedLine {
             .filter(|(line, _)| line.side() == self.position.side())
             .map(|(line, code)| (line.line(), code.clone()))
             .collect()
+    }
+
+    pub(super) fn first_line(&self) -> usize {
+        self.position.line().saturating_sub(self.lines_above)
     }
 
     /// Null when the line is not among the changes.

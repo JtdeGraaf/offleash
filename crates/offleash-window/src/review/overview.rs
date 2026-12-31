@@ -25,8 +25,6 @@ use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
-        let has_pull_request = self.pull_request.read(cx).has_something_to_show();
-        let pull_request = has_pull_request.then(|| self.pull_request.clone());
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
             groups()
@@ -63,12 +61,6 @@ impl LoadedReview {
             (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
         };
 
-        let whose_work = self.show_whose_work(cx);
-        let has_top = pull_request.is_some() || whose_work.is_some();
-        let top = has_top.then(|| {
-            let top = div().flex().flex_col().gap_3();
-            top.children(pull_request).children(whose_work)
-        });
         div()
             .id("overview")
             .size_full()
@@ -82,10 +74,9 @@ impl LoadedReview {
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
-                    .children(top)
                     .child(self.show_progress(live, cx))
-                    .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
+                    .children(show_what_it_is_about(live, cx))
                     .children(ReviewNotes::show_check(&self.notes, cx))
                     .children(section(t!("overview.arranged").to_string(), arranged))
                     .children(section(code_title.to_string(), code))
@@ -234,15 +225,8 @@ impl LoadedReview {
         } else {
             ButtonVariant::Primary
         };
-        let start = Button::new("start-review")
-            .with_variant(variant)
-            .small()
-            .label(if reviewed == 0 {
-                t!("overview.start").to_string()
-            } else {
-                t!("overview.continue").to_string()
-            })
-            .on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
+        let start = show_start_button(reviewed == 0).with_variant(variant);
+        let start = start.on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
         let panel = self.side_panel.read(cx);
         let repository = panel.name_of(&live.listed);
         // In this review, or in one that is together with it.
@@ -319,50 +303,9 @@ impl LoadedReview {
         has_files && is_reviewed && !self.side_panel.read(cx).has_files_to_review()
     }
 
-    /// Null for the user's own work.
-    fn show_whose_work(&self, cx: &Context<Self>) -> Option<Div> {
-        let comments = self.comments.read(cx);
-        let link = comments.pull_request()?.clone();
-        let open = Button::new("others-pull-request")
-            .link()
-            .small()
-            .label(t!("pull_request.open_in_browser").to_string())
-            .on_click(move |_, _, cx| cx.open_url(&link));
-        let text = if comments.has_tried_to_end_pull_request() {
-            t!("pull_request.really_own")
-        } else {
-            t!("pull_request.own")
-        };
-        let end = Button::new("end-pull-request")
-            .link()
-            .small()
-            .label(text.to_string())
-            .on_click(cx.listener(|review, _, _, cx| {
-                review.comments.update(cx, |comments, cx| {
-                    comments.end_pull_request_review(cx);
-                });
-            }));
-        let quiet = cx.theme().muted_foreground;
-        let whose = t!("pull_request.of_someone_else").to_string();
-        let row = div().flex().flex_wrap().items_center().gap_x_3();
-        Some(
-            row.child(div().text_color(quiet).child(whose))
-                .child(open)
-                .child(end),
-        )
-    }
-
     /// To read and write what is said about the changes as a whole.
     fn show_ways_to_talk(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<Button> {
         let repository = self.side_panel.read(cx).name_of(&live.listed);
-        let discussions = self.comments.read(cx).discussions().len();
-        let discussions = (discussions > 0).then(|| {
-            Button::new("list-discussions")
-                .link()
-                .small()
-                .label(t!("overview.discussions", count = discussions).to_string())
-                .on_click(cx.listener(|review, _, window, cx| review.list_comments(window, cx)))
-        });
         let comment = Button::new("comment-on-everything")
             .link()
             .small()
@@ -395,12 +338,7 @@ impl LoadedReview {
                     });
                 }))
         });
-        discussions
-            .into_iter()
-            .chain(tell)
-            .chain([comment])
-            .chain(ask)
-            .collect()
+        tell.into_iter().chain([comment]).chain(ask).collect()
     }
 
     /// The comments that still need something. Null when there are none.
@@ -440,6 +378,15 @@ impl LoadedReview {
             .update(cx, |panel, cx| panel.choose_comments(window, cx));
         cx.notify();
     }
+}
+
+pub(super) fn show_start_button(is_first: bool) -> Button {
+    let label = if is_first {
+        t!("overview.start")
+    } else {
+        t!("overview.continue")
+    };
+    Button::new("start-review").small().label(label.to_string())
 }
 
 fn show_group(

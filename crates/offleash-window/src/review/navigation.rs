@@ -39,6 +39,7 @@ pub(super) struct MadeRoom {
 
 /// Where a page was scrolled to is null at the very top.
 enum PageSpot {
+    PullRequest,
     Overview,
     WebPages,
     AllChanges(Option<DiffLinePosition>),
@@ -439,18 +440,30 @@ impl LoadedReview {
         }
     }
 
-    /// Opens it at its code. One about the whole pull request opens in the list.
-    pub(super) fn show_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
-        let shown = self.comments.read(cx).discussions().iter();
-        let Some(chosen) = shown.clone().find(|one| one.discussion.link() == link) else {
+    /// Someone else's review starts at the page of the pull request, unless the reader is somewhere already.
+    pub(super) fn start_at_pull_request(&mut self, cx: &mut Context<Self>) {
+        let starts = self
+            .pull_request_page
+            .update(cx, |page, cx| page.take_start(cx));
+        let is_at_start = matches!(self.live.page, Page::Overview) && !self.history.has_back();
+        if starts && is_at_start {
+            self.show_page(Page::PullRequest, cx);
+        }
+    }
+
+    pub(super) fn show_said_in(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.pull_request_page
+            .update(cx, |page, cx| page.go_to_said(path, cx));
+        self.show_pull_request(cx);
+    }
+
+    /// What others said stays on its own page, so only the code opens.
+    pub(super) fn show_code_of_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
+        let mut shown = self.comments.read(cx).discussions().iter();
+        let Some(chosen) = shown.find(|one| one.discussion.link() == link) else {
             return;
         };
         let (position, path) = (chosen.position().cloned(), chosen.path().map(str::to_owned));
-        if path.is_none() || !chosen.is_open {
-            let links = [link.to_owned()];
-            self.comments
-                .update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
-        }
         if let Some(position) = position {
             self.show_line(position, cx);
         } else if let Some(path) = path {
@@ -468,6 +481,7 @@ impl LoadedReview {
         let live = &self.live;
         let top = |diff: &Entity<DiffState>| diff.read(cx).top_visible_line(DiffSide::Modified);
         let page = match &live.page {
+            Page::PullRequest => PageSpot::PullRequest,
             Page::Overview => PageSpot::Overview,
             Page::WebPages => PageSpot::WebPages,
             Page::Group(shown) => {
@@ -516,6 +530,10 @@ impl LoadedReview {
 
     fn return_to(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let top = match spot.page {
+            PageSpot::PullRequest => {
+                self.show_page(Page::PullRequest, cx);
+                None
+            }
             PageSpot::Overview => {
                 self.show_page(Page::Overview, cx);
                 None

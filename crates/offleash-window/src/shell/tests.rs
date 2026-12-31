@@ -738,7 +738,7 @@ fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("whose it is", |window, _| {
-        window.try_find("others-pull-request").is_some()
+        window.try_find("pull-request-website").is_some()
     });
 
     program.write_comment("Why?");
@@ -1425,35 +1425,45 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn what_is_on_the_pull_request_opens_beside_its_line_and_in_the_list(cx: &mut TestAppContext) {
+fn what_others_said_has_a_page_of_its_own(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.save_discussions(&worktree);
     program.open(&worktree);
-    program.press("f7");
-    let mark = "mark notes.txt Modified 1";
-    let is_open = |window: &mut Window| window.try_find(("close-discussion", 0usize)).is_some();
-    program.wait_for("the mark", |window, _| window.try_find(mark).is_some());
-    program.cx.update(|window, _| assert!(!is_open(window)));
-
-    program.click(mark);
-    program.wait_for("the discussion", |window, _| is_open(window));
-    program.click(mark);
-    program.wait_for("only the code", |window, _| !is_open(window));
-
-    let place = |number: usize| ("discussion place", number);
-    program.press("alt-left");
-    program.click("list-discussions");
-    program.wait_for("the list", |window, _| window.try_find(place(1)).is_some());
-    program.cx.update(|window, cx| window.click(place(0), cx));
-    program.wait_for("the discussion at its code", |window, _| is_open(window));
-    program.cx.update(|window, cx| window.click(place(1), cx));
-    let is_whole_open = program.on_screen(|review, cx| {
-        let shown = review.comments(cx).unwrap().discussions();
-        shown.iter().map(|one| one.is_open).collect::<Vec<_>>()
+    let said = ("conversation link", 0usize);
+    program.wait_for("the pull request in the list", |window, _| {
+        window.try_find("pull-request-row").is_some()
     });
-    assert_eq!(is_whole_open, [true, true]);
+    // The user's own work starts with the overview.
+    assert!(program.has("comment-on-everything") && !program.has(said));
+
+    program.click("start-review");
+    program.click("said in notes.txt");
+    assert!(program.has(said));
+    program.click(("conversation place", 0usize));
+    program.wait_for("the code", |window, _| {
+        window.try_find("said in notes.txt").is_some()
+    });
+    program.press("alt-left");
+    assert!(program.has(said));
     assert_eq!(program.count_held(&worktree), None);
+}
+
+#[gpui_kit::test]
+fn someone_elses_pull_request_starts_at_its_own_page_once(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("the page", |window, _| {
+        window.try_find("end-pull-request").is_some()
+    });
+
+    program.click("overview-row");
+    program.save_discussions(&worktree);
+    program.cx.run_until_parked();
+
+    assert!(program.has("comment-on-everything") && !program.has("end-pull-request"));
 }
 
 #[gpui_kit::test]
@@ -1613,7 +1623,7 @@ fn a_host_without_its_program_is_only_told_about_in_the_list(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn the_start_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext) {
+fn its_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.save_discussions(&worktree);
@@ -1639,21 +1649,25 @@ fn the_start_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext)
     });
 
     program.wait_for("the pull request", |window, _| {
-        window.try_find("catch-up").is_some()
+        window.try_find("newer-commits").is_some()
     });
-    assert!(program.has("whole-description"));
-    // Only elsewhere, because this page has all of it already.
-    assert!(!program.has("pull-request") && !program.has("newer-commits"));
-    program.click("start-review");
     assert!(program.has("pull-request") && !program.has("catch-up"));
+    let new_messages = |program: &mut Program| {
+        let shown = review.clone();
+        program
+            .cx
+            .update(|_, cx| shown.read(cx).pull_request().read(cx).new_messages())
+    };
+    assert_eq!(new_messages(&mut program), 2);
+
     program.click("newer-commits");
-    assert!(program.has("catch-up"));
+
+    assert!(program.has("catch-up") && program.has("whole-description"));
+    assert!(program.has("pull-request-website"));
     assert!(program.has(("failed-check", 0usize)));
-    program.click("new-comments");
-    program.wait_for("the comments", |window, _| {
-        window.try_find(("discussion place", 0usize)).is_some()
-    });
-    assert!(!program.has("new-comments"));
+    // This page has all of it already.
+    assert!(!program.has("pull-request") && !program.has("newer-commits"));
+    assert_eq!(new_messages(&mut program), 0);
 }
 
 #[gpui_kit::test]

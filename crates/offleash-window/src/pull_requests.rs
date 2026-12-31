@@ -3,14 +3,18 @@
 
 mod in_review;
 mod list;
+mod written;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, SharedString};
 use offleash_core::pull_requests::{BranchPullRequest, PullRequestStatus};
 use rust_i18n::t;
 
-pub use crate::pull_requests::in_review::{NewCommentsWanted, PullRequestInReview};
+pub use crate::pull_requests::in_review::{
+    PullRequestDescription, PullRequestInReview, show_way_to_website,
+};
 pub use crate::pull_requests::list::{PullRequestList, PullRequestReady};
+pub use crate::pull_requests::written::show_written;
 
 pub fn pull_request_text(pull_request: &BranchPullRequest) -> SharedString {
     let status = status_text(pull_request.status);

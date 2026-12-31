@@ -342,8 +342,10 @@ Do you have a server of your own? Say in `settings.json` which host it is:
 "pullRequestHosts": { "git.example.com": "github" }
 ```
 
-The start page of the review shows the description, failed checks and approvals. It also says when there are newer commits or
-comments. "Get them" brings the code up to date.
+"Pull request", above the overview, has everything that is on the pull request itself: the description, the checks, who approved
+it, and the conversation with the code it is about. Click a file name there to go to that code. In the code, "Conversation: 2"
+above a file leads back to what was said about it. Everywhere else, comments are your own. The page also says when there are
+newer commits, and "Get them" brings the code up to date.
 
 Do you have your own rules for when a pull request is ready for you? Give them to your agent, such as:
 
@@ -362,10 +364,7 @@ For someone else's pull request:
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
   "post it anyway" and send it to your agent again.
 - It is told not to change the code, and never to approve or ask for changes.
-- Is it your own work after all? Click "This is my own work" on the start page.
-
-Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They have a blue
-frame and "On the pull request" above them. Your own are filled, with "Yours, in Offleash".
+- Is it your own work after all? Click "This is my own work" on its page.
 
 ## Branches
 

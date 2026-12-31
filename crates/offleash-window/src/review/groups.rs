@@ -17,6 +17,8 @@ use crate::side_panel::{GroupInList, ListedChange, ListedGroup, ListedPage, Pane
 
 /// What the main part of the review shows.
 pub(super) enum Page {
+    /// All that is on the pull request, and nothing of the user.
+    PullRequest,
     /// Where to start: the settings that changed, and all groups.
     Overview,
     /// How the web app looks, before and now.
@@ -45,6 +47,7 @@ pub(super) struct EasyToMiss {
 impl Page {
     pub(super) fn listed(&self) -> ListedPage {
         match self {
+            Self::PullRequest => ListedPage::PullRequest,
             Self::Overview => ListedPage::Overview,
             Self::WebPages => ListedPage::WebPages,
             Self::Group(shown) => ListedPage::Group(shown.number),
@@ -58,7 +61,7 @@ impl LiveChanges {
     /// Null on the overview.
     pub(super) fn shown_diff(&self) -> Option<&Entity<DiffState>> {
         match &self.page {
-            Page::Overview | Page::WebPages => None,
+            Page::PullRequest | Page::Overview | Page::WebPages => None,
             Page::Group(shown) => Some(&shown.diff),
             Page::AllChanges => Some(&self.diff),
             Page::SinceComments(diff) => Some(diff),
@@ -69,7 +72,7 @@ impl LiveChanges {
         let own = match &self.page {
             Page::Group(shown) => Some(&shown.diff),
             Page::SinceComments(diff) => Some(diff),
-            Page::Overview | Page::WebPages | Page::AllChanges => None,
+            Page::PullRequest | Page::Overview | Page::WebPages | Page::AllChanges => None,
         };
         [&self.diff].into_iter().chain(own)
     }
@@ -206,7 +209,7 @@ impl LiveChanges {
     /// What is new in a file since its review or since the comments, when the page shows only that.
     pub(super) fn only_new_on_page(&self, path: &str) -> Option<&FileChange> {
         match self.page {
-            Page::Overview | Page::WebPages | Page::AllChanges => None,
+            Page::PullRequest | Page::Overview | Page::WebPages | Page::AllChanges => None,
             Page::Group(_) => self.shown_since_review(path).map(|since| &since.change),
             Page::SinceComments(_) => self.change_since_comments(path),
         }
@@ -262,6 +265,11 @@ impl LoadedReview {
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
         self.remember_spot(cx);
         self.show_page(Page::Overview, cx);
+    }
+
+    pub(super) fn show_pull_request(&mut self, cx: &mut Context<Self>) {
+        self.remember_spot(cx);
+        self.show_page(Page::PullRequest, cx);
     }
 
     /// As the user left them.
@@ -364,7 +372,11 @@ impl LoadedReview {
     fn number_on_screen(&self) -> Option<usize> {
         match &self.live.page {
             Page::Group(shown) => Some(shown.number),
-            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => None,
+            Page::PullRequest
+            | Page::Overview
+            | Page::WebPages
+            | Page::AllChanges
+            | Page::SinceComments(_) => None,
         }
     }
 
@@ -392,7 +404,7 @@ impl LoadedReview {
         let previous = shown.and_then(|shown| panel.previous_group(&self.live.listed, shown, cx));
         match previous {
             Some(previous) => self.go_to_group(previous, cx),
-            None if matches!(self.live.page, Page::Overview) => {}
+            None if matches!(self.live.page, Page::PullRequest | Page::Overview) => {}
             None => self.show_overview(cx),
         }
     }
