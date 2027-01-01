@@ -14,7 +14,7 @@ use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Sid
 use offleash_core::discussions::Discussions;
 use offleash_core::notes::{NewNote, NotePlace, NoteStore, Proposal, WrittenPattern};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
-use offleash_core::page_requests::{PageRequest, PageRequests};
+use offleash_core::page_requests::{Answer, PageRequest, PageRequests};
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -328,7 +328,11 @@ fn an_ai_tool_proposes_a_web_app_and_never_sees_the_values_of_the_user() {
         loop {
             let taken = requests.take(&key).unwrap().pop();
             if let Some((id, request)) = taken {
-                requests.answer(id, "They see it.").unwrap();
+                let answer = Answer {
+                    text: "They see it.".to_owned(),
+                    picture: None,
+                };
+                requests.answer(id, &answer).unwrap();
                 return request;
             }
             std::thread::sleep(Duration::from_millis(20));

@@ -1,21 +1,29 @@
 //! The tools for the pages of web apps: to set an app up, and to use its pages before and now.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::comments::WorktreeKey;
+use crate::database::DatabaseError;
 use crate::mcp::{OffleashTools, as_text, ask_for_window, find_key};
-use crate::page_requests::{PageRequest, PageRequests, Versions, WantedPages};
+use crate::page_requests::{
+    Answer, PageRequest, PageRequests, Versions, WantedPages, WantedPicture,
+};
 use crate::settings::{DeployedApp, SettingsFile, WebApp};
 use crate::web_apps::acting::Action;
+use crate::web_apps::looking::{Looking, Until, Waiting};
 use crate::web_apps::setup::{check, with_own_values};
 use crate::web_apps::{find_web_apps, repository_of};
 use crate::window::WindowRequest;
@@ -25,6 +33,16 @@ const LONGEST_WAIT_FOR_TAKING: Duration = Duration::from_millis(1500);
 const LONGEST_WAIT_FOR_OPENING: Duration = Duration::from_secs(20);
 /// Many AI tools stop waiting after a minute. Installing can take longer, so the agent looks again then.
 const LONGEST_WAIT_FOR_ANSWER: Duration = Duration::from_secs(45);
+/// To tell how far it is, after that.
+const LONGEST_WAIT_FOR_STATE: Duration = Duration::from_secs(8);
+/// Another program can be writing in the database.
+const LONGEST_WAIT_FOR_DATABASE: Duration = Duration::from_secs(15);
+/// Of what an agent waits for on a page. It has to end before the wait for the answer, with the search for
+/// a button before it and the moment that the page gets after it.
+const WAIT_SECONDS: RangeInclusive<u64> = 1..=20;
+const USUAL_WAIT_SECONDS: u64 = 15;
+/// In bytes. AI tools refuse a larger one.
+const LARGEST_PICTURE: usize = 3_500_000;
 /// Of a page, in pixels.
 const WIDTHS: RangeInclusive<usize> = 200..=4000;
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
@@ -109,6 +127,69 @@ impl From<AskedVersions> for Versions {
     }
 }
 
+/// Give only one of `text`, `gone` and `quiet`.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct WaitFor {
+    /// Until this text is on the page.
+    text: Option<String>,
+    /// Until this text is not on the page any more, such as Loading.
+    gone: Option<String>,
+    /// Until nothing changes and nothing is loading.
+    quiet: Option<bool>,
+    /// How long at most, up to 20. Leave out for 15.
+    seconds: Option<u64>,
+}
+
+impl WaitFor {
+    fn read(self) -> Result<Waiting, String> {
+        let until = match (self.text, self.gone, self.quiet.unwrap_or_default()) {
+            (Some(text), None, false) if !text.trim().is_empty() => Until::Shows(text),
+            (None, Some(text), false) if !text.trim().is_empty() => Until::IsGone(text),
+            (None, None, true) => Until::IsQuiet,
+            _ => {
+                return Err(
+                    "Wait for one thing: a `text`, a text that is `gone`, or `quiet`.".to_owned(),
+                );
+            }
+        };
+        let longest_seconds = self.seconds.unwrap_or(USUAL_WAIT_SECONDS);
+        if !WAIT_SECONDS.contains(&longest_seconds) {
+            let (least, most) = (WAIT_SECONDS.start(), WAIT_SECONDS.end());
+            return Err(format!("Wait from {least} to {most} seconds."));
+        }
+        Ok(Waiting {
+            until,
+            longest_seconds,
+        })
+    }
+}
+
+fn read_looking(
+    within: Option<String>,
+    lists_elements: Option<bool>,
+    wait_for: Option<WaitFor>,
+) -> Result<Looking, String> {
+    Ok(Looking {
+        within,
+        lists_elements: lists_elements.unwrap_or_default(),
+        wait_for: wait_for.map(WaitFor::read).transpose()?,
+    })
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct AskedLook {
+    /// The absolute path of the worktree.
+    folder: PathBuf,
+    /// A CSS selector for the part of the page to read. Leave out for the whole page, or for the dialog that lies over it.
+    within: Option<String>,
+    /// Lists what can be clicked instead of the text, each with an id for use_pages.
+    elements: Option<bool>,
+    /// Leave out to give the page a moment to finish.
+    wait_for: Option<WaitFor>,
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 struct AskedPages {
@@ -122,6 +203,10 @@ struct AskedPages {
     width: Option<usize>,
     /// Whether what the user does in one version is also done in the other one.
     same_in_both: Option<bool>,
+    /// A CSS selector for the part to read, as in look_at_pages.
+    within: Option<String>,
+    /// Leave out to give the page a moment to finish.
+    wait_for: Option<WaitFor>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -132,9 +217,11 @@ enum What {
     Hover,
     /// Chooses `text` from the list `on`.
     Choose,
-    /// Types `text` in what has the focus. Click on the field first.
+    /// Types `text` key by key in what has the focus. Click on the field first. A new line presses enter.
     Type,
-    /// Presses the key `text`, such as enter or ctrl-a.
+    /// Puts `text` in what has the focus in one go, such as a long text.
+    Paste,
+    /// Presses the key `text`, such as enter, ctrl-a or 2.
     Press,
     /// Scrolls `down` pixels, or up when it is below zero.
     Scroll,
@@ -149,12 +236,17 @@ struct UsePage {
     folder: PathBuf,
     /// What to do.
     what: What,
-    /// The text or the label of the button, link or field, or a CSS selector.
+    /// The text or the label of the button, link or field, that with its role such as `button "Search"`, its id such as @1k3f9, or a
+    /// CSS selector.
     on: Option<String>,
     text: Option<String>,
     down: Option<f32>,
     /// In which versions. Leave out for both.
     versions: Option<AskedVersions>,
+    /// A CSS selector for the part to read after it, as in look_at_pages. It doesn't change where `on` is searched.
+    within: Option<String>,
+    /// Leave out to give the page a moment to finish.
+    wait_for: Option<WaitFor>,
 }
 
 impl UsePage {
@@ -169,6 +261,7 @@ impl UsePage {
                 option: text()?,
             },
             What::Type => Action::Type(text()?),
+            What::Paste => Action::Paste(text()?),
             What::Press => Action::Press(text()?),
             What::Scroll => Action::Scroll(self.down.ok_or("Tell how far, with `down`.")?),
             What::Back => Action::Back,
@@ -184,6 +277,10 @@ struct PictureOfPages {
     folder: PathBuf,
     /// Also what is further down than the screen.
     whole_page: Option<bool>,
+    /// Only one part of the page. Name it as `on` in use_pages: its text, its id or a CSS selector.
+    of: Option<String>,
+    /// Which versions. One alone is easier to read. Leave out for both beside each other.
+    versions: Option<AskedVersions>,
 }
 
 #[tool_router(router = pages_router, vis = "pub(super)")]
@@ -271,7 +368,7 @@ impl OffleashTools {
     }
 
     #[tool(
-        description = "Shows the user the pages of the web app in Offleash, as they were before the change beside how they are now. Starts the app when needed. A version can also be deployed: then others use it too, and the answer says so. Use it again to go to another page, or to change how the pages are shown. Gives back the text on both pages."
+        description = "Shows the user the pages of the web app in Offleash, as they were before the change beside how they are now. Starts the app when needed. A version can also be deployed: then others use it too, and the answer says so. Use it again to go to another page, or to change how the pages are shown. Gives back the text on both pages when they are ready, as look_at_pages does."
     )]
     async fn open_pages(
         &self,
@@ -292,44 +389,53 @@ impl OffleashTools {
                 "The width is from {least} to {most} pixels, or zero."
             ));
         }
-        let open = PageRequest::Open(WantedPages {
+        let wanted = WantedPages {
             page: asked.page,
             shown: asked.shown.map(Versions::from),
             width: asked.width,
             does_same: asked.same_in_both,
-        });
+        };
+        let open = PageRequest::Open(wanted, read_looking(asked.within, None, asked.wait_for)?);
         self.ask_pages(&find_key(&asked.folder)?, open).await
     }
 
     #[tool(
-        description = "Tells what is on the pages that are open in Offleash, or how far the app is while it starts."
+        description = "Tells what is on the pages that are open in Offleash, with what is filled in and which buttons are disabled, or how far the app is while it starts. When a dialog lies over a page, only the dialog. With `elements`, everything that can be clicked, with an id for each."
     )]
     async fn look_at_pages(
         &self,
-        Parameters(asked): Parameters<InFolder>,
+        Parameters(asked): Parameters<AskedLook>,
     ) -> Result<String, String> {
-        self.ask_pages(&find_key(&asked.folder)?, PageRequest::Look)
+        let looking = read_looking(asked.within, asked.elements, asked.wait_for)?;
+        self.ask_pages(&find_key(&asked.folder)?, PageRequest::Look(looking))
             .await
     }
 
     #[tool(
-        description = "Uses the pages that are open in Offleash, in both versions at once: clicks, types, chooses or scrolls. The user sees it happen. In a deployed version, the user has to allow clicking and typing first. Gives back the text on both pages after it."
+        description = "Uses the pages that are open in Offleash, in both versions at once: clicks, types, chooses or scrolls. The user sees it happen. In a deployed version, the user has to allow clicking and typing first. Waits until the pages are ready, and gives back what changed on them. When more than one thing has the name, the answer lists them with their ids."
     )]
     async fn use_pages(&self, Parameters(asked): Parameters<UsePage>) -> Result<String, String> {
         let versions = asked.versions.map_or(Versions::Both, Versions::from);
-        let act = PageRequest::Act(versions, asked.action()?);
+        let action = asked.action()?;
+        let looking = read_looking(asked.within, None, asked.wait_for)?;
+        let act = PageRequest::Act(versions, action, looking);
         self.ask_pages(&find_key(&asked.folder)?, act).await
     }
 
     #[tool(
-        description = "Saves a picture of the pages that are open in Offleash, with before and now beside each other, and gives back its file."
+        description = "Takes a picture of the pages that are open in Offleash, with before and now beside each other, or of one version or one part of the page. Gives back the picture and its file."
     )]
     async fn take_picture_of_pages(
         &self,
         Parameters(asked): Parameters<PictureOfPages>,
-    ) -> Result<String, String> {
-        let picture = PageRequest::TakePicture(asked.whole_page.unwrap_or_default());
-        self.ask_pages(&find_key(&asked.folder)?, picture).await
+    ) -> Result<CallToolResult, String> {
+        let picture = PageRequest::TakePicture(WantedPicture {
+            versions: asked.versions.map_or(Versions::Both, Versions::from),
+            is_whole: asked.whole_page.unwrap_or_default(),
+            of: asked.of,
+        });
+        let answer = self.ask_window(&find_key(&asked.folder)?, picture).await?;
+        Ok(show_answer(answer))
     }
 
     #[tool(description = "Closes the pages that are open in Offleash. The review stays open.")]
@@ -337,6 +443,16 @@ impl OffleashTools {
         self.ask_pages(&find_key(&asked.folder)?, PageRequest::Close)
             .await
     }
+}
+
+/// The agent sees the picture right away, unless it is too large to send.
+fn show_answer(answer: Answer) -> CallToolResult {
+    let picture = answer.picture.and_then(|file| fs::read(file).ok());
+    let picture = picture.filter(|picture| picture.len() <= LARGEST_PICTURE);
+    let picture = picture.map(|picture| ContentBlock::image(STANDARD.encode(picture), "image/png"));
+    let mut shown = vec![ContentBlock::text(answer.text)];
+    shown.extend(picture);
+    CallToolResult::success(shown)
 }
 
 /// The user has to see exactly what they say yes to. Such letters can hide a part of a command, or turn it around.
@@ -404,51 +520,98 @@ impl OffleashTools {
         Ok((repository_of(folder).map_err(as_text)?, apps))
     }
 
-    /// Opens the review first when that is needed, except to look at what isn't there or to close it.
     async fn ask_pages(
         &self,
         worktree: &WorktreeKey,
         request: PageRequest,
     ) -> Result<String, String> {
+        Ok(self.ask_window(worktree, request).await?.text)
+    }
+
+    /// When it takes long, the answer tells how far it is.
+    async fn ask_window(
+        &self,
+        worktree: &WorktreeKey,
+        request: PageRequest,
+    ) -> Result<Answer, String> {
         // With a mistake in them, the window doesn't answer either.
         SettingsFile::in_folder(&self.data_folder)
             .read()
             .map_err(as_text)?;
+        let answer = self
+            .ask_once(worktree, &request, LONGEST_WAIT_FOR_ANSWER)
+            .await?;
+        if let Some(answer) = answer {
+            return Ok(answer);
+        }
+        let look = PageRequest::Look(Looking::default());
+        let state = self
+            .ask_once(worktree, &look, LONGEST_WAIT_FOR_STATE)
+            .await?;
+        let state = state.map_or(String::new(), |state| {
+            format!(" This is how it is now.\n{}", state.text)
+        });
+        let text = format!(
+            "Offleash is still busy with it, so don't do it again. Look again with look_at_pages.{state}"
+        );
+        Ok(Answer {
+            text,
+            picture: None,
+        })
+    }
+
+    /// Opens the review first when that is needed, except to look at what isn't there or to close it. Null when it takes
+    /// too long.
+    async fn ask_once(
+        &self,
+        worktree: &WorktreeKey,
+        request: &PageRequest,
+        longest: Duration,
+    ) -> Result<Option<Answer>, String> {
         let requests = PageRequests::open(&self.data_folder).map_err(as_text)?;
         // The tool can go on in another thread after a pause.
         let requests = Mutex::new(requests);
         let requests = || requests.lock().unwrap_or_else(PoisonError::into_inner);
-        let needs_review = !matches!(request, PageRequest::Look | PageRequest::Close);
-        let id = requests().ask(worktree, &request).map_err(as_text)?;
-        let mut is_taken = Self::wait(LONGEST_WAIT_FOR_TAKING, || {
-            requests()
-                .is_taken(id)
-                .map(|is_taken| is_taken.then_some(()))
-        })
-        .await?;
-        if is_taken.is_none() && needs_review {
+        let needs_review = !matches!(request, PageRequest::Look(_) | PageRequest::Close);
+        let asked = Self::wait_for_database(LONGEST_WAIT_FOR_DATABASE, || {
+            requests().ask(worktree, request).map(Some)
+        });
+        let id = asked.await?.ok_or("the database gave no number")?;
+        let is_taken = || {
+            let is_taken = requests().is_taken(id)?;
+            Ok(is_taken.then_some(()))
+        };
+        let mut taken = Self::wait_for_database(LONGEST_WAIT_FOR_TAKING, is_taken).await?;
+        if taken.is_none() && needs_review {
             let review = WindowRequest {
                 worktree: Some(worktree.folder().to_owned()),
                 ..Default::default()
             };
             ask_for_window(&self.data_folder, &review, &self.start_window).map_err(as_text)?;
-            is_taken = Self::wait(LONGEST_WAIT_FOR_OPENING, || {
-                requests()
-                    .is_taken(id)
-                    .map(|is_taken| is_taken.then_some(()))
-            })
-            .await?;
+            taken = Self::wait_for_database(LONGEST_WAIT_FOR_OPENING, is_taken).await?;
         }
-        if is_taken.is_none() {
+        if taken.is_none() {
             requests().forget(id).map_err(as_text)?;
             return Err("The review of this worktree is not open in Offleash.".to_owned());
         }
-        let answer = Self::wait(LONGEST_WAIT_FOR_ANSWER, || requests().take_answer(id)).await?;
-        if let Some(answer) = answer {
-            return Ok(answer);
+        let answer = Self::wait_for_database(longest, || requests().take_answer(id)).await?;
+        if answer.is_none() {
+            requests().forget(id).map_err(as_text)?;
         }
-        requests().forget(id).map_err(as_text)?;
-        Ok("Offleash is still busy with it. Look again with look_at_pages.".to_owned())
+        Ok(answer)
+    }
+
+    /// The same as `wait`, and it tries again while another program is writing.
+    async fn wait_for_database<T>(
+        longest: Duration,
+        mut look: impl FnMut() -> Result<Option<T>, DatabaseError>,
+    ) -> Result<Option<T>, String> {
+        let end = Instant::now() + longest;
+        Self::wait(longest, || match look() {
+            Err(error) if error.is_busy() && Instant::now() < end => Ok(None),
+            found => found,
+        })
+        .await
     }
 
     /// Null when it takes too long.

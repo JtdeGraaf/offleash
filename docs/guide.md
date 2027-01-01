@@ -159,7 +159,8 @@ All of it is in the settings file too:
   you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through
   Offleash, and the browser forgets it afterwards. An app that forgets you when the browser closes can't be shown signed in.
 - Ask your agent to show a page, and it opens there, before and now. It can also click, type and scroll in both, take a picture
-  of them, and close them. You see what it does. Before the first time you still have to say yes yourself. Its pictures are in
+  of them, and close them. It reads what is filled in on a page, but of a password or a card number only that something is filled in.
+  You see what it does. Before the first time you still have to say yes yourself. Its pictures are in
   `agent-pictures`, in the data folder, for a day.
 - Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
 - Both versions use the same backend. When the API changed, the old page can show an error.
@@ -282,8 +283,8 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `propose_note` | Proposes a note to remember a comment, for you to accept, decline or improve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
 | `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
-| `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |
-| `take_picture_of_pages` | Saves a picture of both versions next to each other |
+| `look_at_pages`, `use_pages` | Reads what is on those pages and lists what can be clicked, and clicks, types and scrolls there |
+| `take_picture_of_pages` | Shows the agent a picture of both versions next to each other, of one version or of one part of the page, and saves it |
 
 A hook is a command that Claude Code runs at a fixed moment:
 

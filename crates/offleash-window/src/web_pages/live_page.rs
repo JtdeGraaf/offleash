@@ -19,6 +19,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
     canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use offleash_core::page_requests::ToldText;
 use offleash_core::running::progress::Sides;
 use offleash_core::spot::Spot;
 use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
@@ -189,6 +190,8 @@ pub(super) struct ShownPage {
     resizing: Option<Task<()>>,
     /// Where it was drawn last.
     bounds: Bounds<Pixels>,
+    /// What an agent read here last. Null before the first time.
+    told_agent: Option<ToldText>,
 }
 
 pub(super) struct Channel {
@@ -278,6 +281,7 @@ impl ShownPage {
             width: None,
             resizing: None,
             bounds: Bounds::default(),
+            told_agent: None,
         }
     }
 

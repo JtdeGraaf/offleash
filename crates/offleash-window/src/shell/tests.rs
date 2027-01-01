@@ -23,13 +23,16 @@ use offleash_core::notes::{
     NewNote, Note, NoteMatch, NotePlace, NoteStore, Proposal, Verdict, WrittenPattern,
 };
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
-use offleash_core::page_requests::{PageRequest, PageRequests, Versions, WantedPages};
+use offleash_core::page_requests::{
+    PageRequest, PageRequests, Versions, WantedPages, WantedPicture,
+};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
 use offleash_core::settings::{ColorBy, FileListSettings};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
 use offleash_core::web_apps::acting::Action;
+use offleash_core::web_apps::looking::Looking;
 use offleash_core::web_apps::repository_of;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
@@ -1969,6 +1972,14 @@ fn a_setup_of_an_agent_is_only_saved_by_the_user(cx: &mut TestAppContext) {
     program.wait_until("no proposal any more", |_| proposals() == 0);
 }
 
+fn look() -> PageRequest {
+    PageRequest::Look(Looking::default())
+}
+
+fn open() -> PageRequest {
+    PageRequest::Open(WantedPages::default(), Looking::default())
+}
+
 #[gpui_kit::test]
 fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
     let worktree = worktree_with_a_model();
@@ -1989,18 +2000,15 @@ fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
             answer = run_slow_work(|| requests.take_answer(id).unwrap());
             answer.is_some()
         });
-        answer.unwrap()
+        answer.unwrap().text
     };
 
-    assert!(ask(PageRequest::Look).contains("not open"));
-    for request in [
-        PageRequest::Test(String::new()),
-        PageRequest::Open(WantedPages::default()),
-    ] {
+    assert!(ask(look()).contains("not open"));
+    for request in [PageRequest::Test(String::new()), open()] {
         let answer = ask(request);
         assert!(answer.contains("has to allow"), "{answer}");
     }
-    assert!(ask(PageRequest::Look).contains("has to allow"));
+    assert!(ask(look()).contains("has to allow"));
     // The user sees the question, although the agent asked.
     assert!(program.shows("render once pages"));
 }
@@ -2050,34 +2058,56 @@ fn an_agent_only_looks_at_a_deployed_version_until_the_user_says_yes(cx: &mut Te
             answer = run_slow_work(|| requests.take_answer(id).unwrap());
             answer.is_some()
         });
-        answer.unwrap()
+        answer.unwrap().text
     };
     let buy = || {
         let on = "Buy".to_owned();
-        PageRequest::Act(Versions::Before, Action::Click { on })
+        PageRequest::Act(Versions::Before, Action::Click { on }, Looking::default())
     };
 
     // Nothing of the repository runs, so nobody has to allow that.
-    let opened = ask(&mut program, PageRequest::Open(WantedPages::default()));
+    let opened = ask(&mut program, open());
     assert!(opened.contains("This is a deployed version"), "{opened}");
-    assert!(opened.contains(">Buy<"), "{opened}");
+    assert!(opened.contains(">[button] Buy<"), "{opened}");
+    // It is the same in both.
+    assert_eq!(opened.matches("Buy").count(), 1, "{opened}");
     assert!(!program.shows("let agent use deployed"));
 
     let refused = ask(&mut program, buy());
     assert!(refused.starts_with("Between") && refused.contains("has to allow"));
     assert!(!refused.contains("Bought"), "{refused}");
     // Looking goes on while the user has the question.
-    let seen = ask(&mut program, PageRequest::Look);
+    let seen = ask(&mut program, look());
     assert!(!seen.contains("has to allow"), "{seen}");
     program.click("keep agent from deployed");
     assert!(!program.shows("let agent use deployed"));
     ask(&mut program, buy());
     program.click("let agent use deployed");
     let done = ask(&mut program, buy());
-    assert!(
-        done.contains(">Bought<") && done.contains(">Buy<"),
-        "{done}"
-    );
+    assert!(done.contains(">[button] Bought (focused)<"), "{done}");
+    assert!(done.contains("did not change"), "{done}");
+
+    let id = run_slow_work(|| {
+        let wanted = WantedPicture {
+            versions: Versions::Before,
+            is_whole: false,
+            of: Some("Bought".to_owned()),
+        };
+        requests.ask(&key_of(&worktree), &PageRequest::TakePicture(wanted))
+    });
+    let mut answer = None;
+    program.wait_until("the picture", |_| {
+        answer = run_slow_work(|| requests.take_answer(*id.as_ref().unwrap()).unwrap());
+        answer.is_some()
+    });
+    let answer = answer.unwrap();
+    let picture = fs::read(answer.picture.unwrap()).unwrap();
+    assert!(picture.starts_with(b"\x89PNG"), "{}", answer.text);
+
+    ask(&mut program, PageRequest::Close);
+    let closed = ask(&mut program, look());
+    assert!(closed.contains("you closed them"), "{closed}");
+    ask(&mut program, open());
 
     // The exact version is code of the repository again.
     program.click("run code Old");

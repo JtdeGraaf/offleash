@@ -139,6 +139,25 @@ impl Connection {
         }
     }
 
+    /// The same as `ask`, but it stops waiting as soon as nobody can answer.
+    pub fn ask_unless(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+        is_hopeless: impl Fn() -> bool,
+    ) -> Answer {
+        let answer = self.ask_ahead(Some(session), method, params)?;
+        let until = Instant::now() + self.shared.longest_answer;
+        loop {
+            match answer.recv_timeout(TIME_BETWEEN_LOOKS) {
+                Ok(answer) => return answer,
+                Err(RecvTimeoutError::Timeout) if !is_hopeless() && Instant::now() < until => {}
+                Err(_) => return Err(no_answer(method)),
+            }
+        }
+    }
+
     /// Whether the browser itself is the problem, instead of a server that takes long. A page that waits for its server
     /// answers nothing either, so this doesn't ask the page.
     pub fn is_silent(&self) -> bool {

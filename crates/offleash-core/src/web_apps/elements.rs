@@ -14,6 +14,7 @@ use crate::web_apps::keys::Key;
 use crate::web_apps::live::{Input, LivePage, TIME_BETWEEN_TRIES};
 
 const FUNCTIONS: &str = include_str!("page.js");
+const FUNCTIONS_FOR_AGENTS: &str = include_str!("agent.js");
 
 /// The other version can still be busy with what came before, such as opening a list.
 const LONGEST_SEARCH: Duration = Duration::from_millis(500);
@@ -98,6 +99,13 @@ pub struct Choice {
 pub(super) fn script_for(function: &str, arguments: &[Value]) -> String {
     let arguments: Vec<String> = arguments.iter().map(Value::to_string).collect();
     format!("{}.{function}({})", FUNCTIONS.trim(), arguments.join(", "))
+}
+
+/// Calls a function of `agent.js`.
+pub(super) fn script_for_agent(function: &str, arguments: &[Value]) -> String {
+    let script = script_for(function, arguments);
+    let (page, call) = script.split_at(FUNCTIONS.trim().len());
+    format!("{}({page}){call}", FUNCTIONS_FOR_AGENTS.trim())
 }
 
 /// Something on the page, and where it is on screen.

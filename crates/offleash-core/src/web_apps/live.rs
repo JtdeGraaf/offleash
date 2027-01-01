@@ -15,8 +15,8 @@ use crate::running::progress::Working;
 use crate::spot::Spot;
 use crate::web_apps::connection::{Connection, Event, Running};
 use crate::web_apps::elements::{Pressed, script_for};
+use crate::web_apps::happening::{Change, Errors, Happening};
 use crate::web_apps::keys::Key;
-use crate::web_apps::pictures::read_error;
 use crate::web_apps::starting::{Start, Started, no_browser};
 
 pub(super) const LONGEST_SWITCH: Duration = Duration::from_secs(2);
@@ -87,6 +87,7 @@ pub struct LivePage {
     /// How the browser calls the page.
     session: String,
     running: Running,
+    happening: Happening,
     /// Null unless the button is down here because of the other version.
     pub(super) pressed: Mutex<Option<Box<Pressed>>>,
     /// The last click in the other version was not done here, so what the user types is not for this one.
@@ -139,17 +140,19 @@ impl LivePage {
             WithoutAnswer::Fails => start.longest_answer,
             WithoutAnswer::StaysOpen => LONGEST_FIRST_ANSWER,
         };
+        let happening = Happening::default();
         let Started {
             name,
             log,
             browser,
             session,
             running,
-        } = start.open(follow(listen))?;
+        } = start.open(follow(listen, happening.clone()))?;
         let page = Self {
             browser,
             session,
             running,
+            happening,
             pressed: Mutex::default(),
             is_lost: AtomicBool::default(),
         };
@@ -176,6 +179,8 @@ impl LivePage {
         )?;
         self.ask("Page.enable", json!({}))?;
         self.ask("Runtime.enable", json!({}))?;
+        // Only to know when it is busy, so the browser doesn't have to keep the answers.
+        self.ask("Network.enable", json!({ "maxTotalBufferSize": 0 }))?;
         self.resize(size)
     }
 
@@ -272,19 +277,37 @@ impl LivePage {
         self.tell("Input.dispatchMouseEvent", event);
     }
 
+    /// Key by key, as people type. Some fields only understand that.
+    pub(super) fn type_letters(&self, text: &str) {
+        for letter in text.chars() {
+            match letter {
+                '\r' => {}
+                '\n' => self.press_key(&Key::new("enter")),
+                '\t' => self.press_key(&Key::new("tab")),
+                letter => self.write(letter.encode_utf8(&mut [0; 4])),
+            }
+        }
+    }
+
+    /// In one go.
+    pub(super) fn insert(&self, text: &str) {
+        self.tell("Input.insertText", json!({ "text": text }));
+    }
+
     /// A single letter is a key, because some pages listen to keys.
     fn write(&self, text: &str) {
         let mut letters = text.chars();
         let (Some(letter), None) = (letters.next(), letters.next()) else {
-            return self.tell("Input.insertText", json!({ "text": text }));
+            return self.insert(text);
         };
-        let code = Some(letter.to_ascii_uppercase()).filter(|code| code.is_ascii_alphanumeric());
-        let code = code.map_or(0, u32::from);
-        let down =
-            json!({ "type": "keyDown", "key": text, "text": text, "windowsVirtualKeyCode": code });
-        self.tell("Input.dispatchKeyEvent", down);
-        let up = json!({ "type": "keyUp", "key": text, "windowsVirtualKeyCode": code });
-        self.tell("Input.dispatchKeyEvent", up);
+        let (place, code) = key_of(letter);
+        let mut event = json!({
+            "type": "keyDown", "key": text, "text": text, "code": place, "windowsVirtualKeyCode": code,
+        });
+        self.tell("Input.dispatchKeyEvent", event.clone());
+        event["type"] = "keyUp".into();
+        event["text"] = "".into();
+        self.tell("Input.dispatchKeyEvent", event);
     }
 
     fn press_key(&self, key: &Key) {
@@ -336,6 +359,30 @@ impl LivePage {
         self.browser.ask(Some(&self.session), method, params)
     }
 
+    /// Null when the page doesn't answer. It never does while it asks the user something.
+    pub(super) fn ask_unless_asked(&self, method: &str, params: Value) -> Option<Value> {
+        if self.asks_user() {
+            return None;
+        }
+        let asks_user = || self.asks_user();
+        let answer = self
+            .browser
+            .ask_unless(&self.session, method, params, asks_user);
+        answer.ok()
+    }
+
+    pub(super) fn asks_user(&self) -> bool {
+        self.happening.asks_user()
+    }
+
+    pub(super) fn is_fetching(&self) -> bool {
+        self.happening.is_fetching()
+    }
+
+    pub(super) fn has_ended(&self) -> bool {
+        self.happening.has_ended()
+    }
+
     fn tell(&self, method: &str, params: Value) {
         self.browser.tell(&self.session, method, params);
     }
@@ -350,18 +397,46 @@ impl Answerer {
     }
 }
 
-fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
+/// Where a letter is on a keyboard, and its number. Only letters and digits have a place that is always the same.
+fn key_of(letter: char) -> (String, u32) {
+    let code = letter.to_ascii_uppercase();
+    let place = match code {
+        'A'..='Z' => format!("Key{code}"),
+        '0'..='9' => format!("Digit{code}"),
+        ' ' => "Space".to_owned(),
+        _ => return (String::new(), 0),
+    };
+    (place, code.into())
+}
+
+fn follow(listen: Listener, happening: Happening) -> impl FnMut(&Connection, Option<Event>) + Send {
+    let mut tell = tell_events(listen);
+    move |browser, event| {
+        let change = Change::of(event.as_ref());
+        tell(browser, event);
+        // After who listens heard it, so nobody knows more than they do.
+        if let Some(change) = change {
+            happening.take_over(change);
+        }
+    }
+}
+
+fn tell_events(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send {
+    let mut errors = Errors::default();
     let mut own_page = None;
     let mut own_context = Value::Null;
     move |browser, event| {
-        let Some(Event {
+        let Some(event) = event else {
+            return listen(LiveEvent::Ended);
+        };
+        if let Some(error) = errors.take_over(&event) {
+            listen(LiveEvent::Failed(error));
+        }
+        let Event {
             session,
             method,
             params,
-        }) = event
-        else {
-            return listen(LiveEvent::Ended);
-        };
+        } = event;
         match method.as_str() {
             "Page.screencastFrame" => {
                 let picture = params["data"].as_str().unwrap_or_default();
@@ -387,9 +462,6 @@ fn follow(mut listen: Listener) -> impl FnMut(&Connection, Option<Event>) + Send
                 if own_page.as_ref() == Some(&params["frameId"]) =>
             {
                 listen(LiveEvent::Loading(method == "Page.frameStartedLoading"));
-            }
-            "Runtime.exceptionThrown" => {
-                listen(LiveEvent::Failed(read_error(&params["exceptionDetails"])));
             }
             "Page.navigatedWithinDocument" if own_page.as_ref() == Some(&params["frameId"]) => {
                 if let Some(address) = params["url"].as_str() {

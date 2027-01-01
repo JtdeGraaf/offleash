@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _, assets, div, px};
 use offleash_core::comments::Side;
-use offleash_core::page_requests::SeenPage;
+use offleash_core::page_requests::{SeenPage, ToldText};
 use offleash_core::settings::WebApp;
 use offleash_core::spot::Spot;
 use offleash_core::web_apps::acting::Action;
 use offleash_core::web_apps::deployed::DeployedCommit;
 use offleash_core::web_apps::elements::{Gesture, Target};
 use offleash_core::web_apps::live::Input;
+use offleash_core::web_apps::looking::{Looked, Looking};
 
 use crate::side_by_side::{RING_OPACITY, show_ring};
 use crate::web_pages::live_page::{Did, News, ShownPage};
@@ -153,22 +154,46 @@ impl ShownPage {
     }
 
     /// Null while the page waits for an answer of the user, because nothing can be read then.
-    pub(in crate::web_pages) fn read_text(&self) -> Option<impl Future<Output = String> + use<>> {
+    pub(in crate::web_pages) fn look(
+        &self,
+        looking: Looking,
+    ) -> Option<impl Future<Output = Option<Looked>> + use<>> {
         let can_read = self.question.is_none() && !self.has_ended;
-        can_read.then(|| self.page.run(move |page| page.read_text()))
+        can_read.then(|| self.page.run(move |page| page.look(&looking)))
     }
 
-    /// `deployed` is as in `SeenPage`.
+    /// `deployed` is as in `SeenPage`, and `looked` is null when nothing could be read. With `only_changes`, the agent gets
+    /// what is new since the last time.
     pub(in crate::web_pages) fn describe_for_agent(
-        &self,
+        &mut self,
         app: &WebApp,
         side: Side,
         deployed: Option<DeployedCommit>,
-        text: String,
+        looking: Looking,
+        looked: Option<Looked>,
+        only_changes: bool,
     ) -> SeenPage {
+        let address = app.page_at(side, &self.address).to_owned();
+        let (read, not_ready) = match looked {
+            Some(Looked { read, not_ready }) => (Some(read), not_ready),
+            None => (None, None),
+        };
+        let text = read.map(|read| {
+            let told = ToldText {
+                address: address.clone(),
+                within: looking.within,
+                lists_elements: looking.lists_elements,
+                read,
+            };
+            let last = self.told_agent.take().filter(|_| only_changes);
+            let text = told.since(last.as_ref());
+            self.told_agent = Some(told);
+            text
+        });
         SeenPage {
-            address: app.page_at(side, &self.address).to_owned(),
+            address,
             text,
+            not_ready,
             error: self.error.as_ref().map(ToString::to_string),
             question: self.question.as_ref().map(|one| one.text.clone()),
             deployed,
