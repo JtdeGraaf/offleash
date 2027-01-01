@@ -91,8 +91,11 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 
 I vibe coded this app in my own time, to make it easier to review code at my day job.
 
-Or maybe it is vibe coding light. Agents write the code, but I decide on the architecture, and on what it
-becomes. Without agents I would never have found the time to build it.
+Or maybe it is vibe coding light. Agents wrote the code, but I decided on the architecture, and on what it became. Without
+agents I would never have found the time to build it.
+
+To be honest: I have not read all of the code thoroughly. If it looked semi-okay at first glance, it was good enough for me
+here. I feel safe doing that in this project, because it doesn't handle payments or anything like that.
 
 ## Fork it, change it, make it yours
 
