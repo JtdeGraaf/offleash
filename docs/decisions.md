@@ -3,6 +3,12 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-29 · One button makes a release
+
+Jan starts the Release pipeline and chooses patch, minor or major. The pipeline sets the version itself, and pushes it to
+`main` together with the tag, only after the tests and the packing. It is the only thing that pushes to `main` without a
+pull request. Pushing a tag by hand no longer makes a release. For major, Jan also types the new version.
+**Why:** changing the version, merging, waiting and then tagging took four steps, and 0.3.0 was lost to a mistake in them.
 ## 2027-01-01 · One look for everything, and nothing told twice
 
 - **Headings** are stronger than what is below them, with room above and no line. Lines only separate parts of the window.

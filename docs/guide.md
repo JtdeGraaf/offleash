@@ -417,10 +417,17 @@ to `~/.claude/settings.json`.
 
 ## Make a release
 
-1. Set `version` in `Cargo.toml`, commit and push.
-2. When CI is green, push a tag with the same number, such as `0.1.0`.
+On GitHub, open **Actions > Release > Run workflow** and choose which number goes up:
 
-Push only the tag, and never make the release on the website. Releases are immutable: one made by hand gets no downloads,
-and its version number can't be used again, even after you delete it.
+- `patch`: 0.4.0 becomes 0.4.1. For fixes.
+- `minor`: 0.4.0 becomes 0.5.0. For new things.
+- `major`: 0.4.0 becomes 1.0.0. Also type the new version, or it stops. So a wrong choice can't release it.
 
-GitHub then makes the release for Windows and Linux. `bash scripts/package.sh` packs the one for your own system.
+GitHub tests and packs the program for Windows and Linux. Only when that worked, it puts the new version on `main`, tags
+it and makes the release. When it fails earlier, nothing has changed and you can start it again. When only the last job
+fails, the version is already on `main`: choose **Re-run failed jobs**, not a new release.
+
+Don't change the version, push a tag or make a release by hand. Releases are immutable: one made on the website gets no
+downloads, and its version number can't be used again, even after you delete it.
+
+`bash scripts/package.sh` packs the program for your own system.

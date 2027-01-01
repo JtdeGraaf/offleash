@@ -14,6 +14,11 @@ on:
       - scripts/package.sh
       - scripts/platform.sh
   workflow_call:
+    inputs:
+      increase:
+        description: Which number of the version goes up before packing. Empty keeps the version.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -29,6 +34,13 @@ jobs:
         with:
           shared-key: pack
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Increase the version
+        if: inputs.increase
+        shell: bash
+        env:
+          INCREASE: ${{ inputs.increase }}
+        run: bash scripts/increase-version.sh "$INCREASE"
 
       - name: Build and pack
         shell: bash
@@ -65,6 +77,13 @@ jobs:
         with:
           shared-key: pack-almalinux-9
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Increase the version
+        if: inputs.increase
+        shell: bash
+        env:
+          INCREASE: ${{ inputs.increase }}
+        run: bash scripts/increase-version.sh "$INCREASE"
 
       - name: Build and pack
         run: bash scripts/package.sh
