@@ -3,6 +3,16 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2027-01-01 · Release notes are files that come with the pull request
+
+Each pull request that users notice adds a small file to `changelog/unreleased`, with lines that start with New, Better or
+Fixed. The release moves the files to a folder with its version and makes its text from them. The titles of all pull
+requests are folded below. Two small scripts do it, not a tool of others such as Changie or Towncrier. `main` is not locked
+during a release.
+**Why:** a list of titles says what changed in the code, not what users can do now. One file for each pull request gives no
+conflicts. A lock needs a token that can change the rules of the repository, and isn't needed: what is merged during a
+release is not in it, and its note stays in `unreleased`. That works because `README.md` always stays there.
+
 ## 2026-12-29 · One button makes a release
 
 Jan starts the Release pipeline and chooses patch, minor or major. The pipeline sets the version itself, and pushes it to

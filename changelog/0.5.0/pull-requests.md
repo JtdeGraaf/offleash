@@ -1,0 +1,1 @@
+New: **Pull requests:** see the open ones from GitHub and Bitbucket Cloud in the inbox, and read the description, checks and conversation next to the code. Your agent can mark which ones are ready for you.

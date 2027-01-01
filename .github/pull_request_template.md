@@ -22,4 +22,5 @@ Closes #
 - [ ] Under the PR size limit (400 changed lines, 20 files; docs and Cargo.lock don't count)
 - [ ] Rules are in the core with tests; the window only shows and forwards input
 - [ ] Nothing writes to, locks or keeps open files in a watched worktree
+- [ ] A release note in `changelog/unreleased`, or a line that starts with `No release note:` and says why
 - [ ] Format, lint and tests green

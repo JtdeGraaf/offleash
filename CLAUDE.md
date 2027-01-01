@@ -42,6 +42,8 @@ cargo fmt --all
 - At most 400 changed lines and 20 files per PR; docs and `Cargo.lock` don't count. Never add the `size-exception`
   label yourself; only Jan does.
 - Review your own full diff before opening the PR.
+- A `feat` or `fix` has a release note for users: a file in `changelog/unreleased`, as its
+  [README](changelog/unreleased/README.md) says.
 - Commits and PR titles are conventional: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`.
 
 ## Done means

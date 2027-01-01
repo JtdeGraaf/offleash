@@ -60,6 +60,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "::notice title=Release::The new version is $version."
 
+      # Before anything is made, because a note that can't be read would stop it at the end.
+      - name: Show the release notes
+        shell: bash
+        run: bash scripts/release-notes.sh unreleased | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Find out whether this commit was tested already
         id: tests
         env:
@@ -103,6 +108,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           bash scripts/increase-version.sh "$INCREASE"
+          bash scripts/move-release-notes.sh "$VERSION"
           git commit --all --message "chore: set the version to $VERSION"
           git tag "$VERSION"
 
@@ -121,6 +127,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.version.outputs.version }}
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -131,4 +141,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "$VERSION" dist/* --verify-tag --title "Offleash $VERSION" --generate-notes
+        run: |
+          bash scripts/release-notes.sh "$VERSION" > notes.md
+          changes=$(gh api "repos/$GH_REPO/releases/generate-notes" --raw-field tag_name="$VERSION" --jq .body)
+          printf '<details>\n<summary>All pull requests</summary>\n\n%s\n\n</details>\n' "$changes" >> notes.md
+          gh release create "$VERSION" dist/* --verify-tag --title "Offleash $VERSION" --notes-file notes.md
