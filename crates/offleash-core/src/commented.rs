@@ -25,6 +25,10 @@ impl CommentedChanges {
         )
     }
 
+    pub fn has(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+    }
+
     /// Remembers this file as it was in `earlier`, because the user did not see what is new in it.
     pub fn keep(&mut self, earlier: &Self, path: &str) {
         match earlier.0.get(path) {

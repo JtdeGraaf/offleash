@@ -12,7 +12,7 @@ The basics are in the [README](../README.md). This is the rest.
 | Ctrl+Z | Take back the last mark |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
-| Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |
+| Alt+C | Comment on this change or search result, or else on the first line you see. On the overview: on all changes |
 | F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search the changes |
 | Ctrl+Shift+F | Search all files, also the ones without changes |
@@ -21,16 +21,16 @@ The basics are in the [README](../README.md). This is the rest.
 | Click on a line number | Show the commits that changed the line |
 | Shift+click on another line number | Select lines to comment on |
 | Escape | Close what is open |
-| F8 | Next question, answer or review that waits for you |
+| F8 | Next question, answer, review or pull request that waits for you |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
-## The start page
+## The overview
 
 A review opens with what to read first:
 
-- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Let the
-  agent explain it" to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
+- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Choose "Explain with agent" behind
+  the three dots to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
   The names of files and code in it, and in the notes of the groups, are links.
 - **Needs your answer:** questions from your agent. Click one to go to its line.
 - **The code:** each group, with the types and methods that are new, changed or gone. Click one to go there.
@@ -108,6 +108,25 @@ All of it is in the settings file too:
   development keep working. Your own app can run at the same time.
 - Open "Pages" in a review, and say yes to running the code. You see each step for both versions, with its time and what the
   program says, and you can stop it.
+- **A version that runs somewhere already**, such as in a test environment, can be one side. Fill in its address under "Advanced", or
+  in the settings as below. Offleash opens it there and starts nothing for it. With both addresses nothing is copied, installed or
+  started, and the commands can stay empty.
+
+  ```json
+  "deployed": { "before": "https://test.shop.example", "beforeName": "Test", "now": "", "commitPage": "/version.json" }
+  ```
+
+  - Give it a name if you like, such as "Test", beside its address or as `beforeName` and `nowName`. You see that name above the pages
+    and in the pictures you copy. Without one it is called "Deployed version". Above the pages you also see its address.
+  - It can have work of others, or miss work that is merged. When
+    `commitPage` is a page that answers with the commit it runs, you see how far that is from where your branch started, or from your
+    last commit. It can be JSON, text or a page, as long as the commit is in what the server sends. Otherwise its version is not known.
+  - "Run the exact version instead" starts that side from the code, for this review, when the setup has the commands.
+  - "Sign in…" beside its address opens a window of the browser at that address. You stay signed in there, for each address apart.
+  - What you click and type there is real, so "Same in both" is off at first. An agent can look at it, and asks you before
+    it clicks or types there. Your yes counts for this review.
+  - It works best when both versions use the same backend, because otherwise you see other data too. Don't fill in the address
+    that customers use.
 - The whole page is compared, up to 12000 pixels down (`rendering.web.comparedHeight`). When the first change is further down,
   the pictures start there. What changed in a small box that scrolls is not seen.
 - A page that looks the same as before is one line. When the app went to another page, such as to sign in, or the page has an error,
@@ -140,7 +159,8 @@ All of it is in the settings file too:
   you, and Offleash never sees your password. Don't sign in on a page inside Offleash: what you type there goes through
   Offleash, and the browser forgets it afterwards. An app that forgets you when the browser closes can't be shown signed in.
 - Ask your agent to show a page, and it opens there, before and now. It can also click, type and scroll in both, take a picture
-  of them, and close them. You see what it does. Before the first time you still have to say yes yourself. Its pictures are in
+  of them, and close them. It reads what is filled in on a page, but of a password or a card number only that something is filled in.
+  You see what it does. Before the first time you still have to say yes yourself. Its pictures are in
   `agent-pictures`, in the data folder, for a day.
 - Files that git ignores, such as `.env`, are not copied. Put what the app needs in `environment`.
 - Both versions use the same backend. When the API changed, the old page can show an error.
@@ -151,39 +171,104 @@ Click any picture above a file to see it large. Escape closes it.
 
 A Godot scene shows which nodes are new, changed, moved or gone, with the old and new values. Click a node to go to its line.
 
+## The list of files
+
+The button beside the search field changes how the files look, in "Review" and in "Files":
+
+- **Files in folders** puts them under their folders. Click a folder to close it.
+- **Colour by** gives the whole row of a file a colour for the kind of change, the type of file, or the repository. A kind of change also
+  has a letter: A for new, M for changed, D for deleted and R for renamed.
+
+Offleash remembers it, as `fileList` in `settings.json`.
+
+## Work in more than one repository
+
+When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "Open together" beside
+that ticket. It opens all of it in one tab. An agent that worked in more than one can open them together too.
+
+- The list on the left has the files of every repository. Groups with the same title become one group, and the names of the
+  repositories are under it.
+- You see the code of one repository at a time. The next group brings you to the other one by itself.
+- Each repository keeps its own comments, marks and agent. An agent only gets the comments on the repository it opened.
+- Alt+Left brings you back to the repository you came from. Ctrl+Z takes back your last mark, also in the other one.
+- "Send comments" sends those of all repositories, each to its own agent. Search looks in the repository on screen.
+- To split them, right-click the tab and choose "Show each repository in its own tab".
+
 ## Comments
 
 - **On a line:** click the plus next to it.
-- **On a whole file:** click "Comment" above the file.
+- **On a whole file:** click the three dots above the file, and then "Comment on this file".
 - **On a page of a web app:** open the page, and click "Comment" above it.
-- **On all changes:** click "Comment on all changes" on the start page.
+- **On all changes:** click the three dots at the top of the overview, and then "Comment on all changes".
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
-When the agent changed something after your comments, "Since your comments" appears at the top. It shows only what is new.
+When the agent changed something after your comments, "Changes since comments" appears at the top. It shows only what is new.
 When you send a new comment, only the files that you marked as reviewed leave it.
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
+
+### Ask for something only once
+
+Click the three dots on a comment, and then "Save as note". Your agent writes a note: what you want from now on, and a pattern that finds code that goes
+against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what it finds in
+the repository, and decide:
+
+- **Remember** saves it. It counts for this repository, unless you tick "Also in my other repositories".
+- **Improve** sends your agent what has to be better, and it proposes another one.
+- **Don't remember** drops it. An agent can't propose it again for that comment.
+- **Change it myself** opens it in a form. The pattern is a regular expression that looks at one line at a time.
+
+Nothing is remembered until you say so. The overview shows every proposal that waits for you. When your agent can't write a note,
+you see why, and can ask again.
+
+This also works on someone else's pull request. Your agent gets the question at once, with the text of that one comment. It is never
+posted, and your comments still wait until you finish the review.
+
+From then on an agent can look for your notes in its changes, and it is asked to when it opens a review without having done that.
+In the review a note only shows at a new or changed line:
+
+- **See that change** shows what came of your comment the last time. Only in the repository where that was.
+- **Send as comment** asks your agent to change it here too.
+- **Ignore here** hides the note for this code. After three times Offleash asks whether the pattern is right. That number is
+  `notes.fineBeforeAsking` in `settings.json`.
+
+When your agent says that a note doesn't fit, you see one line with its reason. The overview tells how the check went, and
+whether the code changed after it. A note never stops you or your agent.
+
+"Notes" behind the gear lists all of them, to change or delete. There you can also:
+
+- choose which ones you see: all notes, those for all repositories, or those of one repository
+- **Add note** without a comment. Your agent proposes how to find it after it opens a review, unless you fill in the pattern yourself. You see what it
+  finds, and choose "Use it" or "Don't use it"
+- **Export** the notes you see to a file. It has the names of your repositories, but not where they are on your PC
+- **Import** a file, from the menu beside "Add note". You see every new note before it is saved, and what you have already is left out. With all notes on screen each
+  one goes to your repository with the same name. Choose one repository, or all, to import everything into that
 
 ## What comes next
 
 The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
 F8 first goes through every question and answer in the review you have open. Then it goes to the other reviews with a
-question, an answer or comments you did not send, and then to each review that is ready. After the last one it starts again.
+question, an answer or comments you did not send, and then to each review that is ready. When none is left, it opens the first pull
+request that needs your review and has code you did not open yet. After that it starts again.
 
 When an agent stopped before it saw your comments, the inbox says so. Tell the agent to go on.
 
 ## Settings
 
-Click the gear at the top right to turn these on or off:
+Click the gear at the top right, or press Ctrl+Comma. The settings open in a tab of their own, with the parts on the left and a
+search above them. What you change counts at once, without saving.
 
-- **Let agents explain their changes.** An agent that opens a review with five files or more groups them, gives the groups
-  names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
-- **Look for new versions.** Off means Offleash never asks GitHub for one.
-- **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
-  agent stopped is only told after a minute of work or more.
+- **Editor:** the command that F4 starts, such as `rider --line {line} {path}`.
+- **Main branches** and **Days in the inbox.**
+- **Explain changes.** An agent that opens a review with five files or more groups them, gives the groups
+  names and writes a summary. This costs the agent some extra work. You choose how many files there have to be.
+- **Look for new versions.** Off means Offleash never asks for one.
+- **Notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
+  agent stopped is only told after a minute of work, unless you choose another time.
 
-"All settings" opens `settings.json`, for everything else.
+Your notes, web apps and trusted repositories are there too, and so are all keys.
+"Open settings.json" is for everything else.
 
 ## MCP and hooks
 
@@ -191,17 +276,21 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 
 | Tool | What it does |
 | --- | --- |
-| `open_review` | Opens a worktree or pull request |
+| `open_review` | Opens a worktree or pull request, or work in several repositories together |
 | `list_worktrees` | Finds a worktree by ticket, branch or repository |
 | `get_comments` | Reads your comments |
 | `resolve_comment` | Answers a comment |
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
+| `list_pull_requests`, `mark_pull_requests` | Lists your open pull requests, and says which are ready for you |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
+| `propose_pattern` | Proposes what to look for, for a note you wrote without a pattern |
+| `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
+| `propose_note` | Proposes a note to remember a comment, for you to accept, decline or improve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
 | `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
-| `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |
-| `take_picture_of_pages` | Saves a picture of both versions next to each other |
+| `look_at_pages`, `use_pages` | Reads what is on those pages and lists what can be clicked, and clicks, types and scrolls there |
+| `take_picture_of_pages` | Shows the agent a picture of both versions next to each other, of one version or of one part of the page, and saves it |
 
 A hook is a command that Claude Code runs at a fixed moment:
 
@@ -241,21 +330,46 @@ it there first. That link is not documented by Claude. If it changes, change `se
 
 ## Pull requests
 
-Give your agent the link. It gets the code in its own worktree and opens it. Your branches stay as they are.
+"Pull requests" at the top of the inbox lists the open ones of your repositories, with those that need your review first. Click one to
+review it. Offleash gets the code in a worktree of its own, next to your repository. Your branches stay as they are. Your
+own pull request opens where its branch is checked out.
+
+Offleash asks a program that you are logged in to, and never sees your password:
+
+| Host | Program | Log in once with |
+| --- | --- | --- |
+| GitHub | [GitHub CLI](https://cli.github.com) | `gh auth login` |
+| Bitbucket Cloud | [Teamwork Graph CLI](https://developer.atlassian.com/cloud/twg-cli/) | `twg login`, then `twg setup bitbucket` |
+
+Do you have a server of your own? Say in `settings.json` which host it is:
+
+```json
+"pullRequestHosts": { "git.example.com": "github" }
+```
+
+"Pull request", above the overview, has everything that is on the pull request itself: the description, the checks, who approved
+it, and the conversation with the code it is about. Click a file name there to go to that code. In the code, the speech
+bubble above a file leads back to what was said about it. Everywhere else, comments are your own. The page also says when there are
+newer commits, and "Update" brings the code up to date.
+
+Do you have your own rules for when a pull request is ready for you? Give them to your agent, such as:
+
+> Check my pull requests in Offleash. One is ready for me when the build is green, someone else approved it and its ticket is
+> "In review". Mark the others as not ready, and say why.
+
+The ready ones then come first, with the reason below them. The number at the top counts only those. A mark no longer counts
+when there are newer commits. Ask your agent again, or let it look every so often. Nothing changes on the pull request itself.
+
+You can also give your agent the link of a pull request. It then sets it up for you, also on another host.
 
 For someone else's pull request:
 
-- Your agent gets your comments only after you click "Finish review".
+- Your agent gets your comments only after you click "Send comments". When no agent is connected to the review, what to ask
+  is copied, so you can paste it to yours.
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
-  "post it anyway" and finish the review again.
+  "post it anyway" and send it to your agent again.
 - It is told not to change the code, and never to approve or ask for changes.
-- Is it your own work after all? Click the cross next to "Someone else's pull request".
-
-Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They are only
-as new as the last time your agent got them.
-
-With the [GitHub CLI](https://cli.github.com) you also see the status of pull requests, such as failed checks. Log in once
-with `gh auth login`. Offleash never sees your password.
+- Is it your own work after all? Click the three dots on its page, and then "This is my own work".
 
 ## Branches
 

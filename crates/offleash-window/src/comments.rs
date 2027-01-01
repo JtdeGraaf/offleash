@@ -3,42 +3,46 @@ mod line;
 mod places;
 mod saved_in;
 
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffState};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter,
-    Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
+    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity,
+    EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
+    rems,
 };
 use offleash_core::comments::{
-    About, AnswerOrder, Comment, CommentCounts, CommentError, PagePlace, Side, find_next_answer,
+    About, AnswerOrder, Comment, CommentCounts, CommentError, CommentPlace, PagePlace, Side,
+    find_next_answer,
 };
 use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
 use crate::background::BackgroundStore;
-pub use crate::comments::discussions::{
-    DiscussionMark, ShownDiscussion, show_author, show_messages,
-};
-use crate::comments::discussions::{find_marks, show_discussion};
+pub use crate::comments::discussions::{ShownDiscussion, show_message};
 use crate::comments::line::CommentedLine;
 pub use crate::comments::line::{ShownAbout, follow_line};
 use crate::comments::places::{AnswerPlace, find_places, show_places};
 use crate::comments::saved_in::ReadComments;
 pub use crate::comments::saved_in::{SavedIn, ShownCode};
 use crate::error_text::ErrorText as _;
+use crate::menus::{menu_item, show_more};
 use crate::time::text_for_age;
 
 const DRAFT_ID: &str = "draft";
 const SAVED_ID: &str = "comment";
-const DISCUSSION_ID: &str = "discussion";
 
 /// The text field grows with its text up to here, and scrolls after that.
 const MOST_LINES_IN_FIELD: usize = 8;
+/// Longer lines are hard to read.
+const WIDEST_CARD_REMS: f32 = 52.;
 
 /// The comments on the worktree of a review.
 pub struct Comments {
@@ -47,21 +51,53 @@ pub struct Comments {
     saved: Vec<SavedComment>,
     /// Every comment ever written here.
     history: Vec<Comment>,
+    /// The number of the read it comes from.
+    last_read: usize,
     /// What others said on the pull request before.
     discussions: Vec<ShownDiscussion>,
     /// The page of someone else's pull request. Null for the user's own work.
     pull_request: Option<SharedString>,
+    /// Of the worktree, for who has to find it.
+    folder: String,
     /// What the session that gets the comments does. Null when that is not known.
     session: Option<SessionStatus>,
-    /// The next try makes it the user's own work.
-    has_tried_to_end_pull_request: bool,
+    /// The question is on screen whether it is the user's own work after all.
+    asks_to_end_pull_request: bool,
     /// Closed on this screen, so it can still be undone.
     closed: Vec<i64>,
     draft: Option<Draft>,
     /// The changes as they are now, to find the lines in.
     files: Vec<DiffFile>,
     problem: Option<SharedString>,
+    /// Null when nobody can remember them.
+    remember: Option<Remember>,
+    /// By the number of the comment.
+    remembering: BTreeMap<i64, Remembering>,
+    /// Those that are not saved yet.
+    sending: Vec<Request>,
     _refreshing: Task<()>,
+}
+
+/// Gets the number of a comment that the user wants to say only once.
+type Remember = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+
+/// How far a comment is on its way to a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remembering {
+    /// The user has something open for it already.
+    Busy,
+    Done,
+}
+
+enum WayToRemember {
+    Offered(Remember),
+    Done,
+}
+
+/// What the user asked an agent with a button.
+struct Request {
+    text: String,
+    asks_about: Option<i64>,
 }
 
 struct SavedComment {
@@ -143,19 +179,40 @@ impl Comments {
             }
         });
         Self {
+            folder: saved_in.root.display().to_string(),
             code: saved_in.code.clone(),
             store: BackgroundStore::new(saved_in, cx),
             saved: Vec::new(),
             history: Vec::new(),
+            last_read: 0,
             discussions: Vec::new(),
             pull_request: None,
             session: None,
-            has_tried_to_end_pull_request: false,
+            asks_to_end_pull_request: false,
             closed: Vec::new(),
             draft: None,
             files,
             problem: None,
+            remember: None,
+            remembering: BTreeMap::new(),
+            sending: Vec::new(),
             _refreshing: refreshing,
+        }
+    }
+
+    /// Puts a button for it on every comment about code.
+    pub fn offer_to_remember(&mut self, remember: impl Fn(i64, &mut Window, &mut App) + 'static) {
+        self.remember = Some(Rc::new(remember));
+    }
+
+    pub fn show_remembering(
+        &mut self,
+        remembering: BTreeMap<i64, Remembering>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.remembering != remembering {
+            self.remembering = remembering;
+            cx.notify();
         }
     }
 
@@ -217,26 +274,6 @@ impl Comments {
         &self.discussions
     }
 
-    /// The places of discussions on this page, for a small mark beside the line.
-    pub fn mark_discussions(
-        &self,
-        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
-    ) -> Vec<DiscussionMark> {
-        find_marks(&self.discussions, place_on_page)
-    }
-
-    /// Opens the discussions of one line, or closes them when all are open.
-    pub fn toggle_discussions(&mut self, links: &[String], cx: &mut Context<Self>) {
-        let is_chosen =
-            |one: &ShownDiscussion| links.iter().any(|link| link == one.discussion.link());
-        let mut chosen = self.discussions.iter().filter(|one| is_chosen(one));
-        let is_open = !chosen.all(|one| one.is_open);
-        for one in self.discussions.iter_mut().filter(|one| is_chosen(one)) {
-            one.is_open = is_open;
-        }
-        cx.notify();
-    }
-
     pub fn session(&self) -> Option<SessionStatus> {
         self.session
     }
@@ -292,13 +329,17 @@ impl Comments {
                 return;
             }
         };
+        if read.number < self.last_read {
+            return;
+        }
+        self.last_read = read.number;
         self.history = read.history;
         self.pull_request = read.pull_request.map(SharedString::from);
         let discussions = read.discussions.into_iter();
         self.discussions = discussions
             .map(|one| ShownDiscussion::update(&self.discussions, one, &self.files))
             .collect();
-        self.has_tried_to_end_pull_request = false;
+        self.asks_to_end_pull_request = false;
         self.problem = None;
         let shown = std::mem::take(&mut self.saved);
         let open = self
@@ -384,13 +425,7 @@ impl Comments {
             .draft
             .iter()
             .filter_map(|draft| draft.about.annotation(DRAFT_ID.into(), &place_on_page));
-        let discussions = self.discussions.iter().enumerate();
-        let discussions = discussions
-            .filter(|(_, one)| one.is_open)
-            .filter_map(|(number, one)| {
-                one.annotation((DISCUSSION_ID, number).into(), &place_on_page)
-            });
-        discussions.chain(saved).chain(draft).collect()
+        saved.chain(draft).collect()
     }
 
     /// The text field takes the place of what is being edited.
@@ -408,6 +443,8 @@ impl Comments {
     /// What has no place between the code.
     fn show_on_everything(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let saved = self.saved_to_show();
+        // One about a comment is shown with that.
+        let saved = saved.filter(|(_, saved)| saved.comment.asks_about.is_none());
         let saved = saved.map(|(id, saved)| (id, &saved.about));
         let draft = self.draft_about().map(|about| (DRAFT_ID.into(), about));
         saved
@@ -615,17 +652,32 @@ impl Comments {
         self.pull_request.as_ref()
     }
 
-    pub fn has_tried_to_end_pull_request(&self) -> bool {
-        self.has_tried_to_end_pull_request
+    /// What the user can say to an agent that doesn't know about the comments yet.
+    pub fn request_for_agent(&self) -> String {
+        let request = match &self.pull_request {
+            Some(link) => t!("review.request_to_check", link = link, folder = self.folder),
+            None => t!("comment.request"),
+        };
+        request.to_string()
     }
 
-    /// From then on an agent changes the code for a comment, so the first try only warns.
+    pub fn asks_to_end_pull_request(&self) -> bool {
+        self.asks_to_end_pull_request
+    }
+
+    /// The answer is no.
+    pub fn keep_pull_request_review(&mut self, cx: &mut Context<Self>) {
+        self.asks_to_end_pull_request = false;
+        cx.notify();
+    }
+
+    /// Shows the question first, because from then on an agent changes the code for a comment.
+    pub fn ask_to_end_pull_request_review(&mut self, cx: &mut Context<Self>) {
+        self.asks_to_end_pull_request = true;
+        cx.notify();
+    }
+
     pub fn end_pull_request_review(&mut self, cx: &mut Context<Self>) {
-        if !self.has_tried_to_end_pull_request {
-            self.has_tried_to_end_pull_request = true;
-            cx.notify();
-            return;
-        }
         self.change_saved(
             |saved_in| saved_in.store.end_pull_request_review(&saved_in.worktree),
             |_, _, _| {},
@@ -634,18 +686,73 @@ impl Comments {
     }
 
     /// Asks an agent for something that changes no code, for the user and without the text field.
-    pub fn send(&self, text: String, cx: &mut Context<Self>) {
+    /// `asks_about` is null when it is not about a comment.
+    pub fn send(&mut self, text: String, asks_about: Option<i64>, cx: &mut Context<Self>) {
+        self.sending.push(Request {
+            text: text.clone(),
+            asks_about,
+        });
+        cx.notify();
         self.change_saved(
-            move |saved_in| saved_in.add(&About::Everything, &text, false),
-            |_, _, _| {},
+            move |saved_in| saved_in.add_request(&text, asks_about),
+            // They are saved in the same order.
+            |comments, _, _| {
+                comments.sending.remove(0);
+            },
             cx,
         );
     }
 
-    /// Closes what the user asked with a button, once it is done. Its text is for the agent.
+    /// For a line that the user did not click on. `finish` gets the number of the comment, or null when it was not
+    /// saved.
+    pub fn send_on_line(
+        &self,
+        place: CommentPlace,
+        text: String,
+        finish: impl FnOnce(Option<i64>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let starts_work = self.pull_request.is_none() && !self.has_agent_work();
+        self.change_saved(
+            move |saved_in| saved_in.add(&About::Lines(place), &text, false),
+            move |_, saved, cx| {
+                tell_sent(saved.is_some() && starts_work, cx);
+                finish(saved, cx);
+            },
+            cx,
+        );
+    }
+
+    /// What agents were asked about comments, by the number of that comment. The last one when there are more.
+    pub fn requests(&self) -> BTreeMap<i64, Comment> {
+        let here = self.history.iter().filter(|one| self.code.has(one));
+        let open = here.filter(|one| !one.is_closed);
+        open.filter_map(|one| Some((one.asks_about?, one.clone())))
+            .collect()
+    }
+
+    /// The comments about which something is asked that is not saved yet.
+    pub fn sending_about(&self) -> impl Iterator<Item = i64> {
+        self.sending.iter().filter_map(|request| request.asks_about)
+    }
+
+    /// Closes everything that was asked about a comment, whether an agent did it or not.
+    pub fn take_back(&self, asked_about: i64, cx: &mut Context<Self>) {
+        let here = self.history.iter().filter(|one| self.code.has(one));
+        let open = here.filter(|one| one.asks_about == Some(asked_about) && !one.is_closed);
+        for id in open.map(|one| one.id) {
+            let close = move |saved_in: &mut SavedIn| saved_in.store.close(id);
+            self.change_saved(close, |_, _, _| {}, cx);
+        }
+    }
+
+    /// Closes what the user asked with a button, once it is done. Its text is for the agent, and can have more after it.
     pub fn close_done(&self, request: &str, cx: &mut Context<Self>) {
         let done = |one: &&Comment| {
-            one.text == request && !one.is_closed && one.handled_at.is_some() && !one.needs_user
+            one.text.starts_with(request)
+                && !one.is_closed
+                && one.handled_at.is_some()
+                && !one.needs_user
         };
         let mut here = self.history.iter().filter(|one| self.code.has(one));
         if let Some(id) = here.find(done).map(|one| one.id) {
@@ -654,10 +761,12 @@ impl Comments {
         }
     }
 
-    /// Whether an agent still has to do this.
+    /// Whether an agent still has to do something that starts with this.
     pub fn is_waiting_for(&self, text: &str) -> bool {
         let mut here = self.history.iter().filter(|one| self.code.has(one));
-        here.any(|one| one.text == text && !one.is_closed && one.handled_at.is_none())
+        self.sending.iter().any(|one| one.text.starts_with(text))
+            || here
+                .any(|one| one.text.starts_with(text) && !one.is_closed && one.handled_at.is_none())
     }
 
     pub fn send_held(&self, cx: &mut Context<Self>) {
@@ -666,7 +775,7 @@ impl Comments {
         let starts_work = has_new && !self.has_agent_work();
         self.change_saved(
             |saved_in| saved_in.store.send_held(&saved_in.worktree),
-            move |_, is_saved, cx| tell_sent(is_saved && starts_work, cx),
+            move |_, saved, cx| tell_sent(saved.is_some() && starts_work, cx),
             cx,
         );
     }
@@ -678,27 +787,28 @@ impl Comments {
         CommentCounts::of(here).waiting > 0
     }
 
-    /// Shows what was saved, or why it wasn't. `finish` hears first whether it was.
-    fn change_saved(
+    /// Shows what was saved, or why it wasn't. `finish` goes first, and gets null when it wasn't.
+    fn change_saved<Saved: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut SavedIn) -> Result<(), CommentError> + Send + 'static,
-        finish: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        change: impl FnOnce(&mut SavedIn) -> Result<Saved, CommentError> + Send + 'static,
+        finish: impl FnOnce(&mut Self, Option<Saved>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let changing = self
             .store
-            .run(move |saved_in| change(saved_in).map(|()| saved_in.read()));
+            .run(move |saved_in| change(saved_in).map(|saved| (saved, saved_in.read())));
         cx.spawn(async move |comments, cx| {
             let changed = changing.await;
-            let _ = comments.update(cx, |comments, cx| {
-                finish(comments, changed.is_ok(), cx);
-                match changed {
-                    Ok(history) => comments.show_history(history, cx),
-                    Err(error) => {
-                        let text = t!("comment.not_saved", reason = error.text()).to_string();
-                        comments.problem = Some(text.into());
-                        cx.notify();
-                    }
+            let _ = comments.update(cx, |comments, cx| match changed {
+                Ok((saved, history)) => {
+                    finish(comments, Some(saved), cx);
+                    comments.show_history(history, cx);
+                }
+                Err(error) => {
+                    finish(comments, None, cx);
+                    let text = t!("comment.not_saved", reason = error.text()).to_string();
+                    comments.problem = Some(text.into());
+                    cx.notify();
                 }
             });
         })
@@ -723,17 +833,17 @@ impl Comments {
         let starts_work = is_sent && !self.has_agent_work();
         self.change_saved(
             move |saved_in| match purpose {
-                Purpose::New => saved_in.add(&about, &text, is_held),
+                Purpose::New => saved_in.add(&about, &text, is_held).map(|_| ()),
                 Purpose::ReplyTo(id) => saved_in.store.reply(id, &text, is_held),
                 // It stays held or sent, as it was.
                 Purpose::Edit { id, .. } => saved_in.store.edit(id, &text),
             },
-            move |comments, is_saved, cx| {
+            move |comments, saved, cx| {
                 match &mut comments.draft {
-                    Some(draft) if !is_saved => draft.is_saving = false,
+                    Some(draft) if saved.is_none() => draft.is_saving = false,
                     _ => comments.draft = None,
                 }
-                tell_sent(is_saved && starts_work, cx);
+                tell_sent(saved.is_some() && starts_work, cx);
             },
             cx,
         );
@@ -746,8 +856,8 @@ impl Comments {
                 CommentChange::Close => saved_in.store.close(id),
                 CommentChange::UndoClose => saved_in.store.undo_close(id),
             },
-            move |comments, is_saved, _| match change {
-                _ if !is_saved => {}
+            move |comments, saved, _| match change {
+                _ if saved.is_none() => {}
                 CommentChange::Close => comments.closed.push(id),
                 CommentChange::UndoClose => comments.closed.retain(|closed| *closed != id),
             },
@@ -794,44 +904,56 @@ impl Comments {
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
         let card = div()
             .mx_4()
-            .my_2()
-            .p_3()
+            .my_1()
+            .p_2p5()
+            .max_w(rems(WIDEST_CARD_REMS))
             .rounded(cx.theme().radius_lg)
             .font_family(cx.theme().font_family.clone())
-            .text_size(cx.theme().font_size);
+            .text_sm();
         let content = match (id, &self.draft) {
-            (ElementId::NamedInteger(name, number), _) if *name == DISCUSSION_ID => {
-                let content = self.show_open_discussion(*number as usize, cx);
-                // Not filled, so it looks different from the user's own comments.
-                return card
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(content)
-                    .into_any_element();
-            }
             (ElementId::NamedInteger(_, number), _) => {
                 let saved = &self.saved[*number as usize];
                 let comment = &saved.comment;
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    show_saved(saved, self.session, cx)
+                    let request = self.request_for_agent();
+                    show_saved(
+                        saved,
+                        self.session,
+                        &request,
+                        self.way_to_remember(comment),
+                        cx,
+                    )
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
             (_, None) => return div().into_any_element(),
         };
-        card.bg(cx.theme().muted).child(content).into_any_element()
+        card.bg(cx.theme().muted)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(content)
+            .into_any_element()
     }
 
-    fn show_open_discussion(&self, number: usize, cx: &Context<Self>) -> Div {
-        let shown = &self.discussions[number];
-        let links = [shown.discussion.link().to_owned()];
-        let comments = cx.entity();
-        let close = move |cx: &mut App| {
-            comments.update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
-        };
-        show_discussion(shown, number, close, cx)
+    /// Null when it is not about code, or when the user is remembering it.
+    fn way_to_remember(&self, comment: &Comment) -> Option<WayToRemember> {
+        let remember = self.remember.as_ref()?;
+        comment.about.path()?;
+        match self.remembering.get(&comment.id) {
+            Some(Remembering::Busy) => None,
+            Some(Remembering::Done) => Some(WayToRemember::Done),
+            None => Some(WayToRemember::Offered(remember.clone())),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn offers_to_remember(&self, id: i64) -> bool {
+        let comment = self.find(id);
+        let way = comment.and_then(|comment| self.way_to_remember(comment));
+        matches!(way, Some(WayToRemember::Offered(_)))
     }
 
     fn show_draft(&self, draft: &Draft, cx: &Context<Self>) -> AnyElement {
@@ -927,7 +1049,13 @@ pub fn text_for_page(place: &PagePlace) -> String {
 }
 
 /// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.
-pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx: &App) -> Div {
+/// `request` is for an agent that doesn't know about it.
+pub fn show_comment_status(
+    comment: &Comment,
+    session: Option<SessionStatus>,
+    request: &str,
+    cx: &App,
+) -> Div {
     let (text, needs_user) = text_for_status(comment, session);
     let color = if needs_user {
         cx.theme().warning
@@ -935,7 +1063,7 @@ pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx
         cx.theme().muted_foreground
     };
     let copy = waits_for_a_word(comment, session).then(|| {
-        let request = t!("comment.request").to_string();
+        let request = request.to_owned();
         Button::new(("copy-request", comment.id as usize))
             .link()
             .xsmall()
@@ -988,7 +1116,7 @@ pub fn show_conversation(
     cx: &App,
 ) -> Vec<AnyElement> {
     let earlier = comment.earlier.iter();
-    let quiet = cx.theme().success;
+    let quiet = cx.theme().border;
     let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer), quiet));
     let last_color = if comment.needs_user {
         cx.theme().warning
@@ -1028,12 +1156,17 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
             .on_click(cx.listener(move |comments, _, _, cx| {
                 comments.change(id, CommentChange::UndoClose, cx)
             }));
+    let closed = if comment.is_held {
+        t!("comment.deleted")
+    } else {
+        t!("comment.closed")
+    };
     div()
         .flex()
         .items_center()
         .gap_2()
         .text_color(cx.theme().muted_foreground)
-        .child(div().flex_1().child(t!("comment.closed").to_string()))
+        .child(div().flex_1().child(closed.to_string()))
         .child(undo)
         .into_any_element()
 }
@@ -1041,18 +1174,24 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
 fn show_saved(
     saved: &SavedComment,
     session: Option<SessionStatus>,
+    request: &str,
+    remember: Option<WayToRemember>,
     cx: &Context<Comments>,
 ) -> AnyElement {
     let comment = &saved.comment;
     let id = comment.id;
     let number = id as usize;
-    let close = Button::new(("close-comment", number))
-        .ghost()
-        .small()
-        .label(t!("comment.close").to_string())
-        .on_click(cx.listener(move |comments, _, _, cx| {
-            comments.change(id, CommentChange::Close, cx);
-        }));
+    let can_edit = comment.can_be_edited();
+    // Whoever can still change it wants that more often.
+    let close = (!can_edit).then(|| {
+        Button::new(("close-comment", number))
+            .ghost()
+            .small()
+            .label(close_text(comment))
+            .on_click(cx.listener(move |comments, _, _, cx| {
+                comments.change(id, CommentChange::Close, cx);
+            }))
+    });
     let reply = comment.answer.as_ref().map(|_| {
         Button::new(("reply-to-comment", number))
             .ghost()
@@ -1062,7 +1201,7 @@ fn show_saved(
                 comments.reply(id, window, cx);
             }))
     });
-    let edit = comment.can_be_edited().then(|| {
+    let edit = can_edit.then(|| {
         Button::new(("edit-comment", number))
             .ghost()
             .small()
@@ -1071,14 +1210,9 @@ fn show_saved(
                 comments.edit(id, window, cx);
             }))
     });
-    let link = comment.answer.as_deref().and_then(find_link);
-    let open = link.map(|link| {
-        let link = link.to_owned();
-        Button::new(("open-link", number))
-            .ghost()
-            .small()
-            .label(t!("comment.open_link").to_string())
-            .on_click(move |_, _, cx| cx.open_url(&link))
+    let remembered = matches!(&remember, Some(WayToRemember::Done)).then(|| {
+        let quiet = div().text_color(cx.theme().muted_foreground);
+        quiet.child(t!("comment.remembered").to_string())
     });
     let place = comment.about.lines();
     let place = place.filter(|place| place.lines_above > 0);
@@ -1107,13 +1241,77 @@ fn show_saved(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(show_comment_status(comment, session, cx))
-                .children(open)
+                .child(show_comment_status(comment, session, request, cx))
+                .children(remembered)
                 .children(edit)
                 .children(reply)
-                .child(close),
+                .children(close)
+                .children(show_rest(id, Rest::of(comment, remember), cx)),
         )
         .into_any_element()
+}
+
+/// What is in the menu of a comment.
+struct Rest {
+    remember: Option<Remember>,
+    link: Option<String>,
+    /// Null when it has a button.
+    close: Option<String>,
+}
+
+impl Rest {
+    fn of(comment: &Comment, remember: Option<WayToRemember>) -> Self {
+        let link = comment.answer.as_deref().and_then(find_link);
+        Self {
+            remember: match remember {
+                Some(WayToRemember::Offered(remember)) => Some(remember),
+                Some(WayToRemember::Done) | None => None,
+            },
+            link: link.map(str::to_owned),
+            close: comment.can_be_edited().then(|| close_text(comment)),
+        }
+    }
+}
+
+/// One that was never sent asks nothing of anyone.
+pub fn close_text(comment: &Comment) -> String {
+    let text = if comment.is_held {
+        t!("comment.delete")
+    } else {
+        t!("comment.close")
+    };
+    text.to_string()
+}
+
+/// Null when there is nothing in it.
+fn show_rest(id: i64, rest: Rest, cx: &Context<Comments>) -> Option<AnyElement> {
+    let Rest {
+        remember,
+        link,
+        close,
+    } = rest;
+    if remember.is_none() && link.is_none() && close.is_none() {
+        return None;
+    }
+    let comments = cx.entity();
+    let more = show_more(("more for comment", id as usize));
+    let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let remember = remember.clone().map(|remember| {
+            let item = PopupMenuItem::new(t!("comment.remember").to_string());
+            item.on_click(move |_, window, cx| remember(id, window, cx))
+        });
+        let open = link
+            .clone()
+            .map(|link| PopupMenuItem::link(t!("comment.open_link").to_string(), link));
+        let close = close.as_ref().map(|text| {
+            menu_item(text, &comments, move |comments, _, cx| {
+                comments.change(id, CommentChange::Close, cx);
+            })
+        });
+        let items = [remember, open, close].into_iter().flatten();
+        items.fold(menu, |menu, item| menu.item(item))
+    });
+    Some(more.into_any_element())
 }
 
 impl From<Comment> for SavedComment {
@@ -1173,6 +1371,8 @@ mod tests {
             earlier: Vec::new(),
             text: "Why?".to_owned(),
             is_held,
+            is_request: false,
+            asks_about: None,
             written_at: SystemTime::now(),
             sent_at,
             handled_at,
@@ -1190,12 +1390,7 @@ mod tests {
 
         for (comment, session, text, needs_user) in [
             (&new, None, &*t!("comment.ask_agent"), false),
-            (
-                &new,
-                Some(SessionStatus::Waiting),
-                "Not seen by an agent yet",
-                false,
-            ),
+            (&new, Some(SessionStatus::Waiting), "Sent", false),
             (
                 &new,
                 Some(SessionStatus::Stopped),
@@ -1208,13 +1403,8 @@ mod tests {
                 &*t!("comment.session_closed"),
                 true,
             ),
-            (&held, Some(SessionStatus::Closed), "Not sent yet", false),
-            (
-                &seen,
-                Some(SessionStatus::Stopped),
-                "Seen just now, no answer yet",
-                false,
-            ),
+            (&held, Some(SessionStatus::Closed), "Draft", false),
+            (&seen, Some(SessionStatus::Stopped), "Seen just now", false),
             (&done, None, "Handled just now", false),
             (&doubted, None, "Needs you, answered just now", true),
         ] {
@@ -1356,6 +1546,7 @@ mod tests {
                 branch: None,
             },
             known_version: None,
+            reads: 0,
         }
     }
 

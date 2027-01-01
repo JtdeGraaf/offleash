@@ -9,11 +9,12 @@ icon_assets!(
     ExtraIcons,
     [
         Camera,
-        Columns2,
         ExternalLink,
+        GitPullRequest,
+        Globe,
+        LayoutList,
         MessageSquareText,
         MousePointer2,
-        Pilcrow,
         Radio,
         RotateCw
     ]

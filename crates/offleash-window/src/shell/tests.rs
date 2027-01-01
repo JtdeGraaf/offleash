@@ -19,12 +19,24 @@ use offleash_core::comments::{
     About, CommentPlace, CommentStore, NewAnswer, NewComment, Side, WorktreeKey,
 };
 use offleash_core::discussions::{Discussion, Discussions, Message};
-use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
-use offleash_core::page_requests::{PageRequest, PageRequests, WantedPages};
+use offleash_core::notes::{
+    NewNote, Note, NoteMatch, NotePlace, NoteStore, Proposal, Verdict, WrittenPattern,
+};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
+use offleash_core::page_requests::{
+    PageRequest, PageRequests, Versions, WantedPages, WantedPicture,
+};
+use offleash_core::pull_requests::{
+    Check, ChecksState, CommentCount, Group, ListedPullRequest, Mark, PullRequest,
+    PullRequestError, PullRequestMarks, ReviewedPullRequest, Stage,
+};
 use offleash_core::reviewed::read_progress;
 use offleash_core::screen_thread::{ScreenThread, run_slow_work};
+use offleash_core::settings::{ColorBy, FileListSettings};
 use offleash_core::summary::Summaries;
 use offleash_core::updates::current_version;
+use offleash_core::web_apps::acting::Action;
+use offleash_core::web_apps::looking::Looking;
 use offleash_core::web_apps::repository_of;
 use offleash_core::window::{WindowRequests, claim_window};
 use rusqlite::Connection;
@@ -32,6 +44,8 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::pull_requests::PullRequestList;
+use crate::side_panel::{ListedReview, PanelEvent, SidePanel};
 use repository::{commit, run_git, worktree_with_one_commit};
 
 #[path = "../../../offleash-core/tests/repository/mod.rs"]
@@ -121,6 +135,7 @@ fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_problem_goes_to_a_form_with_the_version_in_it(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
+    program.open_settings("settings about");
     program.wait_for("the link", |window, _| {
         window.try_find("tell-about-problem").is_some()
     });
@@ -231,7 +246,7 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn looking_for_updates_can_be_turned_off_in_the_menu(cx: &mut TestAppContext) {
+fn looking_for_updates_can_be_turned_off_in_the_settings(cx: &mut TestAppContext) {
     let folder = TempDir::new().unwrap();
     let mut program = Program::start_installed_with(folder.path(), &serve_newer_version(), cx);
     let is_told = |window: &mut Window| {
@@ -240,7 +255,7 @@ fn looking_for_updates_can_be_turned_off_in_the_menu(cx: &mut TestAppContext) {
     program.wait_for("the offer", |window, _| is_told(window));
 
     program.click("settings");
-    program.wait_for("the menu", |window, _| {
+    program.wait_for("the switch", |window, _| {
         window.try_find("check-for-updates").is_some()
     });
     program.click("check-for-updates");
@@ -421,7 +436,7 @@ fn the_keys_still_work_after_going_back_to_the_start_page(cx: &mut TestAppContex
     let mut program = Program::start(cx);
     program.open(&worktree);
     program.click("start-review");
-    program.click("overview");
+    program.click("overview-row");
 
     program.press("f7");
 
@@ -445,18 +460,18 @@ fn a_whole_file_and_all_changes_can_be_commented_on(cx: &mut TestAppContext) {
     program.press("alt-c");
     save(&mut program, "Too much at once");
     program.wait_for("the comment on the start page", |window, _| {
-        window.try_find(("close-comment", 1usize)).is_some()
+        window.try_find(("edit-comment", 1usize)).is_some()
     });
 
     program.press("f7");
     program.wait_for("the file", |window, _| {
-        window.try_find("comment on notes.txt").is_some()
+        window.try_find("more for notes.txt").is_some()
     });
-    program.click("comment on notes.txt");
+    program.choose("more for notes.txt", 1);
     save(&mut program, "Split this file");
     program.wait_for("the comment at the file", |window, _| {
-        window.try_find(("close-comment", 2usize)).is_some()
-            && window.try_find(("close-comment", 1usize)).is_none()
+        window.try_find(("edit-comment", 2usize)).is_some()
+            && window.try_find(("edit-comment", 1usize)).is_none()
     });
 
     let saved = run_slow_work(|| {
@@ -724,7 +739,7 @@ fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("whose it is", |window, _| {
-        window.try_find("others-pull-request").is_some()
+        window.try_find("pull-request-website").is_some()
     });
 
     program.write_comment("Why?");
@@ -743,20 +758,39 @@ fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
     program.wait_until("the sent comment", |program| {
         program.count_held(&worktree) == Some(0)
     });
+    // No agent opened this one, so the user gets the words to ask one.
+    let copied = program.cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(copied.contains("https://"), "{copied}");
+    assert!(copied.contains("get_comments"), "{copied}");
 }
 
 #[gpui_kit::test]
-fn a_pull_request_only_becomes_own_work_after_a_second_click(cx: &mut TestAppContext) {
+fn a_pull_request_only_becomes_own_work_after_a_warning(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("whose it is", |window, _| {
-        window.try_find("end-pull-request").is_some()
+        window.try_find("more for pull request").is_some()
     });
 
-    program.click("end-pull-request");
+    program.choose("more for pull request", 1);
+    program.choose("more for pull request", 1);
+    assert!(program.has("end-pull-request"));
     assert!(program.is_pull_request(&worktree));
+    program.press("escape");
+    assert!(!program.has("end-pull-request"));
+    program.choose("more for pull request", 1);
+    program.click("overview-row");
+    program.click("pull-request-row");
+    assert!(!program.has("end-pull-request"));
+
+    program.choose("more for pull request", 1);
+    program.click("keep-pull-request");
+    assert!(!program.has("end-pull-request"));
+    assert!(program.is_pull_request(&worktree));
+
+    program.choose("more for pull request", 1);
     program.click("end-pull-request");
     program.wait_until("own work", |program| !program.is_pull_request(&worktree));
 }
@@ -854,9 +888,10 @@ fn side_by_side_is_remembered(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
     program.open(&worktree);
 
-    program
-        .cx
-        .update(|window, cx| window.click("side-by-side", cx));
+    // There is no code on the start page.
+    assert!(!program.shows("more for notes.txt"));
+    program.click("start-review");
+    program.choose("view", 1);
 
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
@@ -881,20 +916,21 @@ fn changes_in_spaces_can_be_hidden_and_come_back(cx: &mut TestAppContext) {
         base: Some("first".to_owned()),
         ..WindowRequest::default()
     });
-    program.wait_for("the button", |window, _| {
-        window.try_find("hide-spaces").is_some()
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
     });
+    program.click("start-review");
     let count = |program: &mut Program| program.on_screen(Review::count_added_lines);
     let all = count(&mut program);
 
-    program.click("hide-spaces");
+    program.choose("view", 2);
     assert_eq!(count(&mut program), all - 1);
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
         run_slow_work(|| settings.read().unwrap().hide_spaces)
     });
 
-    program.click("hide-spaces");
+    program.choose("view", 2);
     assert_eq!(count(&mut program), all);
 }
 
@@ -962,11 +998,7 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.open(&worktree);
-    let has_choice =
-        |window: &mut Window, _: &mut App| window.try_find("toggle-own-groups").is_some();
-    program
-        .cx
-        .update(|window, cx| assert!(!has_choice(window, cx)));
+    assert!(!program.on_screen(Review::has_choice_of_groups));
 
     let group = ArrangedGroup {
         title: "Notes".to_owned(),
@@ -980,7 +1012,13 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
             .unwrap();
     });
 
-    program.wait_for("the choice between groups", has_choice);
+    program.wait_until("the choice between groups", |program| {
+        program.on_screen(Review::has_choice_of_groups)
+    });
+    assert!(!program.on_screen(Review::shows_own_groups));
+    // After the comment on everything and the explanation.
+    program.choose("more for review", 3);
+    assert!(program.on_screen(Review::shows_own_groups));
 }
 
 #[gpui_kit::test]
@@ -1149,8 +1187,230 @@ fn a_closed_tab_comes_back_with_what_it_was_compared_with(cx: &mut TestAppContex
     assert_eq!(program.tabs(), ["first", "second"]);
     assert_eq!(program.shown_tab(), Some(1));
     program.press("ctrl-shift-tab");
-    let base = program.on_screen(|review, _| review.as_saved_tab().base);
+    let base = program.on_screen(|review, _| review.as_saved_tab(None).base);
     assert_eq!(base, "HEAD");
+}
+
+#[gpui_kit::test]
+fn work_in_two_repositories_is_one_review(cx: &mut TestAppContext) {
+    let (api, web) = (
+        worktree_on_branch("SHOP-7-api"),
+        worktree_on_branch("SHOP-7-web"),
+    );
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+    assert_eq!(program.shown_tab(), Some(0));
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+
+    // The next group is in the other repository.
+    program.press("f7");
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    program.click("finish-group");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    assert_eq!(program.shown_paths(), ["notes.txt"]);
+    assert_eq!(program.reviewed_paths(), ["notes.txt"]);
+
+    program.press("ctrl-w");
+    assert_eq!(program.tabs(), [""; 0]);
+    program.press("ctrl-shift-t");
+    assert_eq!(program.tabs(), ["SHOP-7-api", "SHOP-7-web"]);
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+}
+
+#[gpui_kit::test]
+fn the_keys_go_through_both_repositories(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+
+    // The only change of the first one, and then the one of the other.
+    program.press("f7");
+    program.press("f7");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.wait_for("the group", |window, _| {
+        window.try_find("finish-group").is_some()
+    });
+    program.press("shift-f7");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+
+    // Back goes to where the reader came from.
+    program.press("alt-left");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.press("alt-up");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+
+    // The mark is taken back from the other one.
+    program.press("alt-enter");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+    program.wait_until("the mark", |program| {
+        program.reviewed_paths() == ["notes.txt"]
+    });
+    program.press("ctrl-z");
+    program.wait_until("the first one", |program| program.shown_tab() == Some(0));
+    program.wait_until("no mark", |program| program.reviewed_paths().is_empty());
+}
+
+#[gpui_kit::test]
+fn comments_in_both_repositories_are_sent_at_once(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+    program.write_comment("Why?");
+    program.press("ctrl-enter");
+    program.wait_until("the comment", |program| program.comments(&api).len() == 1);
+    program.press("alt-down");
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+
+    program.wait_for("the button", |window, _| {
+        window.try_find("send-comments").is_some()
+    });
+    assert_eq!(program.count_held(&api), Some(1));
+    program.click("send-comments");
+
+    program.wait_until("sending", |program| program.count_held(&api) == Some(0));
+}
+
+#[gpui_kit::test]
+fn a_repository_that_moves_to_another_tab_leaves_the_list_of_the_others(cx: &mut TestAppContext) {
+    let worktrees = ["a", "b", "c", "d"].map(worktree_on_branch);
+    let [a, b, c, d] = &worktrees;
+    let mut program = Program::start(cx);
+    program.ask(WindowRequest {
+        worktree: Some(a.path().to_owned()),
+        together: vec![b.path().to_owned(), c.path().to_owned()],
+        ..WindowRequest::default()
+    });
+    program.wait_until("three lists", |program| program.lists().len() == 3);
+
+    program.ask_together(c, d);
+    program.wait_until("four lists", |program| program.lists().len() == 4);
+
+    assert_eq!(program.tabs(), ["a", "b", "c", "d"]);
+    let lists = program.lists();
+    let shared: Vec<_> = lists.iter().map(|(_, shared)| shared.clone()).collect();
+    assert_eq!(shared[0], shared[1]);
+    assert_eq!(shared[2], shared[3]);
+    assert_ne!(shared[1], shared[2]);
+    assert!(shared.iter().all(Option::is_some));
+}
+
+#[gpui_kit::test]
+fn a_file_of_the_other_repository_comes_on_screen(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let mut program = Program::start(cx);
+    program.open_together(&api, &web);
+
+    let panels = program.lists();
+    assert!(panels[0].1.is_some());
+    assert_eq!(panels[0].1, panels[1].1);
+    let web_list = panels[1].0.clone();
+    program.cx.update(|_, cx| {
+        let chosen = PanelEvent::ChangeChosen("notes.txt".into());
+        web_list.update(cx, |_, cx| cx.emit(chosen));
+    });
+    program.wait_until("the other one", |program| program.shown_tab() == Some(1));
+
+    // Apart, each has a list of its own again.
+    let shell = program.shell.clone();
+    program
+        .cx
+        .update(|_, cx| shell.update(cx, |shell, cx| shell.take_apart(0, cx)));
+    let panels = program.lists();
+    assert!(panels.iter().all(|(_, shared)| shared.is_none()));
+    assert_eq!(program.titles(), [None, None]);
+    assert_eq!(program.shown_tab(), Some(1));
+}
+
+#[gpui_kit::test]
+fn the_same_ticket_in_two_repositories_opens_together_from_the_inbox(cx: &mut TestAppContext) {
+    let (api, web) = (
+        worktree_on_branch("SHOP-7-api"),
+        worktree_on_branch("SHOP-7-web"),
+    );
+    let repositories = json!([api.path(), web.path()]);
+    let settings = SETTINGS.replacen('{', &format!(r#"{{ "repositories": {repositories},"#), 1);
+    let mut program = Program::open_window(TempDir::new().unwrap(), None, &settings, cx);
+    let button = "together SHOP-7";
+    program.wait_for("the button", |window, _| window.try_find(button).is_some());
+
+    program.click(button);
+
+    program.wait_until("both", |program| program.tabs().len() == 2);
+    assert_eq!(program.titles(), [Some("SHOP-7"), Some("SHOP-7")]);
+    assert_eq!(program.shown_tab(), Some(0));
+}
+
+#[gpui_kit::test]
+fn reviews_together_are_still_so_the_next_time(cx: &mut TestAppContext) {
+    let (api, web) = (worktree_on_branch("api"), worktree_on_branch("web"));
+    let other = worktree_on_branch("other");
+    let data = data_with_tabs(&[(&api, "api"), (&web, "web"), (&other, "other")], 1);
+    run_slow_work(|| {
+        let mut store = OpenTabs::open(data.path()).unwrap();
+        let mut saved = store.read().unwrap();
+        for tab in &mut saved.tabs[..2] {
+            tab.together = Some(SavedTogether {
+                number: 4,
+                title: "Search".to_owned(),
+            });
+        }
+        store.save(&saved).unwrap();
+    });
+
+    let mut program = Program::start_with(data, cx);
+
+    program.wait_until("the tabs", |program| {
+        program.tabs() == ["api", "web", "other"]
+    });
+    assert_eq!(program.titles(), [Some("Search"), Some("Search"), None]);
+    program.wait_until("the review", |program| program.shown_tab() == Some(1));
+    program.press("ctrl-tab");
+    assert_eq!(program.shown_tab(), Some(2));
+    program.press("ctrl-shift-tab");
+    assert_eq!(program.shown_tab(), Some(1));
+}
+
+#[gpui_kit::test]
+fn a_reader_is_not_taken_away_by_work_in_two_repositories(cx: &mut TestAppContext) {
+    let (read, api, web) = (
+        worktree_on_branch("read"),
+        worktree_on_branch("api"),
+        worktree_on_branch("web"),
+    );
+    let mut program = Program::start(cx);
+    program.open(&read);
+    program.write_comment("Why?");
+
+    program.ask_together(&api, &web);
+
+    program.wait_until("the tabs", |program| {
+        program.tabs() == ["read", "api", "web"]
+    });
+    assert_eq!(program.shown_tab(), Some(0));
+    assert!(program.is_writing());
+}
+
+#[gpui_kit::test]
+fn how_the_files_look_is_remembered(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    let wanted = FileListSettings {
+        folders: true,
+        color_by: ColorBy::Change,
+    };
+
+    let list = program.lists()[0].0.clone();
+    program.cx.update(|_, cx| {
+        list.update(cx, |_, cx| cx.emit(PanelEvent::ListChanged(wanted)));
+    });
+
+    program.wait_until("the setting", |program| {
+        let settings = SettingsFile::in_folder(program.data.path());
+        run_slow_work(|| settings.read().unwrap().file_list) == wanted
+    });
 }
 
 #[gpui_kit::test]
@@ -1163,15 +1423,17 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
     program.wait_until("the comment", |program| {
         program.count_held(&worktree) == Some(1) && !program.is_writing()
     });
-    let left =
-        |window: &mut Window, number: usize| window.try_find(("comments-left", number)).is_some();
 
     program.press("alt-enter");
-    program.wait_for("the held comment", |window, _| left(window, 1));
-    program.cx.update(|window, cx| {
-        assert!(!left(window, 0) && !left(window, 2));
-        window.click(("comments-left", 1usize), cx);
+    // Sending it is the next step.
+    program.wait_until("the button", |program| program.shows("send-comments"));
+    assert!(!program.has("answers") && !program.has("comments with agent"));
+    program.click("send-comments");
+    program.wait_until("the sent comment", |program| {
+        program.has("comments with agent")
     });
+    assert!(!program.shows("send-comments"));
+    program.click("comments with agent");
 
     program.wait_for("the comment in the list", |window, _| {
         window.try_find(("comment place", 1usize)).is_some()
@@ -1179,35 +1441,250 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn what_is_on_the_pull_request_opens_beside_its_line_and_in_the_list(cx: &mut TestAppContext) {
+fn what_others_said_has_a_page_of_its_own(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.save_discussions(&worktree);
     program.open(&worktree);
-    program.press("f7");
-    let mark = "mark notes.txt Modified 1";
-    let is_open = |window: &mut Window| window.try_find(("close-discussion", 0usize)).is_some();
-    program.wait_for("the mark", |window, _| window.try_find(mark).is_some());
-    program.cx.update(|window, _| assert!(!is_open(window)));
-
-    program.click(mark);
-    program.wait_for("the discussion", |window, _| is_open(window));
-    program.click(mark);
-    program.wait_for("only the code", |window, _| !is_open(window));
-
-    let place = |number: usize| ("discussion place", number);
-    program.press("alt-left");
-    program.click("list-discussions");
-    program.wait_for("the list", |window, _| window.try_find(place(1)).is_some());
-    program.cx.update(|window, cx| window.click(place(0), cx));
-    program.wait_for("the discussion at its code", |window, _| is_open(window));
-    program.cx.update(|window, cx| window.click(place(1), cx));
-    let is_whole_open = program.on_screen(|review, cx| {
-        let shown = review.comments(cx).unwrap().discussions();
-        shown.iter().map(|one| one.is_open).collect::<Vec<_>>()
+    let said = ("conversation link", 0usize);
+    program.wait_for("the pull request in the list", |window, _| {
+        window.try_find("pull-request-row").is_some()
     });
-    assert_eq!(is_whole_open, [true, true]);
+    // The user's own work starts with the overview.
+    assert!(program.has("more for review") && !program.has(said));
+
+    program.click("start-review");
+    program.click("said in notes.txt");
+    assert!(program.has(said));
+    program.click(("conversation place", 0usize));
+    program.wait_for("the code", |window, _| {
+        window.try_find("said in notes.txt").is_some()
+    });
+    program.press("alt-left");
+    assert!(program.has(said));
     assert_eq!(program.count_held(&worktree), None);
+}
+
+#[gpui_kit::test]
+fn someone_elses_pull_request_starts_at_its_own_page_once(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("the page", |window, _| {
+        window.try_find("more for pull request").is_some()
+    });
+
+    program.click("overview-row");
+    program.save_discussions(&worktree);
+    program.cx.run_until_parked();
+
+    assert!(program.has("more for review") && !program.has("more for pull request"));
+}
+
+#[gpui_kit::test]
+fn a_click_on_my_own_pull_request_opens_where_its_branch_is(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let address = "https://github.com/kim/shop.git";
+    run_git(worktree.path(), &["remote", "add", "origin", address]);
+    let mut program = Program::start(cx);
+    let mine = PullRequest {
+        is_mine: true,
+        branch: "first".to_owned(),
+        ..pull_request(1)
+    };
+    let not_there = PullRequest {
+        fetched_as: None,
+        ..pull_request(2)
+    };
+    let listed = |pull_request: &PullRequest, group: Group| ListedPullRequest {
+        pull_request: pull_request.clone(),
+        group,
+    };
+    let open = vec![
+        listed(&not_there, Group::NeedsMyReview),
+        listed(&mine, Group::Mine),
+        listed(&pull_request(3), Group::Other),
+    ];
+    program.show_pull_requests(&worktree, open);
+    let row = |number: u64| SharedString::from(format!("review {}", pull_request(number).link));
+    assert!(program.has(row(1)) && program.has(row(2)) && !program.has(row(3)));
+    program.click("other-pull-requests");
+    assert!(program.has(row(3)));
+
+    program.click(row(2));
+    let has_notice = |program: &mut Program| {
+        let list = program.pull_requests();
+        program.cx.update(|_, cx| list.read(cx).notice().is_some())
+    };
+    program.wait_until("the reason", has_notice);
+    assert_eq!(program.shown_tab(), None);
+
+    program.click(row(1));
+    program.wait_until("the review", |program| program.shown_tab().is_some());
+    program.wait_until("its files", |program| {
+        program.on_screen(|review, cx| review.comments(cx).is_some())
+    });
+}
+
+#[gpui_kit::test]
+fn a_pull_request_that_took_a_while_opens_behind_what_the_user_does_now(cx: &mut TestAppContext) {
+    let (first, second) = (worktree_on_branch("first"), worktree_on_branch("second"));
+    let mut program = Program::start(cx);
+    program.open(&first);
+    let shown = |program: &mut Program| {
+        let shell = program.shell.clone();
+        program.cx.update(|_, cx| {
+            let tabs = &shell.read(cx).tabs;
+            (tabs.reviews().len(), tabs.shown())
+        })
+    };
+    let settings = SettingsFile::in_folder(program.data.path());
+    let settings = run_slow_work(|| settings.read().unwrap());
+    let worktree = run_slow_work(|| find_worktree(second.path(), &settings).unwrap());
+    let finish = |program: &mut Program| {
+        let list = program.pull_requests();
+        let worktree = worktree.clone();
+        program.cx.update(|_, cx| {
+            list.update(cx, |_, cx| {
+                cx.emit(PullRequestReady {
+                    worktree,
+                    base: None,
+                });
+            });
+        });
+        program.cx.run_until_parked();
+    };
+
+    finish(&mut program);
+    assert_eq!(shown(&mut program), (2, Some(0)));
+
+    let shell = program.shell.clone();
+    program
+        .cx
+        .update(|_, cx| shell.update(cx, |shell, cx| shell.show_inbox(cx)));
+    finish(&mut program);
+    assert_eq!(shown(&mut program), (2, Some(1)));
+}
+
+#[gpui_kit::test]
+fn what_an_agent_calls_ready_counts_until_there_are_newer_commits(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    let listed = |number: u64, head_commit: &str, group: Group| ListedPullRequest {
+        pull_request: PullRequest {
+            head_commit: head_commit.to_owned(),
+            ..pull_request(number)
+        },
+        group,
+    };
+    let open = |last: &str| {
+        vec![
+            listed(1, "aaaaaaa1", Group::NeedsMyReview),
+            listed(2, "bbbbbbb1", Group::NeedsMyReview),
+            // Without a mark, this one is folded.
+            listed(3, last, Group::Other),
+        ]
+    };
+    program.show_pull_requests(&worktree, open("ccccccc1"));
+    let row = SharedString::from(format!("review {}", pull_request(3).link));
+    assert_eq!(program.count_to_review(), 2);
+    assert!(!program.has(row.clone()));
+
+    let mark = |number: u64, is_ready: bool, head_commit: &str| {
+        let mark = Mark {
+            is_ready,
+            reason: "The build fails".to_owned(),
+            head_commit: head_commit.to_owned(),
+            marked_at: SystemTime::now(),
+        };
+        (pull_request(number).link, mark)
+    };
+    run_slow_work(|| {
+        let mut marks = PullRequestMarks::open(program.data.path()).unwrap();
+        let given = [mark(1, false, "aaaaaaa1"), mark(3, true, "ccccccc1")];
+        marks.save(&given).unwrap();
+    });
+    program.wait_until("the mark", |program| program.has(row.clone()));
+    assert_eq!(program.count_to_review(), 1);
+
+    program.show_pull_requests(&worktree, open("ccccccc2"));
+    assert!(!program.has(row));
+    assert_eq!(program.count_to_review(), 0);
+}
+
+#[gpui_kit::test]
+fn a_host_without_its_program_is_only_told_about_in_the_list(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.show_pull_requests(&worktree, Vec::new());
+    let list = program.pull_requests();
+    let problems = |program: &mut Program, error: PullRequestError| {
+        program.cx.update(|_, cx| {
+            list.update(cx, |list, cx| list.show_problem(error, cx));
+            let list = list.read(cx);
+            (list.problems(false).len(), list.problems(true).len())
+        })
+    };
+
+    assert_eq!(
+        problems(&mut program, PullRequestError::NoProgram("a program")),
+        (0, 1)
+    );
+    let not_logged_in = PullRequestError::NotLoggedIn {
+        program: "a program",
+        log_in: "log in",
+    };
+    assert_eq!(problems(&mut program, not_logged_in), (1, 1));
+}
+
+#[gpui_kit::test]
+fn its_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.save_discussions(&worktree);
+    program.open(&worktree);
+    assert!(!program.has("catch-up"));
+
+    let review = program.shown_review();
+    let read = ReviewedPullRequest {
+        pull_request: pull_request(7),
+        description: "One\n\n".repeat(20),
+        failed_checks: vec![Check {
+            name: "Build".to_owned(),
+            state: ChecksState::Failed,
+            link: Some("https://example.com/build".to_owned()),
+        }],
+        has_newer_commits: true,
+        can_catch_up: true,
+        new_messages: 2,
+    };
+    program.cx.update(|_, cx| {
+        let shown = review.read(cx).pull_request().clone();
+        shown.update(cx, |shown, cx| shown.show_read(read, cx));
+    });
+
+    program.wait_for("the pull request", |window, _| {
+        window.try_find("newer-commits").is_some()
+    });
+    // Both would lead to the same page.
+    assert!(!program.has("pull-request") && !program.has("catch-up"));
+    let new_messages = |program: &mut Program| {
+        let shown = review.clone();
+        program
+            .cx
+            .update(|_, cx| shown.read(cx).pull_request().read(cx).new_messages())
+    };
+    assert_eq!(new_messages(&mut program), 2);
+
+    program.click("newer-commits");
+
+    assert!(program.has("catch-up") && program.has("whole-description"));
+    assert!(program.has("pull-request-website"));
+    assert!(program.has(("failed-check", 0usize)));
+    // This page has all of it already.
+    assert!(!program.has("pull-request") && !program.has("newer-commits"));
+    assert_eq!(new_messages(&mut program), 0);
 }
 
 #[gpui_kit::test]
@@ -1340,7 +1817,7 @@ fn an_answer_is_told_by_the_system_and_a_click_opens_its_review(cx: &mut TestApp
         notifications(program).len() == 1
     });
     let shown = notifications(&program).remove(0);
-    assert_eq!(shown.body, "Answers for you: 1");
+    assert_eq!(shown.body, "Answers · 1");
     assert_eq!(program.shown_tab(), Some(1));
     let clicked = SystemNotificationResponse {
         tag: shown.tag,
@@ -1414,6 +1891,78 @@ fn f8_goes_to_the_review_that_waits_for_the_user(cx: &mut TestAppContext) {
         window.try_find("close-window-notice").is_some()
     });
     assert_eq!(program.shown_tab(), Some(0));
+}
+
+#[gpui_kit::test]
+fn f8_goes_to_a_pull_request_when_no_review_waits(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    // Without a place to get it from, the list says why it does not open.
+    let listed = |number: u64, group: Group| ListedPullRequest {
+        pull_request: PullRequest {
+            fetched_as: None,
+            updated_at: SystemTime::UNIX_EPOCH + Duration::from_secs(number),
+            ..pull_request(number)
+        },
+        group,
+    };
+    let open = vec![
+        listed(1, Group::NeedsMyReview),
+        listed(3, Group::Other),
+        listed(2, Group::NeedsMyReview),
+    ];
+    program.open(&worktree);
+    let list = program.pull_requests();
+    let tried = |program: &mut Program, name: &'static str| {
+        // The inbox asked the host again when it came on screen.
+        program.show_pull_requests(&worktree, open.clone());
+        program.press("f8");
+        program.wait_for(name, |_, cx| {
+            let notice = list.read(cx).notice();
+            notice.is_some_and(|notice| notice.contains(name))
+        });
+        assert_eq!(program.shown_tab(), None);
+    };
+
+    // The newest is at the top of the list.
+    tried(&mut program, "#2");
+    // The one that did not open is not in the way of the others.
+    tried(&mut program, "#1");
+}
+
+#[gpui_kit::test]
+fn a_tab_has_the_title_of_someone_elses_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.wait_for("whose it is", |window, _| {
+        window.try_find("more for pull request").is_some()
+    });
+    let titles = |program: &mut Program| {
+        let shell = program.shell.clone();
+        program.cx.update(|_, cx| shell.read(cx).tab_titles(cx))
+    };
+    assert_eq!(titles(&mut program), ["first"]);
+
+    let read = ReviewedPullRequest {
+        pull_request: PullRequest {
+            title: "Add login".to_owned(),
+            ..pull_request(7)
+        },
+        description: String::new(),
+        failed_checks: Vec::new(),
+        has_newer_commits: false,
+        can_catch_up: false,
+        new_messages: 0,
+    };
+    let review = program.shown_review();
+    program.cx.update(|_, cx| {
+        let shown = review.read(cx).pull_request().clone();
+        shown.update(cx, |shown, cx| shown.show_read(read, cx));
+    });
+
+    assert_eq!(titles(&mut program), ["Add login"]);
 }
 
 #[gpui_kit::test]
@@ -1547,7 +2096,7 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
+fn trust_is_taken_back_in_the_settings(cx: &mut TestAppContext) {
     let home = TempDir::new().unwrap();
     let mut program = Program::start_installed(home.path(), cx);
     let settings = SettingsFile::in_folder(program.data.path());
@@ -1555,7 +2104,7 @@ fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
     let trusted = || run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
     assert_eq!(trusted(), [Path::new("shop")]);
 
-    program.click("settings");
+    program.open_settings("settings trusted");
     let first = ("take-back-trust", 0_usize);
     program.wait_for("the trusted repository", |window, _| {
         window.try_find(first).is_some()
@@ -1642,7 +2191,7 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
     program.wait_until("the way to the pages", |program| program.shows("see pages"));
 
     // The whole form has to be on screen to click on it.
-    program.cx.simulate_resize(size(px(1300.), px(1200.)));
+    program.cx.simulate_resize(size(px(1300.), px(1600.)));
     program.click("see pages");
     program.wait_until("the form", |program| program.shows("save app"));
     program.click("app Start");
@@ -1674,19 +2223,72 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_list_of_all_apps_leads_back_to_the_review(cx: &mut TestAppContext) {
+fn the_settings_are_a_tab_that_leads_back_to_the_review(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.open(&worktree);
-    program
-        .shell
-        .update(program.cx, |shell, cx| shell.show_web_apps(cx));
+    program.press("ctrl-,");
+    program.click("settings web apps");
     program.wait_until("the list", |program| program.shows("add app"));
+    assert!(!program.shows("view"));
 
-    program.click("leave web apps");
+    // The tab stays when the user looks at something else.
+    program.click("inbox");
+    assert!(!program.shows("add app") && program.shows("close-settings"));
+    program.press("ctrl-,");
+    assert!(program.shows("add app"));
+    program.click("close-settings");
+    assert!(!program.shows("close-settings") && !program.shows("add app"));
+}
 
-    assert!(!program.shows("add app"));
-    assert!(!program.shows("leave web apps"));
+#[gpui_kit::test]
+fn escape_first_ends_the_search_and_then_the_settings(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("ctrl-,");
+    program.wait_until("the switches", |program| program.shows("check-for-updates"));
+
+    // The search has the keys already.
+    program.cx.update(|window, cx| window.input("notif", cx));
+    assert!(program.shows("show-notifications") && program.shows("settings agents"));
+    assert!(!program.shows("check-for-updates") && !program.shows("settings trusted"));
+    program.press("escape");
+    assert!(program.shows("check-for-updates") && program.shows("settings trusted"));
+    program.press("escape");
+
+    assert!(!program.shows("close-settings") && program.shows("view"));
+}
+
+#[gpui_kit::test]
+fn what_the_user_types_in_the_settings_is_saved_or_told_about(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let read = || run_slow_work(|| settings.read().unwrap());
+    program.click("settings");
+    program.wait_until("the settings", |program| program.shows("check-for-updates"));
+    let type_in = |program: &mut Program, field: &'static str, text: &str| {
+        program.click(field);
+        program.press("ctrl-a");
+        program.cx.update(|window, cx| window.input(text, cx));
+        program.press("enter");
+    };
+
+    type_in(&mut program, "active days", "never");
+    type_in(&mut program, "editor command", "rider --line {line} {path}");
+    program.wait_until("the editor", |_| read().editor.program == "rider");
+    assert_eq!(read().editor.arguments, ["--line", "{line}", "{path}"]);
+    assert_eq!(read().active_days, 7);
+
+    // Also without enter, when the user goes on with something else.
+    program.cx.update(|window, _| window.activate_window());
+    program.cx.run_until_parked();
+    program.click("active days");
+    program.press("ctrl-a");
+    program.cx.update(|window, cx| window.input("30", cx));
+    program.click("editor command");
+    program.wait_until("the days", |_| read().active_days == 30);
 }
 
 #[gpui_kit::test]
@@ -1733,12 +2335,20 @@ fn a_setup_of_an_agent_is_only_saved_by_the_user(cx: &mut TestAppContext) {
     assert!(apps().is_empty());
 
     propose("npm");
-    program.wait_for("another proposal", shows("save proposal"));
+    program.wait_for("another proposal", shows("more for proposal"));
     assert!(apps().is_empty());
-    program.click(("save proposal", 0usize));
+    program.choose(("more for proposal", 0usize), 1);
     program.wait_until("the app", |_| apps().len() == 1);
     assert_eq!(apps()[0].start, ["npm", "{port}"]);
     program.wait_until("no proposal any more", |_| proposals() == 0);
+}
+
+fn look() -> PageRequest {
+    PageRequest::Look(Looking::default())
+}
+
+fn open() -> PageRequest {
+    PageRequest::Open(WantedPages::default(), Looking::default())
 }
 
 #[gpui_kit::test]
@@ -1761,20 +2371,121 @@ fn an_agent_gets_no_page_before_the_user_said_yes(cx: &mut TestAppContext) {
             answer = run_slow_work(|| requests.take_answer(id).unwrap());
             answer.is_some()
         });
-        answer.unwrap()
+        answer.unwrap().text
     };
 
-    assert!(ask(PageRequest::Look).contains("not open"));
-    for request in [
-        PageRequest::Test(String::new()),
-        PageRequest::Open(WantedPages::default()),
-    ] {
+    assert!(ask(look()).contains("not open"));
+    for request in [PageRequest::Test(String::new()), open()] {
         let answer = ask(request);
         assert!(answer.contains("has to allow"), "{answer}");
     }
-    assert!(ask(PageRequest::Look).contains("has to allow"));
+    assert!(ask(look()).contains("has to allow"));
     // The user sees the question, although the agent asked.
     assert!(program.shows("render once pages"));
+}
+
+/// An app that runs somewhere already, with the same page everywhere.
+fn deploy(page: &'static str) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    thread::spawn(move || {
+        for visitor in server.incoming() {
+            let mut visitor = visitor.unwrap();
+            thread::spawn(move || {
+                let lines = BufReader::new(visitor.try_clone().unwrap()).lines();
+                lines.map_while(Result::ok).find(|line| line.is_empty());
+                let length = page.len();
+                let head = format!("Content-Length: {length}\r\nConnection: close");
+                // The browser can be gone already.
+                let _ = write!(
+                    visitor,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{head}\r\n\r\n{page}"
+                );
+            });
+        }
+    });
+    address
+}
+
+#[gpui_kit::test]
+fn an_agent_only_looks_at_a_deployed_version_until_the_user_says_yes(cx: &mut TestAppContext) {
+    let worktree = worktree_with_a_model();
+    let page = "<button onclick='textContent = \"Bought\"'>Buy</button>";
+    let mut settings: serde_json::Value = serde_json::from_str(SETTINGS).unwrap();
+    settings["rendering"]["web"]["apps"] = json!([{
+        "repository": worktree.path(), "folder": "", "install": [], "installWhenChanged": [],
+        "start": ["not-on-this-pc"], "environment": {}, "address": "http://localhost:5173", "pages": ["/"],
+        "deployed": { "before": deploy(page), "now": deploy(page) },
+    }]);
+    let data = TempDir::new().unwrap();
+    let mut program = Program::open_window(data, None, &settings.to_string(), cx);
+    program.open(&worktree);
+    program.open_pages();
+    let requests = run_slow_work(|| PageRequests::open(program.data.path()).unwrap());
+    let ask = |program: &mut Program, request: PageRequest| {
+        let id = run_slow_work(|| requests.ask(&key_of(&worktree), &request).unwrap());
+        let mut answer = None;
+        program.wait_until("the answer", |_| {
+            answer = run_slow_work(|| requests.take_answer(id).unwrap());
+            answer.is_some()
+        });
+        answer.unwrap().text
+    };
+    let buy = || {
+        let on = "Buy".to_owned();
+        PageRequest::Act(Versions::Before, Action::Click { on }, Looking::default())
+    };
+
+    // Nothing of the repository runs, so nobody has to allow that.
+    let opened = ask(&mut program, open());
+    assert!(opened.contains("This is a deployed version"), "{opened}");
+    assert!(opened.contains(">[button] Buy<"), "{opened}");
+    // It is the same in both.
+    assert_eq!(opened.matches("Buy").count(), 1, "{opened}");
+    assert!(!program.shows("let agent use deployed"));
+
+    let refused = ask(&mut program, buy());
+    assert!(refused.starts_with("Between") && refused.contains("has to allow"));
+    assert!(!refused.contains("Bought"), "{refused}");
+    // Looking goes on while the user has the question.
+    let seen = ask(&mut program, look());
+    assert!(!seen.contains("has to allow"), "{seen}");
+    program.click("keep agent from deployed");
+    assert!(!program.shows("let agent use deployed"));
+    ask(&mut program, buy());
+    program.click("let agent use deployed");
+    let done = ask(&mut program, buy());
+    assert!(done.contains(">[button] Bought (focused)<"), "{done}");
+    assert!(done.contains("did not change"), "{done}");
+
+    let id = run_slow_work(|| {
+        let wanted = WantedPicture {
+            versions: Versions::Before,
+            is_whole: false,
+            of: Some("Bought".to_owned()),
+        };
+        requests.ask(&key_of(&worktree), &PageRequest::TakePicture(wanted))
+    });
+    let mut answer = None;
+    program.wait_until("the picture", |_| {
+        answer = run_slow_work(|| requests.take_answer(*id.as_ref().unwrap()).unwrap());
+        answer.is_some()
+    });
+    let answer = answer.unwrap();
+    let picture = fs::read(answer.picture.unwrap()).unwrap();
+    assert!(picture.starts_with(b"\x89PNG"), "{}", answer.text);
+
+    ask(&mut program, PageRequest::Close);
+    let closed = ask(&mut program, look());
+    assert!(closed.contains("you closed them"), "{closed}");
+    ask(&mut program, open());
+
+    // The exact version is code of the repository again.
+    program.wait_until("the way to the exact version", |program| {
+        program.shows("run code Old")
+    });
+    program.click("run code Old");
+    program.wait_until("the question", |program| program.shows("render once pages"));
 }
 
 #[gpui_kit::test]
@@ -1789,16 +2500,12 @@ fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
     fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
     let count = || run_slow_work(|| settings.read().unwrap().rendering.web.apps.len());
 
-    program.click("settings");
-    program.wait_until("the menu", |program| program.shows("open web apps"));
-    program.click("open web apps");
-    let remove = ("remove app", 0usize);
-    program.wait_for("the app", move |window, _| {
-        window.try_find(remove).is_some()
-    });
-    program.click(remove);
+    program.open_settings("settings web apps");
+    let more = ("more for app", 0usize);
+    program.wait_for("the app", move |window, _| window.try_find(more).is_some());
+    program.choose(more, 2);
     assert_eq!(count(), 1);
-    program.click(remove);
+    program.click(("remove app", 0usize));
 
     program.wait_until("no app", |_| count() == 0);
 }
@@ -1834,7 +2541,7 @@ fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
     program.click("change setup");
     program.wait_until("the form", |program| program.shows("save app"));
     // Another form doesn't take its place.
-    program.click(("edit app", 0usize));
+    program.choose(("more for app", 0usize), 1);
     program.click("close app form");
     assert!(program.shows("save app"));
     program.click("close app form");
@@ -1842,7 +2549,7 @@ fn a_setup_that_is_not_saved_is_not_lost_in_one_click(cx: &mut TestAppContext) {
     assert!(!program.shows("save app"));
     assert!(program.shows("add app"));
     // There is nothing to lose now.
-    program.click(("edit app", 0usize));
+    program.choose(("more for app", 0usize), 1);
     assert!(program.shows("save app"));
     program.click("close app form");
     assert!(!program.shows("save app"));
@@ -1935,7 +2642,7 @@ fn settings_that_change_during_a_review_count_right_away(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
+fn the_user_chooses_the_browser_in_the_settings(cx: &mut TestAppContext) {
     let home = TempDir::new().unwrap();
     let mut program = Program::start_installed(home.path(), cx);
     let settings = SettingsFile::in_folder(program.data.path());
@@ -1944,7 +2651,7 @@ fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
     fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
     let first = || run_slow_work(|| settings.read().unwrap().rendering.web.first_browser);
 
-    program.click("settings");
+    program.open_settings("settings web apps");
     program.wait_until("the browsers", |program| program.shows("browser cargo"));
     program.click("browser cargo");
     program.wait_until("the choice", |_| first() == "cargo");
@@ -1973,15 +2680,16 @@ fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
             summaries.save(&key, Some("first"), text).unwrap();
         });
     };
-    let can_ask = |window: &Window| window.try_find("ask-for-summary").is_some();
+    let can_ask = |program: &mut Program| program.on_screen(Review::can_ask_for_summary);
 
     save(&program, "Short");
-    program.wait_for("the summary", |window, _| !can_ask(window));
+    program.wait_until("the summary", |program| !can_ask(program));
     save(&program, "");
-    program.wait_for("no summary", |window, _| can_ask(window));
-    program.click("ask-for-summary");
+    program.wait_until("no summary", can_ask);
+    // After the comment on everything.
+    program.choose("more for review", 2);
 
-    program.wait_for("asking once", |window, _| !can_ask(window));
+    program.wait_until("asking once", |program| !can_ask(program));
     let mut store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
     let key = key_of(&worktree);
     let comments = run_slow_work(|| store.read(&key).unwrap());
@@ -2044,6 +2752,526 @@ fn a_worktree_opens_after_the_mistake_is_out_of_the_settings(cx: &mut TestAppCon
     assert!(!has_notice(&mut program));
 }
 
+#[gpui_kit::test]
+fn a_comment_is_remembered_with_a_pattern_of_the_user(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Say it in another way");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+
+    program.ask_to_remember();
+    assert_eq!(program.open_comments(&worktree).len(), 2);
+    program.click(("write note", 1usize));
+    program.wait_until("the form", |program| program.shows("note pattern"));
+    program.cx.update(|window, cx| window.input("on (", cx));
+    program.press("enter");
+    assert!(program.shows("note pattern"));
+    assert_eq!(program.read_notes(), []);
+
+    program.press("backspace");
+    program.cx.update(|window, cx| window.input("first", cx));
+    program.click("save note");
+
+    program.wait_until("the note", |program| program.read_notes().len() == 1);
+    let note = program.read_notes().remove(0);
+    assert_eq!(note.text, "Say it in another way");
+    assert_eq!(note.pattern, written("on first", "*.txt"));
+    let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
+    assert_eq!(note.repository, Some(place.repository));
+    // The agent has nothing to propose any more.
+    program.wait_until("no request", |program| {
+        program.open_comments(&worktree) == ["Say it in another way"]
+    });
+}
+
+#[gpui_kit::test]
+fn the_user_only_has_to_accept_the_note_of_an_agent(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+    program.ask_to_remember();
+    assert!(!program.shows("note pattern"));
+
+    program.propose("on");
+    program.wait_until("what it finds", |program| program.shows("show pattern"));
+    assert_eq!(program.read_notes(), []);
+
+    // The user says what has to be better, and gets another one. That it misses the comment is filled in already.
+    program.click("improve note");
+    program.wait_until("the field", |program| program.shows("note feedback"));
+    program
+        .cx
+        .update(|window, cx| window.input(" Only at the end.", cx));
+    program.press("enter");
+    let request = "Propose a note to remember comment 1, with the Offleash tool propose_note. The user wants a better one: It has to find the line I commented on. Only at the end. That comment is on notes.txt:1: first, and says: Not like this";
+    program.wait_until("the feedback", |program| {
+        let sent = program.open_comments(&worktree);
+        sent.iter().any(|text| text == request)
+    });
+    // The form shows which one it is.
+    program.click("show pattern");
+    program.click("edit proposal");
+    program.wait_until("the form", |program| program.shows("note pattern"));
+    program.propose("first$");
+    program.wait_for("the better one", |window, _| {
+        window.find("note pattern").value() == Some("first$")
+    });
+    program.press("escape");
+    program.wait_until("the proposal", |program| program.shows("accept note"));
+    program.click("accept note");
+    program.wait_until("the note", |program| !program.read_notes().is_empty());
+
+    let note = program.read_notes().remove(0);
+    assert_eq!(note.text, "Say it better");
+    assert_eq!(note.pattern, written("first$", "*.txt"));
+    let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
+    assert_eq!((note.repository, note.times), (Some(place.repository), 1));
+    program.wait_until("only the comment", |program| {
+        program.open_comments(&worktree) == ["Not like this"]
+    });
+}
+
+#[gpui_kit::test]
+fn an_agent_also_writes_a_note_in_the_review_of_a_pull_request(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.start_pull_request_review(&worktree);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+
+    program.ask_to_remember();
+    let sent = program.open_comments(&worktree);
+    assert_eq!(
+        sent,
+        [
+            "Propose a note to remember comment 1, with the Offleash tool propose_note. That comment is on notes.txt:1: first, and says: Not like this"
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn an_agent_that_proposes_nothing_says_why(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+    program.ask_to_remember();
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("ask again", 1usize)).is_none());
+    });
+    // It would ask for the same twice.
+    assert!(!program.offers_to_remember());
+    let answer = |program: &Program, request: i64| {
+        run_slow_work(|| {
+            let mut store = CommentStore::open(program.data.path()).unwrap();
+            let answer = NewAnswer::new("No pattern finds it", false);
+            store.resolve(&key_of(&worktree), request, &answer).unwrap();
+        });
+    };
+
+    answer(&program, 2);
+    program.wait_for("the reason", |window, _| {
+        window.try_find(("ask again", 1usize)).is_some()
+    });
+    program.click(("ask again", 1usize));
+    program.wait_until("only the new request", |program| {
+        program.open_comments(&worktree).len() == 2
+    });
+    program.wait_for("the wait for an agent", |window, _| {
+        window.try_find(("ask again", 1usize)).is_none()
+            && window.try_find(("write note", 1usize)).is_some()
+    });
+
+    // The same goes for a better one.
+    program.propose("on");
+    answer(&program, 3);
+    program.wait_until("the proposal", |program| program.shows("improve note"));
+    program.click("improve note");
+    program.wait_until("the field", |program| program.shows("note feedback"));
+    program.cx.update(|window, cx| window.input("Better", cx));
+    program.press("enter");
+    program.wait_until("the feedback", |program| {
+        program.open_comments(&worktree).len() == 2
+    });
+    answer(&program, 4);
+    program.wait_until("the end of the request", |program| {
+        run_slow_work(|| {
+            let store = CommentStore::open(program.data.path()).unwrap();
+            let all = store.read_all(&key_of(&worktree)).unwrap();
+            all[3].is_closed && !all[0].is_closed
+        })
+    });
+    assert!(program.shows("accept note"));
+}
+
+#[gpui_kit::test]
+fn a_double_click_saves_a_note_once(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("accept note"));
+
+    program.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("accept note", cx);
+        window.click("accept note", cx);
+    });
+
+    program.wait_for("the end of it", |window, _| {
+        window.try_find("accept note").is_none()
+    });
+    assert_eq!(program.read_notes().len(), 1);
+    // It is remembered, so there is nothing to ask for any more.
+    assert!(!program.offers_to_remember());
+}
+
+#[gpui_kit::test]
+fn a_proposal_from_before_the_review_opened_shows_what_it_finds(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    run_slow_work(|| {
+        let about = About::Lines(CommentPlace {
+            path: "notes.txt".to_owned(),
+            side: Side::New,
+            line: 1,
+            lines_above: 0,
+            code: "on first".to_owned(),
+        });
+        let comment = NewComment {
+            commit: "abc123",
+            branch: Some("first"),
+            about: &about,
+            text: "Not like this",
+            is_held: false,
+        };
+        let store = CommentStore::open(program.data.path()).unwrap();
+        store.add(&key_of(&worktree), &comment).unwrap();
+    });
+    program.propose("first");
+
+    program.open(&worktree);
+    program.press("f7");
+
+    program.wait_until("the lines it finds", |program| {
+        program.shows("accept note") && program.shows("show pattern")
+    });
+}
+
+#[gpui_kit::test]
+fn a_proposal_is_declined_or_changed_by_hand(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    program.wait_until("the comment", |program| !program.is_writing());
+
+    // Nobody asked for this one. The start page shows it too.
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("decline note"));
+    program.press("alt-up");
+    program.wait_for("it on the start page", |window, _| {
+        window.try_find(("listed proposal", 1usize)).is_some()
+    });
+    program.click("decline note");
+    program.wait_until("the end of it", |program| !program.shows("decline note"));
+    assert_eq!(program.read_notes(), []);
+    let is_declined = run_slow_work(|| {
+        let notes = NoteStore::open(program.data.path()).unwrap();
+        notes.is_declined(1).unwrap()
+    });
+    assert!(is_declined);
+
+    // The user can ask for it after all.
+    program.press("f7");
+    program.ask_to_remember();
+    program.propose("first");
+    program.wait_until("the proposal", |program| program.shows("show pattern"));
+    assert!(!program.shows("edit proposal"));
+    program.click("show pattern");
+    program.click("edit proposal");
+    program.wait_until("the form", |program| program.shows("note pattern"));
+    program.cx.update(|window, cx| window.input("$", cx));
+    program.click("save note");
+    program.wait_until("the note", |program| !program.read_notes().is_empty());
+    assert_eq!(program.read_notes()[0].pattern, written("first$", "*.txt"));
+}
+
+#[gpui_kit::test]
+fn a_comment_that_a_note_finds_already_counts_with_it(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "first$");
+    program.open(&worktree);
+    program.write_comment("Not like this");
+    program.press("enter");
+    // The note is on the same line, until the user answers.
+    program.wait_for("both", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+            && window.try_find(("more for comment", 1usize)).is_some()
+    });
+
+    program.click_remember();
+    program.wait_until("the question", |program| {
+        program.shows("count with same note")
+    });
+    program.click("count with same note");
+
+    program.wait_until("the count", |program| program.read_notes()[0].times == 1);
+    assert_eq!(program.open_comments(&worktree), ["Not like this"]);
+}
+
+#[gpui_kit::test]
+fn a_note_becomes_a_comment_with_one_click(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "on first");
+    program.open(&worktree);
+    program.wait_for("the note on the start page", |window, _| {
+        window.try_find(("open note", 0usize)).is_some()
+    });
+
+    program.click(("open note", 0usize));
+    program.wait_for("the note at its line", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+    });
+    program.click(("send note", 0usize));
+
+    program.wait_until("the count", |program| program.read_notes()[0].times == 1);
+    let sent = ("notes.txt".to_owned(), 1, "Say it better".to_owned());
+    assert_eq!(program.comments(&worktree), [sent]);
+    program.wait_for("only the comment", |window, _| {
+        window.try_find(("send note", 0usize)).is_none()
+            && window.try_find(("edit-comment", 1usize)).is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn more_lines_of_one_note_are_together_on_the_start_page(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    fs::write(worktree.path().join("notes.txt"), "on first\non second\n").unwrap();
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "^on ");
+    program.open(&worktree);
+    program.wait_for("the note on the start page", |window, _| {
+        window.try_find(("lines of note", 1usize)).is_some()
+    });
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("open note", 1usize)).is_none());
+    });
+
+    program.click(("lines of note", 1usize));
+    program.click(("open note", 1usize));
+
+    // Only the first one is shown whole.
+    program.wait_for("the lines", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+            && window.try_find(("show note", 1usize)).is_some()
+    });
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("show note", 0usize)).is_none());
+    });
+    program.click(("show note", 1usize));
+    program.wait_for("the whole note", |window, _| {
+        window.try_find(("show note", 1usize)).is_none()
+    });
+}
+
+#[gpui_kit::test]
+fn a_note_that_is_often_wrong_is_doubted(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let lines = "on first\non second\non third\n";
+    fs::write(worktree.path().join("notes.txt"), lines).unwrap();
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "^on ");
+    program.open(&worktree);
+    program.press("f7");
+
+    for left in (0..3_usize).rev() {
+        assert!(!program.shows("keep doubted note"));
+        program.wait_for("the note", |window, _| {
+            window.try_find(("note is fine", left)).is_some()
+        });
+        program.click(("note is fine", 0usize));
+        program.wait_for("one note less", |window, _| {
+            window.try_find(("note is fine", left)).is_none()
+        });
+    }
+
+    program.wait_until("the question", |program| {
+        program.shows("delete doubted note")
+    });
+    program.click("delete doubted note");
+    assert_eq!(program.read_notes().len(), 1);
+    program.click("delete doubted note");
+    program.wait_until("no note", |program| program.read_notes().is_empty());
+}
+
+#[gpui_kit::test]
+fn what_an_agent_says_about_a_note_is_folded(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.remember(&worktree, "on first");
+    run_slow_work(|| {
+        let place = NotePlace::find(worktree.path(), Some("first".to_owned())).unwrap();
+        let found = NoteMatch {
+            note: 1,
+            path: "notes.txt".to_owned(),
+            line: 1,
+            code: "on first".to_owned(),
+            verdict: Verdict::Nothing,
+        };
+        let mut notes = NoteStore::open(program.data.path()).unwrap();
+        notes
+            .say_does_not_fit(&place.repository, &found, "It is a name")
+            .unwrap();
+    });
+    program.open(&worktree);
+    program.press("f7");
+
+    program.wait_for("the reason", |window, _| {
+        window.try_find(("show note", 0usize)).is_some()
+    });
+    program.cx.update(|window, _| {
+        assert!(window.try_find(("send note", 0usize)).is_none());
+    });
+    program.click(("show note", 0usize));
+    program.wait_for("the note", |window, _| {
+        window.try_find(("send note", 0usize)).is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
+    let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
+    let mut program = Program::start_installed(home.path(), cx);
+    program.remember(&worktree, "on first");
+    program.open_notes();
+
+    program.choose(("more for note", 1usize), 1);
+    program.cx.update(|window, cx| window.input(" now", cx));
+    assert!(!program.shows("note pattern"));
+    program.click("show note pattern");
+    program.click("note pattern");
+    program.press("end");
+    program.cx.update(|window, cx| window.input("$", cx));
+    program.click("save note");
+    program.wait_until("the change", |program| {
+        program.read_notes()[0].text == "Say it better now"
+    });
+    let pattern = &program.read_notes()[0].pattern;
+    assert_eq!(*pattern, written("on first$", "*.txt"));
+    program.wait_for("the end of the form", |window, _| {
+        window.try_find(("more for note", 1usize)).is_some()
+    });
+
+    program.choose(("more for note", 1usize), 2);
+    assert_eq!(program.read_notes().len(), 1);
+    program.click(("delete note", 1usize));
+    program.wait_until("no note", |program| program.read_notes().is_empty());
+    program.click("close-settings");
+    assert!(!program.shows("add note"));
+}
+
+#[gpui_kit::test]
+fn a_note_is_added_without_a_pattern_and_gets_one_from_an_agent(cx: &mut TestAppContext) {
+    let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
+    let mut program = Program::start_installed(home.path(), cx);
+    program.remember(&worktree, "on first");
+    program.open_notes();
+
+    // For the repository that the user looks at.
+    program.click("note filter");
+    for key in ["down", "down", "down", "enter"] {
+        program.press(key);
+    }
+    program.click("add note");
+    program.cx.update(|window, cx| window.input("Be kind", cx));
+    program.press("enter");
+    program.wait_until("the note", |program| program.read_notes().len() == 2);
+    let added = program.read_notes().remove(1);
+    let place = run_slow_work(|| NotePlace::find(worktree.path(), None).unwrap());
+    assert_eq!(added.text, "Be kind");
+    assert_eq!(added.pattern, written("", ""));
+    assert_eq!(added.repository, Some(place.repository));
+
+    run_slow_work(|| {
+        let mut notes = NoteStore::open(program.data.path()).unwrap();
+        notes
+            .propose_pattern(2, &written("first", "*.txt"))
+            .unwrap();
+    });
+    program.click("close-settings");
+    program.open_notes();
+    program.wait_for("the pattern", |window, _| {
+        window.try_find(("accept pattern", 2usize)).is_some()
+    });
+    program.click(("accept pattern", 2usize));
+    program.wait_until("the change", |program| {
+        program.read_notes()[1].pattern == written("first", "*.txt")
+    });
+}
+
+#[gpui_kit::test]
+fn notes_are_exported_and_imported(cx: &mut TestAppContext) {
+    let (home, worktree) = (TempDir::new().unwrap(), worktree_on_branch("first"));
+    let mut program = Program::start_installed(home.path(), cx);
+    program.remember(&worktree, "on first");
+    program.open_notes();
+    let file = home.path().join("shared.json");
+
+    program.choose_for_notes(2);
+    let to = file.clone();
+    program.cx.simulate_new_path_selection(|_| Some(to));
+    program.wait_until("the file", |_| {
+        fs::read_to_string(&file).is_ok_and(|text| text.contains("on first"))
+    });
+    program.choose(("more for note", 1usize), 2);
+    program.click(("delete note", 1usize));
+    program.wait_until("no note", |program| program.read_notes().is_empty());
+
+    // For all repositories, because nothing says any more which one it was.
+    program.click("note filter");
+    for key in ["down", "down", "enter"] {
+        program.press(key);
+    }
+    program.choose_for_notes(1);
+    let from = file.clone();
+    program
+        .cx
+        .simulate_path_prompt_response(|_| Some(vec![from]));
+    program.wait_until("the question", |program| program.shows("accept import"));
+    assert_eq!(program.read_notes(), []);
+    program.click("accept import");
+    program.wait_until("the note", |program| program.read_notes().len() == 1);
+    let note = program.read_notes().remove(0);
+    assert_eq!(note.pattern, written("on first", "*.txt"));
+    assert_eq!(
+        (note.text.as_str(), note.repository),
+        ("Say it better", None)
+    );
+}
+
+fn written(code: &str, files: &str) -> WrittenPattern {
+    WrittenPattern {
+        code: code.to_owned(),
+        files: files.to_owned(),
+    }
+}
+
 impl<'a> Program<'a> {
     fn start(cx: &'a mut TestAppContext) -> Self {
         Self::start_with(TempDir::new().unwrap(), cx)
@@ -2065,6 +3293,86 @@ impl<'a> Program<'a> {
         let programs = json!(["not-on-this-pc"]);
         settings["rendering"]["renderers"]["Blender"]["programs"] = programs;
         Self::open_window(TempDir::new().unwrap(), None, &settings.to_string(), cx)
+    }
+
+    fn read_notes(&self) -> Vec<Note> {
+        run_slow_work(|| {
+            let notes = NoteStore::open(self.data.path()).unwrap();
+            notes.read_all().unwrap()
+        })
+    }
+
+    /// Without a comment that asked for it.
+    fn remember(&self, worktree: &TempDir, pattern: &str) {
+        run_slow_work(|| {
+            let place = NotePlace::find(worktree.path(), None).unwrap();
+            let note = NewNote {
+                text: "Say it better".to_owned(),
+                pattern: written(pattern, "*.txt"),
+                repository: Some(place.repository.clone()),
+            };
+            let mut notes = NoteStore::open(self.data.path()).unwrap();
+            notes.add(&note, 0, &place.repository).unwrap();
+        });
+    }
+
+    fn open_settings(&mut self, part: &'static str) {
+        self.press("ctrl-,");
+        self.click(part);
+    }
+
+    /// Until the first note is there.
+    fn open_notes(&mut self) {
+        self.open_settings("settings notes");
+        self.wait_for("the note", |window, _| {
+            window.try_find(("more for note", 1usize)).is_some()
+        });
+    }
+
+    /// For the first comment.
+    fn click_remember(&mut self) {
+        self.wait_until("the way to remember", Self::offers_to_remember);
+        self.wait_for("its menu", |window, _| {
+            window.try_find(("more for comment", 1usize)).is_some()
+        });
+        self.choose(("more for comment", 1usize), 1);
+    }
+
+    /// Whether that is in the menu of the first comment.
+    fn offers_to_remember(&mut self) -> bool {
+        self.on_screen(|review, cx| {
+            let comments = review.comments(cx);
+            comments.is_some_and(|comments| comments.offers_to_remember(1))
+        })
+    }
+
+    /// Until an agent has to propose something.
+    fn ask_to_remember(&mut self) {
+        self.click_remember();
+        self.wait_for("the request", |window, _| {
+            window.try_find(("write note", 1usize)).is_some()
+        });
+    }
+
+    /// As an agent does for the first comment.
+    fn propose(&self, pattern: &str) {
+        run_slow_work(|| {
+            let proposal = Proposal {
+                comment: 1,
+                text: "Say it better".to_owned(),
+                pattern: written(pattern, "*.txt"),
+            };
+            let mut notes = NoteStore::open(self.data.path()).unwrap();
+            notes.propose(&proposal).unwrap();
+        });
+    }
+
+    fn open_comments(&self, worktree: &TempDir) -> Vec<String> {
+        run_slow_work(|| {
+            let store = CommentStore::open(self.data.path()).unwrap();
+            let open = store.read_open(&key_of(worktree)).unwrap();
+            open.into_iter().map(|comment| comment.text).collect()
+        })
     }
 
     fn shows(&mut self, id: &'static str) -> bool {
@@ -2134,6 +3442,46 @@ impl<'a> Program<'a> {
         });
     }
 
+    fn ask_together(&self, first: &TempDir, second: &TempDir) {
+        self.ask(WindowRequest {
+            worktree: Some(first.path().to_owned()),
+            together: vec![second.path().to_owned()],
+            ..WindowRequest::default()
+        });
+    }
+
+    fn open_together(&mut self, first: &TempDir, second: &TempDir) {
+        self.ask_together(first, second);
+        self.wait_until("both lists", |program| {
+            program.tabs().len() == 2 && program.lists().len() == 2
+        });
+        self.wait_for("the start page", |window, _| {
+            window.try_find("start-review").is_some()
+        });
+    }
+
+    /// Of the reviews that are read.
+    fn lists(&mut self) -> Vec<(Entity<ListedReview>, Option<Entity<SidePanel>>)> {
+        self.cx.update(|_, cx| {
+            let tabs = self.shell.read(cx).tabs.reviews().iter();
+            tabs.filter_map(|open| open.review.read(cx).list(cx))
+                .collect()
+        })
+    }
+
+    /// What each review is together with others.
+    fn titles(&mut self) -> Vec<Option<&'static str>> {
+        let known = ["SHOP-7", "Search"];
+        self.cx.update(|_, cx| {
+            let tabs = self.shell.read(cx).tabs.reviews().iter();
+            tabs.map(|open| {
+                let title = &open.together.as_ref()?.title;
+                Some(known.into_iter().find(|known| title == known).unwrap())
+            })
+            .collect()
+        })
+    }
+
     /// Another program that writes. It is done after `ROLLBACK`.
     fn keep_database_busy(&self) -> Connection {
         let connection = Connection::open(self.data.path().join("offleash.db")).unwrap();
@@ -2164,6 +3512,20 @@ impl<'a> Program<'a> {
             window.click(id, cx);
         });
         self.cx.run_until_parked();
+    }
+
+    /// What is at this place in the menu with the rest.
+    fn choose_for_notes(&mut self, place: usize) {
+        self.choose("more for notes", place);
+    }
+
+    /// What is at this place in a menu, counted from 1.
+    fn choose(&mut self, menu: impl Into<ElementId>, place: usize) {
+        self.click(menu);
+        for _ in 0..place {
+            self.press("down");
+        }
+        self.press("enter");
     }
 
     /// One on the first line, and one about the whole pull request.
@@ -2255,6 +3617,35 @@ impl<'a> Program<'a> {
         self.cx.update(|_, cx| {
             let tabs = &self.shell.read(cx).tabs;
             tabs.reviews()[tabs.shown().unwrap()].review.clone()
+        })
+    }
+
+    fn pull_requests(&mut self) -> Entity<PullRequestList> {
+        let shell = self.shell.clone();
+        self.cx
+            .update(|_, cx| shell.read(cx).inbox.read(cx).pull_requests().clone())
+    }
+
+    fn count_to_review(&mut self) -> usize {
+        let list = self.pull_requests();
+        self.cx.update(|_, cx| list.read(cx).count_to_review())
+    }
+
+    /// In the inbox, as if a host answered them for the repository of the worktree.
+    fn show_pull_requests(&mut self, worktree: &TempDir, open: Vec<ListedPullRequest>) {
+        let list = self.pull_requests();
+        let inbox = self.cx.update(|_, cx| self.shell.read(cx).inbox.clone());
+        self.cx.update(|_, cx| {
+            list.update(cx, |list, cx| list.show_read(worktree.path(), open, cx));
+            inbox.update(cx, |inbox, cx| inbox.choose_pull_requests(cx));
+        });
+    }
+
+    fn has(&mut self, id: impl Into<ElementId>) -> bool {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
         })
     }
 
@@ -2361,6 +3752,7 @@ impl<'a> Program<'a> {
 fn data_with_tabs(open: &[(&TempDir, &str)], shown: usize) -> TempDir {
     let data = TempDir::new().unwrap();
     let tabs = open.iter().map(|(folder, branch)| SavedTab {
+        together: None,
         folder: folder.path().to_owned(),
         branch: Some((*branch).to_owned()),
         is_checked_out: true,
@@ -2378,6 +3770,30 @@ fn data_with_tabs(open: &[(&TempDir, &str)], shown: usize) -> TempDir {
 }
 
 /// With one changed line, compared with `main`.
+/// Of someone else, into `main`.
+fn pull_request(number: u64) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("Change {number}"),
+        link: format!("https://example.com/pull/{number}"),
+        author: "Sam".to_owned(),
+        is_mine: false,
+        stage: Stage::Open,
+        branch: format!("change-{number}"),
+        is_from_copy: false,
+        target: "main".to_owned(),
+        head_commit: String::new(),
+        fetched_as: Some(format!("refs/pull/{number}/head")),
+        checks: ChecksState::Passed,
+        is_approved: false,
+        approved_by: vec!["Kim".to_owned()],
+        changes_wanted_by: Vec::new(),
+        comments: CommentCount::Open(2),
+        updated_at: SystemTime::UNIX_EPOCH,
+        read_at: SystemTime::UNIX_EPOCH,
+    }
+}
+
 fn worktree_on_branch(name: &str) -> TempDir {
     let worktree = worktree_with_one_commit();
     switch_to_new_branch(&worktree, name);

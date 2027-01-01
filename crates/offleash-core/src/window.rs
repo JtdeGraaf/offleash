@@ -4,7 +4,9 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use rusqlite::types::Type;
 use rusqlite::{Row, params};
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::database::{Database, DatabaseError, open_database, read_version};
@@ -51,6 +53,8 @@ pub struct WindowRequest {
     /// A file in the worktree, with slashes, and a line in it.
     pub path: Option<String>,
     pub line: Option<usize>,
+    /// Other worktrees to show together with this one, such as those of the same ticket in other repositories.
+    pub together: Vec<PathBuf>,
 }
 
 /// Where requests wait until the window takes them.
@@ -63,13 +67,17 @@ impl WindowRequests {
 
     pub fn ask(&self, request: &WindowRequest) -> Result<(), WindowError> {
         let worktree = request.worktree.as_deref().map(Path::to_string_lossy);
+        let together = request.together.iter().map(|path| path.to_string_lossy());
+        let together = Value::from_iter(together).to_string();
         self.0.execute(
-            "INSERT INTO window_requests (worktree, base, path, line) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO window_requests (worktree, base, path, line, together)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 worktree,
                 request.base,
                 request.path,
-                request.line.map(|line| line as i64)
+                request.line.map(|line| line as i64),
+                together
             ],
         )?;
         Ok(())
@@ -79,8 +87,10 @@ impl WindowRequests {
     pub fn take(&self) -> Result<Vec<WindowRequest>, WindowError> {
         let mut requests: Vec<(i64, WindowRequest)> = self
             .0
-            .prepare("DELETE FROM window_requests RETURNING worktree, base, path, line, id")?
-            .query_map([], |row| Ok((row.get(4)?, read_request(row)?)))?
+            .prepare(
+                "DELETE FROM window_requests RETURNING worktree, base, path, line, together, id",
+            )?
+            .query_map([], |row| Ok((row.get(5)?, read_request(row)?)))?
             .collect::<rusqlite::Result<_>>()?;
         // SQLite gives back deleted rows in any order.
         requests.sort_by_key(|(id, _)| *id);
@@ -96,10 +106,15 @@ impl WindowRequests {
 fn read_request(row: &Row) -> rusqlite::Result<WindowRequest> {
     let worktree: Option<String> = row.get(0)?;
     let line: Option<i64> = row.get(3)?;
+    let together: String = row.get(4)?;
+    // Only Offleash writes it.
+    let together = serde_json::from_str(&together)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(4, Type::Text, error.into()))?;
     Ok(WindowRequest {
         worktree: worktree.map(PathBuf::from),
         base: row.get(1)?,
         path: row.get(2)?,
         line: line.map(|line| line as usize),
+        together,
     })
 }

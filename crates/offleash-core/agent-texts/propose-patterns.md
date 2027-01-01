@@ -1,0 +1,1 @@
+The user wrote notes for this repository without a pattern: {count}. Read them with `get_notes`, and propose a pattern for each with `propose_pattern`, so you can look for it in your changes. The user accepts or declines it in Offleash. Do this after what you were asked to do, and don't change any code for it.

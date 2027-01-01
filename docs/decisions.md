@@ -9,6 +9,137 @@ Jan starts the Release pipeline and chooses patch, minor or major. The pipeline 
 `main` together with the tag, only after the tests and the packing. It is the only thing that pushes to `main` without a
 pull request. Pushing a tag by hand no longer makes a release. For major, Jan also types the new version.
 **Why:** changing the version, merging, waiting and then tagging took four steps, and 0.3.0 was lost to a mistake in them.
+## 2027-01-01 · One look for everything, and nothing told twice
+
+- **Headings** are stronger than what is below them, with room above and no line. Lines only separate parts of the window.
+- **Tabs:** those of the window have a background, also the inbox. Tabs inside a page have a line below them.
+- **Rows** in both lists of the inbox have two lines: what it is with its state, and below it what tells it apart.
+- **Lists with columns** are all the same grid: the names of the columns above it, and quiet lines between rows and columns.
+- **Numbers** look like "Answers · 2", so they read well for one too. How far the review is, is on the overview and beside each
+  group, and no longer in the tabs as well.
+- **Green and red words** are only for what passed or failed. Amber is for what needs the user.
+- **Words** are short: "Mark reviewed", "Save as draft", "Update". The explanation is in the tooltip. Only what can run code or change
+  someone else's work still has whole sentences.
+- **Links** go somewhere. What opens more on the same page is a button.
+
+"This is my own work" is in the menu of the pull request. That agents don't change someone else's work is said when it matters: with the
+question whether it is the user's own.
+This adds to "What is rarely needed is in a menu".
+**Why:** Jan wants it to look professionally designed. Each part was fine, but they did not look like one program, and the same number
+was on the screen up to five times.
+
+## 2027-01-01 · Settings are a page in a tab, as in an editor
+
+Parts on the left with a search above them, and one row for each setting: its name, one line about it, and the control on the
+right. Notes, web apps, trusted repositories, the keys and the version are parts of it too, so the tab bar and the inbox have less
+on them. What people change most is there; the rest stays in `settings.json`.
+**Why:** the menu behind the gear had switches, a browser choice and three buttons to other pages in one small box. Developers know
+settings as a page from VS Code and IntelliJ.
+
+## 2027-01-01 · What is rarely needed is in a menu, always in the same place
+
+"View" above the review has how to look at the code and where to go in it, with the keys. A file, a comment, a note and a web app
+have three dots at the end of their row. In sight are only what most people do there, and what tells something: at most
+two buttons for each. Nothing has two buttons on one screen, so what is in the list on the left is not above the code too.
+"Follow agent" only has a button while it is on.
+This adds to "One next step on each screen".
+**Why:** Jan still saw too many buttons above the code. Icons without a word also said nothing to somebody new.
+
+## 2026-12-31 · F8 also opens the next pull request
+
+Only when no review here waits for the user. It takes the first one that needs their review, or that their agent calls ready, and
+leaves out those with their newest code here already. This adds to "F8 goes through everything before it starts again".
+**Why:** after a review, the user had to go back to the inbox and choose the next pull request there.
+
+## 2026-12-31 · What is on a pull request has a page of its own
+
+Its description, state and conversation are on "Pull request", above the overview. The start page, the code and the list of
+comments only have what is of the user. A file only tells how much was said about it, and that leads to the page. The words differ
+too: "comments" are the user's in Offleash, and a "conversation" is on the pull request. Someone else's pull request opens on
+this page, and the user's own work on the overview.
+This replaces that the start page shows the description and what others said, of "Offleash lists pull requests", and the marks
+beside the code.
+**Why:** both kinds of comments were on the same screens, and a colour was not enough to tell them apart.
+
+## 2026-12-31 · One next step on each screen
+
+Only one button on a screen is filled: the next step. A link goes somewhere, a button without a frame is for one row, and
+a framed button is a second choice. The toolbar only has what works on the page below it, and what is rarely needed is in
+a menu.
+**Why:** every feature had added its own buttons, so nobody could see what to do next.
+
+## 2026-12-31 · The user's agent says which pull requests are ready
+
+Offleash has no rules for when a pull request is ready to review. The user gives them to their agent, which reads the list
+through MCP and marks each one as ready or not, with a reason. A mark belongs to a commit, so it stops counting when there
+are newer ones. It only changes the order in Offleash, and nothing on the pull request.
+**Why:** everyone has other rules, often with a ticket system in them. Settings for that would never be enough, and an agent
+can look anywhere.
+
+## 2026-12-31 · Offleash lists pull requests, and gets their code after a click
+
+The inbox lists the open pull requests of its repositories, and a review shows the description and what others said. Offleash
+asks a program that is logged in already: `gh` for GitHub and Atlassian's `twg` for Bitbucket Cloud. It never sees a password or token.
+Everything about one host is in one module, and the rest only knows a pull request host. It only reads there; agents
+still post the comments.
+After a click, Offleash itself fetches the code into a worktree without a branch, next to the repository. For that it may run
+four git commands that change something: `fetch`, `worktree add --detach`, `checkout --detach` and `update-ref` for names
+under `refs/offleash`, without any script of the repository. It stops when that would lose commits, edits, ignored files or
+a rebase that is not finished. Only `pull_requests/setting_up.rs` can, and it never touches a branch or a worktree that someone works in. An
+agent can still set one up from a link.
+This replaces "Offleash has no list of pull requests" and "Bitbucket has no such program" of 2026-12-23. For these three
+commands it also replaces that git only reads.
+**Why:** Jan wants to start a review from one place instead of copying links, and to see the description and the comments with
+the code. Fetching is always the same few steps. An agent would take a minute and cost tokens for it, and has to be open.
+
+## 2026-12-31 · An agent reads what is filled in on a page, but no secrets
+
+It gets the value of fields and which buttons are disabled. Of a password, a code that was sent to the user and the details of a
+card, it only gets that something is filled in. This replaces that everything typed in a field was left out.
+**Why:** an agent could only see in a picture that a date was not taken over. A field that a page doesn't mark as a password can
+still show one, just as on screen.
+
+## 2026-12-31 · A deployed app tells its commit on a page of its own
+
+The setup names a page of the app, such as `/version.json`. Offleash reads it as the user who is signed in, and takes the first
+commit in it that the repository has. It only says how far that is, and never refuses a version.
+**Why:** every team tells its version in another way, and a pattern to find it is one more thing to fill in. A commit is easy to
+recognize without one. Asking a deployment service would need a sign-in and code for each of them.
+
+## 2026-12-31 · You sign in to a deployed app in the browser that Offleash already has
+
+There is one browser memory for all versions of an app. "Sign in" opens the address of the version that asks for it.
+**Why:** a browser keeps a sign-in for each address apart anyway, so a second memory adds nothing. When both versions
+have the same address, one time is enough.
+
+## 2026-12-31 · An agent needs a yes to click in a deployed app
+
+For each address, and for one review. It can always look, scroll and go back. Loading a page again is not looking, because that can
+send a form twice.
+**Why:** others use that app too, and what is saved there stays. A version that Offleash started belongs to the user alone.
+
+## 2026-12-31 · Work in several repositories is several reviews in one tab
+
+They share the tab and the list of files, and groups with the same title become one group. Each review keeps its own comments,
+marks, base and agent, and one repository's code is on screen at a time.
+**Why:** all that is saved belongs to one worktree with its branch. One review over several would need another kind of key
+everywhere, and an agent that works in one repository would get comments on another. The user follows the change through both, which is what
+counts.
+
+## 2026-12-30 · A comment can become a note with a pattern
+
+A note finds one line at a time with a regular expression, in the files the user chooses. An agent writes the text and
+the pattern, also without being asked, and the user accepts, declines or improves them. What the user declined is not proposed
+again. Only the user changes or deletes a note. It counts for one repository or for all, but the earlier fix is only
+shown in the repository where it was made.
+**Why:** Jan writes the same comment again and again. A pattern can be tried and read, so nobody has to trust that a program
+understood the comment, and Offleash stays without AI. Jan doesn't want to write patterns, only to decide about them. Code of one employer must not show up in the work for another.
+
+## 2026-12-30 · An agent is asked to check the notes, and never has to
+
+`open_review` asks an agent that said nothing about its matches to check them. No hook stops it, and a note never blocks a review.
+A match is gone only when the code no longer has it. What an agent says does not fit stays in the review, folded, with its reason.
+**Why:** a pattern is sometimes wrong, and an agent that must reach zero would change good code. Jan has to see what it left.
 
 ## 2026-12-28 · GPL-3.0 instead of Apache 2.0
 

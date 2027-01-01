@@ -50,8 +50,12 @@ pub struct Settings {
     /// A worktree without changes for longer is hidden at first.
     pub active_days: u64,
     pub inbox_refresh_seconds: u64,
-    /// How soon a change on GitHub shows.
+    /// How soon a change to a pull request shows.
     pub pull_request_refresh_seconds: u64,
+    /// Of each repository, the last changed ones.
+    pub most_pull_requests: usize,
+    /// Which host an own server is, by the name of the server. The names of the hosts are in `pull_requests`.
+    pub pull_request_hosts: HashMap<String, String>,
     /// Shown above an edit when the live view jumps to it.
     pub lines_above_edit: usize,
     /// Unchanged lines shown above and below a change.
@@ -99,6 +103,8 @@ pub struct Settings {
     pub kept_messages: usize,
     pub updates: UpdateSettings,
     pub explanations: ExplanationSettings,
+    pub notes: NoteSettings,
+    pub file_list: FileListSettings,
     pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -133,7 +139,7 @@ pub struct UpdateSettings {
     /// Whether to look for a newer version at all.
     pub check: bool,
     pub every_hours: u64,
-    /// Tells about the latest release, in the way of GitHub.
+    /// Tells about the latest release, as the host of Offleash writes it.
     pub source: String,
 }
 
@@ -144,6 +150,38 @@ pub struct ExplanationSettings {
     pub ask: bool,
     /// With fewer files the code explains itself. Only counts files the agent has not put in a group yet.
     pub fewest_files: usize,
+}
+
+/// What the user asked to change before.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NoteSettings {
+    /// The most lines to show of what a pattern finds in a repository.
+    pub most_found: usize,
+    /// After the user said this often that code is fine, Offleash asks whether the pattern is right.
+    pub fine_before_asking: usize,
+    /// How many lines to keep around the change that an agent made for a comment.
+    pub lines_around_fix: usize,
+}
+
+/// How the changed files beside a review look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileListSettings {
+    /// Whether the files are in their folders. Otherwise the folder is behind the name.
+    pub folders: bool,
+    pub color_by: ColorBy,
+}
+
+/// What the colour in front of a changed file tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorBy {
+    Nothing,
+    /// Whether it is new, changed, renamed or deleted.
+    Change,
+    FileType,
+    Repository,
 }
 
 /// What the system tells while the user works in another program.
@@ -242,12 +280,22 @@ impl RenderingSettings {
     }
 }
 
+/// What people call a browser, by the name of its program.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserName {
+    pub program: String,
+    pub name: String,
+}
+
 /// Pages of web apps, before and now. Both versions run at the same time.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WebSettings {
     /// Written like the programs of a renderer. The next one is used when one doesn't answer.
     pub browsers: Vec<String>,
+    /// What people call each program.
+    pub browser_names: Vec<BrowserName>,
     /// The one of `browsers` to use before the others. Empty for their own order.
     pub first_browser: String,
     /// Of a page, in pixels.
@@ -267,7 +315,8 @@ pub struct WebSettings {
     /// To choose from, for pages that the user can use.
     pub live_widths: Vec<PageWidth>,
     /// For a window, to sign in or to look at a page. `{address}`, `{profile}`, `{width}` and `{height}` are filled in. The
-    /// browser has to open `{server}` when it is asked for `{site}`.
+    /// browser has to open `{server}` when it is asked for `{site}`. An argument with `{server}` is left out for a version that
+    /// runs somewhere already.
     pub window_arguments: Vec<String>,
     /// For pictures, and pages that the user can use. `{sharpness}` is how many pixels of the screen there are for each of the page. How
     /// Offleash talks to the browser is added to them.
@@ -354,6 +403,29 @@ pub struct WebApp {
     pub address: String,
     /// Such as `/settings`.
     pub pages: Vec<String>,
+    /// Versions that run somewhere already.
+    #[serde(default, skip_serializing_if = "DeployedApp::is_nowhere")]
+    pub deployed: DeployedApp,
+}
+
+/// Where an app runs already, such as in a shared test environment. Offleash doesn't start a version that has an address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default, rename_all = "camelCase")]
+pub struct DeployedApp {
+    /// Such as `https://test.shop.example`. Empty for a version that Offleash starts.
+    pub before: String,
+    pub now: String,
+    /// What the user calls it, such as `Test`. Can be empty.
+    pub before_name: String,
+    pub now_name: String,
+    /// The page that has the commit it runs, such as `/version.json`. Empty when the app doesn't tell.
+    pub commit_page: String,
+}
+
+impl DeployedApp {
+    fn is_nowhere(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A program that can make a picture of a file.
@@ -569,6 +641,12 @@ impl SettingsFile {
         self.save("hideSpaces", Value::Bool(is_on))
     }
 
+    pub fn set_file_list(&self, list: FileListSettings) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in("fileList", "folders", Value::Bool(list.folders))?;
+        self.write_in("fileList", "colorBy", json!(list.color_by))
+    }
+
     pub fn set_check_for_updates(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("updates", "check", Value::Bool(is_on))
     }
@@ -579,6 +657,28 @@ impl SettingsFile {
 
     pub fn set_ask_for_explanations(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("explanations", "ask", Value::Bool(is_on))
+    }
+
+    pub fn set_fewest_files_to_explain(&self, files: u64) -> Result<(), SettingsError> {
+        self.save_in("explanations", "fewestFiles", json!(files))
+    }
+
+    pub fn set_shortest_work_to_tell(&self, seconds: u64) -> Result<(), SettingsError> {
+        self.save_in("notifications", "shortestWorkSeconds", json!(seconds))
+    }
+
+    pub fn set_active_days(&self, days: u64) -> Result<(), SettingsError> {
+        self.save("activeDays", json!(days))
+    }
+
+    pub fn set_base_branches(&self, branches: &[String]) -> Result<(), SettingsError> {
+        self.save("baseBranches", json!(branches))
+    }
+
+    pub fn set_editor(&self, editor: &EditorSettings) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in("editor", "program", json!(editor.program))?;
+        self.write_in("editor", "arguments", json!(editor.arguments))
     }
 
     /// As in `browsers`, or empty for their own order.

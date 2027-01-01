@@ -24,6 +24,7 @@ const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const OPEN_REVIEW: &str = "offleash__open_review";
 const NEW_COMMENTS: &str = include_str!("../agent-texts/new-comments.md");
 const PULL_REQUEST_COMMENTS: &str = include_str!("../agent-texts/pull-request-comments.md");
+const REQUESTS: &str = include_str!("../agent-texts/requests.md");
 
 #[derive(Debug, Error)]
 pub enum HookError {
@@ -320,10 +321,27 @@ pub fn describe(
     checked_out: Option<&str>,
     pull_request: Option<&str>,
 ) -> String {
-    let mut text = match pull_request {
-        Some(link) => format!("{}\n", PULL_REQUEST_COMMENTS.replace("{link}", link)),
-        None => String::new(),
+    let Some(link) = pull_request else {
+        return describe_each(comments, checked_out, false);
     };
+    let (requests, for_author): (Vec<Comment>, Vec<Comment>) =
+        comments.iter().cloned().partition(|one| one.is_request);
+    let mut text = String::new();
+    if !for_author.is_empty() {
+        let instructions = PULL_REQUEST_COMMENTS.replace("{link}", link);
+        let comments = describe_each(&for_author, checked_out, true);
+        text += &format!("{instructions}\n{comments}");
+    }
+    if !requests.is_empty() {
+        let requests = describe_each(&requests, checked_out, false);
+        text += &format!("{REQUESTS}\n{requests}");
+    }
+    text
+}
+
+/// `shows_commit` for a comment that is posted: a line is about one commit.
+fn describe_each(comments: &[Comment], checked_out: Option<&str>, shows_commit: bool) -> String {
+    let mut text = String::new();
     for comment in comments {
         let branch = match comment.branch.as_deref() {
             Some(branch) if checked_out != Some(branch) => {
@@ -348,7 +366,7 @@ pub fn describe(
             writeln!(text, "Element: {}", on_one_line(&place.element))
                 .expect("writing to a string never fails");
         }
-        if pull_request.is_some() {
+        if shows_commit {
             writeln!(text, "Commit: {}", comment.commit).expect("writing to a string never fails");
         }
         for exchange in &comment.earlier {
@@ -390,7 +408,7 @@ fn describe_place(about: &About) -> String {
 }
 
 /// Names and code can come from someone else. A new line in them could make their words look like the user's.
-fn on_one_line(text: &str) -> String {
+pub(crate) fn on_one_line(text: &str) -> String {
     let starts_a_line =
         |character: char| character.is_control() || "\u{2028}\u{2029}".contains(character);
     let mut line = String::new();

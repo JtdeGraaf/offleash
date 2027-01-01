@@ -16,7 +16,9 @@ use offleash_core::settings::{Settings, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
 use offleash_core::version::{Compared, Version};
 use offleash_core::web_apps::acting::Action;
-use offleash_core::web_apps::live::{Listener, LiveEvent};
+use offleash_core::web_apps::deployed::{DeployedCommit, find_deployed_commit};
+use offleash_core::web_apps::live::{Listener, LiveEvent, LivePage};
+use offleash_core::web_apps::looking::{Looked, Looking, NotReady, Until, Waiting};
 use offleash_core::web_apps::{
     AppInReview, AskedPage, LiveAnswer, PageProblem, PagesAnswer, TestAnswer, UsedBy, WebApps,
     find_same_app, find_web_apps, first_to_look_at, look_at,
@@ -91,7 +93,7 @@ fn both_versions_run_at_the_same_address() {
 
     let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
 
-    let PagesAnswer::Rendered(pages) = pages else {
+    let PagesAnswer::Rendered(pages, _) = pages else {
         panic!("it needs no more trust");
     };
     let names: Vec<&str> = pages.iter().map(|page| page.page.as_str()).collect();
@@ -186,7 +188,7 @@ fn a_page_tells_why_its_picture_can_be_of_something_else() {
     let settings = settings_with(&app);
     let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
 
-    let PagesAnswer::Rendered(pages) = pages else {
+    let PagesAnswer::Rendered(pages, _) = pages else {
         panic!("it needs no more trust");
     };
     let both = |problem: PageProblem| (Some(problem.clone()), Some(problem));
@@ -217,7 +219,7 @@ fn a_page_that_is_never_ready_does_not_hide_the_others() {
 
     let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
 
-    let PagesAnswer::Rendered(pages) = pages else {
+    let PagesAnswer::Rendered(pages, _) = pages else {
         panic!("it needs no more trust");
     };
     let never = Some(PageProblem::NeverReady(15));
@@ -261,7 +263,7 @@ fn a_whole_page_is_compared() {
     let mut apps = WebApps::new(data.path().to_owned());
     let mut look = || {
         let pages = render(&mut apps, root, &settings, Some(Trust::NotGiven)).unwrap();
-        let PagesAnswer::Rendered(pages) = pages else {
+        let PagesAnswer::Rendered(pages, _) = pages else {
             panic!("it needs no more trust");
         };
         let pages = pages.into_iter();
@@ -496,7 +498,7 @@ fn both_versions_get_the_next_browser_when_the_first_does_not_answer() {
     drop(sides);
 
     let pages = render(&mut apps, root, &settings, allowed).unwrap();
-    assert!(matches!(pages, PagesAnswer::Rendered(pages) if pages.len() == 2));
+    assert!(matches!(pages, PagesAnswer::Rendered(pages, _) if pages.len() == 2));
 }
 
 #[test]
@@ -524,18 +526,14 @@ fn a_page_that_takes_long_is_no_reason_for_another_browser() {
     assert_eq!(apps.browser_used_instead(), None);
 }
 
-#[test]
-fn an_agent_uses_a_page_by_the_text_on_it() {
+/// The version with the changes, with this page.
+fn open_page(page: &str, use_it: impl FnOnce(&LivePage)) {
     let worktree = worktree_with_an_app();
     let (root, data) = (worktree.path(), TempDir::new().unwrap());
-    let page = "<button onclick=\"told.textContent = 'Hi ' + who.value + ' from ' + city.value\">Greet</button>\
-        <button onclick=\"confirm('Sure?')\">Delete</button>\
-        <label>Name <input id=who></label><select aria-label=City id=city><option>Oslo<option>Rome</select>\
-        <button>Same</button><button>Same</button><p id=told></p>";
     fs::write(root.join("web/page.txt"), page).unwrap();
     let settings = settings_with(&app_in(root));
     let mut apps = WebApps::new(data.path().to_owned());
-    let turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let listeners: Sides<Listener> = Sides {
         before: Box::new(|_| {}),
         now: Box::new(|_| {}),
@@ -549,26 +547,182 @@ fn an_agent_uses_a_page_by_the_text_on_it() {
     let LiveAnswer::Opened(Sides { now: Some(now), .. }) = opened else {
         panic!("it opens");
     };
+    use_it(&now);
+}
 
-    let on = |name: &str| name.to_owned();
-    now.act(&Action::Click { on: on("Name") }).unwrap();
-    now.act(&Action::Type("Ada".to_owned())).unwrap();
-    let choose = |option: &str| Action::Choose {
-        on: on("city"),
-        option: on(option),
-    };
-    now.act(&choose("Rome")).unwrap();
-    assert!(now.act(&choose("Paris")).is_err());
-    let clicked = now.act(&Action::Click { on: on("greet") }).unwrap();
-    assert!(clicked.is_some());
-    assert!(now.read_text().contains("Hi Ada from Rome"));
+fn look(page: &LivePage, looking: &Looking) -> Looked {
+    page.look(looking).expect("the page asks nothing")
+}
 
-    let problem = now.act(&Action::Click { on: on("Same") }).unwrap_err();
-    assert!(problem.contains("2 of"), "{problem}");
-    let problem = now.act(&Action::Click { on: on("Nothing") }).unwrap_err();
-    assert!(problem.contains("no \"Nothing\""), "{problem}");
-    now.act(&Action::Click { on: on("#told") }).unwrap();
-    drop(turn);
+fn read(page: &LivePage) -> String {
+    look(page, &Looking::default()).read.text
+}
+
+fn click(on: &str) -> Action {
+    Action::Click { on: on.to_owned() }
+}
+
+#[test]
+fn an_agent_uses_a_page_by_the_text_on_it() {
+    let page = "<button onclick=\"told.textContent = 'Hi ' + who.value + ' from ' + city.value\">Greet</button>\
+        <label>Name <input id=who></label><select aria-label=City id=city><option>Oslo<option>Rome</select>\
+        <label for=size>Size</label><input id=size>\
+        <button>Same</button><button>Same</button><p id=told></p>";
+    open_page(page, |now| {
+        now.act(&click("Name")).unwrap();
+        now.act(&Action::Type("Ada".to_owned())).unwrap();
+        let choose = |option: &str| Action::Choose {
+            on: "city".to_owned(),
+            option: option.to_owned(),
+        };
+        now.act(&choose("Rome")).unwrap();
+        assert!(now.act(&choose("Paris")).is_err());
+        assert!(now.act(&click("button \"greet\"")).unwrap().is_some());
+        assert!(read(now).contains("Hi Ada from Rome"));
+        // The label and the field are one thing.
+        now.act(&click("Size")).unwrap();
+        now.act(&Action::Paste("large one".to_owned())).unwrap();
+        now.act(&Action::Press("2".to_owned())).unwrap();
+        let text = read(now);
+        assert!(
+            text.contains("[textbox] Size = \"large one2\" (focused)"),
+            "{text}"
+        );
+
+        let problem = now.act(&click("Nothing")).unwrap_err();
+        assert!(problem.contains("no \"Nothing\""), "{problem}");
+        now.act(&click("#told")).unwrap();
+    });
+}
+
+#[test]
+fn an_agent_gets_an_id_for_each_of_the_same_buttons() {
+    let page = "<ul><li>Shoes <button onclick=\"told.textContent = 'no shoes'\">Delete</button></li>\
+        <li>Hat <button onclick=\"told.textContent = 'no hat'\">Delete</button></li></ul>\
+        <div style='cursor: pointer' onclick=\"told.textContent = 'opened'\">More</div><p id=told></p>";
+    open_page(page, |now| {
+        let problem = now.act(&click("Delete")).unwrap_err();
+        assert!(problem.contains("there are 2 of \"Delete\""), "{problem}");
+        let id_of = |text: &str, name: &str| {
+            let line = text.lines().find(|line| line.contains(name)).unwrap();
+            line.split(' ').next().unwrap().to_owned()
+        };
+        now.act(&click(&id_of(&problem, "Hat"))).unwrap();
+        assert!(read(now).contains("no hat"));
+
+        let list = |within: Option<&str>| {
+            let looking = Looking {
+                within: within.map(ToOwned::to_owned),
+                lists_elements: true,
+                wait_for: None,
+            };
+            look(now, &looking).read
+        };
+        let all = list(None).text;
+        assert_eq!(all.lines().count(), 3, "{all}");
+        now.act(&click(&id_of(&all, "More"))).unwrap();
+        assert!(read(now).contains("opened"));
+        assert_eq!(list(Some("ul")).text.lines().count(), 2);
+        assert!(list(Some("#none")).is_missing);
+    });
+}
+
+#[test]
+fn a_field_that_reads_keys_gets_every_key() {
+    // Just as date fields of some libraries, it only takes digits, and only from keys.
+    let page = "<label>Date <input id=date></label><button id=search disabled>Find</button><script>\
+        date.addEventListener('keydown', (event) => {\
+          event.preventDefault();\
+          if (!/^[0-9]$/.test(event.key) || event.code !== 'Digit' + event.key) return;\
+          const all = date.value.replaceAll('-', '') + event.key;\
+          date.value = [all.slice(0, 4), all.slice(4, 6), all.slice(6)].filter(Boolean).join('-');\
+          search.disabled = all.length < 8\
+        })</script>";
+    open_page(page, |now| {
+        assert!(read(now).contains("[button] Find (disabled)"));
+        now.act(&click("Date")).unwrap();
+        now.act(&Action::Type("20200101".to_owned())).unwrap();
+        let text = read(now);
+        assert!(
+            text.starts_with("[textbox] Date = \"2020-01-01\""),
+            "{text}"
+        );
+        assert!(text.ends_with("[button] Find"), "{text}");
+    });
+}
+
+#[test]
+fn a_list_that_a_page_draws_itself_has_one_name() {
+    // The frame around it has the label for a second time, which nobody sees.
+    let page = "<label id=l>Size</label><div role=combobox tabindex=0 aria-labelledby='l v' id=v onclick='told.textContent = 1'>Ten</div>\
+        <fieldset><legend><span style='opacity: 0'>Size</span></legend></fieldset><p id=told></p>";
+    open_page(page, |now| {
+        assert_eq!(read(now), "[combobox] Size = \"Ten\"");
+        now.act(&click("Size")).unwrap();
+        assert!(read(now).ends_with('1'));
+    });
+}
+
+#[test]
+fn an_agent_never_reads_a_password() {
+    let page = "<input type=password aria-label=Password value=very-secret><input aria-label=Code autocomplete=one-time-code value=1234>\
+        <input type=checkbox aria-label=Stay checked>";
+    open_page(page, |now| {
+        let expected =
+            "[password] Password = (filled in)\n[textbox] Code = (filled in)\n[checkbox] Stay = on";
+        assert_eq!(read(now), expected);
+    });
+}
+
+#[test]
+fn an_agent_reads_a_dialog_without_the_page_behind_it() {
+    let page = "<p>Behind</p><button onclick='sure.showModal()'>Open</button><button disabled style='pointer-events: none'>Buy</button>\
+        <dialog id=sure><p id=rows>One</p><button onclick=\"rows.textContent = 'Two'\">Next</button></dialog>";
+    open_page(page, |now| {
+        let problem = now.act(&click("Buy")).unwrap_err();
+        assert_eq!(problem, "\"Buy\" is disabled");
+        now.act(&click("Open")).unwrap();
+        now.act(&click("Next")).unwrap();
+
+        let front = look(now, &Looking::default()).read;
+        assert!(front.hides_page);
+        assert_eq!(front.text, "Two\n[button] Next (focused)");
+        let problem = now.act(&click("Behind")).unwrap_err();
+        assert!(problem.contains("lies over \"Behind\": <"), "{problem}");
+    });
+}
+
+#[test]
+fn an_agent_waits_for_a_page_without_a_pause() {
+    let page = "<button onclick=\"told.textContent = 'Loading'; \
+        setTimeout(() => fetch('/slow').then(() => told.textContent = 'Paid'), 300)\">Pay</button>\
+        <button onclick='confirm(\"Sure?\")'>Ask</button><p id=told></p>";
+    open_page(page, |now| {
+        let wait = |until: Until| {
+            let wait_for = Waiting {
+                until,
+                longest_seconds: 2,
+            };
+            let looking = Looking {
+                wait_for: Some(wait_for),
+                ..Looking::default()
+            };
+            look(now, &looking)
+        };
+        now.act(&click("Pay")).unwrap();
+        assert!(read(now).contains("Paid"));
+        now.act(&click("Pay")).unwrap();
+        let gone = wait(Until::IsGone("loading".to_owned()));
+        assert!(gone.not_ready.is_none() && gone.read.text.contains("Paid"));
+        let shown = wait(Until::Shows("Refunded".to_owned()));
+        let expected = NotReady::Waited(Until::Shows("Refunded".to_owned()), 2);
+        assert_eq!(shown.not_ready, Some(expected));
+
+        // The page does nothing until the user answers, and then nobody may wait for it.
+        now.act(&click("Ask")).unwrap();
+        assert_eq!(now.look(&Looking::default()), None);
+        now.answerer().answer(false);
+    });
 }
 
 #[test]
@@ -798,6 +952,210 @@ fn a_changed_setup_counts_for_an_app_that_runs() {
 
     app["pages"] = json!(["/"]);
     assert_eq!(look(&app).0, [false, false]);
+}
+
+/// An app that runs somewhere already. It has this page everywhere, except at `/version`.
+fn deploy(page: &'static str, commit: String) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    thread::spawn(move || {
+        for visitor in server.incoming() {
+            let mut visitor = visitor.unwrap();
+            let commit = commit.clone();
+            thread::spawn(move || {
+                let lines = BufReader::new(visitor.try_clone().unwrap()).lines();
+                let mut asked = lines
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty());
+                let first = asked.next().unwrap_or_default();
+                asked.for_each(drop);
+                let is_version = first.starts_with("GET /version ");
+                let page = if is_version { &commit } else { page };
+                // The browser can be gone already.
+                let _ = write!(
+                    visitor,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+            });
+        }
+    });
+    address
+}
+
+/// Nobody listens there any more.
+fn address_without_an_app() -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", server.local_addr().unwrap())
+}
+
+fn read_commit(root: &Path, name: &str) -> String {
+    let commit = process::Command::new("git")
+        .args(["rev-parse", name])
+        .current_dir(root)
+        .output();
+    String::from_utf8(commit.unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn nothing_runs_for_versions_that_are_deployed() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let commit = read_commit(root, "main");
+    let short = commit[..9].to_owned();
+    let app = json!({
+        "repository": root, "folder": "web", "install": [], "installWhenChanged": [], "start": [], "environment": {},
+        "address": "", "pages": ["/", "/settings"],
+        "deployed": {
+            "before": deploy("old", format!("{{\"commit\":\"{short}\"}}")),
+            "now": address_without_an_app(),
+            "commitPage": "/version",
+        },
+    });
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    // Nobody has to say yes to that.
+    let answer = render(&mut apps, root, &settings_with(&app), None).unwrap();
+
+    let PagesAnswer::Rendered(pages, deployed) = answer else {
+        panic!("nothing of the repository runs");
+    };
+    let same = DeployedCommit::Known {
+        commit,
+        newer: 0,
+        missing: 0,
+    };
+    assert_eq!(deployed.before, Some(same));
+    assert_eq!(deployed.now, Some(DeployedCommit::Unknown));
+    assert_eq!(pages.len(), 2);
+    for page in &pages {
+        assert!(page.rendered.before.is_some());
+        assert_eq!(page.problems.before, None);
+        let refused = "net::ERR_CONNECTION_REFUSED".to_owned();
+        assert_eq!(page.problems.now, Some(PageProblem::NoAnswer(refused)));
+    }
+    let app_folder = fs::read_dir(data.path().join("web")).unwrap().next();
+    let app_folder = app_folder.unwrap().unwrap().path();
+    assert!(!app_folder.join("before").exists());
+    assert!(!app_folder.join("now").exists());
+}
+
+#[test]
+fn the_version_that_is_not_deployed_still_needs_a_yes() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let mut app = app_in(root);
+    app["deployed"] = json!({ "before": deploy("deployed", String::new()) });
+    let settings = settings_with(&app);
+    let mut apps = WebApps::new(data.path().to_owned());
+
+    let answer = render(&mut apps, root, &settings, None).unwrap();
+    assert!(matches!(answer, PagesAnswer::NeedsTrust(Trust::NotGiven)));
+
+    let answer = render(&mut apps, root, &settings, ALLOWED).unwrap();
+    let PagesAnswer::Rendered(pages, deployed) = answer else {
+        panic!("it needs no more trust");
+    };
+    assert_eq!(deployed.before, Some(DeployedCommit::Unknown));
+    assert_eq!(deployed.now, None);
+    assert!(pages.iter().all(|page| page.problems == Sides::default()));
+    let app_folder = fs::read_dir(data.path().join("web")).unwrap().next();
+    let app_folder = app_folder.unwrap().unwrap().path();
+    assert!(app_folder.join("now/web/page.txt").exists());
+    assert!(!app_folder.join("before").exists());
+
+    // The exact version instead.
+    let mut exact = settings.clone();
+    let app = exact.rendering.web.apps.remove(0);
+    exact.rendering.web.apps.push(app.with_code_of(Side::Old));
+    render(&mut apps, root, &exact, ALLOWED).unwrap();
+    assert_eq!(read_copies(data.path(), "web/page.txt"), ["new", "old"]);
+}
+
+#[test]
+fn a_deployed_version_without_an_answer_leaves_the_other_one_open() {
+    let worktree = worktree_with_an_app();
+    let (root, data) = (worktree.path(), TempDir::new().unwrap());
+    let missing = address_without_an_app();
+    let mut app = app_in(root);
+    app["start"] = json!([]);
+    app["deployed"] = json!({ "before": missing, "now": deploy("Cart", "abc1234".to_owned()) });
+    let settings = settings_with(&app);
+    let mut apps = WebApps::new(data.path().to_owned());
+    let page = AskedPage {
+        page: "/cart".to_owned(),
+        sharpness: 1.,
+    };
+    let (before, events) = mpsc::channel();
+    let listeners: Sides<Listener> = Sides {
+        before: Box::new(move |event| before.send(event).unwrap_or_default()),
+        now: Box::new(|_| ()),
+    };
+    let _turn = ONE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let review = app_in_review(UsedBy::Review(1), root, &settings, None);
+    let Ok(LiveAnswer::Opened(sides)) = apps.open_live(review, &page, listeners) else {
+        panic!("nothing of the repository runs");
+    };
+
+    let mut addresses = Vec::new();
+    for event in events.iter() {
+        match event {
+            LiveEvent::Address(address) => addresses.push(address),
+            LiveEvent::NoAnswer => break,
+            _ => {}
+        }
+    }
+    assert_eq!(addresses.last(), Some(&format!("{missing}/cart")));
+    let why = sides.before.unwrap().why_no_answer();
+    assert_eq!(why.as_deref(), Some("ERR_CONNECTION_REFUSED"));
+    let now = sides.now.unwrap();
+    assert_eq!(read(&now), "Cart");
+    let version = settings.rendering.web.apps[0].address_of(Side::New, "/version");
+    assert_eq!(now.reader().read(&version).as_deref(), Some("abc1234"));
+}
+
+#[test]
+fn a_deployed_commit_is_counted_from_the_one_expected_there() {
+    let worktree = worktree_with_an_app();
+    let root = worktree.path();
+    let start = read_commit(root, "main");
+    commit(root);
+    let own = read_commit(root, "HEAD");
+    run_git(root, &["switch", "--quiet", "main"]);
+    for name in ["one.txt", "two.txt"] {
+        fs::write(root.join(name), "of others").unwrap();
+        commit(root);
+    }
+    let merged = read_commit(root, "HEAD");
+    run_git(root, &["switch", "--quiet", "work"]);
+    let find = |side, said: &str| {
+        let code = Compared {
+            root,
+            version: &Version::Worktree,
+            base: "main",
+        };
+        find_deployed_commit(code, side, said).unwrap()
+    };
+    let known = |commit: &str, newer, missing| DeployedCommit::Known {
+        commit: commit.to_owned(),
+        newer,
+        missing,
+    };
+
+    assert_eq!(find(Side::Old, &start), known(&start, 0, 0));
+    assert_eq!(find(Side::Old, &merged), known(&merged, 2, 0));
+    assert_eq!(find(Side::New, &own), known(&own, 0, 0));
+    assert_eq!(find(Side::New, &start), known(&start, 0, 1));
+    assert_eq!(find(Side::New, &merged), known(&merged, 2, 1));
+
+    let elsewhere = "0123456789abcdef0123456789abcdef01234567";
+    let not_here = DeployedCommit::NotHere(elsewhere.to_owned());
+    assert_eq!(find(Side::Old, elsewhere), not_here);
+    assert_eq!(find(Side::Old, "version 1234567"), DeployedCommit::Unknown);
 }
 
 #[test]

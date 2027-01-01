@@ -21,7 +21,8 @@ A rule that a program can check is a check that fails the build, not only a sent
 | --- | --- |
 | Modules at the top of a crate never need each other in a circle | `tests/architecture.rs` in the core |
 | The core has no window library, and the window uses no other library than the ones listed | `tests/architecture.rs` |
-| Every git command only reads | A list in `git.rs`, checked in every test that runs git |
+| Every git command only reads, except the three that get the code of a pull request | Two lists in `git.rs`, checked in every test that runs git, and `tests/architecture.rs` |
+| Only the module of a pull request host knows its name | `tests/architecture.rs` |
 | Only `database.rs` opens the database, and only `program.rs` and `platform/` start programs | `tests/architecture.rs` |
 | Only `platform.rs` knows whether it runs on Windows or Linux | `tests/architecture.rs` |
 | The window reads no files, and has no colours in code | `tests/architecture.rs` |
@@ -75,8 +76,9 @@ them behind the bell in the tab bar, through `messages.rs` in the core. An outda
 
 ## Settings
 
-`setup/menu.rs` is the menu behind the gear: what is only on or off, the browser, and the trusted repositories. All others are in
-the file, which the menu opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
+`settings_page.rs` is the page behind the gear, in a tab of its own. `settings_page/setting.rs` has every setting on it: its text,
+its part of the page, and how it is read and saved. A new one is a line in each of those. Notes and web apps are parts of the page
+with their own view. All other settings are in the file, which the page opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
 
 ## Notifications
 
@@ -106,7 +108,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
   of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
-- "Since your comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
+- "Changes since comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
   was when the user sent a comment. Another comment replaces that only when the agent has none left to do, or the first
   fix would disappear from the page. A reply never replaces it, and neither does asking for a summary.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
@@ -116,6 +118,8 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   shows them as links that stay with their code.
 - `peek.rs` is what a link leads to. `comments.rs` holds the comments, and `comments/line.rs` keeps
   each one at its line. `side_panel.rs` lists groups, changes and files, and only tells the review what was chosen.
+  Reviews that are together share one. Each review fills its own `ListedReview`, `side_panel/rows.rs` makes one list of them, and
+  what the user chooses goes to the review it is about.
   `history.rs` remembers places to go back to. `editor.rs` in the core opens a line in the editor from the settings. GPUI Kit's `Diff` draws all code, also unchanged code.
 
 ## File types
@@ -176,6 +180,10 @@ that the user uses, and `app_list.rs` how the apps are set up.
 - **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
   the same backend.
+- **A version can be deployed instead.** `web_apps/deployed.rs` has its address (`Site`) and finds the commit it runs. It has no copy, no
+  server and no trust question, and only opens the address in the user's settings. `WebApp::with_code_of` makes the app without
+  that address, for a review in which the user wants the exact version. `web_pages/deployed.rs` in the window shows all of it,
+  and asks the user before an agent clicks there. When nobody answers at the address, that is told for that side alone.
 - **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.
@@ -210,7 +218,7 @@ that the user uses, and `app_list.rs` how the apps are set up.
   stops with the server of that version.
 - A comment on a page has the page, the version, the width and the element the user clicked on. `page.js` describes the element
   in one line, and never tells what was typed in a field.
-- `web_apps/page.js` is the only code that runs inside a page. It tells what the user points at, and finds the same thing
+- `web_apps/page.js` and `web_apps/agent.js` are the only code that runs inside a page. The first one tells what the user points at, and finds the same thing
   in the other version.
 - "Same in both" passes on the whole gesture of the mouse (`Gesture` in `web_apps/elements.rs`). Each one has the element
   under the mouse and the place inside of it. The other version finds its own element first, and uses the same place in
@@ -224,7 +232,13 @@ that the user uses, and `app_list.rs` how the apps are set up.
 - **An agent uses the pages through the window**, so the user sees all of it. Its tools (`mcp/pages.rs`) save a request in the
   database, and the review of that worktree does it and answers (`page_requests.rs`, `web_pages/using/agents.rs`). A request
   nobody took in time is dropped. An agent names a button by its text (`web_apps/acting.rs`), and two with the same text are no
-  answer.
+  answer. Then it gets an id for each, made of the role, the name and the text around it. So the same button has the same id in
+  both versions, and an id never comes to mean another button.
+- **An agent reads what is new, not everything again** (`page_requests/changes.rs`). The same text in both versions is told once,
+  and a dialog comes without the page behind it. `web_apps/agent.js` reads the page and finds what the agent names. It uses the
+  functions of `page.js`, and never gives back a secret that is filled in.
+- An agent gets a page when it is ready (`web_apps/looking.rs`): nothing changes, and no request is open. `web_apps/happening.rs`
+  follows the requests. It also leaves out errors of extensions and of the browser itself, which say nothing about the app.
 - **An agent never lets something run that the user didn't approve.** The setup it fills in is kept apart from the settings
   until the user saves it, with every command in sight. Running still needs the same yes as when the user does it. Values of
   the environment are taken out of everything it gets (`WebApp::hide_values`).
@@ -277,7 +291,22 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
 - `shell.rs` has a tab for each open review, and `shell/tabs.rs` knows which one is on screen, and
   `shell/tab_strip.rs` draws them. A tab belongs to a worktree with its branch, and moves along to another branch. A review in another tab stays alive, with
   its unsaved comment.
-- `pull_requests.rs` asks the user's own GitHub CLI, which keeps the login. Never handle a token here.
+- `shell/together.rs` puts reviews in one tab, for a ticket with work in more than one repository. They stay separate reviews, each
+  with its own comments, marks, base and session. The ones with the same number in `Tabs` are together, whatever their title. The shell keeps
+  the list they share by that number, and each review keeps one of its own for when it is alone again.
+- `pull_requests.rs` has what a pull request is, and the trait `PullRequestHost`: list them, read one and read what was said.
+  Each host is a module (`github.rs`, `bitbucket.rs`) and a line in `HOSTS`. It asks a program that is logged in
+  already. Never handle a token here. What a host can't tell is in the types, such as `CommentCount::All`, so the window never
+  asks which host it is. `find_host` picks it by the server of the remote, or by `pullRequestHosts` in the settings.
+- `pull_requests/marks.rs` has what the user's agent says about a pull request, saved by `mcp/pull_requests.rs`. The rules
+  for it are never in Offleash. A mark counts for one commit.
+- `pull_requests/setting_up.rs` gets the code after a click, with `set_up_with_git`. Hooks are off there, and names from the host
+  have to be names of a branch. A worktree that someone works in is an error, never something to clean up.
+- `pull_requests/reading.rs` reads the one of an open review, and saves what others said through `discussions.rs`. In the window,
+  `pull_requests/list.rs` is the list in the inbox, and `pull_requests/in_review.rs` has the description and state. Both only ask
+  the host while they are on screen. `review/conversation.rs` is the page of the pull request, with a type of its own. It is the
+  only place that shows what others said, so nobody takes it for a comment of the user. Show their text with `show_written`: it
+  never loads pictures, and only opens `https` links.
 - A reply keeps what was said before in the table `exchanges`; the comment itself has the last words. Held comments are
   left out of everything an AI tool reads.
 - `needs_user` on a comment is what the agent says about its own answer. Offleash never guesses it from the text.
@@ -286,10 +315,10 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   such a review through `open_review`; only the window can end it. The comments come with other instructions,
   `pull-request-comments.md`. The skill in `skills/offleash-pr` sets up the worktree and posts. Offleash itself posts
   nothing.
-- `discussions.rs` has what others said on the pull request before. An AI tool puts it in a file, and
-  `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
-  become work for an agent. In the window, `comments/discussions.rs` finds its lines, and `review/marks.rs` draws the marks
-  beside the code. A line has room for one mark, so a discussion goes before moved code.
+- `discussions.rs` has what others said on the pull request before. `pull_requests/reading.rs` keeps it up to date. For
+  another host, an AI tool puts it in a file and `set_pull_request_comments` saves it for the branch that is checked out. It is apart from the comments, so it can never
+  become work for an agent. In the window, `comments/discussions.rs` finds its lines, for the code that the page of the
+  pull request shows with it.
 - `review_progress` has how far each review was when it was last on screen, so not for an edit in a tab behind
   it. The inbox compares it with the last edit.
 - The table `open_tabs` has the reviews in the tabs. `shell/restoring.rs` opens them again at the start, and saves them
@@ -298,6 +327,20 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   again after an edit.
 - Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
   AI tools keep the whole change.
+- `notes.rs` remembers what the user asked to change before. A note has a regular expression for one line
+  (`notes/patterns.rs`), and `notes/matching.rs` looks for it in new and changed lines only. Offleash never guesses what a
+  comment means: a pattern comes from an agent or the user, and counts only after the user approved it. `notes/checks.rs`
+  counts a match as fixed when the code no longer has it, whatever an agent says. It only counts compared with the same base. `notes/fixes.rs` keeps the change that
+  came of a comment, and shows it only in the repository where it was made.
+  `notes/sharing.rs` writes notes to a file and reads them. A note can be without a pattern: it finds nothing until the user
+  accepts the pattern an agent proposes for it.
+  The tools for it are in `mcp/notes.rs`, and `open_review` asks an agent to look at what it said nothing about.
+  `resolve_comment` asks an agent whether the comment is a rule for later, once for each comment that the user did not decide about.
+  In the window, `notes.rs` has the notes of one review and gives the review what to show between the code. The comments don't
+  know about notes: they only get what to do after a click on "Save as note", and for which comments that is done or going on.
+- What the user asks an agent with a button is a comment with `is_request`. It is for the agent, so it is never held back or
+  posted on a pull request, and `describe` in `agent.rs` keeps it apart from what is. With `asks_about` it is shown at the
+  comment that it is about, not on the start page.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs` and `mcp/`.
 
 ## Using the window from a script
@@ -345,6 +388,8 @@ a merge also moves code the links lead to.
 `cargo run -p offleash-core --release --example index_trial -- <folder>` measures it on a real repository and shows 50 calls to judge.
 
 ## Groups to review
+
+`groups/joined.rs` puts groups with the same title in several repositories together. It changes nothing in the groups themselves.
 
 `groups.rs` splits the changes into a handful of groups of whole files, only from the code index and the patches. Every
 changed file is in exactly one group.

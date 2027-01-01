@@ -5,15 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, rems,
+    Anchor, AnyElement, App, AppContext as _, AsyncApp, Context, Div, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
+    rems,
 };
 use offleash_core::change_size::ChangeSizes;
 use offleash_core::comments::{CommentCounts, WaitsForUser};
@@ -22,18 +24,20 @@ use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
 use offleash_core::next_step::{NextStep, Standing};
-use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
+use offleash_core::pull_requests::{BranchPullRequest, PullRequest};
 use offleash_core::saved_reviews::{ReviewSoFar, SavedReviews};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
-use offleash_core::updates::{current_version, fill_in_problem_link};
 use rust_i18n::t;
 
 use crate::background::{TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::grid::show_grid;
+use crate::inbox::rows::work_grid;
+use crate::menus::{menu_item, show_more};
+use crate::pull_requests::{PullRequestList, PullRequestReady};
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
-/// Without this much, the branch needs the room of what the tabs and the ticket tell too.
-const ALL_COLUMNS_FROM_REMS: f32 = 60.;
+const BAR_REMS: f32 = 2.;
 
 /// All worktrees of the known repositories, grouped by ticket.
 pub struct Inbox {
@@ -43,16 +47,24 @@ pub struct Inbox {
     /// Why the last chosen folder was not added.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
-    /// By the folder of the repository.
-    pull_requests: HashMap<PathBuf, ReadPullRequests>,
-    reading_pull_requests: Option<Task<()>>,
+    pull_requests: Entity<PullRequestList>,
+    /// Instead of the worktrees.
+    shows_pull_requests: bool,
     /// Made on the first draw, because it needs the window.
     search: Option<Entity<InputState>>,
 }
 
 pub struct WorktreeOpened(pub Worktree);
 
+/// All work on one ticket, to review together.
+pub struct TicketOpened(pub Vec<Worktree>);
+
+/// The code of a pull request, to review.
+pub struct PullRequestOpened(pub PullRequestReady);
+
 impl EventEmitter<WorktreeOpened> for Inbox {}
+impl EventEmitter<TicketOpened> for Inbox {}
+impl EventEmitter<PullRequestOpened> for Inbox {}
 
 struct Found {
     settings: Settings,
@@ -66,14 +78,6 @@ struct ReadRepository {
     worktrees: Vec<Worktree>,
     reviews: HashMap<PathBuf, ReviewSoFar>,
     sizes: ChangeSizes,
-}
-
-/// What GitHub said the last time.
-#[derive(Default)]
-struct ReadPullRequests {
-    by_branch: PullRequestsByBranch,
-    /// Why there is nothing newer.
-    problem: Option<SharedString>,
 }
 
 impl Found {
@@ -174,55 +178,72 @@ impl Found {
 }
 
 impl Inbox {
-    pub fn new(data_folder: Arc<Path>) -> Self {
+    pub fn new(data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
+        let pull_requests = cx.new(|_| PullRequestList::new(data_folder.clone()));
+        cx.observe(&pull_requests, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pull_requests, |_, _, ready: &PullRequestReady, cx| {
+            cx.emit(PullRequestOpened(ready.clone()));
+        })
+        .detach();
         Self {
             data_folder,
             found: None,
             shows_older: false,
             notice: None,
             reading: None,
-            pull_requests: HashMap::new(),
-            reading_pull_requests: None,
+            pull_requests,
+            shows_pull_requests: false,
             search: None,
         }
     }
 
-    pub fn pause(&mut self) {
+    pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.reading = None;
-        self.reading_pull_requests = None;
+        self.pull_requests.update(cx, |list, _| list.pause());
     }
 
-    fn keep_reading_pull_requests(&mut self, cx: &mut Context<Self>) {
-        let data_folder = self.data_folder.clone();
-        self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
-            loop {
-                let file = SettingsFile::in_folder(&data_folder);
-                let read = run_in_background(cx, move || file.read());
-                // Reading the worktrees tells about a mistake in the settings.
-                let Ok(settings) = read.await else {
-                    return;
-                };
-                let readings: Vec<Task<()>> = settings
-                    .repositories
-                    .iter()
-                    .map(|folder| read_pull_requests_aside(inbox.clone(), folder, cx))
-                    .collect();
-                for reading in readings {
-                    reading.await;
-                }
-                let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
-                cx.background_executor().timer(pause).await;
-            }
-        }));
+    fn pull_request_of(
+        &self,
+        worktree: &Worktree,
+        found: &Found,
+        cx: &App,
+    ) -> Option<BranchPullRequest> {
+        let of_branch = || {
+            let repository = found.repository_of(worktree)?;
+            let branch = worktree.branch.as_ref()?;
+            let list = self.pull_requests.read(cx);
+            list.of_branch(repository, branch).cloned()
+        };
+        let opened = self.opened_pull_request(worktree, found, cx);
+        opened.map(PullRequest::as_of_branch).or_else(of_branch)
     }
 
-    fn pull_request_of(&self, worktree: &Worktree, found: &Found) -> Option<&PullRequest> {
-        let read = self.pull_requests.get(found.repository_of(worktree)?)?;
-        read.by_branch.get(worktree.branch.as_ref()?)
+    /// The one that Offleash made this worktree for. Null for any other worktree.
+    fn opened_pull_request<'a>(
+        &self,
+        worktree: &Worktree,
+        found: &Found,
+        cx: &'a App,
+    ) -> Option<&'a PullRequest> {
+        let link = found.review_of(worktree)?.pull_request.as_ref()?;
+        self.pull_requests.read(cx).of_link(link)
+    }
+
+    /// Every word has to be in the ticket, or in the name or the repository of one of its worktrees.
+    fn is_found(&self, entry: &Entry, search: &str, found: &Found, cx: &App) -> bool {
+        let ticket = ticket_text(entry);
+        entry.worktrees.iter().any(|worktree| {
+            let name = worktree_name(worktree);
+            let opened = self.opened_pull_request(worktree, found, cx);
+            let title = opened.map_or("", |one| one.title.as_str());
+            let text = format!("{ticket} {name} {title} {}", worktree.repository).to_lowercase();
+            search.split_whitespace().all(|word| text.contains(word))
+        })
     }
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
-        self.keep_reading_pull_requests(cx);
+        self.pull_requests
+            .update(cx, |list, cx| list.keep_reading(cx));
         let data_folder = self.data_folder.clone();
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
@@ -332,64 +353,36 @@ impl Inbox {
     }
 
     /// Adding is the button, and removing is in the menu beside it.
-    fn show_repository_buttons(&self, cx: &Context<Self>) -> AnyElement {
+    fn show_repository_buttons(&self, cx: &Context<Self>) -> Div {
+        let text = t!("inbox.add_repository").to_string();
         let add = Button::new("add-repository")
+            .ghost()
             .small()
             .icon(IconName::Plus)
-            .label(t!("inbox.add_repository").to_string())
+            .tooltip(text.clone())
+            .accessibility_label(text)
             .on_click(cx.listener(|inbox, _, _, cx| inbox.add_repository(cx)));
+        let buttons = div().flex().flex_none().ml_auto().child(add);
         let repositories: Vec<PathBuf> = match &self.found {
             Some(Ok(found)) => found.settings.repositories.clone(),
             _ => Vec::new(),
         };
         if repositories.is_empty() {
-            return add.into_any_element();
+            return buttons;
         }
-        let inbox = cx.weak_entity();
-        DropdownButton::new("repositories")
-            .button(add)
-            .menu_accessibility_label(t!("inbox.remove_repository").to_string())
-            .dropdown_menu(move |menu, _, _| {
-                repositories.iter().fold(menu, |menu, repository| {
-                    let text = t!("inbox.remove", path = repository.display()).to_string();
-                    let (inbox, repository) = (inbox.clone(), repository.clone());
-                    menu.item(PopupMenuItem::new(text).on_click(move |_, _, cx| {
-                        let repository = repository.clone();
-                        // The inbox is gone when the window closed in the meantime.
-                        let _ = inbox.update(cx, |inbox, cx| {
-                            inbox.remove_repository(repository, cx);
-                        });
-                    }))
-                })
+        let inbox = cx.entity();
+        let more = show_more("repositories");
+        let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            repositories.iter().fold(menu, |menu, repository| {
+                let name = short_name(repository, &repositories);
+                let repository = repository.clone();
+                let text = t!("inbox.remove", name = name);
+                menu.item(menu_item(text, &inbox, move |inbox, _, cx| {
+                    inbox.remove_repository(repository.clone(), cx);
+                }))
             })
-            .into_any_element()
-    }
-
-    fn show_version(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let version = t!("inbox.version", version = current_version()).to_string();
-        let link = match &self.found {
-            Some(Ok(found)) => Some(fill_in_problem_link(&found.settings.problem_link)),
-            _ => None,
-        };
-        let tell = link.map(|link| {
-            Button::new("tell-about-problem")
-                .ghost()
-                .xsmall()
-                .label(t!("inbox.tell_about_problem").to_string())
-                .on_click(move |_, _, cx| cx.open_url(&link))
         });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_1()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .text_color(cx.theme().muted_foreground)
-            .child(version)
-            .children(tell)
+        buttons.child(more)
     }
 
     fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -408,18 +401,48 @@ impl Inbox {
         search
     }
 
-    fn show_found(&self, found: &Found, has_room: bool, cx: &Context<Self>) -> AnyElement {
-        let now = SystemTime::now();
+    /// In small letters.
+    fn searched(&self, cx: &App) -> String {
         let search = self.search.as_ref();
-        let search = search.map_or(String::new(), |search| {
+        search.map_or(String::new(), |search| {
             search.read(cx).value().trim().to_lowercase()
-        });
-        let is_nothing_found =
-            !search.is_empty() && !found.entries.iter().any(|entry| is_found(entry, &search));
+        })
+    }
+
+    fn show_choice_of_list(&self, cx: &Context<Self>) -> TabBar {
+        let to_review = self.pull_requests.read(cx).count_to_review();
+        let pull_requests = if to_review > 0 {
+            t!("inbox.pull_requests_to_review", count = to_review)
+        } else {
+            t!("inbox.pull_requests")
+        };
+        TabBar::new("lists")
+            .underline()
+            .small()
+            .selected_index(usize::from(self.shows_pull_requests))
+            .child(Tab::new().label(t!("inbox.worktrees").to_string()))
+            .child(Tab::new().label(pull_requests.to_string()))
+            .on_click(cx.listener(|inbox, index: &usize, _, cx| {
+                inbox.shows_pull_requests = *index == 1;
+                cx.notify();
+            }))
+    }
+
+    fn show_pull_requests(&self, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.searched(cx);
+        self.pull_requests
+            .update(cx, |list, cx| list.show(&search, cx))
+    }
+
+    fn show_found(&self, found: &Found, cx: &Context<Self>) -> AnyElement {
+        let now = SystemTime::now();
+        let search = self.searched(cx);
+        let is_found = |entry: &Entry| self.is_found(entry, &search, found, cx);
+        let is_nothing_found = !search.is_empty() && !found.entries.iter().any(&is_found);
         let (active, older): (Vec<&Entry>, Vec<&Entry>) = found
             .entries
             .iter()
-            .filter(|entry| is_found(entry, &search))
+            .filter(|entry| is_found(entry))
             // Nobody searches for something to be told that it is old.
             .partition(|entry| !search.is_empty() || found.is_active(entry, now));
         let older_count = older.len();
@@ -432,13 +455,23 @@ impl Inbox {
             let text = t!("inbox.reading", path = folder.display()).to_string();
             Label::new(text).text_color(cx.theme().muted_foreground)
         });
-        let steps = self.show_steps(&active, found, has_room, cx);
+        let has_rows = !active.is_empty() || !shown_older.is_empty();
+        let steps = self.show_steps(&active, found, cx);
         let shown_older = shown_older
             .into_iter()
-            .map(|entry| self.show_entry(entry, found, has_room, cx));
-        let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
-            let problem = self.pull_requests.get(folder)?.problem.clone()?;
-            Some(Label::new(problem).text_color(cx.theme().muted_foreground))
+            .map(|entry| self.show_entry(entry, found, cx));
+        let not_asked = self.pull_requests.read(cx).problems(false).into_iter();
+        let not_asked =
+            not_asked.map(|text| Label::new(text).text_color(cx.theme().muted_foreground));
+        let nothing_found = is_nothing_found.then(|| {
+            let text = Label::new(t!("inbox.not_found").to_string());
+            text.text_color(cx.theme().muted_foreground)
+        });
+        let told = problems.chain(not_asked).chain(unread).chain(nothing_found);
+        let told: Vec<Label> = told.collect();
+        let told = (!told.is_empty()).then(|| {
+            let all = div().flex().flex_col().gap_1().pt_3();
+            all.children(told)
         });
         let list = div()
             .id("worktrees")
@@ -449,16 +482,10 @@ impl Inbox {
             .px_4()
             .pb_4()
             .overflow_y_scroll()
-            .children(problems)
-            .children(github_problems)
-            .children(unread)
-            .children(steps)
-            .children(is_nothing_found.then(|| {
-                Label::new(t!("inbox.not_found").to_string())
-                    .text_color(cx.theme().muted_foreground)
-            }));
+            .children(told)
+            .children(steps);
         if older_count == 0 {
-            return list.into_any_element();
+            return show_below_heading(has_rows, list, cx);
         }
 
         let label = if self.shows_older {
@@ -474,9 +501,9 @@ impl Inbox {
                 inbox.shows_older = !inbox.shows_older;
                 cx.notify();
             }));
-        list.child(div().flex().pt_2().child(toggle))
-            .children(shown_older)
-            .into_any_element()
+        let older = show_grid().children(shown_older);
+        let list = list.child(div().flex().pt_2().ml(rems(-0.5)).child(toggle));
+        show_below_heading(has_rows, list.child(older), cx)
     }
 }
 
@@ -488,11 +515,19 @@ impl Render for Inbox {
             .flex()
             .flex_none()
             .items_center()
-            .justify_between()
             .px_4()
-            .py_2()
+            .h(rems(BAR_REMS))
+            .border_b_1()
+            .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
-            .gap_4()
+            .gap_6()
+            // Its line is the one below the bar.
+            .child(
+                div()
+                    .self_end()
+                    .mb(px(-1.))
+                    .child(self.show_choice_of_list(cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -500,19 +535,18 @@ impl Render for Inbox {
                     .child(Input::new(&search).small().cleanable(true)),
             )
             .child(repositories);
-        let has_room = window.viewport_size().width
-            >= rems(ALL_COLUMNS_FROM_REMS).to_pixels(window.rem_size());
         let body = match &self.found {
-            None => show_message(t!("inbox.loading").to_string(), None, cx),
-            Some(Err(problem)) => show_message(problem.to_string(), None, cx),
+            None => show_message(t!("inbox.loading").to_string()),
+            Some(Err(problem)) => show_message(problem.to_string()),
+            Some(Ok(_)) if self.shows_pull_requests && self.pull_requests.read(cx).is_empty() => {
+                show_empty(cx)
+            }
+            Some(Ok(_)) if self.shows_pull_requests => self.show_pull_requests(cx),
             Some(Ok(found)) if found.is_empty() && found.unread().next().is_some() => {
-                show_message(t!("inbox.loading").to_string(), None, cx)
+                show_message(t!("inbox.loading").to_string())
             }
-            Some(Ok(found)) if found.is_empty() => {
-                let hint = t!("inbox.empty_hint").to_string();
-                show_message(t!("inbox.empty").to_string(), Some(hint), cx)
-            }
-            Some(Ok(found)) => self.show_found(found, has_room, cx),
+            Some(Ok(found)) if found.is_empty() => show_empty(cx),
+            Some(Ok(found)) => self.show_found(found, cx),
         };
         let notice = self.notice.iter().map(|notice| {
             let text = Label::new(notice.clone()).text_color(cx.theme().danger);
@@ -522,29 +556,26 @@ impl Render for Inbox {
             .flex()
             .flex_col()
             .size_full()
+            .text_sm()
             .child(bar)
             .children(notice)
             .child(body)
-            .child(self.show_version(cx))
     }
 }
 
-/// Every word has to be in the ticket, the branch or the repository of one of its worktrees.
-fn is_found(entry: &Entry, search: &str) -> bool {
-    let ticket = ticket_text(entry);
-    entry.worktrees.iter().any(|worktree| {
-        let name = worktree_name(worktree);
-        let text = format!("{ticket} {name} {}", worktree.repository).to_lowercase();
-        search.split_whitespace().all(|word| text.contains(word))
-    })
+impl Inbox {
+    pub fn pull_requests(&self) -> &Entity<PullRequestList> {
+        &self.pull_requests
+    }
+
+    pub fn choose_pull_requests(&mut self, cx: &mut Context<Self>) {
+        self.shows_pull_requests = true;
+        cx.notify();
+    }
 }
 
 fn ticket_text(entry: &Entry) -> String {
-    match &entry.ticket {
-        Some(Ticket::Key(key)) => key.clone(),
-        Some(Ticket::Issue { number, .. }) => format!("#{number}"),
-        None => String::new(),
-    }
+    entry.ticket.as_ref().map(Ticket::text).unwrap_or_default()
 }
 
 /// The branch, or the folder when a commit is checked out.
@@ -556,8 +587,52 @@ pub fn worktree_name(worktree: &Worktree) -> SharedString {
     }
 }
 
-fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyElement {
-    let quiet = cx.theme().muted_foreground;
+/// The names of the columns stay in sight.
+fn show_below_heading(has_rows: bool, list: impl IntoElement, cx: &Context<Inbox>) -> AnyElement {
+    let heading = has_rows.then(|| show_grid().child(work_grid().show_heading(cx)));
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(div().flex_none().px_4().children(heading))
+        .child(list)
+        .into_any_element()
+}
+
+/// The folder, or the whole path when another one has the same name.
+fn short_name(repository: &Path, all: &[PathBuf]) -> String {
+    let same = all
+        .iter()
+        .filter(|one| one.file_name() == repository.file_name());
+    match repository.file_name() {
+        Some(name) if same.count() == 1 => name.to_string_lossy().into_owned(),
+        _ => repository.display().to_string(),
+    }
+}
+
+/// Adding a repository is all that there is to do.
+fn show_empty(cx: &Context<Inbox>) -> AnyElement {
+    let hint = Label::new(t!("inbox.empty_hint").to_string());
+    let add = Button::new("add-first-repository")
+        .primary()
+        .small()
+        .label(t!("inbox.add_repository").to_string())
+        .on_click(cx.listener(|inbox, _, _, cx| inbox.add_repository(cx)));
+    show_in_the_middle()
+        .child(Label::new(t!("inbox.empty").to_string()))
+        .child(hint.text_color(cx.theme().muted_foreground))
+        .child(div().pt_2().child(add))
+        .into_any_element()
+}
+
+fn show_message(text: String) -> AnyElement {
+    show_in_the_middle()
+        .child(Label::new(text))
+        .into_any_element()
+}
+
+fn show_in_the_middle() -> Div {
     div()
         .flex()
         .flex_col()
@@ -565,9 +640,6 @@ fn show_message(text: String, hint: Option<String>, cx: &Context<Inbox>) -> AnyE
         .items_center()
         .justify_center()
         .gap_1()
-        .child(Label::new(text))
-        .children(hint.map(|hint| Label::new(hint).text_color(quiet)))
-        .into_any_element()
 }
 
 fn read_settings_and_reviews(
@@ -605,36 +677,6 @@ fn read_aside(
                 found.take_over(&folder, read);
                 cx.notify();
             }
-        });
-    })
-}
-
-fn read_pull_requests_aside(inbox: WeakEntity<Inbox>, folder: &Path, cx: &AsyncApp) -> Task<()> {
-    let folder = folder.to_owned();
-    cx.spawn(async move |cx| {
-        let repository = folder.clone();
-        let read = run_in_background(cx, move || read_pull_requests(&repository)).await;
-        // The inbox is gone when the window closed in the meantime.
-        let _ = inbox.update(cx, |inbox, cx| {
-            let known = inbox.pull_requests.entry(folder.clone()).or_default();
-            match read {
-                Ok(by_branch) => {
-                    *known = ReadPullRequests {
-                        by_branch,
-                        problem: None,
-                    }
-                }
-                // What GitHub said before stays on screen.
-                Err(error) => {
-                    let text = t!(
-                        "inbox.pull_requests_not_read",
-                        path = folder.display(),
-                        reason = error.text()
-                    );
-                    known.problem = Some(text.to_string().into());
-                }
-            }
-            cx.notify();
         });
     })
 }

@@ -1,6 +1,5 @@
 //! Pictures of before and now, next to each other.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonGroup};
@@ -12,6 +11,7 @@ use gpui_kit::{
 };
 use offleash_core::comments::Side;
 use offleash_core::previews::{Picture, Rendered};
+use offleash_core::running::progress::Sides;
 use rust_i18n::t;
 
 /// How strong the background of a picture is. Both dark and light pictures stand out on it.
@@ -24,6 +24,7 @@ pub const RING_OPACITY: f32 = 0.25;
 pub struct Pictures {
     before: Option<Arc<Image>>,
     now: Option<Arc<Image>>,
+    titles: Sides<String>,
     pub looks_the_same: bool,
 }
 
@@ -38,11 +39,19 @@ impl From<Rendered> for Pictures {
             looks_the_same,
             before: rendered.before.map(as_image),
             now: rendered.now.map(as_image),
+            titles: Sides {
+                before: t!("preview.before").into_owned(),
+                now: t!("preview.now").into_owned(),
+            },
         }
     }
 }
 
 impl Pictures {
+    pub fn with_titles(self, titles: Sides<String>) -> Self {
+        Self { titles, ..self }
+    }
+
     pub fn forget(self, cx: &mut App) {
         for image in self.before.into_iter().chain(self.now) {
             image.remove_asset(cx);
@@ -58,14 +67,14 @@ impl Pictures {
 
     /// With their titles.
     pub fn sides(&self) -> Vec<(String, Arc<Image>)> {
-        let title = |title: Cow<str>, image: &Option<Arc<Image>>| {
-            image.clone().map(|image| (title.into_owned(), image))
+        let title = |title: &str, image: &Option<Arc<Image>>| {
+            image.clone().map(|image| (title.to_owned(), image))
         };
         let sides = if self.looks_the_same {
-            [None, title(t!("rendering.same"), &self.now)]
+            [None, title(&t!("rendering.same"), &self.now)]
         } else {
-            let before = title(t!("preview.before"), &self.before);
-            [before, title(t!("preview.now"), &self.now)]
+            let before = title(&self.titles.before, &self.before);
+            [before, title(&self.titles.now, &self.now)]
         };
         sides.into_iter().flatten().collect()
     }

@@ -19,12 +19,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, SvgRenderer, Task, Window,
     canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use offleash_core::page_requests::ToldText;
 use offleash_core::running::progress::Sides;
 use offleash_core::spot::Spot;
 use offleash_core::web_apps::elements::{Gesture, Place, Pointed, Target};
 use offleash_core::web_apps::keys::Key;
 use offleash_core::web_apps::live::{
-    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question,
+    Answerer, Input, Listener, LiveEvent, LivePage, PageSize, Question, Reader,
 };
 use offleash_core::web_apps::shots::{Comparison, ComparisonTexts, Sharpness, Shot, ShotPart};
 use rust_i18n::t;
@@ -37,7 +38,7 @@ const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.
 const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
-const KEYS_FOR_THE_PAGE: [&str; 20] = [
+const KEYS_FOR_THE_PAGE: [&str; 21] = [
     "escape",
     "tab",
     "shift-tab",
@@ -58,6 +59,7 @@ const KEYS_FOR_THE_PAGE: [&str; 20] = [
     "alt-enter",
     "shift-alt-enter",
     "alt-c",
+    "ctrl-,",
 ];
 
 pub fn bind_keys(cx: &mut App) {
@@ -68,6 +70,9 @@ pub fn bind_keys(cx: &mut App) {
 pub(super) enum News {
     Picture(Arc<RenderImage>),
     Address(String),
+    NoAnswer,
+    /// Why, as the browser says it.
+    WhyNoAnswer(Option<String>),
     Loading(bool),
     Failed(String),
     CanGoBack(bool),
@@ -118,6 +123,11 @@ pub(super) struct Used;
 
 impl EventEmitter<Used> for ShownPage {}
 
+/// The page is there, also after it was loaded again.
+pub(super) struct Loaded;
+
+impl EventEmitter<Loaded> for ShownPage {}
+
 /// Why the user picks something on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickFor {
@@ -139,6 +149,7 @@ impl EventEmitter<Picked> for ShownPage {}
 pub(super) struct ShownPage {
     page: BackgroundStore<LivePage>,
     answerer: BackgroundStore<Answerer>,
+    pub(super) reader: Reader,
     /// For what happens on the thread of the page.
     news: Sender<News>,
     choosing: Option<OpenList>,
@@ -168,6 +179,8 @@ pub(super) struct ShownPage {
     outline: Option<Place>,
     pub(super) has_ended: bool,
     is_loading: bool,
+    /// Nobody answers at the address. What the browser says about it, which can be nothing.
+    pub(super) no_answer: Option<SharedString>,
     /// The last error on the page.
     error: Option<SharedString>,
     size: PageSize,
@@ -178,6 +191,8 @@ pub(super) struct ShownPage {
     resizing: Option<Task<()>>,
     /// Where it was drawn last.
     bounds: Bounds<Pixels>,
+    /// What an agent read here last. Null before the first time.
+    told_agent: Option<ToldText>,
 }
 
 pub(super) struct Channel {
@@ -200,6 +215,7 @@ pub(super) fn listen(svg_renderer: SvgRenderer) -> (Listener, Channel) {
                 News::Picture(picture)
             }
             LiveEvent::Address(address) => News::Address(address),
+            LiveEvent::NoAnswer => News::NoAnswer,
             LiveEvent::Loading(is_loading) => News::Loading(is_loading),
             LiveEvent::Failed(error) => News::Failed(error),
             LiveEvent::Question(question) => News::Question(question),
@@ -238,6 +254,7 @@ impl ShownPage {
         cx.on_release(|shown, cx| shown.forget_picture(cx)).detach();
         Self {
             answerer: BackgroundStore::new(page.answerer(), cx),
+            reader: page.reader(),
             page: BackgroundStore::new(page, cx),
             news: sender,
             choosing: None,
@@ -258,12 +275,14 @@ impl ShownPage {
             outline: None,
             has_ended: false,
             is_loading: false,
+            no_answer: None,
             error: None,
             size,
             wanted: size,
             width: None,
             resizing: None,
             bounds: Bounds::default(),
+            told_agent: None,
         }
     }
 
@@ -275,12 +294,25 @@ impl ShownPage {
             }
             News::Address(address) => {
                 self.address = address.into();
+                self.no_answer = None;
                 self.do_next(|page| Some(News::CanGoBack(page.can_go_back())));
             }
             News::Loading(is_loading) => {
                 self.is_loading = is_loading;
                 if is_loading {
                     self.error = None;
+                } else {
+                    cx.emit(Loaded);
+                }
+            }
+            News::NoAnswer => {
+                self.no_answer = Some(SharedString::default());
+                self.do_next(|page| Some(News::WhyNoAnswer(page.why_no_answer())));
+            }
+            News::WhyNoAnswer(reason) => {
+                // It can have an answer by now.
+                if let (Some(known), Some(reason)) = (&mut self.no_answer, reason) {
+                    *known = reason.into();
                 }
             }
             News::Failed(error) => self.error = Some(error.into()),
@@ -624,6 +656,7 @@ impl Render for ShownPage {
             .children(self.show_pointer(cx))
             .children(self.show_choices(cx))
             .children(self.show_state(cx))
+            .children(self.show_no_answer(cx))
             .children(self.show_question(cx))
             .children(ended)
     }

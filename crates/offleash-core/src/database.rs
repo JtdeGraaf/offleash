@@ -11,7 +11,7 @@ use crate::screen_thread::expect_slow_work_allowed;
 
 const FILE_NAME: &str = "offleash.db";
 /// Each one brings the database to the next version. Never change one, only add.
-const STEPS: [&str; 23] = [
+const STEPS: [&str; 28] = [
     include_str!("../database/1-comments.sql"),
     include_str!("../database/2-window-requests.sql"),
     include_str!("../database/3-reviewed-files.sql"),
@@ -35,6 +35,11 @@ const STEPS: [&str; 23] = [
     include_str!("../database/21-pages.sql"),
     include_str!("../database/22-groups-of-a-branch.sql"),
     include_str!("../database/23-page-requests.sql"),
+    include_str!("../database/24-notes.sql"),
+    include_str!("../database/25-together.sql"),
+    include_str!("../database/26-pictures-of-pages.sql"),
+    include_str!("../database/27-opened-pull-requests.sql"),
+    include_str!("../database/28-pull-request-marks.sql"),
 ];
 /// The window and several AI tools can all write at the same moment.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
@@ -180,6 +185,11 @@ mod tests {
         "b3a61a4b42457eef",
         "5b6b7040342a6a70",
         "0f82faac3695abf3",
+        "379a4bac92af1db8",
+        "0a265ba9d27ec107",
+        "4729f82532144406",
+        "e435b912448d274b",
+        "98c304a5bcc7b40a",
     ];
 
     /// Something the user would miss, saved by the version that first had room for it.
@@ -190,7 +200,7 @@ mod tests {
         expected: &'static str,
     }
 
-    const SAVED: [Saved; 13] = [
+    const SAVED: [Saved; 16] = [
         Saved {
             version: 1,
             insert: "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at)
@@ -279,6 +289,28 @@ mod tests {
                      VALUES ('w', 'work', 'short', 5)",
             read: "SELECT text || written_at FROM summaries WHERE branch = 'work'",
             expected: "short5",
+        },
+        Saved {
+            version: 24,
+            insert: "INSERT INTO notes (id, text, pattern, files, approved_at)
+                     VALUES (1, 'Use our helper', 'format', '*.rs', 5);
+                     INSERT INTO note_times (note, comment, repository, asked_at)
+                     VALUES (1, 1, '/shop', 5)",
+            read: "SELECT text || pattern || files || asked_at FROM notes JOIN note_times ON note = id",
+            expected: "Use our helperformat*.rs5",
+        },
+        Saved {
+            version: 27,
+            insert: "INSERT INTO opened_pull_requests (worktree, link) VALUES ('shop-pr-7', 'https://a/7')",
+            read: "SELECT worktree || link FROM opened_pull_requests",
+            expected: "shop-pr-7https://a/7",
+        },
+        Saved {
+            version: 28,
+            insert: "INSERT INTO pull_request_marks (link, is_ready, reason, head_commit, marked_at)
+                     VALUES ('https://a/7', 1, 'Fine', 'abcdef1', 9)",
+            read: "SELECT link || is_ready || reason || head_commit || marked_at FROM pull_request_marks",
+            expected: "https://a/71Fineabcdef19",
         },
     ];
 

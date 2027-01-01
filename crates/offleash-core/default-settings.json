@@ -6,6 +6,8 @@
   "activeDays": 7,
   "inboxRefreshSeconds": 30,
   "pullRequestRefreshSeconds": 60,
+  "mostPullRequests": 50,
+  "pullRequestHosts": {},
   "linesAboveEdit": 4,
   "linesAroundChange": 3,
   "linesBetweenStops": 15,
@@ -38,6 +40,15 @@
   "explanations": {
     "ask": true,
     "fewestFiles": 5
+  },
+  "notes": {
+    "mostFound": 20,
+    "fineBeforeAsking": 3,
+    "linesAroundFix": 2
+  },
+  "fileList": {
+    "folders": false,
+    "colorBy": "nothing"
   },
   "notifications": {
     "show": true,
@@ -178,6 +189,14 @@
         "${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",
         "${ProgramFiles}/Google/Chrome/Application/chrome.exe",
         "google-chrome", "chromium", "chromium-browser", "microsoft-edge"
+      ],
+      "browserNames": [
+        { "program": "msedge", "name": "Edge" },
+        { "program": "microsoft-edge", "name": "Edge" },
+        { "program": "chrome", "name": "Chrome" },
+        { "program": "google-chrome", "name": "Chrome" },
+        { "program": "chromium", "name": "Chromium" },
+        { "program": "chromium-browser", "name": "Chromium" }
       ],
       "firstBrowser": "",
       "width": 1280,

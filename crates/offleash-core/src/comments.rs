@@ -171,6 +171,10 @@ pub struct Comment {
     pub text: String,
     /// Agents don't get it until the user sends it.
     pub is_held: bool,
+    /// Asked with a button, so it is for an agent and not for the author of a pull request.
+    pub is_request: bool,
+    /// The number of the comment that it is about. Null when it is about none, or when it is no request.
+    pub asks_about: Option<i64>,
     pub written_at: SystemTime,
     /// When an agent saw it.
     pub sent_at: Option<SystemTime>,
@@ -205,6 +209,11 @@ impl AnswerOrder {
         };
         Self(waits, comment.id)
     }
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    asks_about: Option<i64>,
 }
 
 /// The next question or answer the user is not finished with. `after` is null to begin with the first.
@@ -247,6 +256,16 @@ impl CommentCounts {
             return WaitsForUser::ForReading;
         }
         WaitsForUser::No
+    }
+
+    /// Of two worktrees.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            held: self.held + other.held,
+            waiting: self.waiting + other.waiting,
+            answered: self.answered + other.answered,
+            needs_user: self.needs_user + other.needs_user,
+        }
     }
 
     /// Also for the comments that are not sent yet.
@@ -332,7 +351,10 @@ impl CommentStore {
         // Opening it again doesn't take back what the user just sent.
         if read_pull_request(&transaction, worktree)?.is_some() != link.is_some() {
             transaction.execute(
-                &format!("UPDATE comments SET is_held = 1 WHERE worktree = ?1 AND {UNSENT}"),
+                &format!(
+                    "UPDATE comments SET is_held = 1
+                     WHERE worktree = ?1 AND NOT is_request AND {UNSENT}"
+                ),
                 [&worktree.0],
             )?;
         }
@@ -365,7 +387,28 @@ impl CommentStore {
         Ok(worktrees)
     }
 
-    pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<(), CommentError> {
+    /// Gives back its number.
+    pub fn add(&self, worktree: &WorktreeKey, comment: &NewComment) -> Result<i64, CommentError> {
+        self.insert(worktree, comment, None)
+    }
+
+    /// What the user asks an agent with a button. Also in a review of someone else's pull request the agent gets it at
+    /// once, because it is not for the author. `asks_about` is null when it is not about a comment.
+    pub fn add_request(
+        &self,
+        worktree: &WorktreeKey,
+        request: &NewComment,
+        asks_about: Option<i64>,
+    ) -> Result<i64, CommentError> {
+        self.insert(worktree, request, Some(Request { asks_about }))
+    }
+
+    fn insert(
+        &self,
+        worktree: &WorktreeKey,
+        comment: &NewComment,
+        request: Option<Request>,
+    ) -> Result<i64, CommentError> {
         let about = comment.about;
         let lines = about.lines();
         let page = about.page();
@@ -373,11 +416,15 @@ impl CommentStore {
         let side = side.or(page.map(|place| place.side));
         let code = lines.map(|place| &place.code);
         let code = code.or(page.map(|place| &place.element));
-        self.to_change()?.execute(
+        let connection = self.to_change()?;
+        connection.execute(
             &format!(
                 "INSERT INTO comments (worktree, commit_id, path, side, line, code, text, created_at,
-                                       branch, is_held, lines_above, about, page, page_width)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 OR {IS_FOR_PULL_REQUEST}, ?11, ?12, ?13, ?14)"
+                                       branch, is_held, lines_above, about, page, page_width,
+                                       is_request, asks_about)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                         ?10 OR (NOT ?15 AND {IS_FOR_PULL_REQUEST}), ?11, ?12, ?13, ?14, ?15,
+                         ?16)"
             ),
             params![
                 worktree.0,
@@ -394,9 +441,11 @@ impl CommentStore {
                 about_name(about),
                 page.map(|place| &place.page),
                 page.map(|place| place.width as i64),
+                request.is_some(),
+                request.and_then(|request| request.asks_about),
             ],
         )?;
-        Ok(())
+        Ok(connection.last_insert_rowid())
     }
 
     /// Everything the user has not closed, oldest first.
@@ -539,7 +588,10 @@ impl CommentStore {
         transaction.execute(
             "UPDATE comments SET text = ?2, answer = NULL, needs_user = 0, sent_at = NULL,
                                  handled_at = NULL, closed_at = NULL,
-                                 is_held = ?3 OR worktree IN (SELECT worktree FROM pull_request_reviews)
+                                 is_held = ?3 OR (
+                                     NOT is_request
+                                     AND worktree IN (SELECT worktree FROM pull_request_reviews)
+                                 )
              WHERE id = ?1",
             params![id, text, is_held],
         )?;
@@ -620,7 +672,8 @@ fn select(
         .prepare(&format!(
             "SELECT id, path, side, line, code, text, created_at, sent_at, handled_at,
                     answer, commit_id, closed_at IS NOT NULL, branch, is_held, lines_above,
-                    needs_user, about, page, page_width
+                    needs_user, about, page, page_width, is_request,
+                    asks_about
              FROM comments WHERE worktree = ?1 AND {condition} ORDER BY id"
         ))?
         .query_map([&worktree.0], read_comment)?
@@ -709,6 +762,8 @@ fn read_comment(row: &Row) -> rusqlite::Result<Comment> {
         places: Vec::new(),
         text: row.get(5)?,
         is_held: row.get(13)?,
+        is_request: row.get(19)?,
+        asks_about: row.get(20)?,
         written_at: as_time(row.get(6)?),
         sent_at: row.get::<_, Option<i64>>(7)?.map(as_time),
         handled_at: row.get::<_, Option<i64>>(8)?.map(as_time),
@@ -740,7 +795,10 @@ pub(crate) fn as_time(seconds: i64) -> SystemTime {
 }
 
 pub(crate) fn seconds_now() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
+    as_seconds(SystemTime::now())
+}
+
+pub(crate) fn as_seconds(time: SystemTime) -> i64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |time| time.as_secs() as i64)
 }

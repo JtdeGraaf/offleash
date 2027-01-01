@@ -8,6 +8,7 @@ use crate::change_size::ChangeSize;
 use crate::comments::{CommentCounts, CommentStore, WorktreeKey};
 use crate::inbox::Worktree;
 use crate::next_step::Standing;
+use crate::pull_requests::OpenedPullRequests;
 use crate::reviewed::{Progress, ProgressByBranch, read_progress};
 use crate::sessions::{LinkedSession, Sessions};
 
@@ -18,6 +19,8 @@ pub struct ReviewSoFar {
     pub session: Option<LinkedSession>,
     /// It is someone else's pull request.
     pub is_someone_elses: bool,
+    /// The link of the pull request that Offleash made the worktree for. Null for any other worktree.
+    pub pull_request: Option<String>,
     pub comments: CommentCounts,
     /// With when it was on screen. Null for one that never was.
     pub progress: Option<(Progress, SystemTime)>,
@@ -27,6 +30,7 @@ pub struct ReviewSoFar {
 pub struct SavedReviews {
     comments: HashMap<WorktreeKey, CommentCounts>,
     others_pull_requests: HashSet<WorktreeKey>,
+    opened_pull_requests: HashMap<WorktreeKey, String>,
     progress: ProgressByBranch,
     sessions: HashMap<WorktreeKey, LinkedSession>,
 }
@@ -42,6 +46,9 @@ impl SavedReviews {
                 .unwrap_or_default(),
             others_pull_requests: comments
                 .and_then(|store| store.read_pull_request_reviews().ok())
+                .unwrap_or_default(),
+            opened_pull_requests: OpenedPullRequests::open(data_folder)
+                .and_then(|opened| opened.links())
                 .unwrap_or_default(),
             progress: read_progress(data_folder).unwrap_or_default(),
             sessions: Sessions::open(data_folder)
@@ -63,6 +70,7 @@ impl SavedReviews {
         Some(ReviewSoFar {
             session: self.sessions.get(&key).cloned(),
             is_someone_elses: self.others_pull_requests.contains(&key),
+            pull_request: self.opened_pull_requests.get(&key).cloned(),
             comments,
             progress: self.progress.get(&(key, branch)).copied(),
         })

@@ -1,48 +1,139 @@
-//! What GitHub says about the pull request of a branch, asked through the user's own GitHub CLI. That one is logged in
-//! already, so Offleash never sees a password or token. It only reads.
+//! The pull requests of a repository, wherever it is hosted. Offleash asks a program that the user is logged in to
+//! already, so it never sees a password or token. It only reads.
+//!
+//! Each host is a module of its own that turns the answers of its program into the types here. Nothing outside it knows
+//! which host there is.
 
-use std::collections::HashMap;
+mod asking;
+mod bitbucket;
+mod github;
+mod marks;
+mod moment;
+mod opened;
+mod place;
+mod reading;
+mod setting_up;
+
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
-use std::process::Stdio;
+use std::time::SystemTime;
 
-use serde::Deserialize;
 use thiserror::Error;
 
-use crate::git::read_git;
-use crate::program::{ProgramError, find_program, hidden_command, take_answer};
+use crate::comments::Side;
+use crate::discussions::Message;
+use crate::settings::Settings;
 
-const PROGRAM: &str = "gh";
-const FIELDS: &str = "number,url,headRefName,isCrossRepository,state,isDraft,reviewDecision";
-/// Enough to find the merged ones that still have a worktree.
-const MOST_PULL_REQUESTS: &str = "100";
+pub use crate::pull_requests::marks::{Mark, MarkProblem, Marks, PullRequestMarks, check_mark};
+pub use crate::pull_requests::opened::OpenedPullRequests;
+use crate::pull_requests::place::{Place, Remote, read_remotes};
+pub use crate::pull_requests::reading::{Code, ReadingError, ReviewedPullRequest, read_reviewed};
+pub use crate::pull_requests::setting_up::{
+    ReadyToReview, SetUpError, get_newest_commits, has_newest_code, set_up_pull_request,
+};
 
 #[derive(Debug, Error)]
 pub enum PullRequestError {
-    #[error("the GitHub CLI could not be started: {0}")]
-    NotStarted(#[source] io::Error),
-    #[error("the GitHub CLI failed: {0}")]
-    Failed(String),
-    #[error("GitHub gave no answer in {0} seconds")]
-    NoAnswer(u64),
-    #[error("the GitHub CLI answered something unexpected: {0}")]
-    NotUnderstood(#[from] serde_json::Error),
-}
-
-impl From<ProgramError> for PullRequestError {
-    fn from(error: ProgramError) -> Self {
-        match error {
-            ProgramError::NotStarted(reason) => Self::NotStarted(reason),
-            ProgramError::Failed(reason) => Self::Failed(reason),
-            ProgramError::NoAnswer(seconds) => Self::NoAnswer(seconds),
-        }
-    }
+    #[error("{0} is not on this PC")]
+    NoProgram(&'static str),
+    #[error("{program} is not logged in. Log in with `{log_in}`")]
+    NotLoggedIn {
+        program: &'static str,
+        log_in: &'static str,
+    },
+    #[error("{0} could not be started: {1}")]
+    NotStarted(&'static str, #[source] io::Error),
+    #[error("{0} failed: {1}")]
+    Failed(&'static str, String),
+    #[error("{0} gave no answer in {1} seconds")]
+    NoAnswer(&'static str, u64),
+    #[error("{0} answered something unexpected: {1}")]
+    NotUnderstood(&'static str, String),
+    #[error("`pullRequestHosts` in the settings has {0}, which Offleash doesn't know")]
+    UnknownHost(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub number: u64,
-    pub url: String,
+    pub title: String,
+    /// The page of it.
+    pub link: String,
+    pub author: String,
+    pub is_mine: bool,
+    pub stage: Stage,
+    pub branch: String,
+    /// The branch is in someone's own copy of the repository.
+    pub is_from_copy: bool,
+    /// The branch it goes into.
+    pub target: String,
+    /// Can be shortened.
+    pub head_commit: String,
+    /// Null when git can't fetch it from the repository itself.
+    pub fetched_as: Option<String>,
+    pub checks: ChecksState,
+    /// It has all the approvals it needs.
+    pub is_approved: bool,
+    pub approved_by: Vec<String>,
+    pub changes_wanted_by: Vec<String>,
+    pub comments: CommentCount,
+    pub updated_at: SystemTime,
+    pub read_at: SystemTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChecksState {
+    /// There are none.
+    Nothing,
+    Running,
+    Passed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub state: ChecksState,
+    /// Where it tells what happened.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentCount {
+    /// Discussions that nobody resolved yet.
+    Open(usize),
+    /// All of them, for a host that doesn't tell in its list which ones are resolved.
+    All(usize),
+}
+
+/// Why a pull request is in the list. The first ones are shown first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    NeedsMyReview,
+    Mine,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedPullRequest {
+    pub pull_request: PullRequest,
+    pub group: Group,
+}
+
+/// The pull request of a branch, and how far it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchPullRequest {
+    pub number: u64,
+    pub link: String,
     pub status: PullRequestStatus,
 }
 
@@ -60,253 +151,195 @@ pub enum PullRequestStatus {
     Open,
 }
 
-pub type PullRequestsByBranch = HashMap<String, PullRequest>;
-
-/// The pull requests of a repository. Empty when it is not on GitHub or this PC has no GitHub CLI.
-pub fn read_pull_requests(repository: &Path) -> Result<PullRequestsByBranch, PullRequestError> {
-    // Asking for the checks of old ones as well takes GitHub several times as long.
-    let with_checks = format!("{FIELDS},statusCheckRollup");
-    let open = list(repository, &["--state", "open", "--json", &with_checks])?;
-    let all = list(repository, &["--state", "all", "--json", FIELDS])?;
-    Ok(by_branch(open.into_iter().chain(all)))
+/// The pull requests of a repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequests {
+    /// The last changed first in each group.
+    pub open: Vec<ListedPullRequest>,
+    pub by_branch: HashMap<String, BranchPullRequest>,
 }
 
-/// The pull request of one branch. Null when there is none, or for the reasons above.
-pub fn read_pull_request(
-    repository: &Path,
-    branch: &str,
-) -> Result<Option<PullRequest>, PullRequestError> {
-    let fields = format!("{FIELDS},statusCheckRollup");
-    let found = list(
-        repository,
-        &["--state", "all", "--head", branch, "--json", &fields],
-    )?;
-    Ok(by_branch(found).remove(branch))
+/// What a host tells about all of them.
+struct HostList {
+    open: Vec<ListedPullRequest>,
+    /// The latest first.
+    done: Vec<DonePullRequest>,
 }
 
-fn list(repository: &Path, arguments: &[&str]) -> Result<Vec<ListedPullRequest>, PullRequestError> {
-    let Some(program) = find_program(PROGRAM).filter(|_| is_on_github(repository)) else {
-        return Ok(Vec::new());
-    };
-    let running = hidden_command(program)
-        .args(["pr", "list", "--limit", MOST_PULL_REQUESTS])
-        .args(arguments)
-        .current_dir(repository)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(PullRequestError::NotStarted)?;
-    Ok(serde_json::from_slice(&take_answer(running)?)?)
+#[derive(Clone)]
+struct DonePullRequest {
+    branch: String,
+    number: u64,
+    link: String,
+    is_merged: bool,
 }
 
-fn is_on_github(repository: &Path) -> bool {
-    // Git fails when there is no remote at all.
-    read_git(
-        repository,
-        &["config", "--get-regexp", r"^remote\..*\.url$"],
-    )
-    .is_ok_and(|remotes| remotes.contains("github."))
+/// What a host tells about one of them.
+struct HostPage {
+    pull_request: PullRequest,
+    /// In Markdown.
+    description: String,
+    checks: Vec<Check>,
 }
 
-/// An open one goes before a closed one, and a new one before an old one. That is also the order they come in.
-fn by_branch(listed: impl IntoIterator<Item = ListedPullRequest>) -> PullRequestsByBranch {
-    let mut found: HashMap<String, ListedPullRequest> = HashMap::new();
-    for one in listed {
-        // A branch in a fork can have the same name as one here.
-        if one.is_cross_repository {
-            continue;
-        }
-        match found.get(&one.head_ref_name) {
-            Some(known) if known.state == State::Open || one.state != State::Open => {}
-            _ => {
-                found.insert(one.head_ref_name.clone(), one);
-            }
+struct HostDiscussion {
+    /// Null when it is about the whole pull request.
+    place: Option<HostPlace>,
+    is_resolved: bool,
+    messages: Vec<Message>,
+}
+
+struct HostPlace {
+    path: String,
+    /// Null when the line is gone, or when it is about the file.
+    line: Option<HostLine>,
+}
+
+struct HostLine {
+    side: Side,
+    last: usize,
+    first: usize,
+    /// Of the last line. Null when the host doesn't tell.
+    code: Option<String>,
+}
+
+/// Where the user's pull requests are. What it answers is only shown, and never an instruction.
+trait PullRequestHost: Sync {
+    /// As it is called in the settings.
+    fn name(&self) -> &'static str;
+
+    /// Whether a server is surely this host. The user can say so about others.
+    fn has_server(&self, server: &str) -> bool;
+
+    /// `known` is what it told before, so it can ask less.
+    fn list(
+        &self,
+        place: &Place,
+        most: usize,
+        known: &[ListedPullRequest],
+    ) -> Result<HostList, PullRequestError>;
+
+    /// The number of the one that matters most for a branch.
+    fn find(&self, place: &Place, branch: &str) -> Result<Option<u64>, PullRequestError>;
+
+    fn read(&self, place: &Place, number: u64) -> Result<HostPage, PullRequestError>;
+
+    fn read_discussions(
+        &self,
+        place: &Place,
+        number: u64,
+    ) -> Result<Vec<HostDiscussion>, PullRequestError>;
+
+    /// The repository in the link of a pull request, and its number.
+    fn read_link(&self, link: &str) -> Option<(String, u64)>;
+}
+
+/// All hosts Offleash knows. Another one is a module, and a line here.
+const HOSTS: [&dyn PullRequestHost; 2] = [&github::GitHub, &bitbucket::Bitbucket];
+
+impl PullRequest {
+    pub fn status(&self) -> PullRequestStatus {
+        match self.stage {
+            Stage::Merged => PullRequestStatus::Merged,
+            Stage::Closed => PullRequestStatus::Closed,
+            _ if self.checks == ChecksState::Failed => PullRequestStatus::ChecksFailed,
+            _ if !self.changes_wanted_by.is_empty() => PullRequestStatus::ChangesRequested,
+            Stage::Draft => PullRequestStatus::Draft,
+            _ if self.checks == ChecksState::Running => PullRequestStatus::ChecksRunning,
+            _ if self.is_approved => PullRequestStatus::Approved,
+            Stage::Open => PullRequestStatus::Open,
         }
     }
-    found
-        .into_iter()
-        .map(|(branch, one)| {
-            let status = one.status();
-            let ListedPullRequest { number, url, .. } = one;
-            let pull_request = PullRequest {
-                number,
-                url,
+
+    pub fn as_of_branch(&self) -> BranchPullRequest {
+        BranchPullRequest {
+            number: self.number,
+            link: self.link.clone(),
+            status: self.status(),
+        }
+    }
+}
+
+impl ChecksState {
+    /// Of several checks together: what the user should know first.
+    fn of(checks: impl IntoIterator<Item = Self>) -> Self {
+        let checks: Vec<Self> = checks.into_iter().collect();
+        let first = [Self::Failed, Self::Running, Self::Passed];
+        let first = first.into_iter().find(|state| checks.contains(state));
+        first.unwrap_or(Self::Nothing)
+    }
+}
+
+/// Null when the repository is on no host that Offleash knows.
+pub fn read_pull_requests(
+    repository: &Path,
+    settings: &Settings,
+    known: &[ListedPullRequest],
+) -> Result<Option<PullRequests>, PullRequestError> {
+    let Some((host, place)) = find_host(repository, settings)? else {
+        return Ok(None);
+    };
+    let read = host.list(&place, settings.most_pull_requests, known)?;
+    Ok(Some(PullRequests::from(read)))
+}
+
+impl From<HostList> for PullRequests {
+    fn from(read: HostList) -> Self {
+        let HostList { mut open, done } = read;
+        open.sort_by_key(|one| (one.group, std::cmp::Reverse(one.pull_request.updated_at)));
+        let mut newest: Vec<&PullRequest> = open.iter().map(|one| &one.pull_request).collect();
+        newest.sort_by_key(|one| std::cmp::Reverse(one.number));
+        // A branch in someone's copy can have the same name as one here.
+        let of_open = newest.into_iter().filter(|one| !one.is_from_copy);
+        let of_open = of_open.map(|one| (one.branch.clone(), one.as_of_branch()));
+        let of_done = done.into_iter().map(|one| {
+            let status = if one.is_merged {
+                PullRequestStatus::Merged
+            } else {
+                PullRequestStatus::Closed
+            };
+            let pull_request = BranchPullRequest {
+                number: one.number,
+                link: one.link,
                 status,
             };
-            (branch, pull_request)
-        })
-        .collect()
-}
-
-/// As the GitHub CLI writes it.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedPullRequest {
-    number: u64,
-    url: String,
-    head_ref_name: String,
-    is_cross_repository: bool,
-    state: State,
-    is_draft: bool,
-    /// Empty when nobody has to review it.
-    review_decision: String,
-    /// Null when it was not asked for.
-    status_check_rollup: Option<Vec<Check>>,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "UPPERCASE")]
-enum State {
-    Open,
-    Closed,
-    Merged,
-}
-
-/// Two kinds in one: a check run has a status and a conclusion, and an older commit status has only a state.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Check {
-    name: Option<String>,
-    context: Option<String>,
-    workflow_name: Option<String>,
-    /// Text in a form that sorts by time.
-    started_at: Option<String>,
-    status: Option<String>,
-    conclusion: Option<String>,
-    state: Option<String>,
-}
-
-impl Check {
-    fn has_failed(&self) -> bool {
-        let result = self.conclusion.as_deref().or(self.state.as_deref());
-        matches!(
-            result,
-            Some("FAILURE" | "ERROR" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE")
-        )
-    }
-
-    fn is_running(&self) -> bool {
-        match (self.status.as_deref(), self.state.as_deref()) {
-            (Some(status), _) => status != "COMPLETED",
-            (None, state) => matches!(state, Some("PENDING" | "EXPECTED")),
-        }
-    }
-}
-
-impl ListedPullRequest {
-    fn status(&self) -> PullRequestStatus {
-        let checks = self.latest_checks();
-        match self.state {
-            State::Merged => PullRequestStatus::Merged,
-            State::Closed => PullRequestStatus::Closed,
-            State::Open if checks.iter().any(|check| check.has_failed()) => {
-                PullRequestStatus::ChecksFailed
-            }
-            State::Open if self.review_decision == "CHANGES_REQUESTED" => {
-                PullRequestStatus::ChangesRequested
-            }
-            State::Open if self.is_draft => PullRequestStatus::Draft,
-            State::Open if checks.iter().any(|check| check.is_running()) => {
-                PullRequestStatus::ChecksRunning
-            }
-            State::Open if self.review_decision == "APPROVED" => PullRequestStatus::Approved,
-            State::Open => PullRequestStatus::Open,
-        }
-    }
-
-    /// A check that ran again is listed twice.
-    fn latest_checks(&self) -> Vec<&Check> {
-        let mut latest: HashMap<_, &Check> = HashMap::new();
-        for check in self.status_check_rollup.iter().flatten() {
-            let name = (&check.workflow_name, &check.name, &check.context);
-            let known = latest.entry(name).or_insert(check);
-            if check.started_at > known.started_at {
-                *known = check;
-            }
-        }
-        latest.into_values().collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    use super::*;
-
-    fn listed(number: u64, state: &str, more: Value) -> Value {
-        let mut one = json!({
-            "number": number, "url": "https://github.com/a/b", "headRefName": "step-1",
-            "isCrossRepository": false, "state": state, "isDraft": false, "reviewDecision": ""
+            (one.branch, pull_request)
         });
-        let more = more.as_object().unwrap().clone();
-        one.as_object_mut().unwrap().extend(more);
-        one
+        let mut by_branch = HashMap::new();
+        for (branch, pull_request) in of_open.chain(of_done) {
+            by_branch.entry(branch).or_insert(pull_request);
+        }
+        Self { open, by_branch }
     }
+}
 
-    fn read(listed: Value) -> Option<PullRequest> {
-        by_branch(serde_json::from_value::<Vec<ListedPullRequest>>(listed).unwrap())
-            .remove("step-1")
+/// Null when no remote of the repository is on a host that Offleash knows.
+fn find_host(
+    repository: &Path,
+    settings: &Settings,
+) -> Result<Option<(&'static dyn PullRequestHost, Place)>, PullRequestError> {
+    let unknown: BTreeSet<&String> = settings
+        .pull_request_hosts
+        .values()
+        .filter(|name| HOSTS.iter().all(|host| host.name() != name.as_str()))
+        .collect();
+    if let Some(name) = unknown.first() {
+        return Err(PullRequestError::UnknownHost((*name).clone()));
     }
-
-    fn status(more: Value) -> PullRequestStatus {
-        read(json!([listed(1, "OPEN", more)])).unwrap().status
-    }
-
-    fn check_run(started_at: &str, status: &str, conclusion: &str) -> Value {
-        json!({
-            "name": "build", "workflowName": "CI", "startedAt": started_at,
-            "status": status, "conclusion": conclusion
+    let find = |remote: &Remote| {
+        let chosen = settings.pull_request_hosts.get(&remote.server);
+        HOSTS.into_iter().find(|host| match chosen {
+            Some(name) => host.name() == name,
+            None => host.has_server(&remote.server),
         })
-    }
-
-    #[test]
-    fn tells_what_matters_most() {
-        let failed = check_run("1", "COMPLETED", "FAILURE");
-        let running = check_run("2", "IN_PROGRESS", "");
-        let passed = check_run("3", "COMPLETED", "SUCCESS");
-        let old_status = json!({ "context": "ci/build", "state": "PENDING" });
-        let checks = |checks: &[&Value]| json!({ "statusCheckRollup": checks });
-
-        assert_eq!(status(json!({})), PullRequestStatus::Open);
-        assert_eq!(status(checks(&[&failed])), PullRequestStatus::ChecksFailed);
-        assert_eq!(
-            status(checks(&[&failed, &running])),
-            PullRequestStatus::ChecksRunning
-        );
-        assert_eq!(status(checks(&[&passed, &failed])), PullRequestStatus::Open);
-        assert_eq!(
-            status(checks(&[&old_status])),
-            PullRequestStatus::ChecksRunning
-        );
-        assert_eq!(status(json!({ "isDraft": true })), PullRequestStatus::Draft);
-        assert_eq!(
-            status(json!({ "reviewDecision": "APPROVED" })),
-            PullRequestStatus::Approved
-        );
-        assert_eq!(
-            status(json!({ "isDraft": true, "reviewDecision": "CHANGES_REQUESTED" })),
-            PullRequestStatus::ChangesRequested
-        );
-    }
-
-    #[test]
-    fn an_open_one_goes_before_a_newer_closed_one_and_forks_do_not_count() {
-        let found = read(json!([
-            listed(9, "OPEN", json!({ "isCrossRepository": true })),
-            listed(8, "CLOSED", json!({})),
-            listed(7, "OPEN", json!({})),
-            listed(6, "MERGED", json!({})),
-        ]));
-        assert_eq!(found.unwrap().number, 7);
-
-        let merged = read(json!([
-            listed(5, "MERGED", json!({})),
-            listed(4, "CLOSED", json!({}))
-        ]));
-        assert_eq!(merged.unwrap().status, PullRequestStatus::Merged);
-    }
+    };
+    let remotes = read_remotes(repository).into_iter();
+    let mut found = remotes.filter_map(|remote| Some((find(&remote)?, remote)));
+    Ok(found.next().map(|(host, remote)| {
+        let place = Place {
+            folder: repository.to_owned(),
+            remote,
+        };
+        (host, place)
+    }))
 }

@@ -1,9 +1,9 @@
 //! Runs one version of a web app from a copy.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use std::{fs, io};
 
 use globset::GlobSet;
 use sha2::{Digest as _, Sha256};
@@ -19,6 +19,7 @@ use crate::settings::{Limits, WebApp, WebSettings, make_file_patterns};
 use crate::version::Version;
 use crate::web_apps::browser::BrowserWindow;
 use crate::web_apps::connection::Running;
+use crate::web_apps::deployed::Site;
 
 /// What stays the same while an app is looked at.
 #[derive(Clone, Copy)]
@@ -71,7 +72,17 @@ impl RunningVersion {
         name_of(self.side)
     }
 
-    /// Runs the app as it is in this version. There is no server when this version has no such app, or is null.
+    /// Where the browser finds it. Null when this version has no such app.
+    pub fn site(&self, app: &WebApp) -> Option<Site> {
+        let deployed = app.deployed_at(self.side);
+        let server = self.server.as_ref().map(|server| server.address);
+        (deployed.is_some() || server.is_some()).then(|| Site {
+            address: deployed.unwrap_or(&app.address).to_owned(),
+            server: server.filter(|_| deployed.is_none()),
+        })
+    }
+
+    /// Runs the app as it is in this version, unless it runs somewhere already. There is no server when this version has no such app, or is null.
     pub fn follow(&mut self, version: Option<&Version>, asked: Asked) -> Result<(), RunningError> {
         let followed = self.follow_steps(version, asked);
         if followed.is_err() {
@@ -89,6 +100,10 @@ impl RunningVersion {
         version: Option<&Version>,
         asked: Asked,
     ) -> Result<(), RunningError> {
+        if asked.app.deployed_at(self.side).is_some() {
+            self.server = None;
+            return self.prepare_deployed().map_err(RunningError::Folder);
+        }
         let Some(version) = version else {
             self.server = None;
             return Ok(());
@@ -169,6 +184,14 @@ impl RunningVersion {
             self.started_with = code;
         }
         Ok(())
+    }
+
+    /// The browser needs a folder. What an earlier program said is about something else.
+    fn prepare_deployed(&self) -> io::Result<()> {
+        if let Some(folder) = self.folder.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        Log(&self.log_file()).clear()
     }
 
     /// Programs only read their command and environment when they start.

@@ -18,6 +18,7 @@ use crate::running::failed;
 use crate::settings::WebSettings;
 use crate::web_apps::connection::{Answer, Connection, Event, Running, lock};
 use crate::web_apps::elements::script_for;
+use crate::web_apps::happening::Errors;
 use crate::web_apps::live::{LONGEST_SWITCH, TIME_BETWEEN_TRIES};
 use crate::web_apps::starting::{Start, Started};
 
@@ -60,6 +61,8 @@ pub enum PageProblem {
     Status(u16),
     /// What went wrong in the code of the page.
     Error(String),
+    /// Nobody answers at the address. What the browser says about it, such as `net::ERR_CONNECTION_REFUSED`.
+    NoAnswer(String),
     /// There is no picture, because the page was still busy after this many seconds.
     NeverReady(u64),
 }
@@ -79,6 +82,24 @@ pub struct PageOnPicture {
     /// A PNG. Null when the page was never ready for one.
     pub picture: Option<Vec<u8>>,
     pub problem: Option<PageProblem>,
+}
+
+impl PageOnPicture {
+    pub fn without(problem: PageProblem) -> Self {
+        Self {
+            picture: None,
+            problem: Some(problem),
+        }
+    }
+}
+
+/// Of one version.
+#[derive(Default)]
+pub struct MadePictures {
+    /// Empty for a version that has no such app.
+    pub pages: Vec<PageOnPicture>,
+    /// What a deployed app answers at the page that has its commit. Null when it doesn't tell.
+    pub about_commit: Option<String>,
 }
 
 /// One browser, for all pages of a version.
@@ -141,6 +162,12 @@ impl PictureMaker {
         made.map(Some)
     }
 
+    /// What the app of the open page answers at this address. Null when it answers nothing to read.
+    pub fn read(&self, address: &str) -> Option<String> {
+        let read = self.call("readFrom", &[json!(address)]).ok()?;
+        read.as_str().map(ToOwned::to_owned)
+    }
+
     fn can_stop_drawing(&self) -> bool {
         self.drawing == Drawing::Everything && lock(&self.page).times_opened > 1
     }
@@ -154,7 +181,9 @@ impl PictureMaker {
         *lock(&self.page) = OpenPage::default();
         let opened = self.told(self.ask("Page.navigate", json!({ "url": address })))?;
         if let Some(reason) = opened["errorText"].as_str() {
-            return Err(failed(&self.name, reason));
+            return Ok(PageOnPicture::without(PageProblem::NoAnswer(
+                reason.to_owned(),
+            )));
         }
         self.run_clock(TIME_TO_LOAD)?;
         self.show_everything(web)?;
@@ -294,32 +323,22 @@ fn find_problem(ended: HowItEnded, error: Option<String>) -> Option<PageProblem>
     went_to.or(status).or(sign_in).or(error)
 }
 
-/// `about` is what the browser tells about an error that the page did not handle.
-pub(super) fn read_error(about: &Value) -> String {
-    let said = about["exception"]["description"].as_str();
-    let said = said.or_else(|| about["exception"]["value"].as_str());
-    let said = said.or_else(|| about["text"].as_str());
-    // The lines below it tell where in the code it was.
-    let first = said.and_then(|said| said.lines().next());
-    first.unwrap_or_default().to_owned()
-}
-
 fn follow(
     time_is_up: Sender<()>,
     page: Arc<Mutex<OpenPage>>,
 ) -> impl FnMut(&Connection, Option<Event>) + Send {
+    let mut errors = Errors::default();
     move |browser, event| {
         let Some(event) = event else {
             return;
         };
+        if let Some(said) = errors.take_over(&event) {
+            lock(&page).error.get_or_insert(said);
+        }
         match event.method.as_str() {
             "Emulation.virtualTimeBudgetExpired" => {
                 // Nobody waits any more after it took too long.
                 let _ = time_is_up.send(());
-            }
-            "Runtime.exceptionThrown" => {
-                let said = read_error(&event.params["exceptionDetails"]);
-                lock(&page).error.get_or_insert(said);
             }
             // A page inside of the page has a parent.
             "Page.frameNavigated" if event.params["frame"]["parentId"].is_null() => {

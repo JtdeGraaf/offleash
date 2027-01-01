@@ -65,6 +65,7 @@ mod tests {
             environment: Default::default(),
             address: "http://localhost".to_owned(),
             pages: vec!["/".to_owned()],
+            deployed: Default::default(),
         };
         requests.propose(&app("npm")).unwrap();
         requests.propose(&app("yarn")).unwrap();

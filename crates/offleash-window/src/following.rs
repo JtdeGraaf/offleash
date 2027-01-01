@@ -23,7 +23,7 @@ pub struct Following {
     look: Arc<Look>,
     working: Working,
     /// In order. What was done before is skipped.
-    steps: Vec<Step>,
+    steps: Sides<Vec<Step>>,
     seen: Sides<Option<Followed>>,
     is_busy: bool,
     _looking: Task<()>,
@@ -33,7 +33,7 @@ impl Following {
     /// `steps` are in order, and `look` tells which one each version is at.
     pub fn new(
         working: Working,
-        steps: Vec<Step>,
+        steps: Sides<Vec<Step>>,
         look: impl Fn() -> Sides<Option<Followed>> + Send + Sync + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -86,11 +86,11 @@ impl Following {
         cx.notify();
     }
 
-    fn show_steps(&self, name: String, seen: &Followed, cx: &Context<Self>) -> Div {
+    fn show_steps(name: String, steps: &[Step], seen: &Followed, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let doing = &seen.doing;
-        let at = self.steps.iter().position(|step| *step == doing.step);
-        let steps = self.steps.iter().enumerate().map(|(number, step)| {
+        let at = steps.iter().position(|step| *step == doing.step);
+        let steps = steps.iter().enumerate().map(|(number, step)| {
             let text = div().flex_none();
             if Some(number) != at {
                 let is_done = at.is_some_and(|at| number < at);
@@ -139,11 +139,11 @@ impl Render for Following {
         let theme = cx.theme();
         let Sides { before, now } = &self.seen;
         let rows = [
-            (t!("progress.before"), before.as_ref()),
-            (t!("progress.now"), now.as_ref()),
+            (t!("progress.before"), &self.steps.before, before.as_ref()),
+            (t!("progress.now"), &self.steps.now, now.as_ref()),
         ];
-        let rows = rows.into_iter().filter_map(|(name, seen)| {
-            seen.map(|seen| self.show_steps(name.to_string(), seen, cx))
+        let rows = rows.into_iter().filter_map(|(name, steps, seen)| {
+            seen.map(|seen| Self::show_steps(name.to_string(), steps, seen, cx))
         });
         let rows: Vec<Div> = rows.collect();
         let waits = (rows.is_empty() && self.is_busy).then(|| {

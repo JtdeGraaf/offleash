@@ -51,16 +51,16 @@ This guide, `hooks.json` and `skills` are in `~/.offleash`.
 
 ## Good to know
 
-- Offleash never changes your code, and sends nothing about you or your code over the internet. Once a day it asks GitHub
-  for the newest version of Offleash. When the [GitHub CLI](https://cli.github.com) is installed, it also asks that for the
-  status of pull requests. Comments go to your
+- Offleash never changes your branches or your code. It only makes a worktree when you click on a pull request. It sends nothing about you or your code over the internet. Once a day it asks GitHub
+  for the newest version of Offleash. When the program of your pull request host is installed, it also asks that for
+  pull requests. See [Pull requests](https://github.com/JtdeGraaf/offleash/blob/main/docs/guide.md#pull-requests). Comments go to your
   AI tool, which sends them to its maker like everything else you ask it.
 - Your comments and settings are in `%APPDATA%\Offleash`, or on Linux in `~/.local/share/Offleash`.
 - When Offleash crashes, it saves what went wrong in `crash.txt` in that same folder. It sends it nowhere. There can be names
   of your folders in it, so read it before you share it.
 - Repositories come into the inbox when you add them there, or when your AI tool opens one.
-- Without GitHub, everything works except the status of pull requests. For a pull request on Bitbucket, your AI tool
-  needs its own way to read it, or you give it the branch: "open branch X against develop in Offleash".
+- Without such a program, everything works except the list of pull requests. Your AI tool can still open one when it can
+  read it, or you give it the branch: "open branch X against develop in Offleash".
 - F4 opens Visual Studio Code. For another editor, see "Your editor" in the [guide](https://github.com/JtdeGraaf/offleash/blob/main/docs/guide.md#your-editor). For IntelliJ, add this to
   `%APPDATA%\Offleash\settings.json`, with your own path:
 

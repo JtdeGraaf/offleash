@@ -2,25 +2,31 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod background;
+mod branch_name;
 mod browser_choice;
 mod command;
 mod comments;
 mod error_text;
 mod following;
+mod grid;
 mod history;
 mod icons;
 mod inbox;
 mod jump;
 mod live_file;
+mod menus;
+mod notes;
 mod notice;
 mod notifying;
 mod other_programs;
 mod peek;
-mod pull_request;
+mod pull_requests;
 mod rendering;
 mod review;
+mod reviewed_mark;
 mod sections;
 mod session;
+mod settings_page;
 mod setup;
 mod shell;
 mod side_by_side;

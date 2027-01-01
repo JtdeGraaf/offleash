@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
 use offleash_core::discussions::Discussions;
+use offleash_core::notes::{NewNote, NotePlace, NoteStore, Proposal, WrittenPattern};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
-use offleash_core::page_requests::{PageRequest, PageRequests};
+use offleash_core::page_requests::{Answer, PageRequest, PageRequests};
+use offleash_core::pull_requests::PullRequestMarks;
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -49,6 +51,55 @@ fn an_ai_tool_reads_and_resolves_comments() {
     let answered = store.read(&key).unwrap().remove(0);
     assert_eq!(answered.answer.as_deref(), Some("Put it back"));
     assert!(answered.needs_user);
+}
+
+#[test]
+fn an_ai_tool_says_which_pull_requests_are_ready() {
+    let data = TempDir::new().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let mark = |link: &str, is_ready: bool, reason: &str| {
+        let commit = "ABCDEF1";
+        json!({ "link": link, "commit": commit, "is_ready": is_ready, "reason": reason })
+    };
+
+    let nothing = tool.call("list_pull_requests", &json!({}));
+    assert!(nothing.starts_with("No open pull requests."), "{nothing}");
+    // One mistake saves nothing.
+    let marks = [
+        mark("https://a/1", true, "Fine"),
+        mark("https://a/2", false, " "),
+    ];
+    assert_eq!(
+        tool.call("mark_pull_requests", &json!({ "marks": marks })),
+        "give a reason, so the user knows why https://a/2 is not ready"
+    );
+    let read = || {
+        let marks = PullRequestMarks::open(data.path()).unwrap();
+        let marks = marks.read().unwrap().into_iter();
+        let marks = marks.map(|(link, mark)| (link, mark.is_ready, mark.reason, mark.head_commit));
+        let mut marks: Vec<_> = marks.collect();
+        marks.sort();
+        marks
+    };
+    assert_eq!(read(), []);
+
+    let marks = [
+        mark("https://a/1", true, "Both\nreviews are in"),
+        mark("https://a/2", false, "The build fails"),
+    ];
+    assert_eq!(
+        tool.call("mark_pull_requests", &json!({ "marks": marks })),
+        "The user sees it in Offleash. Ready: 1. Not yet: 1."
+    );
+    let saved = |link: &str, is_ready: bool, reason: &str| {
+        let commit = "abcdef1".to_owned();
+        (link.to_owned(), is_ready, reason.to_owned(), commit)
+    };
+    let expected = [
+        saved("https://a/1", true, "Both reviews are in"),
+        saved("https://a/2", false, "The build fails"),
+    ];
+    assert_eq!(read(), expected);
 }
 
 #[test]
@@ -94,6 +145,7 @@ fn an_ai_tool_finds_a_worktree_and_shows_it_in_the_open_window() {
             base: None,
             path: Some("src/Page.java".to_owned()),
             line: Some(3),
+            together: Vec::new(),
         }]
     );
     let sessions = Sessions::open(data.path()).unwrap();
@@ -242,6 +294,7 @@ fn an_ai_tool_groups_what_the_user_sees() {
     let has_first_step = groups().contains("one.txt");
 
     let tab = SavedTab {
+        together: None,
         folder: folder.to_owned(),
         branch: Some("step-2".to_owned()),
         is_checked_out: true,
@@ -325,7 +378,11 @@ fn an_ai_tool_proposes_a_web_app_and_never_sees_the_values_of_the_user() {
         loop {
             let taken = requests.take(&key).unwrap().pop();
             if let Some((id, request)) = taken {
-                requests.answer(id, "They see it.").unwrap();
+                let answer = Answer {
+                    text: "They see it.".to_owned(),
+                    picture: None,
+                };
+                requests.answer(id, &answer).unwrap();
                 return request;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -423,6 +480,222 @@ fn waiting_ends_when_the_session_is_gone() {
 
 fn stop(folder: &Path) -> String {
     json!({ "session_id": SESSION, "cwd": folder, "hook_event_name": "Stop" }).to_string()
+}
+
+#[test]
+fn an_ai_tool_checks_its_changes_against_the_notes_of_the_user() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    run_git(folder, &["switch", "--quiet", "--create", "work"]);
+    let by_hand = "let a = date.format(\"%d\");\nlet b = list.format(\"%s\");\n";
+    fs::write(folder.join("a.rs"), by_hand).unwrap();
+    let key = add_comment(folder, data.path(), "Use our date helper");
+    let place = NotePlace::find(folder, Some("work".to_owned())).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = NewNote {
+        text: "Use our date helper".to_owned(),
+        pattern: written(r"\.format\(", "*.rs"),
+        repository: None,
+    };
+    notes.add(&note, 1, &place.repository).unwrap();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let here = json!({ "folder": folder });
+    let open = json!({ "folder": folder, "session_name": "Dates" });
+    let answer = |line: usize, reason: &str| json!({ "folder": folder, "note": 1, "file": "a.rs", "line": line, "reason": reason });
+
+    assert_eq!(
+        tool.call("get_notes", &here),
+        "Note 1: Use our date helper\nPattern: \\.format\\(\nFiles: *.rs\n\n"
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(asked.contains("2 lines of this change"), "{asked}");
+    let found = tool.call("check_notes", &here);
+    let lines = "Found at a.rs:1: let a = date.format(\"%d\");\nFound at a.rs:2: let b = list.format(\"%s\");\n";
+    assert!(found.contains(lines), "{found}");
+
+    // One is fixed, and the other one is not about a date.
+    fs::write(
+        folder.join("a.rs"),
+        by_hand.replace("date.format", "helper"),
+    )
+    .unwrap();
+    let refused = tool.call("answer_note", &answer(1, "It is a list"));
+    assert!(refused.contains("finds nothing at a.rs:1"), "{refused}");
+    assert_eq!(
+        tool.call("answer_note", &answer(2, " ")),
+        "The user needs a reason."
+    );
+    assert_eq!(
+        tool.call("answer_note", &answer(2, "It is a list")),
+        "The user sees the note with your reason."
+    );
+    assert_eq!(
+        tool.call("check_notes", &here),
+        "No note is left to look at in your changes."
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("look like something"), "{asked}");
+
+    // The same in the work of someone else is not for an agent to fix.
+    fs::write(folder.join("a.rs"), "let c = date.format(1);\n").unwrap();
+    let mut comments = CommentStore::open(data.path()).unwrap();
+    comments
+        .start_pull_request_review(&key, "https://example.com/pull/7")
+        .unwrap();
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("look like something"), "{asked}");
+    assert_eq!(
+        tool.call("check_notes", &here),
+        "These are the changes of someone else, so they are not yours to fix."
+    );
+}
+
+#[test]
+fn an_ai_tool_only_proposes_what_to_remember() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    add_comment(folder, data.path(), "Say what it is");
+    let mut tool = AiTool::start(data.path());
+    let propose = |comment: usize, pattern: &str| json!({ "folder": folder, "comment": comment, "note": "Say what it is", "pattern": pattern, "files": "*.txt" });
+
+    let wrong = tool.call("propose_note", &propose(1, "("));
+    assert!(wrong.contains("not a regular expression"), "{wrong}");
+    assert_eq!(
+        tool.call("propose_note", &propose(7, "first")),
+        "There is no comment 7 in this worktree."
+    );
+    let missed = tool.call("propose_note", &propose(1, "nowhere"));
+    assert!(missed.contains("does NOT find the code"), "{missed}");
+    assert_eq!(
+        tool.call("propose_note", &propose(1, "first")),
+        "The user sees your proposal, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
+    );
+
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    assert_eq!(notes.read_all().unwrap(), []);
+    let proposal = Proposal {
+        comment: 1,
+        text: "Say what it is".to_owned(),
+        pattern: written("first", "*.txt"),
+    };
+    let place = NotePlace::find(folder, None).unwrap();
+    assert_eq!(notes.read_proposals(&place).unwrap(), [proposal]);
+
+    notes.decline(1).unwrap();
+    assert_eq!(
+        tool.call("propose_note", &propose(1, "first")),
+        "The user doesn't want to remember this comment."
+    );
+
+    add_comment(folder, data.path(), "Remembered by hand");
+    let note = NewNote {
+        text: "Say what it is".to_owned(),
+        pattern: written("first", ""),
+        repository: None,
+    };
+    notes.add(&note, 2, &place.repository).unwrap();
+    assert_eq!(
+        tool.call("propose_note", &propose(2, "first")),
+        "The user remembers this comment already."
+    );
+}
+
+#[test]
+fn an_ai_tool_is_asked_for_a_pattern_until_there_is_one() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = |pattern: &str| NewNote {
+        text: "Be kind".to_owned(),
+        pattern: written(pattern, ""),
+        repository: None,
+    };
+    notes.add_all(&[note(""), note("has one")]).unwrap();
+    let _lock = claim_window(data.path()).unwrap().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let here = json!({ "folder": folder });
+    let open = json!({ "folder": folder, "session_name": "Kind" });
+    let propose =
+        |note: i64| json!({ "folder": folder, "note": note, "pattern": "first", "files": "*.txt" });
+
+    let asked = tool.call("open_review", &open);
+    assert!(asked.contains("without a pattern: 1"), "{asked}");
+    let read = tool.call("get_notes", &here);
+    assert!(
+        read.starts_with("Note 1: Be kind\nPattern: none yet."),
+        "{read}"
+    );
+    assert_eq!(
+        tool.call("propose_pattern", &propose(1)),
+        "The user sees your proposal, and decides about it.\nLines it finds in the repository now: 1.\nnotes.txt:1: first\n"
+    );
+    assert_eq!(
+        tool.call("propose_pattern", &propose(2)),
+        "This note has a pattern already. Only the user changes it."
+    );
+    let asked = tool.call("open_review", &open);
+    assert!(!asked.contains("without a pattern"), "{asked}");
+
+    notes.decline_pattern(1).unwrap();
+    assert_eq!(
+        tool.call("propose_pattern", &propose(1)),
+        "The user doesn't want a pattern for this note."
+    );
+}
+
+#[test]
+fn an_ai_tool_hears_about_a_few_lines_at_a_time() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    fs::write(folder.join("a.rs"), "date.format()\n".repeat(25)).unwrap();
+    let place = NotePlace::find(folder, None).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    let note = NewNote {
+        text: "Use our date helper".to_owned(),
+        pattern: written("format", ""),
+        repository: None,
+    };
+    notes.add(&note, 1, &place.repository).unwrap();
+    let mut tool = AiTool::start(data.path());
+
+    let found = tool.call("check_notes", &json!({ "folder": folder }));
+
+    assert_eq!(found.matches("Found at a.rs:").count(), 20);
+    assert!(found.contains("There are more lines: 5."), "{found}");
+}
+
+#[test]
+fn an_ai_tool_is_asked_whether_a_comment_is_a_rule() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let folder = worktree.path();
+    for text in ["A question", "A rule", "Declined before"] {
+        add_comment(folder, data.path(), text);
+    }
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    notes.decline(3).unwrap();
+    let mut tool = AiTool::start(data.path());
+    let mut is_asked = |id: i64, needs_user: bool| {
+        let handled =
+            json!({ "folder": folder, "id": id, "answer": "Done", "needs_user": needs_user });
+        let told = tool.call("resolve_comment", &handled);
+        assert!(
+            told.starts_with(&format!("Comment {id} is marked as handled.")),
+            "{told}"
+        );
+        told.contains("propose_note")
+    };
+
+    assert!(!is_asked(1, true));
+    assert!(is_asked(2, false));
+    assert!(!is_asked(3, false));
+}
+
+fn written(code: &str, files: &str) -> WrittenPattern {
+    WrittenPattern {
+        code: code.to_owned(),
+        files: files.to_owned(),
+    }
 }
 
 fn add_comment(folder: &Path, data: &Path, text: &str) -> WorktreeKey {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{AsyncApp, Context, Entity};
 use offleash_core::database::DatabaseError;
 use offleash_core::git::GitError;
-use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
+use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs, SavedTogether};
 use offleash_core::settings::Settings;
 use rust_i18n::t;
 
@@ -23,12 +23,19 @@ pub(super) struct RememberedTabs {
     not_opened: Vec<SavedTab>,
 }
 
+struct FoundTab {
+    from: OpenedFrom,
+    opened: Opened,
+    together: Option<SavedTogether>,
+    was_shown: bool,
+}
+
 /// What was open the last time, as it is now.
 pub(super) struct TabsBefore {
     store: OpenTabs,
     saved: SavedTabs,
-    /// With whether it was on screen. A worktree or branch that is gone is left out for good.
-    found: Vec<(OpenedFrom, Opened, bool)>,
+    /// A worktree or branch that is gone is left out for good.
+    found: Vec<FoundTab>,
     not_opened: Vec<(SavedTab, GitError)>,
 }
 
@@ -44,7 +51,12 @@ impl TabsBefore {
             let (mut found, mut not_opened) = (Vec::new(), Vec::new());
             for (index, tab) in saved.tabs.iter().enumerate() {
                 match Opened::find_again(tab.clone(), &settings) {
-                    Ok((from, opened)) => found.push((from, opened, saved.shown == Some(index))),
+                    Ok((from, opened)) => found.push(FoundTab {
+                        from,
+                        opened,
+                        together: tab.together.clone(),
+                        was_shown: saved.shown == Some(index),
+                    }),
                     Err(reason) if tab.is_gone(&reason) => {}
                     Err(reason) => not_opened.push((tab.clone(), reason)),
                 }
@@ -81,7 +93,14 @@ impl Shell {
             self.notice = Some(text.to_string().into());
         }
         let mut shown = None;
-        for (from, opened, was_shown) in before.found {
+        let mut before_together: Vec<(SavedTogether, Vec<_>)> = Vec::new();
+        for found in before.found {
+            let FoundTab {
+                from,
+                opened,
+                together,
+                was_shown,
+            } = found;
             let is_same = |review: &Entity<Review>| review.read(cx).shows(&opened);
             // The user can be faster, or two tabs became the same.
             if self.tabs.find(|open| is_same(&open.review)).is_some() {
@@ -89,10 +108,23 @@ impl Shell {
             }
             let review = self.open(opened, cx);
             self.tabs.add(from, review.clone());
+            if let Some(together) = together {
+                match before_together.iter_mut().find(|(one, _)| *one == together) {
+                    Some((_, reviews)) => reviews.push(review.clone()),
+                    None => before_together.push((together, vec![review.clone()])),
+                }
+            }
             if was_shown {
                 shown = Some(review);
             }
         }
+        for (together, reviews) in before_together {
+            let tabs = reviews.iter();
+            let tabs = tabs.filter_map(|review| self.tabs.find(|open| open.review == *review));
+            let tabs: Vec<usize> = tabs.collect();
+            self.tabs.put_together(together.title.into(), &tabs);
+        }
+        self.share_lists(cx);
         self.remembered = Some(RememberedTabs {
             store: BackgroundStore::new(before.store, cx),
             saved: before.saved,
@@ -113,7 +145,14 @@ impl Shell {
         let reviews = self.tabs.reviews().iter();
         let mut open = SavedTabs {
             tabs: reviews
-                .map(|open| open.review.read(cx).as_saved_tab())
+                .map(|open| {
+                    let review = open.review.read(cx);
+                    let together = open.together.as_ref().map(|together| SavedTogether {
+                        number: together.number as i64,
+                        title: together.title.to_string(),
+                    });
+                    review.as_saved_tab(together)
+                })
                 .collect(),
             shown: self.tabs.shown(),
         };

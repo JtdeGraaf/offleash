@@ -6,6 +6,7 @@ use offleash_core::comments::AnswerOrder;
 use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
 use offleash_core::look::Source;
+use offleash_core::settings::SettingsFile;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -17,6 +18,7 @@ use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::scroll_to_top;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::side_panel::PanelEvent;
 
 /// A place in the code to come back to.
 pub(super) struct Spot {
@@ -38,6 +40,7 @@ pub(super) struct MadeRoom {
 
 /// Where a page was scrolled to is null at the very top.
 enum PageSpot {
+    PullRequest,
     Overview,
     WebPages,
     AllChanges(Option<DiffLinePosition>),
@@ -193,8 +196,12 @@ impl LoadedReview {
         let Some((path, line)) = place.or_else(|| Some((path?.to_owned(), 1))) else {
             return;
         };
-        let (file, editor) = (live.source.root.join(path), live.settings.editor.clone());
-        let opening = run_in_background(cx, move || open_in_editor(&editor, &file, line));
+        let file = live.source.root.join(path);
+        let settings = SettingsFile::in_folder(&live.source.data_folder);
+        let opening = run_in_background(cx, move || {
+            // The user can have chosen another one since the review opened.
+            open_in_editor(&settings.read_or_defaults().editor, &file, line)
+        });
         cx.spawn(async move |review, cx| {
             if let Err(error) = opening.await {
                 let text = t!("review.not_opened", reason = error.text()).to_string();
@@ -322,6 +329,7 @@ impl LoadedReview {
                     self.show_whole_change(position.path(), true, cx);
                 }
             }
+            self.tell_file(Some(position.path()), cx);
             if let Some(diff) = self.live.shown_diff() {
                 let lines_above = self.live.settings.lines_above_edit;
                 diff.update(cx, |diff, cx| {
@@ -354,6 +362,7 @@ impl LoadedReview {
             diff.set_file_collapsed(path, false, cx);
             diff.scroll_to_file(path, cx);
         });
+        self.tell_file(Some(path), cx);
         self.close_peek();
         self.pause_following(cx);
         cx.notify();
@@ -374,6 +383,10 @@ impl LoadedReview {
             return;
         };
         self.seen_answer = Some(AnswerOrder::of(comment));
+        // What was asked about another comment is shown with that.
+        let asked_about = comment.asks_about.and_then(|about| comments.find(about));
+        let comment = asked_about.unwrap_or(comment);
+        let id = comment.id;
         if comments.is_about_shown_code(comment) {
             match comments.find_about(id) {
                 Some(ShownAbout::Everything) => self.show_overview(cx),
@@ -432,18 +445,36 @@ impl LoadedReview {
         }
     }
 
-    /// Opens it at its code. One about the whole pull request opens in the list.
-    pub(super) fn show_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
-        let shown = self.comments.read(cx).discussions().iter();
-        let Some(chosen) = shown.clone().find(|one| one.discussion.link() == link) else {
+    /// Someone else's review starts at the page of the pull request, unless the reader is somewhere already.
+    pub(super) fn start_at_pull_request(&mut self, cx: &mut Context<Self>) {
+        let starts = self
+            .pull_request_page
+            .update(cx, |page, cx| page.take_start(cx));
+        let is_at_start = matches!(self.live.page, Page::Overview) && !self.history.has_back();
+        if starts && is_at_start {
+            self.show_page(Page::PullRequest, cx);
+        }
+    }
+
+    /// False when the page of the pull request asked nothing.
+    pub(super) fn close_question(&self, cx: &mut Context<Self>) -> bool {
+        self.pull_request_page
+            .update(cx, |page, cx| page.close_question(cx))
+    }
+
+    pub(super) fn show_said_in(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.pull_request_page
+            .update(cx, |page, cx| page.go_to_said(path, cx));
+        self.show_pull_request(cx);
+    }
+
+    /// What others said stays on its own page, so only the code opens.
+    pub(super) fn show_code_of_discussion(&mut self, link: &str, cx: &mut Context<Self>) {
+        let mut shown = self.comments.read(cx).discussions().iter();
+        let Some(chosen) = shown.find(|one| one.discussion.link() == link) else {
             return;
         };
         let (position, path) = (chosen.position().cloned(), chosen.path().map(str::to_owned));
-        if path.is_none() || !chosen.is_open {
-            let links = [link.to_owned()];
-            self.comments
-                .update(cx, |comments, cx| comments.toggle_discussions(&links, cx));
-        }
         if let Some(position) = position {
             self.show_line(position, cx);
         } else if let Some(path) = path {
@@ -461,6 +492,7 @@ impl LoadedReview {
         let live = &self.live;
         let top = |diff: &Entity<DiffState>| diff.read(cx).top_visible_line(DiffSide::Modified);
         let page = match &live.page {
+            Page::PullRequest => PageSpot::PullRequest,
             Page::Overview => PageSpot::Overview,
             Page::WebPages => PageSpot::WebPages,
             Page::Group(shown) => {
@@ -485,6 +517,11 @@ impl LoadedReview {
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(before) = self.review_before().cloned() {
+            self.others.came_from = None;
+            before.update(cx, |_, cx| cx.emit(PanelEvent::ReturnWanted));
+            return;
+        }
         let Some(current) = self.current_spot(cx) else {
             return;
         };
@@ -504,6 +541,10 @@ impl LoadedReview {
 
     fn return_to(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let top = match spot.page {
+            PageSpot::PullRequest => {
+                self.show_page(Page::PullRequest, cx);
+                None
+            }
             PageSpot::Overview => {
                 self.show_page(Page::Overview, cx);
                 None

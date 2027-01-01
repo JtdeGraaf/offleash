@@ -8,18 +8,21 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, relative,
+    Anchor, App, AppContext as _, Context, Div, Entity, EventEmitter, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, rems,
 };
+use offleash_core::command_line::write_command;
+use offleash_core::comments::Side;
 use offleash_core::page_requests::PageRequests;
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{RenderingSettings, Settings, SettingsError, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::setup::{Mistake, WrittenApp, write_command};
+use offleash_core::web_apps::setup::{Mistake, WrittenApp};
 use offleash_core::web_apps::{
     FoundBrowser, PageProblem, TestAnswer, WebApps, find_browsers, find_same_app,
     only_of_repository,
@@ -29,7 +32,10 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::following::Following;
+use crate::grid::{Grid, Width, show_grid, show_grid_row};
+use crate::menus::{menu_item, show_more};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
+use crate::sections::WIDEST_REMS;
 use crate::web_pages::SharedWebApps;
 use crate::web_pages::app_list::form::{AppForm, tell_setup_problem};
 use crate::web_pages::app_list::proposals::forget_proposal;
@@ -590,26 +596,22 @@ impl WebAppList {
             Some(Test::Failed(..)) => (t!("web_apps.failed"), theme.danger),
         };
         let name = name_of(app);
-        let mut browsers = self.browsers().iter();
-        let browser = browsers.find(|one| one.written == app.browser);
-        let browser = browser.map_or_else(
-            || match app.browser.as_str() {
-                "" => t!("web_apps.any_browser").to_string(),
-                other => other.to_owned(),
-            },
-            |browser| browser.name.clone(),
-        );
-        let start = div().font_family(theme.mono_font_family.clone());
-        let start = start.truncate().child(write_command(&app.start));
+        let quiet = || div().truncate().text_color(theme.muted_foreground);
+        let start = quiet().font_family(theme.mono_font_family.clone());
+        let start = if app.can_run_code() {
+            start.child(write_command(&app.start))
+        } else {
+            quiet().child(t!("web_apps.deployed").to_string())
+        };
         let cells = [
             div().truncate().child(name),
             start,
-            div().truncate().child(app.address.clone()),
-            div().truncate().child(app.pages.join(", ")),
-            div().truncate().child(browser),
-            div().text_color(color).child(status.to_string()),
+            quiet().child(app.address_of(Side::New, "")),
+            quiet().child(app.pages.join(", ")),
+            div().truncate().text_color(color).child(status.to_string()),
+            self.show_work(number, app, cx),
         ];
-        let row = show_columns(cells, self.show_work(number, app, cx));
+        let row = app_grid().show_cells(0, cells, cx);
         let below = match test {
             Some(Test::Busy(_, following)) => Some(div().child(following.clone())),
             Some(Test::Question(trust, programs)) => {
@@ -632,15 +634,10 @@ impl WebAppList {
             }
             Some(Test::Works(None)) | None => None,
         };
-        div()
-            .flex()
+        show_grid_row(cx)
             .flex_col()
-            .gap_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
             .child(row)
-            .children(below.map(|below| below.pl_4().pb_2()))
+            .children(below.map(|below| below.px_4().py_2()))
     }
 
     fn show_work(&self, number: usize, app: &WebApp, cx: &Context<Self>) -> Div {
@@ -649,41 +646,45 @@ impl WebAppList {
         let (tested, edited) = (app.clone(), app.clone());
         let test = Button::new(("test app", number))
             .outline()
-            .xsmall()
+            .small()
             .label(t!("web_apps.test").to_string())
             .tooltip(t!("web_apps.test_hint").to_string())
             .disabled(is_busy)
             .on_click(cx.listener(move |list, _, _, cx| list.test(tested.clone(), cx)));
-        let edit = Button::new(("edit app", number))
-            .ghost()
-            .xsmall()
-            .label(t!("web_apps.edit").to_string())
-            .on_click(cx.listener(move |list, _, window, cx| {
-                list.open_form(Some(&edited), window, cx);
-            }));
-        let is_sure = self.removing.as_ref() == Some(&place);
-        let text = if is_sure {
-            t!("web_apps.surely_remove")
-        } else {
-            t!("web_apps.remove")
-        };
-        let remove = Button::new(("remove app", number)).xsmall();
-        let remove = if is_sure {
-            remove.danger()
-        } else {
-            remove.ghost()
-        };
-        let remove = remove
-            .label(text.to_string())
-            .on_click(cx.listener(move |list, _, _, cx| {
-                if list.removing.as_ref() == Some(&place) {
-                    list.remove(place.clone(), cx);
-                } else {
-                    list.removing = Some(place.clone());
+        let list = cx.entity();
+        let buttons = div().flex().items_center().justify_end().gap_1();
+        // The question whether it can go takes the place of the other buttons.
+        let rest = if self.removing.as_ref() == Some(&place) {
+            let remove = Button::new(("remove app", number))
+                .danger()
+                .small()
+                .label(t!("web_apps.remove").to_string())
+                .on_click(cx.listener(move |list, _, _, cx| list.remove(place.clone(), cx)));
+            let keep = Button::new(("keep app", number))
+                .ghost()
+                .small()
+                .label(t!("comment.cancel").to_string())
+                .on_click(cx.listener(|list, _, _, cx| {
+                    list.removing = None;
                     cx.notify();
-                }
-            }));
-        div().flex().gap_1().child(test).child(edit).child(remove)
+                }));
+            return buttons.child(keep).child(remove);
+        } else {
+            show_more(("more for app", number))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    let (edited, place) = (edited.clone(), place.clone());
+                    let edit = menu_item(t!("web_apps.edit"), &list, move |list, window, cx| {
+                        list.open_form(Some(&edited), window, cx);
+                    });
+                    let remove = menu_item(t!("web_apps.remove"), &list, move |list, _, cx| {
+                        list.removing = Some(place.clone());
+                        cx.notify();
+                    });
+                    menu.item(edit).item(remove)
+                })
+                .into_any_element()
+        };
+        buttons.child(test).child(rest)
     }
 }
 
@@ -694,31 +695,15 @@ fn show_way_back(id: &'static str, text: String, cx: &Context<WebAppList>) -> Bu
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Left)))
 }
 
-/// How wide each column is, next to the buttons.
-const COLUMNS: [f32; 6] = [0.2, 0.26, 0.18, 0.12, 0.1, 0.14];
-
-fn show_columns(cells: [Div; 6], work: Div) -> Div {
-    let cells = cells.into_iter().zip(COLUMNS);
-    let cells = cells.map(|(cell, width)| div().w(relative(width)).min_w_0().pr_3().child(cell));
-    let cells = div().flex().flex_1().min_w_0().children(cells);
-    let work = div().flex().flex_none().w_48().justify_end().child(work);
-    div().flex().items_center().child(cells).child(work)
-}
-
-fn show_heading(cx: &App) -> Div {
-    let names = [
-        t!("web_apps.app"),
-        t!("web_apps.starts_with"),
-        t!("web_apps.address"),
-        t!("web_apps.pages"),
-        t!("web_apps.browser"),
-        t!("web_apps.status"),
-    ];
-    show_columns(names.map(|name| div().child(name.to_string())), div())
-        .text_color(cx.theme().muted_foreground)
-        .pb_1()
-        .border_b_1()
-        .border_color(cx.theme().border)
+fn app_grid() -> Grid {
+    Grid::new([
+        (t!("web_apps.app").to_string(), Width::Share(18.)),
+        (t!("web_apps.starts_with").to_string(), Width::Share(24.)),
+        (t!("web_apps.address").to_string(), Width::Share(28.)),
+        (t!("web_apps.pages").to_string(), Width::Share(14.)),
+        (t!("web_apps.status").to_string(), Width::Rems(10.)),
+        (String::new(), Width::Rems(10.)),
+    ])
 }
 
 impl Render for WebAppList {
@@ -730,20 +715,21 @@ impl Render for WebAppList {
             self.open_form(None, window, cx);
         }
         // Without an app there are no pages to go back to.
-        let back = (has_apps || !is_of_review).then(|| {
-            let text = if is_of_review {
-                t!("pages.title")
-            } else {
-                t!("web_apps.back")
-            };
-            let back = show_way_back("leave web apps", text.to_string(), cx).ghost();
+        let back = has_apps.then(|| {
+            let back = show_way_back("leave web apps", t!("pages.title").to_string(), cx).ghost();
             back.icon(IconName::ChevronLeft)
         });
-        let title = if is_of_review && !has_apps {
-            t!("web_apps.set_up")
-        } else {
+        let title = if has_apps {
             t!("web_apps.title")
+        } else {
+            t!("web_apps.set_up")
         };
+        // The settings page has its own title.
+        let heading = is_of_review.then(|| {
+            let title = div().text_base().child(title.to_string());
+            let heading = div().flex().items_center().gap_2();
+            heading.children(back).child(title)
+        });
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
         let nothing = (self.read.is_some() && !has_apps && self.form.is_none()).then(|| {
@@ -753,8 +739,8 @@ impl Render for WebAppList {
         let rows = self.apps().enumerate();
         let rows: Vec<Div> = rows.map(|(at, app)| self.show_app(at, app, cx)).collect();
         let rows = has_apps.then(|| {
-            let all = div().flex().flex_col().child(show_heading(cx));
-            all.children(rows)
+            let heading = app_grid().show_heading(cx);
+            show_grid().child(heading).children(rows)
         });
         let form = self.form.as_ref();
         // The user only has to say yes or no then.
@@ -780,15 +766,9 @@ impl Render for WebAppList {
                     .flex_col()
                     .gap_4()
                     .w_full()
+                    .max_w(rems(WIDEST_REMS))
                     .p_4()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(back)
-                            .child(div().text_base().child(title.to_string())),
-                    )
+                    .children(heading)
                     .children(problem)
                     .children(proposals)
                     .children(nothing)

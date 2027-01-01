@@ -3,15 +3,18 @@
 use std::path::Path;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{Context, Div, Entity, ParentElement as _, Styled as _, Window, div, rems};
+use offleash_core::command_line::write_command;
 use offleash_core::page_requests::PageRequests;
-use offleash_core::settings::WebApp;
-use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values, write_command};
+use offleash_core::settings::{DeployedApp, WebApp};
+use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values};
 use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::following::Following;
+use crate::menus::{menu_item, show_more};
 use crate::web_pages::app_list::form::AppForm;
 use crate::web_pages::app_list::{
     AfterSaving, Proposed, Test, TestEnded, ToSave, WebAppList, name_of, place_of,
@@ -57,10 +60,23 @@ fn rows_of(app: &WebApp) -> Vec<(String, String)> {
         environment,
         address,
         pages,
+        deployed:
+            DeployedApp {
+                before,
+                now,
+                before_name,
+                now_name,
+                commit_page,
+            },
         // An agent can't choose it.
         browser: _,
     } = app;
     let rows = [
+        (t!("web_apps.deployed_before"), before.clone()),
+        (t!("web_apps.before_name"), before_name.clone()),
+        (t!("web_apps.deployed_now"), now.clone()),
+        (t!("web_apps.now_name"), now_name.clone()),
+        (t!("web_apps.commit_page"), commit_page.clone()),
         (t!("web_apps.install"), write_command(install)),
         (t!("web_apps.install_when"), install_when_changed.join(", ")),
         (t!("web_apps.build"), write_command(build)),
@@ -200,38 +216,37 @@ impl WebAppList {
             let text = div().text_color(theme.warning).whitespace_normal();
             text.child(t!("web_apps.proposed_changes").to_string())
         });
-        let save = |after: AfterSaving| {
-            let saved = proposal.clone();
-            cx.listener(move |list: &mut Self, _, _, cx| {
-                list.save_proposal(saved.clone(), after, cx);
-            })
-        };
+        let (tested, declined) = (proposal.clone(), proposal.clone());
         let and_test = Button::new(("save and test proposal", number))
             .primary()
             .small()
             .label(t!("web_apps.save_and_test").to_string())
-            .on_click(save(AfterSaving::Test));
-        let only_save = Button::new(("save proposal", number))
-            .outline()
-            .small()
-            .label(t!("web_apps.save").to_string())
-            .on_click(save(AfterSaving::Nothing));
-        let (edited, declined) = (proposal.clone(), proposal.clone());
-        let edit = Button::new(("edit proposal", number))
-            .outline()
-            .small()
-            .label(t!("web_apps.edit_proposal").to_string())
-            .on_click(cx.listener(move |list, _, window, cx| {
-                list.edit_proposal(edited.clone(), window, cx);
+            .on_click(cx.listener(move |list, _, _, cx| {
+                list.save_proposal(tested.clone(), AfterSaving::Test, cx);
             }));
         let decline = Button::new(("decline proposal", number))
             .ghost()
             .small()
             .label(t!("web_apps.decline_proposal").to_string())
             .on_click(cx.listener(move |list, _, _, cx| list.decline(declined.clone(), cx)));
+        let (list, other) = (cx.entity(), proposal.clone());
+        let more = show_more(("more for proposal", number)).dropdown_menu(move |menu, _, _| {
+            let (saved, edited) = (other.clone(), other.clone());
+            let only_save = menu_item(t!("web_apps.save"), &list, move |list, _, cx| {
+                list.save_proposal(saved.clone(), AfterSaving::Nothing, cx);
+            });
+            let edit = menu_item(
+                t!("web_apps.edit_proposal"),
+                &list,
+                move |list, window, cx| {
+                    list.edit_proposal(edited.clone(), window, cx);
+                },
+            );
+            menu.item(only_save).item(edit)
+        });
         let title = t!("web_apps.proposed", name = name_of(proposal)).to_string();
-        let ways_out = div().flex().gap_2().child(and_test).child(only_save);
-        let ways_out = ways_out.child(edit).child(decline);
+        let ways_out = div().flex().gap_2().child(and_test).child(decline);
+        let ways_out = ways_out.child(more);
         let hint = div().whitespace_normal().text_color(quiet);
         div()
             .flex()

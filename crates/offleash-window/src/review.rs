@@ -1,6 +1,7 @@
 mod arranging;
 mod bar;
 mod comparing;
+mod conversation;
 mod enlarging;
 mod groups;
 mod linked_text;
@@ -35,7 +36,8 @@ use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
-use offleash_core::open_tabs::SavedTab;
+use offleash_core::open_tabs::{SavedTab, SavedTogether};
+use offleash_core::pull_requests::Code;
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::Settings;
 use offleash_core::version::Version;
@@ -45,15 +47,16 @@ use crate::background::run_in_background;
 use crate::comments::Comments;
 use crate::error_text::ErrorText as _;
 use crate::inbox::worktree_name;
+use crate::pull_requests::PullRequestInReview;
 use crate::review::comparing::Pickers;
 use crate::review::links::Links;
 use crate::review::live::{Opening, ReviewError, read_first};
 use crate::review::loaded::LoadedEvent;
+use crate::side_panel::{ListedReview, SidePanel};
 use crate::web_pages::AgentShows;
 
 pub use crate::review::comparing::ComparisonChosen;
 pub use crate::review::loaded::LoadedReview;
-pub use crate::review::stepping::Step;
 use crate::review::view::KEY_CONTEXT;
 pub use crate::review::view::bind_keys;
 
@@ -69,6 +72,7 @@ pub struct Review {
     next_in_stack: Option<String>,
     choosing: Option<Task<()>>,
     links: Links,
+    pull_request: Entity<PullRequestInReview>,
     notice: Option<SharedString>,
     is_on_screen: bool,
     /// The comment to go to when the changes are read.
@@ -90,6 +94,10 @@ impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
 impl EventEmitter<NextReviewWanted> for Review {}
 impl EventEmitter<AgentShows> for Review {}
+impl EventEmitter<ScreenWanted> for Review {}
+
+/// The user chose something of this review in the list beside another one.
+pub struct ScreenWanted;
 
 /// The user is done here.
 pub struct NextReviewWanted;
@@ -224,9 +232,17 @@ impl Review {
             let read = run_in_background(cx, move || read_first(read_from, &comparison)).await;
             let _ = review.update(cx, |review, cx| review.start(read, cx));
         });
-        let (folder, branch) = (opened.folder.clone(), opened.branch.clone());
+        let folder = opened.folder.clone();
+        let code = Code {
+            folder: folder.clone(),
+            branch: opened.branch.clone(),
+        };
+        let folder_of_data = data_folder.clone();
+        let pull_request = cx.new(|_| PullRequestInReview::new(folder_of_data, code));
+        cx.observe(&pull_request, |_, _, cx| cx.notify()).detach();
         let review = Self {
-            links: Links::keep_reading(&data_folder, folder, branch, cx),
+            links: Links::keep_reading(&data_folder, folder, cx),
+            pull_request,
             data_folder,
             about: opened,
             content: Content::Loading,
@@ -262,7 +278,8 @@ impl Review {
             }
         };
         let focus = self.focus.clone();
-        let loaded = cx.new(|cx| LoadedReview::new(read, files, events, focus, cx));
+        let pull_request = self.pull_request.clone();
+        let loaded = cx.new(|cx| LoadedReview::new(read, files, events, focus, pull_request, cx));
         // The bar shows what is possible now, and the tab how many answers there are.
         cx.observe(&loaded, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&loaded, |review, _, event, cx| match event {
@@ -271,6 +288,7 @@ impl Review {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
             LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
+            LoadedEvent::ScreenWanted => cx.emit(ScreenWanted),
             LoadedEvent::AgentShowsPages { is_reading } => cx.emit(AgentShows {
                 is_reading: *is_reading,
             }),
@@ -375,6 +393,30 @@ impl Review {
         files.map(|file| file.path().to_string()).collect()
     }
 
+    pub fn pull_request(&self) -> &Entity<PullRequestInReview> {
+        &self.pull_request
+    }
+
+    #[cfg(test)]
+    pub fn has_choice_of_groups(&self, cx: &App) -> bool {
+        let loaded = self.loaded();
+        loaded.is_some_and(|loaded| loaded.read(cx).live.has_arranged_groups())
+    }
+
+    #[cfg(test)]
+    pub fn shows_own_groups(&self, cx: &App) -> bool {
+        let loaded = self.loaded();
+        loaded.is_some_and(|loaded| loaded.read(cx).live.shows_own_groups)
+    }
+
+    #[cfg(test)]
+    pub fn can_ask_for_summary(&self, cx: &App) -> bool {
+        self.loaded().is_some_and(|loaded| {
+            let loaded = loaded.read(cx);
+            loaded.text_to_ask_for_summary(&loaded.live, cx).is_some()
+        })
+    }
+
     #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         matches!(self.content, Content::Failed(_))
@@ -416,12 +458,26 @@ impl Review {
             && self.about.branch == opened.branch
     }
 
-    pub fn as_saved_tab(&self) -> SavedTab {
+    /// What it has for the list, and the list that it shares with others. Null until it is read.
+    pub fn list(&self, cx: &App) -> Option<(Entity<ListedReview>, Option<Entity<SidePanel>>)> {
+        let loaded = self.loaded()?.read(cx);
+        Some((loaded.live.listed.clone(), loaded.shared_list().cloned()))
+    }
+
+    /// Null for a list of its own.
+    pub fn share_list(&self, shared: Option<Entity<SidePanel>>, cx: &mut Context<Self>) {
+        if let Some(loaded) = self.loaded() {
+            loaded.update(cx, |loaded, cx| loaded.share_list(shared, cx));
+        }
+    }
+
+    pub fn as_saved_tab(&self, together: Option<SavedTogether>) -> SavedTab {
         SavedTab {
             folder: self.about.folder.clone(),
             branch: self.about.branch.clone(),
             is_checked_out: self.about.version == Version::Worktree,
             base: self.about.base.clone(),
+            together,
         }
     }
 
@@ -451,6 +507,8 @@ impl Review {
     pub fn set_on_screen(&mut self, is_on_screen: bool, cx: &mut Context<Self>) {
         self.is_on_screen = is_on_screen;
         self.wants_focus = is_on_screen;
+        self.pull_request
+            .update(cx, |shown, cx| shown.set_on_screen(is_on_screen, cx));
         if let Some(loaded) = self.loaded() {
             loaded.update(cx, |loaded, cx| loaded.set_on_screen(is_on_screen, cx));
         }

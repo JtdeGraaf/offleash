@@ -117,6 +117,38 @@ fn comments_on_someone_elses_pull_request_come_with_other_instructions() {
 }
 
 #[test]
+fn a_request_in_the_review_of_a_pull_request_is_for_the_agent_and_comes_at_once() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    let mut store = CommentStore::open(data.path()).unwrap();
+    let link = "https://example.com/pull/7";
+    comment(&data, worktree.path(), "For the author");
+    let request = NewComment {
+        commit: "abc123",
+        branch: None,
+        about: &About::Everything,
+        text: "Propose a note",
+        is_held: false,
+    };
+    store.add_request(&key, &request, None).unwrap();
+    // Only what is for the author waits.
+    store.start_pull_request_review(&key, link).unwrap();
+    let stop = stop("a", worktree.path());
+    let answer = || answer_hook(&stop, data.path(), LONG_ENOUGH, None).unwrap();
+
+    let asked = answer().unwrap();
+    assert!(asked.contains("Propose a note") && asked.contains("never post it"));
+    assert!(!asked.contains(link) && !asked.contains("For the author"));
+
+    store.add_request(&key, &request, None).unwrap();
+    store.send_held(&key).unwrap();
+    let both = answer().unwrap();
+    let (for_author, for_agent) = both.split_once("never post it").unwrap();
+    assert!(for_author.contains(link) && for_author.contains("For the author"));
+    assert!(!for_author.contains("Propose a note") && for_agent.contains("Propose a note"));
+}
+
+#[test]
 fn a_later_session_takes_the_review_over() {
     let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
     open_review(&data, "first", worktree.path(), worktree.path());

@@ -1,5 +1,6 @@
 //! The fields to add or change the setup of a web app.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,15 +19,21 @@ use crate::browser_choice::show_browser_choice;
 use crate::web_pages::app_list::{AfterSaving, WebAppList};
 
 const LABEL_WIDTH_REMS: f32 = 13.;
+const NAME_WIDTH_REMS: f32 = 14.;
 const MOST_VALUES_IN_SIGHT: usize = 8;
 
 /// In the order of the form, except the environment, which has more than one line.
-const FIELDS: [SetupField; 10] = [
+const FIELDS: [SetupField; 15] = [
     SetupField::Repository,
     SetupField::Install,
     SetupField::Start,
     SetupField::Address,
     SetupField::Pages,
+    SetupField::DeployedBefore,
+    SetupField::BeforeName,
+    SetupField::DeployedNow,
+    SetupField::NowName,
+    SetupField::CommitPage,
     SetupField::Folder,
     SetupField::InstallWhenChanged,
     SetupField::Build,
@@ -42,7 +49,12 @@ fn is_extra(field: SetupField) -> bool {
         | SetupField::Start
         | SetupField::Address
         | SetupField::Pages => false,
-        SetupField::Folder
+        SetupField::DeployedBefore
+        | SetupField::DeployedNow
+        | SetupField::BeforeName
+        | SetupField::NowName
+        | SetupField::CommitPage
+        | SetupField::Folder
         | SetupField::InstallWhenChanged
         | SetupField::Build
         | SetupField::BuildWhenChanged
@@ -51,9 +63,29 @@ fn is_extra(field: SetupField) -> bool {
     }
 }
 
-fn is_needed(field: SetupField) -> bool {
-    use SetupField::{Address, Repository, Start};
-    matches!(field, Repository | Start | Address)
+/// The name of a deployed version is in the same row as its address.
+fn name_beside(field: SetupField) -> Option<SetupField> {
+    match field {
+        SetupField::DeployedBefore => Some(SetupField::BeforeName),
+        SetupField::DeployedNow => Some(SetupField::NowName),
+        _ => None,
+    }
+}
+
+fn show_input(field: SetupField, input: &Entity<InputState>) -> Input {
+    Input::new(input)
+        .id(SharedString::from(format!("app {field:?}")))
+        .small()
+        .aria_label(texts_of(field).name)
+}
+
+/// `is_started` is whether Offleash starts a version of the app.
+fn is_needed(field: SetupField, is_started: bool) -> bool {
+    match field {
+        SetupField::Repository => true,
+        SetupField::Start | SetupField::Address => is_started,
+        _ => false,
+    }
 }
 
 fn is_command(field: SetupField) -> bool {
@@ -68,68 +100,98 @@ struct FieldTexts {
     hint: String,
 }
 
+fn with_hint(name: Cow<str>, example: Cow<str>, hint: Cow<str>) -> FieldTexts {
+    FieldTexts {
+        name: name.into_owned(),
+        example: example.into_owned(),
+        hint: hint.into_owned(),
+    }
+}
+
+/// For a field in the row of another one, which has the hint.
+fn without_hint(name: Cow<str>, example: Cow<str>) -> FieldTexts {
+    with_hint(name, example, Cow::Borrowed(""))
+}
+
 fn texts_of(field: SetupField) -> FieldTexts {
-    let (name, example, hint) = match field {
-        SetupField::Repository => (
+    match field {
+        SetupField::Repository => with_hint(
             t!("web_apps.repository"),
             t!("web_apps.repository_example"),
             t!("web_apps.repository_hint"),
         ),
-        SetupField::Folder => (
+        SetupField::Folder => with_hint(
             t!("web_apps.folder"),
             t!("web_apps.folder_example"),
             t!("web_apps.folder_hint"),
         ),
-        SetupField::Install => (
+        SetupField::Install => with_hint(
             t!("web_apps.install"),
             t!("web_apps.install_example"),
             t!("web_apps.install_hint"),
         ),
-        SetupField::InstallWhenChanged => (
+        SetupField::InstallWhenChanged => with_hint(
             t!("web_apps.install_when"),
             t!("web_apps.install_when_example"),
             t!("web_apps.install_when_hint"),
         ),
-        SetupField::Build => (
+        SetupField::Build => with_hint(
             t!("web_apps.build"),
             t!("web_apps.build_example"),
             t!("web_apps.build_hint"),
         ),
-        SetupField::BuildWhenChanged => (
+        SetupField::BuildWhenChanged => with_hint(
             t!("web_apps.build_when"),
             t!("web_apps.build_when_example"),
             t!("web_apps.build_when_hint"),
         ),
-        SetupField::BuiltFolders => (
+        SetupField::BuiltFolders => with_hint(
             t!("web_apps.built_folders"),
             t!("web_apps.built_folders_example"),
             t!("web_apps.built_folders_hint"),
         ),
-        SetupField::Start => (
+        SetupField::Start => with_hint(
             t!("web_apps.start"),
             t!("web_apps.start_example"),
             t!("web_apps.start_hint"),
         ),
-        SetupField::Environment => (
+        SetupField::Environment => with_hint(
             t!("web_apps.environment"),
             t!("web_apps.environment_example"),
             t!("web_apps.environment_hint"),
         ),
-        SetupField::Address => (
+        SetupField::Address => with_hint(
             t!("web_apps.address"),
             t!("web_apps.address_example"),
             t!("web_apps.address_hint"),
         ),
-        SetupField::Pages => (
+        SetupField::Pages => with_hint(
             t!("web_apps.pages"),
             t!("web_apps.pages_example"),
             t!("web_apps.pages_hint"),
         ),
-    };
-    FieldTexts {
-        name: name.to_string(),
-        example: example.to_string(),
-        hint: hint.to_string(),
+        SetupField::DeployedBefore => with_hint(
+            t!("web_apps.deployed_before"),
+            t!("web_apps.deployed_before_example"),
+            t!("web_apps.deployed_before_hint"),
+        ),
+        SetupField::DeployedNow => with_hint(
+            t!("web_apps.deployed_now"),
+            t!("web_apps.deployed_now_example"),
+            t!("web_apps.deployed_now_hint"),
+        ),
+        SetupField::BeforeName => without_hint(
+            t!("web_apps.before_name"),
+            t!("web_apps.before_name_example"),
+        ),
+        SetupField::NowName => {
+            without_hint(t!("web_apps.now_name"), t!("web_apps.now_name_example"))
+        }
+        SetupField::CommitPage => with_hint(
+            t!("web_apps.commit_page"),
+            t!("web_apps.commit_page_example"),
+            t!("web_apps.commit_page_hint"),
+        ),
     }
 }
 
@@ -146,6 +208,11 @@ fn text_of(field: SetupField, app: &mut WrittenApp) -> &mut String {
         SetupField::Environment => &mut app.environment,
         SetupField::Address => &mut app.address,
         SetupField::Pages => &mut app.pages,
+        SetupField::DeployedBefore => &mut app.deployed_before,
+        SetupField::DeployedNow => &mut app.deployed_now,
+        SetupField::BeforeName => &mut app.before_name,
+        SetupField::NowName => &mut app.now_name,
+        SetupField::CommitPage => &mut app.commit_page,
     }
 }
 
@@ -262,6 +329,8 @@ impl AppForm {
         let fields = |extra: bool| {
             let fields = self.fields.iter();
             let fields = fields.filter(move |(field, _)| is_extra(*field) == extra);
+            let is_beside = |field| matches!(field, SetupField::BeforeName | SetupField::NowName);
+            let fields = fields.filter(move |(field, _)| !is_beside(*field));
             fields.map(|(field, input)| self.show_field(*field, input, cx))
         };
         let shows_extra = self.shows_extra;
@@ -315,11 +384,7 @@ impl AppForm {
         input: &Entity<InputState>,
         cx: &Context<WebAppList>,
     ) -> Div {
-        let name = texts_of(field).name;
-        let shown = Input::new(input)
-            .id(SharedString::from(format!("app {field:?}")))
-            .small()
-            .aria_label(name);
+        let shown = show_input(field, input);
         let shown = div().flex_1().min_w_0().child(shown);
         let shown = if is_command(field) {
             shown.font_family(cx.theme().mono_font_family.clone())
@@ -335,7 +400,14 @@ impl AppForm {
                     list.choose_repository(window, cx);
                 }))
         });
-        let shown = div().flex().gap_2().child(shown).children(choose);
+        let beside = name_beside(field)
+            .and_then(|name| self.fields.iter().find(|(field, _)| *field == name))
+            .map(|(field, input)| {
+                let name = div().w(rems(NAME_WIDTH_REMS)).flex_none();
+                name.child(show_input(*field, input))
+            });
+        let shown = div().flex().gap_2().child(shown);
+        let shown = shown.children(beside).children(choose);
         self.show_row(field, shown.into_any_element(), cx)
     }
 
@@ -359,7 +431,10 @@ impl AppForm {
     fn show_row(&self, field: SetupField, input: AnyElement, cx: &App) -> Div {
         let theme = cx.theme();
         let FieldTexts { name, hint, .. } = texts_of(field);
-        let name = if is_needed(field) {
+        let written = self.written(cx);
+        let addresses = [&written.deployed_before, &written.deployed_now];
+        let is_started = addresses.iter().any(|address| address.trim().is_empty());
+        let name = if is_needed(field, is_started) {
             t!("web_apps.needed", name = name).to_string()
         } else {
             name
@@ -469,6 +544,9 @@ pub(super) fn tell_setup_problem(problem: &SetupProblem) -> String {
         SetupProblem::NoStart => t!("web_apps.no_start"),
         SetupProblem::NoPort => t!("web_apps.no_port"),
         SetupProblem::NoAddress => t!("web_apps.no_address"),
+        SetupProblem::NotOnlyAddress(address) => {
+            t!("web_apps.not_only_address", address = address)
+        }
         SetupProblem::NoPage(page) => t!("web_apps.no_page", page = page),
         SetupProblem::OpenQuote(text) => t!("web_apps.open_quote", text = text),
         SetupProblem::NoValue(line) => t!("web_apps.no_value", line = line),

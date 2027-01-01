@@ -4,11 +4,40 @@ app:
     en: Offleash
   close_notice:
     en: Close this message
+grid:
+  name:
+    en: "Name"
+  state:
+    en: "State"
+  changes:
+    en: "Changes"
+  pull_request:
+    en: "Pull request"
+  last_change:
+    en: "Last change"
+  reviews:
+    en: "Reviews"
+  updated:
+    en: "Updated"
+  does:
+    en: "What it does"
+  changed:
+    en: "What changed"
+  file:
+    en: "File"
+  keys:
+    en: "Keys"
+  repository:
+    en: "Repository"
+  note:
+    en: "Note"
+  asked:
+    en: "Asked"
 inbox:
-  version:
-    en: "Offleash %{version}"
-  tell_about_problem:
-    en: Something wrong? Tell us
+  together:
+    en: "Open together"
+  together_hint:
+    en: "All repositories of this ticket in one tab"
   title:
     en: Inbox
   loading:
@@ -19,18 +48,16 @@ inbox:
     en: Add a repository to see its worktrees, wherever they are on this PC.
   add_repository:
     en: Add repository
-  remove_repository:
-    en: Remove a repository
   remove:
-    en: "Remove %{path}"
+    en: "Remove %{name} from this list"
   choose_repository:
     en: Choose a repository
   no_folder_window:
     en: "This desktop can't open a window to choose a folder: %{reason}. Ask your AI tool to open Offleash in the repository, or add it to repositories in settings.json."
   answered:
-    en: "answers for you: %{count}"
+    en: "Answers · %{count}"
   needs_user:
-    en: "needs you: %{count}"
+    en: "Needs you · %{count}"
   step_needs_you:
     en: Needs you
   step_ready:
@@ -38,13 +65,13 @@ inbox:
   step_with_agent:
     en: With an agent
   step_nothing:
-    en: Nothing to do
+    en: "Nothing to do"
   one_file:
     en: 1 file
   files:
     en: "%{count} files"
   held:
-    en: "comments to send: %{count}"
+    en: "Drafts · %{count}"
   progress:
     en: "%{reviewed}/%{count} reviewed"
   reviewed:
@@ -52,30 +79,34 @@ inbox:
   changed:
     en: New changes
   search:
-    en: Search a ticket, branch or repository
+    en: "Search"
   not_found:
     en: Nothing found
   reading:
     en: "Reading %{path}…"
   waiting:
-    en: "waiting for an agent: %{count}"
+    en: "With an agent · %{count}"
   conflicts:
-    en: "files with a conflict: %{count}"
+    en: "Conflicts · %{count}"
   wake_agent:
-    en: "tell the agent to go on, comments: %{count}"
+    en: "Agent stopped · %{count}"
   show_older:
-    en: "Show %{count} without recent changes"
+    en: "Show older · %{count}"
   hide_older:
-    en: Hide the ones without recent changes
+    en: "Hide older"
   repository_not_read:
     en: "%{path} could not be read: %{reason}"
-  pull_requests_not_read:
-    en: "The pull requests of %{path} could not be read: %{reason}"
+  worktrees:
+    en: Work
+  pull_requests:
+    en: Pull requests
+  pull_requests_to_review:
+    en: "Pull requests · %{count}"
 setup:
   messages:
-    en: What Offleash told you
+    en: "Notifications"
   no_messages:
-    en: Nothing yet.
+    en: "No notifications"
   copy_message:
     en: Copy
   crashed:
@@ -138,7 +169,7 @@ setup:
     en: Close
 keys:
   title:
-    en: Keys
+    en: Keyboard shortcuts
   changes:
     en: Next and previous change
   finish_group:
@@ -152,7 +183,7 @@ keys:
   picture:
     en: Take a picture of a page, before and now
   next_for_you:
-    en: The next thing that waits for you, in any review
+    en: Next item that needs you
   groups:
     en: Previous and next group
   history:
@@ -170,72 +201,183 @@ keys:
   clicks:
     en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
-  web_apps_hint:
-    en: "Set up the apps whose pages you want to see in a review"
   title:
-    en: Settings
+    en: "Settings"
+  search:
+    en: "Search settings"
+  nothing_found:
+    en: "No setting found."
+  general:
+    en: "General"
+  agents:
+    en: "Agents"
+  editor:
+    en: "Editor"
+  editor_hint:
+    en: "Opens a file with F4. {path} and {line} are filled in."
+  open_quote:
+    en: "A quote is not closed."
+  no_editor:
+    en: "Type the command of an editor."
+  no_path:
+    en: "The command needs {path}, for the file."
+  base_branches:
+    en: "Main branches"
+  base_branches_hint:
+    en: "A review compares with the first one that exists. Put commas between them."
+  no_branch:
+    en: "Type at least one branch."
+  active_days:
+    en: "Days in the inbox"
+  active_days_hint:
+    en: "Work without a change for longer is among the older ones."
+  no_number:
+    en: "Type a whole number from 1 to %{most}."
   check_for_updates:
-    en: Look for new versions
+    en: "Look for new versions"
   check_for_updates_hint:
-    en: At the start and once a day. Nothing is installed until you click Update.
-  show_notifications:
-    en: Show notifications
-  show_notifications_hint:
-    en: When an agent answers you, needs you or stops, while you are in another program.
+    en: "Once a day. Nothing is installed without your click."
   ask_for_explanations:
-    en: Let agents explain their changes
+    en: "Explain changes"
   ask_for_explanations_hint:
-    en: An agent that opens a review groups the files, names the groups and writes a summary. This costs it some extra work.
-  trusted:
-    en: Trusted repositories
-  trusted_hint:
-    en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
-  take_back:
-    en: Take back
+    en: "An agent that opens a review groups the files and writes a summary. This costs it some extra work."
+  fewest_files:
+    en: "Explain from this many files"
+  fewest_files_hint:
+    en: "Smaller changes are clear without it."
+  show_notifications:
+    en: "Notifications"
+  show_notifications_hint:
+    en: "When an agent answers, needs you or stops, while you are in another program."
+  shortest_work:
+    en: "Shortest work to notify about, in seconds"
+  shortest_work_hint:
+    en: "You get no notification when an agent stops sooner."
   browser:
-    en: Browser for web pages
+    en: "Browser"
   browser_hint:
-    en: Shows the pages of web apps in reviews. The next one is used when it doesn't answer.
+    en: "Shows the pages of web apps. The next one is used when it doesn't answer."
   any_browser:
-    en: Automatic
+    en: "Automatic"
+  trusted:
+    en: "Trusted repositories"
+  trusted_hint:
+    en: "Offleash opens files, scenes and web pages of these without asking. That can run their code."
+  nothing_trusted:
+    en: "None. Offleash asks before it runs code of a repository."
+  take_back:
+    en: "Stop trusting"
+  about:
+    en: "About"
+  version:
+    en: "Offleash %{version}"
+  tell_about_problem:
+    en: "Report a problem"
   open_file:
-    en: All settings
+    en: "Open settings.json"
   open_file_hint:
-    en: Opens settings.json. Most changes count after a restart.
+    en: "For everything else. Most changes there count after a restart."
 notification:
   needs_user:
-    en: "Needs you: %{count}"
+    en: "Needs you · %{count}"
   answered:
-    en: "Answers for you: %{count}"
+    en: "Answers · %{count}"
   stopped:
     en: The agent stopped.
 pull_request:
+  reading:
+    en: Reading the pull request…
+  description:
+    en: Description
   merged:
-    en: merged
+    en: "Merged"
   closed:
-    en: closed
+    en: "Closed"
   checks_failed:
-    en: checks failed
+    en: "Checks failed"
   changes_requested:
-    en: changes requested
+    en: "Changes requested"
   draft:
-    en: draft
+    en: "Draft"
   checks_running:
-    en: checks running
+    en: "Checks running"
   approved:
-    en: approved
+    en: "Approved"
   open:
-    en: open
+    en: "Open"
   open_in_browser:
-    en: Open the pull request in your browser
-  of_someone_else:
-    en: "Someone else's pull request"
-  of_someone_else_hint:
-    en: An agent gets your comments when you finish the review, to check and post them. Click to open the pull request.
+    en: "Open in browser"
   own:
     en: This is my own work
   really_own:
-    en: Agents will then change this code. Click again to confirm.
+    en: "Is this your own work? Then agents change this code when you comment on it. They never change someone else's work."
+  confirm_own:
+    en: "Yes, it is mine"
+  not_read:
+    en: "The pull request could not be read: %{reason}"
+  newer_commits_short:
+    en: "Newer commits"
+  newer_commits:
+    en: "Newer commits available"
+  catch_up:
+    en: "Update"
+  catching_up:
+    en: "Updating…"
+  show_all:
+    en: "Show more"
+  show_less:
+    en: Show less
+  approved_by:
+    en: "Approved by %{names}"
+  changes_wanted_by:
+    en: "Changes requested by %{names}"
+pull_requests:
+  ready:
+    en: "Ready, according to your agent"
+  ready_because:
+    en: "%{reason} · %{age}"
+  not_ready:
+    en: "Not ready yet: %{reason} · %{age}"
+  look_again:
+    en: There are newer commits than your agent looked at
+  needs_review:
+    en: Needs your review
+  mine:
+    en: Yours
+  others:
+    en: Others
+  show_others:
+    en: "Show others · %{count}"
+  hide_others:
+    en: "Hide others"
+  loading:
+    en: Looking for pull requests…
+  nothing_open:
+    en: No open pull requests
+  no_host:
+    en: The remote of this repository is on no host that Offleash knows. For your own server, set pullRequestHosts in settings.json.
+  not_read:
+    en: "%{names}: %{reason}"
+  not_opened:
+    en: "%{name} could not be opened: %{reason}"
+  opening:
+    en: Getting the code…
+  approvals:
+    en: "%{count} approvals"
+  approval:
+    en: 1 approval
+  open_comments:
+    en: "%{count} open comments"
+  open_comment:
+    en: 1 open comment
+  comments:
+    en: "%{count} comments"
+  comment:
+    en: 1 comment
+  still_reading:
+    en: "Still looking in: %{names}"
+  not_found:
+    en: No pull request matches your search.
 session:
   open:
     en: Open the session
@@ -260,7 +402,7 @@ session:
   closed_hint:
     en: The session is closed. Your comments wait until it is opened again, or another agent opens this review.
   review_hint:
-    en: Your comments wait here until you finish the review.
+    en: Your comments wait here until you send them.
   unknown_hint:
     en: The agent that opened this review gets your comments.
   none_hint:
@@ -288,13 +430,13 @@ comment:
   send_reason:
     en: An agent gets it the next time it looks (Enter)
   hold:
-    en: Hold
+    en: "Save as draft"
   hold_reason:
     en: Keeps it until you send all your comments together (Ctrl+Enter)
   save:
     en: Save
   save_reason:
-    en: Stays here until you finish the review (Enter)
+    en: Stays here until you send all of them to your agent (Enter)
   save_edit_reason:
     en: Saves your new text (Enter)
   edit:
@@ -302,35 +444,39 @@ comment:
   open_link:
     en: Open
   held:
-    en: Not sent yet
+    en: "Draft"
   lines:
     en: "Lines %{first} to %{last}"
   cancel:
     en: Cancel
   not_seen:
-    en: Not seen by an agent yet
+    en: "Sent"
   ask_agent:
-    en: "Not seen yet. When your agent doesn't start by itself, ask it."
+    en: "Waiting for an agent"
   request:
     en: Handle my Offleash comments.
   copy_request:
-    en: Copy the question
+    en: "Copy prompt"
   seen:
-    en: "Seen %{age}, no answer yet"
+    en: "Seen %{age}"
   handled:
     en: "Handled %{age}"
   needs_user:
     en: "Needs you, answered %{age}"
   agent_stopped:
-    en: Not seen yet. The agent stopped, so ask it to go on.
+    en: "Agent stopped. Ask it to go on."
   session_closed:
-    en: Not seen yet. The session is closed, so open it again.
+    en: "Session closed. Open it again."
+  remember:
+    en: "Save as note"
+  remembered:
+    en: "Saved as note"
   close:
-    en: Close
+    en: Resolve
   discard:
     en: Discard text
   closed:
-    en: Comment closed
+    en: Comment resolved
   undo:
     en: Undo
   reply:
@@ -339,6 +485,10 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
+  delete:
+    en: Delete
+  deleted:
+    en: Comment deleted
 group:
   position:
     en: "%{number} of %{count}"
@@ -361,13 +511,13 @@ group:
   generated:
     en: Generated files
   previous:
-    en: Previous group (Alt+Up)
+    en: Previous group
   next:
-    en: Next group (Alt+Down)
+    en: Next group
   finish_key:
     en: Marks these files as reviewed and goes on (Alt+Enter)
   finish:
-    en: "Reviewed, next"
+    en: "Mark reviewed"
   missing:
     en: "Usually changes along, but not this time:"
   missing_reason:
@@ -464,11 +614,65 @@ pages:
   show:
     en: "Show before and now"
   not_trusted:
-    en: "This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+    en: "This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
-    en: "Others worked on this app. This runs on your PC, for the app as it was and as it is now: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+    en: "Others worked on this app. This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+  for_both:
+    en: "for the app as it was and as it is now"
+  for_before:
+    en: "for the app as it was"
+  for_now:
+    en: "for the app as it is now"
   busy:
-    en: "Starting the app before and now, and making pictures. The first time takes longer."
+    en: "Starting the app and making pictures. The first time takes longer."
+  busy_with_pictures:
+    en: "Making pictures."
+  deployed_title:
+    en: "%{side} · Deployed version"
+  commit_unknown:
+    en: "Its version is not known"
+  commit_not_here:
+    en: "Runs commit %{commit}, which is not in this repository yet"
+  commit_same:
+    en: "The same as %{expected}"
+  commit_newer:
+    en: "%{newer} newer than %{expected}"
+  commit_older:
+    en: "%{missing} older than %{expected}"
+  commit_apart:
+    en: "%{newer} newer than %{expected}, but misses %{missing}"
+  one_commit:
+    en: "1 commit"
+  commits:
+    en: "%{count} commits"
+  branch_start:
+    en: "where your branch started"
+  last_commit:
+    en: "your last commit"
+  run_code:
+    en: "Run the exact version instead"
+  use_deployed:
+    en: "Use %{version}"
+  the_deployed_version:
+    en: "the deployed version"
+  and:
+    en: " and "
+  from_your_code:
+    en: "Started from the code"
+  same_in_deployed:
+    en: "What you click and type also counts in %{versions}. Others may use it too."
+  agent_wants_to_use:
+    en: "Your agent wants to click and type in a deployed version: %{versions}. Others may use it too, and what it does there is real. A yes counts for this review."
+  let_agent_use:
+    en: "Let it click and type"
+  no_answer:
+    en: "the address gives no answer (%{reason})"
+  address_without_answer:
+    en: "%{address} gives no answer. Can this PC reach it, such as over a VPN?"
+  ask_again:
+    en: "Try again"
+  sign_in_at:
+    en: "Sign in at %{address}…"
   changed:
     en: "The code changed. Make the pictures again"
   went_to:
@@ -575,19 +779,25 @@ pages:
     en: "Sign in…"
   signing_in:
     en: "Sign in in the window that opens, and close it. Then the pictures are made again."
-discussion:
-  on_pull_request:
-    en: On the pull request
-  no_line:
-    en: its line is not among the changes
-  resolved:
-    en: resolved
-  replies:
-    en: "replies: %{count}"
+conversation:
   open:
-    en: Read it all
-  close:
-    en: Hide
+    en: "Conversation · %{count} open"
+  with_resolved:
+    en: "Conversation · %{count} open, %{resolved} resolved"
+  show_all:
+    en: Show the whole conversation
+  left_out:
+    en: "%{count} more in between"
+  on_everything:
+    en: "General"
+  no_line:
+    en: "No line in these changes"
+  resolved:
+    en: "Resolved"
+  in_file:
+    en: "Conversation · %{count}"
+  in_file_hint:
+    en: What others said about this file on the pull request
 moved:
   from:
     en: "Moved from %{path}:%{line}"
@@ -628,49 +838,248 @@ overview:
   progress:
     en: "%{reviewed} of %{count} files reviewed"
   generated:
-    en: ", and %{count} generated that you can skip"
+    en: " · %{count} generated"
   generated_files:
     en: "%{count} files"
   finished:
-    en: Everything is reviewed
+    en: "All reviewed"
   tell_agent:
     en: Tell the agent
   reviewed_everything:
     en: I reviewed everything, and it is fine. You can go on.
   next_review:
-    en: To the next review (F8)
+    en: "Next review"
+  next_review_key:
+    en: "Opens the next review or answer that waits for you (F8)"
   answers:
-    en: "Answers to read: %{count}"
-  held:
-    en: "Not sent yet: %{count}"
+    en: "Answers · %{count}"
   waiting:
-    en: "Waiting for an agent: %{count}"
-  discussions:
-    en: "On the pull request: %{count}"
+    en: "With an agent · %{count}"
   questions:
     en: Needs your answer
   easy_to_miss:
     en: Easy to miss
   code:
-    en: Code, in the order to read it
+    en: "Code"
   arranged:
-    en: Grouped by your AI tool
+    en: "Code"
   other_code:
-    en: Code outside those groups
+    en: "Other code"
   show_own:
-    en: Show Offleash's own groups
+    en: "Use automatic groups"
   show_arranged:
-    en: Show the groups of your AI tool
+    en: "Use agent's groups"
   rest:
     en: Also changed
-  files:
-    en: "%{reviewed}/%{count} files"
   no_lines:
     en: Changed without lines to show, such as an image or a new name
   hidden_line:
     en: 1 more line
   hidden_lines:
     en: "%{count} more lines"
+notes:
+  add:
+    en: "Add note"
+  import:
+    en: "Import"
+  all:
+    en: "All notes"
+  global:
+    en: "Global (all repositories)"
+  nothing_here:
+    en: "No notes here."
+  exported:
+    en: "Notes saved in %{file}: %{count}"
+  imported:
+    en: "Notes imported: %{count}"
+  import_title:
+    en: "New notes in this file: %{count}"
+  import_accept:
+    en: "Import these"
+  import_known:
+    en: "You have these already, so they are left out: %{count}"
+  import_unknown:
+    en: "Offleash doesn't know these repositories, so their notes are left out: %{names}. Choose a repository above to import everything into that one."
+  pattern_hint:
+    en: "Say what you want from now on. Your agent proposes how to find it, unless you do."
+  without_pattern:
+    en: "Without a pattern. Agents read it, but Offleash can't look for it."
+  waits_for_pattern:
+    en: "No pattern yet. Your agent proposes one."
+  proposed_pattern:
+    en: "Your agent proposes what to look for:"
+  accept_pattern:
+    en: "Use it"
+  decline_pattern:
+    en: "Don't use it"
+  patterns_wait:
+    en: "Your agent proposes what to look for, for notes without a pattern: %{count}. See \"Notes\" in the settings."
+  finish_first:
+    en: "Save or cancel the note you are changing first."
+  lines:
+    en: "%{count} lines"
+  found_again:
+    en: "Same note: %{text}"
+  finds_one:
+    en: "It finds this line in the repository now:"
+  trying:
+    en: "Looking what it finds…"
+  ask_again:
+    en: "Try again"
+  refused_without_reason:
+    en: "Your agent answered, but proposed no note."
+  refused:
+    en: "Your agent proposed no note: %{reason}"
+  decline_hint:
+    en: "Your agent won't propose this again for this comment"
+  decline:
+    en: "Don't remember"
+  change_feedback:
+    en: "Change feedback"
+  keep_proposal:
+    en: "Keep this one"
+  feedback_misses:
+    en: "It has to find the line I commented on."
+  better_proposal:
+    en: "Better now? Remember this from now on?"
+  better_asked_with:
+    en: "You asked: %{wish}"
+  hide_pattern:
+    en: "Hide pattern"
+  show_pattern:
+    en: "Show pattern"
+  request_details:
+    en: "That comment is on %{place}, and says: %{text}"
+  title:
+    en: "Notes"
+  nothing:
+    en: "No notes yet. Add one, or choose \"Save as note\" in the menu of a comment. Offleash looks for the same in later changes."
+  list_hint:
+    en: "Things agents check in every change."
+  request:
+    en: "Propose a note to remember comment %{id}, with the Offleash tool propose_note."
+  request_better:
+    en: "The user wants a better one:"
+  accept:
+    en: "Remember"
+  improve:
+    en: "Improve"
+  improve_hint:
+    en: "Tell your agent what has to be better"
+  edit:
+    en: "Write it myself"
+  change_proposal:
+    en: "Change it myself"
+  feedback_example:
+    en: "What has to be better?"
+  send_feedback:
+    en: "Send to agent"
+  better_asked:
+    en: "Your agent is asked for a better one."
+  make_another:
+    en: "Make another note"
+  agent_asked:
+    en: "Your agent is asked to write a note for this. You decide before it is saved."
+  write_yourself:
+    en: "Write a pattern that finds such code."
+  proposed:
+    en: "This is what your agent proposes. Nothing is remembered until you save it."
+  proposal:
+    en: "Remember this from now on?"
+  same:
+    en: "You have a note that finds this already: %{text}"
+  count_with_same:
+    en: "Count it with that note"
+  change_hint:
+    en: "Change the pattern, so it only finds what you want to change."
+  text:
+    en: "Note"
+  pattern:
+    en: "Pattern"
+  pattern_example:
+    en: "A regular expression for one line, such as new Date\\("
+  files:
+    en: "Files"
+  files_example:
+    en: "Such as *.ts, web/**. Empty for all files"
+  no_text:
+    en: "Say what has to change."
+  misses_comment:
+    en: "This would not have found the line you commented on."
+  finds_nothing:
+    en: "Finds nothing in the repository now."
+  finds:
+    en: "It finds these %{count} lines in the repository now:"
+  finds_more:
+    en: "Finds more than %{count} lines in the repository now. These are the first ones."
+  for_all:
+    en: "Also in my other repositories"
+  save:
+    en: "Save note"
+  stop_changing:
+    en: "Cancel"
+  not_saved:
+    en: "The note was not saved: %{reason}"
+  not_read:
+    en: "The notes could not be read: %{reason}"
+  found:
+    en: "You asked to change this before:"
+  asked_once:
+    en: "Once, %{age}"
+  asked:
+    en: "%{count} times, last %{age}"
+  see_fix:
+    en: "See that change"
+  hide_fix:
+    en: "Hide that change"
+  does_not_fit:
+    en: "Your agent says that \"%{text}\" doesn't fit here: %{reason}"
+  show:
+    en: "Show"
+  send:
+    en: "Send as comment"
+  send_hint:
+    en: "Puts your comment on this line"
+  fine:
+    en: "Ignore here"
+  fine_hint:
+    en: "Hides the note for this code"
+  doubted:
+    en: "You often choose \"Ignore here\" for this note: \"%{text}\". Should it look for something else?"
+  change:
+    en: Edit
+  keep:
+    en: "Keep it"
+  delete:
+    en: "Delete"
+  surely_delete:
+    en: "Really delete"
+  not_checked:
+    en: "Your agent did not check these lines yet."
+  nothing_matched:
+    en: "Your agent checked your notes. No line matched."
+  matched_one:
+    en: "1 line matched a note: %{parts}"
+  matched:
+    en: "%{count} lines matched a note: %{parts}"
+  fixed:
+    en: "%{count} fixed"
+  not_fitting:
+    en: "%{count} doesn't fit"
+  left:
+    en: "%{count} still open"
+  outdated:
+    en: "The code changed after the check."
+  more:
+    en: More
+  all_files:
+    en: "All files"
+  all_repositories:
+    en: "All repositories"
+  fine_count:
+    en: "Ignored: %{count}"
+  export_shown:
+    en: Export the notes in this list
 summary:
   title:
     en: Summary
@@ -683,9 +1092,9 @@ summary:
   outdated:
     en: "Files changed after it: %{count}"
   ask:
-    en: Let the agent explain it
+    en: "Explain with agent"
   ask_again:
-    en: Let the agent explain it again
+    en: "Explain again with agent"
   request:
     en: Write a short summary of these changes with set_summary. When their groups are hard to follow, give them clear names and a better order with set_groups.
 outline:
@@ -698,26 +1107,44 @@ outline:
   more:
     en: "%{count} more"
 panel:
+  pull_request:
+    en: Pull request
+  conversation_open:
+    en: "%{count} open"
+  conversation_new:
+    en: "%{count} new"
+  options:
+    en: "List options"
+  folders:
+    en: "Files in folders"
+  color_by:
+    en: "Colour by"
+  color_nothing:
+    en: "None"
+  color_change:
+    en: "Kind of change"
+  color_type:
+    en: "Type of file"
+  color_repository:
+    en: "Repository"
   pages:
     en: "Pages"
   in_branch:
     en: "in %{branch}"
   review:
-    en: "Review %{reviewed}/%{count}"
+    en: "Review"
   overview:
     en: Overview
   changes:
-    en: "Changes %{reviewed}/%{count}"
+    en: "Files"
   comments:
-    en: "Comments %{count}"
-  comments_answered:
-    en: "Answered %{count}"
-  comments_need_user:
-    en: "Needs you %{count}"
+    en: "Comments · %{count}"
+  no_comment:
+    en: "Comments"
   no_comments:
-    en: No comments yet. Point at a line and click the plus button.
+    en: "No comments yet. Click + beside a line."
   closed_comments:
-    en: Closed
+    en: Resolved
   all_files:
     en: All files
   search:
@@ -735,6 +1162,10 @@ panel:
 search:
   placeholder:
     en: Search all changes
+  placeholder_in:
+    en: "Search the changes in %{name}"
+  placeholder_all_files_in:
+    en: "Search all files in %{name}"
   in_opened_code:
     en: Search this code
   placeholder_all_files:
@@ -766,6 +1197,10 @@ search:
   position_of_many:
     en: "%{number} of more than %{count}"
 window:
+  more:
+    en: More
+  take_apart:
+    en: "Show each repository in its own tab"
   not_restarted:
     en: "The new version could not be started: %{reason}. Close Offleash and open it again."
   not_reachable:
@@ -773,17 +1208,17 @@ window:
   not_shown:
     en: "The worktree could not be opened: %{reason}"
   nobody_waits:
-    en: Nothing else is waiting for you.
+    en: No other review or answer is waiting for you.
   asked_to_show:
     en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:
     en: "The tabs of the last time could not be opened: %{reason}"
   new:
-    en: new
+    en: New
   answered:
-    en: "answered: %{count}"
+    en: "Answers · %{count}"
   needs_user:
-    en: "needs you: %{count}"
+    en: "Needs you · %{count}"
   close:
     en: Close
   title_and_more:
@@ -794,7 +1229,7 @@ review:
   conflicts:
     en: "A merge or a rebase is not finished. Git could not merge: %{paths}"
   since_comments:
-    en: "Since your comments: %{count}"
+    en: "Changes since comments"
   since_comments_hint:
     en: Shows only what changed after you sent them
   nothing_since_comments:
@@ -802,9 +1237,7 @@ review:
   not_seen_yet:
     en: "You have not reviewed %{path} before, so here is the whole change. Mark it as reviewed here."
   comment:
-    en: Comment
-  comment_reason:
-    en: On the whole file
+    en: Comment on this file
   loading:
     en: Reading the changes…
   empty:
@@ -822,33 +1255,33 @@ review:
   branches_not_read:
     en: "The branches could not be read: %{reason}"
   follow:
-    en: Follow
+    en: Follow agent
   follow_hint:
     en: Jump to every edit while the agent makes it
   edit:
-    en: Edit
-  edit_reason:
-    en: Open in your editor (F4)
+    en: Open in editor
   not_opened:
     en: "The file was not opened: %{reason}"
-  finish:
-    en: "Finish review: %{count}"
   send_comments:
-    en: "Send comments: %{count}"
+    en: "Send %{count} comments"
+  send_comment:
+    en: "Send 1 comment"
   not_live:
     en: Not live
   not_live_reason:
     en: This branch has no worktree, so you see it as it is in git. Choose it again to see newer commits.
+  view:
+    en: View
   side_by_side:
     en: Side by side
   hide_spaces:
-    en: Hide changes in spaces only
+    en: "Ignore whitespace"
   not_remembered:
     en: "Your choice was not saved: %{reason}"
   reviewed:
     en: Reviewed
   not_saved_yet:
-    en: Your comment is not saved yet. Save it, or cancel it first. Closing the window again discards it.
+    en: You are still writing a comment. Finish or cancel it first. If you close the window again, it is lost.
   not_marked:
     en: "The file could not be marked: %{reason}"
   go_back:
@@ -856,13 +1289,13 @@ review:
   go_forward:
     en: Forward (Alt+Right)
   previous_change:
-    en: Previous change (Shift+F7)
+    en: Previous change
   undo_reviewed:
-    en: "Reviewed: %{count}. Undo"
+    en: "Undo reviewed"
   undo_reviewed_hint:
     en: Takes back the last files you marked as reviewed, and goes back to them (Ctrl+Z)
   next_change:
-    en: Next change (F7)
+    en: Next change
   no_text:
     en: "%{path} has no text to show"
   gone:
@@ -891,25 +1324,49 @@ review:
     en: Close
   file_not_read:
     en: "%{path} could not be read: %{reason}"
+  send_to_check:
+    en: Your agent checks these comments and posts the good ones on the pull request, from your account. It never approves.
+  request_to_check:
+    en: "My review of %{link} is finished. Read my comments with the Offleash tool get_comments, for the folder %{folder}. Check each one, and post the ones that are right."
+  request_copied:
+    en: No agent is connected to this review. What to ask is copied, so paste it to yours.
 error:
+  notes_file:
+    en: "The file could not be read or written: %{reason}"
+  not_notes:
+    en: "This is not a file with notes of Offleash: %{reason}"
+  notes_too_new:
+    en: "This file was made by a newer version of Offleash."
+  note_without_text:
+    en: "A note in the file has no text."
+  pattern_of_note:
+    en: "The pattern of \"%{text}\" can't be used. %{reason}"
+  pattern_empty:
+    en: The pattern is empty.
+  pattern_fits_everything:
+    en: This pattern fits every line.
+  pattern:
+    en: "This pattern can't be read: %{reason}"
+  pattern_files:
+    en: "The files can't be read: %{reason}"
   no_folder:
     en: "The repository has no folder %{folder}"
   cancelled:
     en: "Stopped"
   other_kind:
-    en: "This needs %{program} %{needed} with \"%{kind}\" in its version, and Offleash can't find one. Is it on this PC? Then add its folder to the programs of %{program} in the settings."
+    en: "This needs %{program} %{needed} with \"%{kind}\" in its version, and Offleash can't find one. Is it on this PC? Then add its folder to the programs of %{program} in settings.json."
   too_old:
-    en: "This needs %{program} %{needed}, and the newest one Offleash can find is %{newest}. Is it on this PC? Then add its folder to the programs of %{program} in the settings."
+    en: "This needs %{program} %{needed}, and the newest one Offleash can find is %{newest}. Is it on this PC? Then add its folder to the programs of %{program} in settings.json."
   no_renderer:
-    en: "%{program} was not found on this PC. The settings file can tell where it is, under rendering."
+    en: "%{program} was not found on this PC. If it is there, add its folder under rendering in settings.json."
   not_running:
     en: "The app does not run any more. Another review took it over, or it was closed. Open the page again."
   no_browser:
-    en: "%{program} did not answer: %{reason}. No other browser did either. The gear has a choice of browser."
+    en: "%{program} did not answer: %{reason}. No other browser did either. You can choose another browser in the settings."
   no_project:
     en: "There is no %{name} in a folder above this file."
   copy_too_large:
-    en: "This needs a copy of %{size} MB of files, which is more than the limit in the settings."
+    en: "This needs a copy of %{size} MB of files, which is more than the limit in settings.json."
   not_copied:
     en: "The files for the picture could not be copied: %{reason}"
   not_on_this_pc:
@@ -934,14 +1391,32 @@ error:
     en: "%{path} does not exist any more."
   editor_not_started:
     en: "The editor could not be started: %{reason}"
-  github_not_started:
-    en: "The GitHub CLI could not be started: %{reason}"
-  github_failed:
-    en: "The GitHub CLI says: %{reason}"
-  github_no_answer:
-    en: "GitHub gave no answer in %{seconds} seconds."
-  github_not_understood:
-    en: "The GitHub CLI gave an answer Offleash doesn't understand: %{reason}"
+  host_no_program:
+    en: "%{program} is not on this PC. Offleash asks it for pull requests, so it never needs your password."
+  host_not_logged_in:
+    en: "%{program} is not logged in. Run this in a terminal: %{log_in}"
+  host_not_started:
+    en: "%{program} could not be started: %{reason}"
+  host_failed:
+    en: "%{program} says: %{reason}"
+  host_no_answer:
+    en: "%{program} gave no answer in %{seconds} seconds."
+  host_not_understood:
+    en: "%{program} gave an answer Offleash doesn't understand: %{reason}"
+  host_unknown:
+    en: "pullRequestHosts in settings.json has a host that Offleash doesn't know: %{name}"
+  branch_in_copy:
+    en: "The branch %{branch} is in someone's own copy of the repository, and Offleash can't get it from there. Ask your AI tool to set up this pull request."
+  odd_branch_name:
+    en: "%{name} can't be the name of a branch."
+  folder_taken:
+    en: "%{folder} is there already, and it is not a worktree for this pull request."
+  pull_request_has_commits:
+    en: "%{folder} has commits that are on no branch. Make a branch for them first, so they don't get lost."
+  pull_request_unfinished:
+    en: "%{folder} is in the middle of a rebase, merge or search. Finish that first."
+  pull_request_has_edits:
+    en: "%{folder} has changes that are not committed. Offleash leaves it as it is."
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:
@@ -1005,7 +1480,7 @@ web_apps:
   proposed:
     en: "An agent filled in how to run %{name}"
   proposed_hint:
-    en: "Read this first. After you save it, Offleash runs these commands on your PC to show the pages, and an agent can ask for that. Nothing runs before."
+    en: "Read this first. After you save it, Offleash runs these commands on your PC and opens these addresses, to show the pages, and an agent can ask for that. Nothing runs before."
   proposed_nothing:
     en: "Nothing any more. Now it is: %{now}"
   proposed_changes:
@@ -1035,7 +1510,7 @@ web_apps:
   works:
     en: "Works"
   works_with_problem:
-    en: "Works, but look"
+    en: "Works, with warnings"
   failed:
     en: "Failed"
   test:
@@ -1052,8 +1527,6 @@ web_apps:
     en: "Edit"
   remove:
     en: "Remove"
-  surely_remove:
-    en: "Really remove"
   repository:
     en: "Repository"
   repository_example:
@@ -1103,7 +1576,7 @@ web_apps:
   start_example:
     en: "npm run dev -- --port {port}"
   start_hint:
-    en: "Write {port} where the port goes. Offleash fills it in. When your app reads its port from the environment, do that under \"More\""
+    en: "Write {port} where the port goes. Offleash fills it in. When your app reads its port from the environment, do that under \"Advanced\""
   environment:
     en: "Environment"
   environment_example:
@@ -1122,20 +1595,46 @@ web_apps:
     en: "/, /settings"
   pages_hint:
     en: "The pages to compare, with a comma between them"
+  deployed:
+    en: "Runs somewhere already"
+  deployed_before:
+    en: "Before runs at"
+  deployed_before_example:
+    en: "https://test.shop.example"
+  deployed_before_hint:
+    en: "Where the app from before your change runs already, such as a test environment. Then Offleash doesn't start it. Not the one that customers use"
+  before_name:
+    en: "Name of before"
+  before_name_example:
+    en: "Its name, such as Test"
+  now_name:
+    en: "Name of now"
+  now_name_example:
+    en: "Its name, such as Preview"
+  deployed_now:
+    en: "Now runs at"
+  deployed_now_example:
+    en: "https://pull-12.shop.example"
+  deployed_now_hint:
+    en: "The same for the app with your change. With both addresses, the fields for starting can stay empty"
+  commit_page:
+    en: "Page with its commit"
+  commit_page_example:
+    en: "/version.json"
+  commit_page_hint:
+    en: "Where the deployed app answers with the commit it runs. Then you see how far it is from your branch"
   browser:
     en: "Browser"
   any_browser:
-    en: "Any"
+    en: "Automatic"
   form_hint:
-    en: "Offleash runs a copy of the app as it was and as it is now. It needs the fields with a star. Your agent can also fill this in: ask it to set up this app in Offleash."
+    en: "Offleash runs a copy of the app as it was and as it is now. It needs the fields with a star. Does a version run somewhere already? Fill in its address under \"Advanced\". Your agent can also fill this in: ask it to set up this app in Offleash."
   needed:
     en: "%{name} *"
   more:
-    en: "More: environment, building, folder and browser"
+    en: "Advanced"
   mistakes:
     en: "Not saved yet. Look at the red lines above"
-  back:
-    en: "Back"
   save:
     en: "Save"
   save_and_test:
@@ -1143,7 +1642,7 @@ web_apps:
   cancel:
     en: "Cancel"
   surely_cancel:
-    en: "Really throw away"
+    en: "Discard changes"
   unsaved:
     en: "Save or cancel what you filled in below first"
   no_repository:
@@ -1160,6 +1659,8 @@ web_apps:
     en: "Put {port} in the start command, or in a value of the environment"
   no_address:
     en: "Fill in the address that you open the app at. It has to start with http:// or https://"
+  not_only_address:
+    en: "Fill in only an address, such as https://test.shop.example: %{address}"
   no_page:
     en: "A page has to start with a slash: %{page}"
   open_quote:

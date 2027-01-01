@@ -16,10 +16,14 @@ pub struct SavedIn {
     pub code: ShownCode,
     /// Null until they were read.
     pub known_version: Option<i64>,
+    /// How often it was read.
+    pub reads: usize,
 }
 
 /// What is saved for a worktree.
 pub(super) struct ReadComments {
+    /// A higher one was read later. Two answers can reach the window in the other order.
+    pub number: usize,
     pub history: Vec<Comment>,
     /// The page of someone else's pull request. Null for the user's own work.
     pub pull_request: Option<String>,
@@ -46,9 +50,11 @@ impl ShownCode {
 }
 
 impl SavedIn {
-    pub(super) fn read(&self) -> Result<ReadComments, CommentError> {
+    pub(super) fn read(&mut self) -> Result<ReadComments, CommentError> {
+        self.reads += 1;
         let branch = self.code.branch.as_deref();
         Ok(ReadComments {
+            number: self.reads,
             history: self.store.read_all(&self.worktree)?,
             pull_request: self.store.pull_request_of(&self.worktree)?,
             discussions: self.discussions.read(&self.worktree, branch)?,
@@ -68,12 +74,14 @@ impl SavedIn {
         Ok(changed)
     }
 
-    pub(super) fn add(&self, about: &About, text: &str, is_held: bool) -> Result<(), CommentError> {
-        // A new repository has no commit yet.
-        let tip = self.code.version.tip();
-        let commit = read_git(&self.root, &["rev-parse", "--verify", tip])
-            .map(|commit| commit.trim_end().to_owned())
-            .unwrap_or_default();
+    /// Gives its number.
+    pub(super) fn add(
+        &self,
+        about: &About,
+        text: &str,
+        is_held: bool,
+    ) -> Result<i64, CommentError> {
+        let commit = self.read_commit();
         let comment = NewComment {
             commit: &commit,
             branch: self.code.branch.as_deref(),
@@ -82,6 +90,31 @@ impl SavedIn {
             is_held,
         };
         self.store.add(&self.worktree, &comment)
+    }
+
+    /// What the user asks an agent with a button.
+    pub(super) fn add_request(
+        &self,
+        text: &str,
+        asks_about: Option<i64>,
+    ) -> Result<i64, CommentError> {
+        let commit = self.read_commit();
+        let request = NewComment {
+            commit: &commit,
+            branch: self.code.branch.as_deref(),
+            about: &About::Everything,
+            text,
+            is_held: false,
+        };
+        self.store.add_request(&self.worktree, &request, asks_about)
+    }
+
+    /// Empty in a new repository, which has no commit yet.
+    fn read_commit(&self) -> String {
+        let tip = self.code.version.tip();
+        read_git(&self.root, &["rev-parse", "--verify", tip])
+            .map(|commit| commit.trim_end().to_owned())
+            .unwrap_or_default()
     }
 
     pub(super) fn move_to_lines(&self, moves: &[(i64, usize)]) -> Result<(), CommentError> {

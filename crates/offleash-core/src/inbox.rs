@@ -56,6 +56,35 @@ impl Worktree {
     }
 }
 
+impl Entry {
+    /// Whether its work is in more than one repository, so it says more together.
+    pub fn has_more_repositories(&self) -> bool {
+        let first = self.worktrees.first().map(|one| &one.repository);
+        self.worktrees
+            .iter()
+            .any(|one| Some(&one.repository) != first)
+    }
+}
+
+/// What to call several worktrees together: the ticket of the first one that has it, or else a branch.
+pub fn title_together(worktrees: &[Worktree]) -> String {
+    let tickets = worktrees.iter().filter_map(|one| one.ticket.as_ref());
+    let ticket = tickets.map(Ticket::text).next();
+    let branches = worktrees.iter().filter_map(|one| one.branch.clone());
+    let repositories = worktrees.iter().map(|one| one.repository.clone());
+    let mut titles = ticket.into_iter().chain(branches).chain(repositories);
+    titles.next().unwrap_or_default()
+}
+
+impl Ticket {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Key(key) => key.clone(),
+            Self::Issue { number, .. } => format!("#{number}"),
+        }
+    }
+}
+
 /// Every worktree of a repository that still exists, wherever it is on disk.
 pub fn read_worktrees(repository: &Path, settings: &Settings) -> Result<Vec<Worktree>, GitError> {
     read_details(repository, list_worktrees(repository)?, settings)
@@ -164,6 +193,14 @@ pub(crate) fn find_checked_out(
     find_listed(folder, settings, |worktree| {
         worktree.branch.as_deref() == Some(branch)
     })
+}
+
+/// The folder with the repository itself, and not one of the worktrees that were added to it.
+pub(crate) fn find_main_folder(folder: &Path) -> Result<PathBuf, GitError> {
+    // Git lists the main one first.
+    let main = list_worktrees(folder)?.into_iter().next();
+    let main = main.ok_or_else(|| GitError::NotAWorktree(folder.to_owned()))?;
+    Ok(main.path)
 }
 
 /// Only reads the details of the one it finds. There can be a hundred others.

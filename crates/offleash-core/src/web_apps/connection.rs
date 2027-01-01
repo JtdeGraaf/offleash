@@ -118,21 +118,41 @@ impl Connection {
             .unwrap_or_else(|_| Err(no_answer(method)))
     }
 
-    /// The same, until the user doesn't want it any more.
+    /// The same, but not longer than this, and only until the user doesn't want it any more.
     pub fn ask_while_wanted(
         &self,
         session: &str,
         method: &str,
         params: Value,
+        longest: Duration,
         working: &Working,
+    ) -> Answer {
+        let answer = self.ask_ahead(Some(session), method, params)?;
+        let until = Instant::now() + longest;
+        loop {
+            match answer.recv_timeout(TIME_BETWEEN_LOOKS) {
+                Ok(answer) => return answer,
+                Err(RecvTimeoutError::Timeout)
+                    if !working.is_cancelled() && Instant::now() < until => {}
+                Err(_) => return Err(no_answer(method)),
+            }
+        }
+    }
+
+    /// The same as `ask`, but it stops waiting as soon as nobody can answer.
+    pub fn ask_unless(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+        is_hopeless: impl Fn() -> bool,
     ) -> Answer {
         let answer = self.ask_ahead(Some(session), method, params)?;
         let until = Instant::now() + self.shared.longest_answer;
         loop {
             match answer.recv_timeout(TIME_BETWEEN_LOOKS) {
                 Ok(answer) => return answer,
-                Err(RecvTimeoutError::Timeout)
-                    if !working.is_cancelled() && Instant::now() < until => {}
+                Err(RecvTimeoutError::Timeout) if !is_hopeless() && Instant::now() < until => {}
                 Err(_) => return Err(no_answer(method)),
             }
         }
@@ -299,7 +319,7 @@ mod tests {
 
         let (working, started) = (Working::default(), Instant::now());
         working.cancel();
-        let answer = browser.ask_while_wanted("page", "first", json!({}), &working);
+        let answer = browser.ask_while_wanted("page", "first", json!({}), LONGEST_ANSWER, &working);
         assert_eq!(answer, Err("no answer to first".to_owned()));
         assert!(started.elapsed() < LONGEST_ANSWER);
     }

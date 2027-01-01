@@ -52,8 +52,22 @@ pub fn search_all_files(
     text: &SearchedText,
     most: usize,
 ) -> Result<Vec<FoundLine>, GitError> {
+    let has_text = |code: &str| text.find_in(code).next().is_some();
+    search_lines(root, version, |_| true, has_text, most)
+}
+
+/// Every line that fits, in the files that fit. Stops after `most` lines.
+pub(crate) fn search_lines(
+    root: &Path,
+    version: &Version,
+    fits_file: impl Fn(&str) -> bool,
+    fits_line: impl Fn(&str) -> bool,
+    most: usize,
+) -> Result<Vec<FoundLine>, GitError> {
     let mut found = Vec::new();
-    for paths in version.list_files(root)?.chunks(FILES_AT_ONCE) {
+    let mut files = version.list_files(root)?;
+    files.retain(|path| fits_file(path));
+    for paths in files.chunks(FILES_AT_ONCE) {
         for (path, content) in version.read_files(root, paths.to_vec())? {
             // A picture, or something else without lines.
             if content.contains(&0) {
@@ -61,7 +75,7 @@ pub fn search_all_files(
             }
             let content = String::from_utf8_lossy(&content);
             let lines = content.lines().enumerate();
-            let hits = lines.filter(|(_, code)| text.find_in(code).next().is_some());
+            let hits = lines.filter(|(_, code)| fits_line(code));
             found.extend(
                 hits.take(most - found.len())
                     .map(|(number, code)| FoundLine {

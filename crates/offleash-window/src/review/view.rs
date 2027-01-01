@@ -2,19 +2,17 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffDecoration, DiffFileStatus, DiffHunkSeparator, DiffLinePosition,
     DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
+    Anchor, AnyElement, AnyView, App, Context, CursorStyle, Div, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
     NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, actions, div, px,
@@ -24,18 +22,22 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{BetweenCode, Comments};
+use crate::jump::Step;
 use crate::jump::jump_to_line;
+use crate::menus::{menu_item, show_more};
+use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
 use crate::peek::{Peek, PeekContent, PlaceChoice, WayToOpen, position_of};
+use crate::review::conversation::{count_said_in_files, show_way_to_said};
 use crate::review::groups::Page;
 use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
-use crate::review::marks::{mark_discussions, show_marks};
+use crate::review::marks::show_marks;
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
-use crate::review::stepping::Step;
+use crate::reviewed_mark::{Mark, show_reviewed_mark_with_text};
 
 actions!(
     review,
@@ -97,7 +99,7 @@ pub fn bind_keys(cx: &mut App) {
 
 impl Render for LoadedReview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.comments.read(cx).is_typing(window, cx) {
+        if self.is_typing_text(window, cx) {
             // Only after drawing it is known whether the text field is on screen.
             cx.defer_in(window, Self::leave_hidden_draft);
         }
@@ -108,9 +110,19 @@ impl Render for LoadedReview {
                 pages.update(cx, |pages, cx| pages.show_place(&place, window, cx));
             });
         }
+        if let Some(comment) = self.wants_note_form.take() {
+            self.notes
+                .update(cx, |notes, cx| notes.edit_by_hand(comment, window, cx));
+        }
+        if std::mem::take(&mut self.wants_comment_list) {
+            self.list_comments(window, cx);
+        }
         if std::mem::take(&mut self.wants_focus_on_draft) {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));
+        }
+        if let Some(step) = self.others.wants_stop.take() {
+            self.stop_at_end(step, window, cx);
         }
         if std::mem::take(&mut self.wants_focus_on_code) {
             match self.live.shown_diff() {
@@ -151,11 +163,18 @@ impl Render for LoadedReview {
 
 const OPENED_CODE: &str = "opened code";
 
+/// A narrower list has no room for names.
+const NARROWEST_PANEL: f32 = 240.;
+
 impl LoadedReview {
+    /// Between the code, for a comment or a note.
+    fn is_typing_text(&self, window: &Window, cx: &App) -> bool {
+        self.comments.read(cx).is_typing(window, cx) || self.notes.read(cx).is_typing(window, cx)
+    }
+
     /// Keys go nowhere while the focus is on a text field that scrolled out of sight.
     fn leave_hidden_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_typing = self.comments.read(cx).is_typing(window, cx);
-        if is_typing && !self.focus.contains_focused(window, cx) {
+        if self.is_typing_text(window, cx) && !self.focus.contains_focused(window, cx) {
             self.wants_focus_on_code = true;
             cx.notify();
         }
@@ -182,7 +201,7 @@ impl LoadedReview {
                 return;
             }
             // Escape is for the comment first. It can be about the picture that is large.
-            if review.comments.read(cx).is_typing(window, cx) {
+            if review.is_typing_text(window, cx) {
                 cx.propagate();
             } else if review.close_large(cx) {
                 // One thing at a time.
@@ -190,7 +209,7 @@ impl LoadedReview {
                 review.close_opened(cx);
             } else if review.search.is_some() {
                 review.close_search(cx);
-            } else {
+            } else if !review.close_question(cx) {
                 cx.propagate();
             }
         }))
@@ -283,6 +302,8 @@ impl LoadedReview {
         let hits = self.mark_hits(state, cx);
         Diff::new(state)
             .size_full()
+            // What is around it has lines already.
+            .border_0()
             // Git's own `@@` lines say nothing now the code around a change can be unfolded.
             .hunk_separator(DiffHunkSeparator::Simple)
             .span_highlights(hits.into_iter().chain(hovered_links).chain(link))
@@ -445,7 +466,7 @@ impl LoadedReview {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .px_3()
+                    .px_4()
                     .py_1()
                     .bg(cx.theme().sidebar)
                     .child(title)
@@ -496,9 +517,10 @@ impl LoadedReview {
         }
         let files = resizable_panel()
             .size(px(live.settings.side_panel_width as f32))
+            .size_range(px(NARROWEST_PANEL)..Pixels::MAX)
             // Drawn again only when it changes, not on every scroll through the code.
             .child(
-                AnyView::from(live.side_panel.clone())
+                AnyView::from(self.side_panel.clone())
                     .cached(StyleRefinement::default().size_full()),
             );
         h_resizable("files-and-code")
@@ -514,35 +536,14 @@ impl LoadedReview {
         };
         let group = live.listed_groups.get(shown.number)?;
         let quiet = cx.theme().muted_foreground;
-        let count = live
-            .listed_groups
-            .iter()
-            .filter(|group| group.number.is_some())
-            .count();
-        let position = group.number.map(|number| {
+        let panel = self.side_panel.read(cx);
+        let position = panel.position_of(&live.listed, shown.number);
+        let position = position.filter(|(_, count)| *count > 1);
+        let position = position.map(|(number, count)| {
             let text = t!("group.position", number = number, count = count);
             div().flex_none().text_color(quiet).child(text.to_string())
         });
-        let overview = Button::new("overview")
-            .ghost()
-            .small()
-            .label(t!("panel.overview").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.show_overview(cx)));
-        let previous = Button::new("previous-group")
-            .ghost()
-            .small()
-            .icon(IconName::ArrowUp)
-            .tooltip(t!("group.previous").to_string())
-            .accessibility_label(t!("group.previous").to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.show_previous_group(cx)));
-        let next = Button::new("next-group")
-            .ghost()
-            .small()
-            .icon(IconName::ArrowDown)
-            .tooltip(t!("group.next").to_string())
-            .accessibility_label(t!("group.next").to_string())
-            .disabled(shown.number + 1 == live.groups.len())
-            .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
+        let repository = panel.name_of(&live.listed);
         let finish = Button::new("finish-group")
             .primary()
             .small()
@@ -555,12 +556,14 @@ impl LoadedReview {
                 .flex_none()
                 .items_center()
                 .gap_3()
-                .px_3()
+                .px_4()
                 .py_1()
+                .text_sm()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .children(position)
                 .child(div().min_w_0().truncate().child(group.title.clone()))
+                .children(repository.map(|name| div().flex_none().child(name)))
                 .child(
                     div()
                         .flex_1()
@@ -569,8 +572,6 @@ impl LoadedReview {
                         .text_color(quiet)
                         .child(group.folder.clone()),
                 )
-                .child(overview)
-                .child(div().flex().flex_none().child(previous).child(next))
                 .child(finish),
         )
     }
@@ -578,6 +579,9 @@ impl LoadedReview {
     fn show_changes(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
         let page = match live.shown_diff() {
             _ if self.is_trying() => div().into_any_element(),
+            _ if matches!(live.page, Page::PullRequest) => {
+                self.pull_request_page.clone().into_any_element()
+            }
             _ if live.changes.files().is_empty() => show_message(
                 t!("review.empty", base = live.source.base)
                     .to_string()
@@ -644,7 +648,7 @@ impl LoadedReview {
             .collect()
     }
 
-    /// Pictures, and the code that was opened in place.
+    /// Pictures, the code that was opened in place, and what the notes find.
     fn show_between(
         &self,
         live: &LiveChanges,
@@ -661,9 +665,11 @@ impl LoadedReview {
                 place: DiffAnnotation::line(OPENED_CODE, line),
                 show: Box::new(move |cx| review.update(cx, |review, cx| review.show_opened(cx))),
             });
+        let notes = ReviewNotes::show_between(&self.notes, |line| live.place_on_page(line), cx);
         self.show_previews_in(state, cx)
             .into_iter()
             .chain(opened)
+            .chain(notes)
             .collect()
     }
 
@@ -679,34 +685,38 @@ impl LoadedReview {
         let since_review = live.files_since_review();
         let shown_whole = match live.page {
             Page::Group(_) => live.shown_whole.clone(),
-            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => {
-                HashSet::new()
-            }
+            Page::PullRequest
+            | Page::Overview
+            | Page::WebPages
+            | Page::AllChanges
+            | Page::SinceComments(_) => HashSet::new(),
         };
         let quiet = cx.theme().muted_foreground;
         let review = cx.entity();
         let commented = review.clone();
+        let said_in = count_said_in_files(self.comments.read(cx));
         let is_live = self.is_live();
+        let is_own = self.comments.read(cx).pull_request().is_none();
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
             .decorations(marked_lines)
-            .render_header_suffix(move |file, _, _| {
+            .render_header_suffix(move |file, _, cx| {
                 let path = file.path().clone();
                 let is_since_review = since_review.contains(&path);
-                let choice = (is_since_review || shown_whole.contains(path.as_str()))
-                    .then(|| show_since_review_choice(path.clone(), is_since_review, &review));
+                let can_choose = is_since_review || shown_whole.contains(path.as_str());
+                let shows_new_only = can_choose.then_some(is_since_review);
                 let moved = moved_counts.get(&path).map(|count| {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
-                let buttons = show_file_buttons(&path, can_edit, &review);
+                let can_edit = is_live && is_own && file.status() != DiffFileStatus::Deleted;
+                let more = show_file_menu(&path, can_edit, shows_new_only, &review);
+                let said = said_in.get(path.as_str());
+                let said = said.map(|&count| show_way_to_said(&path, count, &review, quiet));
                 let review = review.clone();
-                let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
-                    .small()
-                    .label(t!("review.reviewed").to_string())
-                    .checked(reviewed.contains(path.as_str()))
-                    .on_change(move |_, _, cx| {
+                let mark = Mark::of(reviewed.contains(path.as_str()));
+                let mark = show_reviewed_mark_with_text(format!("review {path}"), mark, cx)
+                    .on_click(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });
                 div()
@@ -719,16 +729,11 @@ impl LoadedReview {
                             .text_color(quiet)
                             .child(t!("review.since_review").to_string())
                     }))
-                    .children(choice)
-                    .child(buttons)
-                    .child(checkbox)
+                    .children(said)
+                    .child(mark)
+                    .child(more)
             });
-        let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
-        let review = cx.entity();
-        let marks = discussed
-            .into_iter()
-            .chain(mark_ways_to_moved(live, &review));
-        let diff = show_marks(diff, marks);
+        let diff = show_marks(diff, mark_ways_to_moved(live, &cx.entity()));
         div()
             .size_full()
             // Any way of moving through the code means the reader takes over.
@@ -761,7 +766,7 @@ fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<imp
         div()
             .flex_none()
             .w_full()
-            .px_3()
+            .px_4()
             .py_1()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -771,61 +776,39 @@ fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<imp
     )
 }
 
-fn show_file_buttons(path: &SharedString, can_edit: bool, review: &Entity<LoadedReview>) -> Div {
-    let edit = can_edit.then(|| show_edit_button(path.clone(), review));
-    div()
-        .flex()
-        .gap_2()
-        .child(show_comment_button(path.clone(), review))
-        .children(edit)
-}
-
-fn show_comment_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
-    let review = review.clone();
-    Button::new(SharedString::from(format!("comment on {path}")))
-        .ghost()
-        .xsmall()
-        .label(t!("review.comment").to_string())
-        .tooltip(t!("review.comment_reason").to_string())
-        .on_click(move |_, window, cx| {
-            review.update(cx, |review, cx| {
-                review.comment_on_file(path.clone(), window, cx);
-            });
-        })
-}
-
-fn show_edit_button(path: SharedString, review: &Entity<LoadedReview>) -> Button {
-    let review = review.clone();
-    Button::new(SharedString::from(format!("edit {path}")))
-        .ghost()
-        .xsmall()
-        .label(t!("review.edit").to_string())
-        .tooltip(t!("review.edit_reason").to_string())
-        .on_click(move |_, _, cx| {
-            review.update(cx, |review, cx| review.open_in_editor(Some(&path), cx));
-        })
-}
-
-fn show_since_review_choice(
-    path: SharedString,
-    is_since_review: bool,
+/// `shows_new_only` is null when there is no choice between the whole change and what is new.
+fn show_file_menu(
+    path: &SharedString,
+    can_edit: bool,
+    shows_new_only: Option<bool>,
     review: &Entity<LoadedReview>,
-) -> Button {
-    let review = review.clone();
-    let text = if is_since_review {
-        t!("review.show_whole_change")
-    } else {
-        t!("review.show_since_review")
-    };
-    Button::new(SharedString::from(format!("since review {path}")))
-        .link()
-        .small()
-        .label(text.to_string())
-        .on_click(move |_, _, cx| {
-            review.update(cx, |review, cx| {
-                review.show_whole_change(&path, is_since_review, cx);
+) -> impl IntoElement + use<> {
+    let (path, review) = (path.clone(), review.clone());
+    let id = SharedString::from(format!("more for {path}"));
+    show_more(id).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let (commented, edited, chosen) = (path.clone(), path.clone(), path.clone());
+        let comment = menu_item(t!("review.comment"), &review, move |review, window, cx| {
+            review.comment_on_file(commented.clone(), window, cx)
+        });
+        let edit = can_edit.then(|| {
+            let edit = menu_item(t!("review.edit"), &review, move |review, _, cx| {
+                review.open_in_editor(Some(&edited), cx);
             });
-        })
+            edit.action(Box::new(OpenInEditor))
+        });
+        let choice = shows_new_only.map(|is_new_only| {
+            let text = if is_new_only {
+                t!("review.show_whole_change")
+            } else {
+                t!("review.show_since_review")
+            };
+            menu_item(text, &review, move |review, _, cx| {
+                review.show_whole_change(&chosen, is_new_only, cx);
+            })
+        });
+        let items = [Some(comment), edit, choice].into_iter().flatten();
+        items.fold(menu, |menu, item| menu.item(item))
+    })
 }
 
 pub(super) fn show_message(text: SharedString) -> AnyElement {

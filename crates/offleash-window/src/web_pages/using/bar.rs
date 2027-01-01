@@ -72,7 +72,9 @@ impl WebPages {
             .label(text.to_string())
             .disabled(is_updating)
             .on_click(cx.listener(|pages, _, _, cx| pages.load_new_code(cx)));
-        (is_updating || open.code != self.code).then_some(button)
+        // One that is deployed doesn't change with the code.
+        let is_old = open.code != self.code && open.app.deployed_at(Side::New).is_none();
+        (is_updating || is_old).then_some(button)
     }
 
     /// Where the marked version is, and how to go somewhere else.
