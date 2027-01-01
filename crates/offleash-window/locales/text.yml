@@ -9,10 +9,6 @@ inbox:
     en: "Open together"
   together_hint:
     en: "All repositories of this ticket in one tab"
-  version:
-    en: "Offleash %{version}"
-  tell_about_problem:
-    en: Something wrong? Tell us
   title:
     en: Inbox
   loading:
@@ -146,7 +142,7 @@ setup:
     en: Close
 keys:
   title:
-    en: Keys
+    en: Keyboard shortcuts
   changes:
     en: Next and previous change
   finish_group:
@@ -160,7 +156,7 @@ keys:
   picture:
     en: Take a picture of a page, before and now
   next_for_you:
-    en: The next thing that waits for you, in any review
+    en: Next item that needs you
   groups:
     en: Previous and next group
   history:
@@ -178,40 +174,82 @@ keys:
   clicks:
     en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
-  notes_hint:
-    en: What you asked to change before. Change or delete it there.
-  web_apps_hint:
-    en: "Set up the apps whose pages you want to see in a review"
   title:
-    en: Settings
+    en: "Settings"
+  search:
+    en: "Search settings"
+  nothing_found:
+    en: "No setting found."
+  general:
+    en: "General"
+  agents:
+    en: "Agents"
+  editor:
+    en: "Editor"
+  editor_hint:
+    en: "Opens a file with F4. {path} and {line} are filled in."
+  open_quote:
+    en: "A quote is not closed."
+  no_editor:
+    en: "Type the command of an editor."
+  no_path:
+    en: "The command needs {path}, for the file."
+  base_branches:
+    en: "Main branches"
+  base_branches_hint:
+    en: "A review compares with the first one that exists. Put commas between them."
+  no_branch:
+    en: "Type at least one branch."
+  active_days:
+    en: "Days in the inbox"
+  active_days_hint:
+    en: "Work without a change for longer is among the older ones."
+  no_number:
+    en: "Type a whole number from 1 to %{most}."
   check_for_updates:
-    en: Look for new versions
+    en: "Look for new versions"
   check_for_updates_hint:
-    en: At the start and once a day. Nothing is installed until you click Update.
-  show_notifications:
-    en: Show notifications
-  show_notifications_hint:
-    en: When an agent answers you, needs you or stops, while you are in another program.
+    en: "Once a day. Nothing is installed without your click."
   ask_for_explanations:
-    en: Let agents explain their changes
+    en: "Explain changes"
   ask_for_explanations_hint:
-    en: An agent that opens a review groups the files, names the groups and writes a summary. This costs it some extra work.
-  trusted:
-    en: Trusted repositories
-  trusted_hint:
-    en: Files, scenes and web pages of these are opened without a question. That can run code from the repository.
-  take_back:
-    en: Take back
+    en: "An agent that opens a review groups the files and writes a summary. This costs it some extra work."
+  fewest_files:
+    en: "Files before it explains"
+  fewest_files_hint:
+    en: "Smaller changes are clear without it."
+  show_notifications:
+    en: "Notifications"
+  show_notifications_hint:
+    en: "When an agent answers, needs you or stops, while you are in another program."
+  shortest_work:
+    en: "Seconds of work before it tells it stopped"
+  shortest_work_hint:
+    en: "Shorter work ends without a notification."
   browser:
-    en: Browser for web pages
+    en: "Browser"
   browser_hint:
-    en: Shows the pages of web apps in reviews. The next one is used when it doesn't answer.
+    en: "Shows the pages of web apps. The next one is used when it doesn't answer."
   any_browser:
-    en: Automatic
+    en: "Automatic"
+  trusted:
+    en: "Trusted repositories"
+  trusted_hint:
+    en: "Offleash opens files, scenes and web pages of these without asking. That can run their code."
+  nothing_trusted:
+    en: "None. Offleash asks before it runs code of a repository."
+  take_back:
+    en: "Stop trusting"
+  about:
+    en: "About"
+  version:
+    en: "Offleash %{version}"
+  tell_about_problem:
+    en: "Report a problem"
   open_file:
-    en: All settings
+    en: "Open settings.json"
   open_file_hint:
-    en: Opens settings.json. Most changes count after a restart.
+    en: "For everything else. Most changes there count after a restart."
 notification:
   needs_user:
     en: "Needs you: %{count}"
@@ -891,8 +929,6 @@ notes:
     en: "That comment is on %{place}, and says: %{text}"
   title:
     en: "Notes"
-  back:
-    en: "Back"
   nothing:
     en: "No notes yet. Add one, or choose \"Remember this\" in the menu of a comment. Offleash looks for the same in later changes."
   list_hint:
@@ -1578,8 +1614,6 @@ web_apps:
     en: "More: environment, a deployed version, building, folder and browser"
   mistakes:
     en: "Not saved yet. Look at the red lines above"
-  back:
-    en: "Back"
   save:
     en: "Save"
   save_and_test:

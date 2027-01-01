@@ -27,7 +27,7 @@ const COLOR_BEHIND_SHOWN_ROW: f32 = 0.16;
 const STRENGTH_OF_LINES: f32 = 0.5;
 
 /// `color` is null when the colours don't tell anything about it.
-pub(super) fn show_row(is_shown: bool, color: Option<Hsla>, cx: &App) -> Div {
+pub fn show_row(is_shown: bool, color: Option<Hsla>, cx: &App) -> Div {
     let theme = cx.theme();
     let behind = |strength, plain| color.map_or(plain, |color: Hsla| color.opacity(strength));
     if is_shown {
@@ -76,7 +76,7 @@ fn show_empty_row() -> Div {
 }
 
 /// What a click on the row does. The row itself shows that the mouse is on it.
-pub(super) fn show_row_button(id: impl Into<ElementId>, text: Div, cx: &App) -> Button {
+pub fn show_row_button(id: impl Into<ElementId>, text: Div, cx: &App) -> Button {
     let text = text
         .flex()
         .items_center()

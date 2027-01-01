@@ -8,13 +8,13 @@ use gpui_kit::{
     App, AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, rems,
 };
+use offleash_core::command_line::write_command;
 use offleash_core::comments::Side;
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Step};
 use offleash_core::settings::WebApp;
 use offleash_core::trust::Trust;
 use offleash_core::web_apps::deployed::DeployedCommit;
-use offleash_core::web_apps::setup::write_command;
 use offleash_core::web_apps::{PageProblem, PagesAnswer, RenderedPage};
 use rust_i18n::t;
 

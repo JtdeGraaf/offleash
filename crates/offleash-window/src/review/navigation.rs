@@ -6,6 +6,7 @@ use offleash_core::comments::AnswerOrder;
 use offleash_core::editor::open_in_editor;
 use offleash_core::index::Place;
 use offleash_core::look::Source;
+use offleash_core::settings::SettingsFile;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
@@ -195,8 +196,12 @@ impl LoadedReview {
         let Some((path, line)) = place.or_else(|| Some((path?.to_owned(), 1))) else {
             return;
         };
-        let (file, editor) = (live.source.root.join(path), live.settings.editor.clone());
-        let opening = run_in_background(cx, move || open_in_editor(&editor, &file, line));
+        let file = live.source.root.join(path);
+        let settings = SettingsFile::in_folder(&live.source.data_folder);
+        let opening = run_in_background(cx, move || {
+            // The user can have chosen another one since the review opened.
+            open_in_editor(&settings.read_or_defaults().editor, &file, line)
+        });
         cx.spawn(async move |review, cx| {
             if let Err(error) = opening.await {
                 let text = t!("review.not_opened", reason = error.text()).to_string();

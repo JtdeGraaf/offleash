@@ -18,9 +18,8 @@ use rust_i18n::t;
 use crate::review::Review;
 use crate::session::{show_status, status_hint};
 use crate::setup::Setup;
-use crate::setup::keys::show_keys;
-use crate::shell::Shell;
 use crate::shell::tabs::OpenReview;
+use crate::shell::{SettingsTab, Shell, ShowSettings};
 
 const WIDEST_TAB: f32 = 300.;
 
@@ -33,7 +32,7 @@ impl Shell {
             .ghost()
             .small()
             .label(t!("inbox.title").to_string())
-            .selected(self.tabs.shown().is_none())
+            .selected(self.tabs.shown().is_none() && !self.shows_settings())
             .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
         let titles = self.tab_titles(cx);
         let strip = self.tabs.in_strip();
@@ -41,7 +40,13 @@ impl Shell {
         let fronts: Vec<usize> = strip.iter().map(|tab| self.tabs.front_of(tab)).collect();
         let together: Vec<bool> = strip.iter().map(|tab| tab.len() > 1).collect();
         let shown = self.tabs.shown();
-        let selected = shown.and_then(|shown| strip.iter().position(|tab| tab.contains(&shown)));
+        // The settings come after the reviews.
+        let settings_place = strip.len();
+        let selected = if self.shows_settings() {
+            Some(settings_place)
+        } else {
+            shown.and_then(|shown| strip.iter().position(|tab| tab.contains(&shown)))
+        };
         let tabs = strip.iter().zip(titles);
         let tabs: Vec<Tab> = tabs
             .map(|(tab, title)| self.show_tab(tab, title, cx))
@@ -49,18 +54,30 @@ impl Shell {
         let fronts_for_menu = fronts.clone();
         let tabs = TabBar::new("tabs")
             .max_width(px(WIDEST_TAB))
+            .when_some(self.show_tools(cx), TabBar::suffix)
             .track_scroll(&self.tab_scroll)
             .prefix(div().flex().items_center().h_8().px_1().child(inbox))
             .children(tabs)
-            .on_click(move |&clicked, _, cx| {
-                let (shell, front) = (shell.clone(), fronts[clicked]);
+            .children(self.show_settings_tab(cx))
+            .on_click(move |&clicked, window, cx| {
+                let (shell, front) = (shell.clone(), fronts.get(clicked).copied());
                 // After the click gave the focus to the tab, or the code would not keep it.
-                cx.defer(move |cx| {
+                window.defer(cx, move |window, cx| {
                     // The shell is gone when the window closed in the meantime.
-                    let _ = shell.update(cx, |shell, cx| shell.show_review(front, cx));
+                    let _ = shell.update(cx, |shell, cx| match front {
+                        Some(front) => shell.show_review(front, cx),
+                        None => shell.show_settings(window, cx),
+                    });
                 });
             })
             .context_menu(move |tab, menu, _, cx| {
+                if tab == settings_place {
+                    let shell = shell_for_menu.clone();
+                    let close = PopupMenuItem::new(t!("window.close").to_string());
+                    return menu.item(close.on_click(move |_, _, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.close_settings(cx));
+                    }));
+                }
                 let (index, is_together) = (fronts_for_menu[tab], together[tab]);
                 let has_session = shell_for_menu
                     .read_with(cx, |shell, cx| shell.session_in(index, cx).is_some())
@@ -90,16 +107,6 @@ impl Shell {
                 })
                 .item(item(t!("window.close").to_string(), Shell::close_review))
             });
-        let tabs = tabs.when_some(self.setup.as_ref(), |tabs, setup| {
-            let about_offleash = div().flex().items_center().gap_1().h_8().px_1();
-            tabs.suffix(
-                about_offleash
-                    .children(setup.read(cx).show_outdated(setup))
-                    .child(Setup::show_bell(setup))
-                    .child(show_keys())
-                    .child(Setup::show_settings(setup, cx)),
-            )
-        });
         match selected {
             Some(shown) => tabs.selected_index(shown),
             None => tabs,
@@ -132,6 +139,45 @@ impl Shell {
                 }
             }
         }))
+    }
+
+    /// Null when it is only tried out.
+    fn show_tools(&self, cx: &Context<Self>) -> Option<Div> {
+        let setup = self.setup.as_ref()?;
+        let gear = Button::new("settings")
+            .ghost()
+            .small()
+            .icon(IconName::Settings)
+            .tooltip_with_action(t!("settings.title").to_string(), &ShowSettings, None)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_settings(window, cx)));
+        let tools = div().flex().items_center().gap_1().h_8().px_1();
+        let tools = tools.children(setup.read(cx).show_outdated(setup));
+        Some(tools.child(Setup::show_bell(setup)).child(gear))
+    }
+
+    /// Null when they are closed.
+    fn show_settings_tab(&self, cx: &Context<Self>) -> Option<Tab> {
+        if self.settings_tab == SettingsTab::Closed {
+            return None;
+        }
+        let title = t!("settings.title").to_string();
+        let close = Button::new("close-settings")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .accessibility_label(t!("window.close_tab", title = title).to_string())
+            .on_click(cx.listener(|shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.close_settings(cx);
+            }));
+        let tab = Tab::new()
+            .label(title)
+            .suffix(div().flex().items_center().pr_1().child(close))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|shell, _, _, cx| shell.close_settings(cx)),
+            );
+        Some(tab)
     }
 
     fn show_tab(&self, tab: &Range<usize>, title: SharedString, cx: &Context<Self>) -> Tab {

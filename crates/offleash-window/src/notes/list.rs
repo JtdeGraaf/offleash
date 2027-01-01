@@ -9,9 +9,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, Div, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, rems,
+    Anchor, AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, rems,
 };
 use offleash_core::database::DatabaseError;
 use offleash_core::notes::{
@@ -32,11 +32,6 @@ use crate::notes::form::{FirstField, FormEvent, NoteForm};
 use crate::notes::text_for_times;
 use crate::notes::tried::show_tried;
 use crate::sections::WIDEST_REMS;
-
-/// The user wants to go back to where they were.
-pub struct ListLeft;
-
-impl EventEmitter<ListLeft> for NoteList {}
 
 pub struct NoteList {
     data_folder: PathBuf,
@@ -91,6 +86,16 @@ impl NoteList {
         };
         list.change(|_| Ok(()), |_, _| {}, cx);
         list
+    }
+
+    /// An agent can have proposed something.
+    pub fn read_again(&self, cx: &mut Context<Self>) {
+        self.change(|_| Ok(()), |_, _| {}, cx);
+    }
+
+    /// The user looks at something else. What they typed stays.
+    pub fn leave(&mut self) {
+        (self.deleting, self.told) = (None, None);
     }
 
     /// Reads them again after the change.
@@ -513,13 +518,6 @@ impl NoteList {
 
 impl Render for NoteList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let back = Button::new("leave notes")
-            .ghost()
-            .small()
-            .icon(IconName::ChevronLeft)
-            .label(t!("notes.back").to_string())
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ListLeft)));
-        let title = div().text_base().child(t!("notes.title").to_string());
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
         let told = self.told.clone();
@@ -550,7 +548,6 @@ impl Render for NoteList {
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
-                    .child(div().flex().items_center().gap_2().child(back).child(title))
                     .children(problem)
                     .children(told)
                     .child(hint)

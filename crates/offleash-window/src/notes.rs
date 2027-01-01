@@ -34,7 +34,7 @@ use crate::background::{BackgroundStore, run_in_background};
 use crate::comments::{Comments, Remembering};
 use crate::error_text::ErrorText as _;
 use crate::notes::form::{FirstField, FormEvent, NoteForm, TriedOn};
-pub use crate::notes::list::{ListLeft, NoteList};
+pub use crate::notes::list::NoteList;
 use crate::notes::proposal::{Asked, ProposalCard, ProposalEvent};
 use crate::notes::saved::{LookedAt, SavedNotes};
 use crate::time::text_for_age;

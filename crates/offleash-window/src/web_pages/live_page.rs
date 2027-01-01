@@ -38,7 +38,7 @@ const KEY_CONTEXT: &str = "LivePage";
 /// While the user drags the edge of the window, the page would only fall behind.
 const TIME_UNTIL_RESIZE: Duration = Duration::from_millis(100);
 /// They mean something else in Offleash, but the page has to get them.
-const KEYS_FOR_THE_PAGE: [&str; 20] = [
+const KEYS_FOR_THE_PAGE: [&str; 21] = [
     "escape",
     "tab",
     "shift-tab",
@@ -59,6 +59,7 @@ const KEYS_FOR_THE_PAGE: [&str; 20] = [
     "alt-enter",
     "shift-alt-enter",
     "alt-c",
+    "ctrl-,",
 ];
 
 pub fn bind_keys(cx: &mut App) {
