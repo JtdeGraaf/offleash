@@ -7,9 +7,7 @@
 Offleash shows what coding agents change, while they work: the code, and how the app looks before and now. You comment on a
 line or a button, and the agent fixes it.
 
-![An agent adds discount codes to a webshop while Offleash shows every file. A comment on a line is fixed and answered.](docs/images/demo.webp)
-
-*A real session, redrawn from its own messages, with the waiting cut.*
+![The review of discount codes in a webshop. Below the line of an expired code is the comment "Refuse it, and say why", and the answer of the agent that fixed it.](docs/images/review.png)
 
 ## Who it is for
 
