@@ -1,6 +1,5 @@
 //! Opens the browser of the user, for pictures, to sign in, or for pages to use.
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -9,11 +8,11 @@ use std::{fs, io};
 use crate::platform::Family;
 use crate::running::RunningError;
 use crate::running::progress::Log;
-use crate::running::server::Server;
 use crate::running::{delete_after_stop, failed, make_command, run, run_and_log};
 use crate::web_apps::AskedPage;
-use crate::web_apps::live::{Listener, LivePage, PageSize};
-use crate::web_apps::pictures::{Drawing, PageOnPicture, PageProblem, PictureMaker};
+use crate::web_apps::deployed::Site;
+use crate::web_apps::live::{Listener, LivePage, PageSize, WithoutAnswer};
+use crate::web_apps::pictures::{Drawing, MadePictures, PageOnPicture, PageProblem, PictureMaker};
 use crate::web_apps::starting::Start;
 use crate::web_apps::trying::name_of;
 use crate::web_apps::version::Asked;
@@ -40,11 +39,7 @@ impl<'a> Browser<'a> {
     }
 
     /// One of each page of the app. `version` is as in `open_live`.
-    pub fn make_pictures(
-        &self,
-        server: &Server,
-        version: &str,
-    ) -> Result<Vec<PageOnPicture>, RunningError> {
+    pub fn make_pictures(&self, site: &Site, version: &str) -> Result<MadePictures, RunningError> {
         let web = self.asked.web;
         let profile = format!("{PROFILE}-picture-{version}");
         let asked = AskedPage {
@@ -55,14 +50,15 @@ impl<'a> Browser<'a> {
         let start = |drawing| {
             replace_profile(&self.folder.join(PROFILE), &self.folder.join(&profile))
                 .map_err(RunningError::Folder)?;
-            PictureMaker::start(self.prepare(server, &asked, &profile), drawing)
+            PictureMaker::start(self.prepare(site, &asked, &profile), drawing)
         };
         let app = self.asked.app;
         let mut running = None;
         let mut pictures = Vec::new();
+        let mut about_commit = None;
         for page in &app.pages {
             self.asked.working.check()?;
-            let address = app.address_of(page);
+            let address = site.address_of(page);
             let maker = match running.take() {
                 Some(maker) => maker,
                 None => start(Drawing::Everything)?,
@@ -81,19 +77,43 @@ impl<'a> Browser<'a> {
                 Err(error) => Err(error),
             };
             match made {
+                Ok(Some(PageOnPicture {
+                    problem: Some(problem @ PageProblem::NoAnswer(_)),
+                    ..
+                })) if site.is_deployed() => {
+                    // It can take long to find that out, and it is the same for the other pages.
+                    pictures
+                        .resize_with(app.pages.len(), || PageOnPicture::without(problem.clone()));
+                    break;
+                }
+                Ok(Some(PageOnPicture {
+                    problem: Some(PageProblem::NoAnswer(reason)),
+                    ..
+                })) => return Err(failed(&name_of(&self.program), &reason)),
                 Ok(picture) => pictures.extend(picture),
                 // The other pages can still be fine.
-                Err(_) if started.elapsed() >= longest => pictures.push(PageOnPicture {
-                    picture: None,
-                    problem: Some(PageProblem::NeverReady(longest.as_secs())),
-                }),
+                Err(_) if started.elapsed() >= longest => pictures.push(PageOnPicture::without(
+                    PageProblem::NeverReady(longest.as_secs()),
+                )),
                 Err(error) => return Err(error),
             }
+            if let (Some(maker), None) = (&running, &about_commit) {
+                about_commit = self.commit_page(site).and_then(|page| maker.read(&page));
+            }
         }
-        Ok(pictures)
+        Ok(MadePictures {
+            pages: pictures,
+            about_commit,
+        })
     }
 
-    pub fn sign_in(&self, server: &Server, log: Log) -> Result<(), RunningError> {
+    /// Null when the app doesn't tell, or when it is known already.
+    fn commit_page(&self, site: &Site) -> Option<String> {
+        let page = &self.asked.app.deployed.commit_page;
+        (site.is_deployed() && !page.is_empty()).then(|| site.address_of(page))
+    }
+
+    pub fn sign_in(&self, site: &Site, log: Log) -> Result<(), RunningError> {
         let web = self.asked.web;
         let longest = Duration::from_secs(web.longest_sign_in_seconds);
         let page = self.asked.app.pages.first().map_or("/", String::as_str);
@@ -101,7 +121,7 @@ impl<'a> Browser<'a> {
             page: page.to_owned(),
             sharpness: 1.,
         };
-        let (name, command) = self.command(server, &asked, &web.window_arguments, PROFILE);
+        let (name, command) = self.command(site, &asked, &web.window_arguments, PROFILE);
         run_and_log(&name, command, log, longest, self.asked.working)
     }
 
@@ -109,7 +129,7 @@ impl<'a> Browser<'a> {
     /// Each starts with a copy of the one in which the user signed in.
     pub fn open_live(
         &self,
-        server: &Server,
+        site: &Site,
         asked: &AskedPage,
         version: &str,
         listen: Listener,
@@ -124,17 +144,22 @@ impl<'a> Browser<'a> {
             height: web.height as f32,
         };
         LivePage::open(
-            self.prepare(server, asked, &profile),
-            &self.asked.app.address_of(&asked.page),
+            self.prepare(site, asked, &profile),
+            &site.address_of(&asked.page),
             size,
             listen,
+            if site.is_deployed() {
+                WithoutAnswer::StaysOpen
+            } else {
+                WithoutAnswer::Fails
+            },
         )
     }
 
     /// Shows a page in a window of its own, and doesn't wait for the user. `last` is the window from before.
     pub fn open_window(
         &self,
-        server: &Server,
+        site: &Site,
         page: &str,
         version: &str,
         last: &mut Option<BrowserWindow>,
@@ -146,8 +171,8 @@ impl<'a> Browser<'a> {
         };
         let profile = format!("{PROFILE}-window-{version}");
         let arguments = &web.window_arguments;
-        let (name, mut command) = self.command(server, &asked, arguments, &profile);
-        if last.as_mut().is_some_and(|last| last.shows(server)) {
+        let (name, mut command) = self.command(site, &asked, arguments, &profile);
+        if last.as_mut().is_some_and(|last| last.shows(site)) {
             // The browser that is open takes the page over, and this one stops right away.
             let longest = Duration::from_secs(self.asked.limits.longest_seconds);
             run(&name, command, longest)?;
@@ -161,15 +186,15 @@ impl<'a> Browser<'a> {
         *last = Some(BrowserWindow {
             first,
             _family: family,
-            server: server.address,
+            site: site.clone(),
         });
         Ok(())
     }
 
     /// One without a window.
-    fn prepare(&self, server: &Server, asked: &AskedPage, profile: &str) -> Start {
+    fn prepare(&self, site: &Site, asked: &AskedPage, profile: &str) -> Start {
         let web = self.asked.web;
-        let (name, command) = self.command(server, asked, &web.live_arguments, profile);
+        let (name, command) = self.command(site, asked, &web.live_arguments, profile);
         Start {
             name,
             command,
@@ -183,41 +208,46 @@ impl<'a> Browser<'a> {
     /// With the name of the browser.
     fn command(
         &self,
-        server: &Server,
+        site: &Site,
         asked: &AskedPage,
         arguments: &[String],
         profile: &str,
     ) -> (String, Command) {
         let web = self.asked.web;
         let profile = self.folder.join(profile);
+        let server = site.server.map(|server| server.to_string());
+        // Without a server of Offleash, the browser goes to the address itself.
+        let arguments = arguments.iter();
+        let arguments = arguments.filter(|one| server.is_some() || !one.contains("{server}"));
+        let arguments: Vec<String> = arguments.cloned().collect();
         let values = vec![
             ("{profile}", profile.to_string_lossy().replace('\\', "/")),
-            ("{address}", self.asked.app.address_of(&asked.page)),
-            ("{site}", site_of(&self.asked.app.address)),
-            ("{server}", server.address.to_string()),
+            ("{address}", site.address_of(&asked.page)),
+            ("{site}", site_of(&site.address)),
+            ("{server}", server.unwrap_or_default()),
             ("{width}", web.width.to_string()),
             ("{height}", web.height.to_string()),
             ("{sharpness}", asked.sharpness.to_string()),
         ];
         let environment = Default::default();
-        let mut command = make_command(&self.program, arguments, &environment, &values);
+        let mut command = make_command(&self.program, &arguments, &environment, &values);
         command.current_dir(&self.folder);
         (name_of(&self.program), command)
     }
 }
 
-/// It closes with the review, because its server stops then.
+/// It closes with the review.
 pub struct BrowserWindow {
     first: Child,
     _family: Family,
     /// The browser only knows the server it was started for.
-    server: SocketAddr,
+    site: Site,
 }
 
 impl BrowserWindow {
     /// False after the user closed it.
-    fn shows(&mut self, server: &Server) -> bool {
-        self.server == server.address && matches!(self.first.try_wait(), Ok(None))
+    fn shows(&mut self, site: &Site) -> bool {
+        self.site == *site && matches!(self.first.try_wait(), Ok(None))
     }
 }
 

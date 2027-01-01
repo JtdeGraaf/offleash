@@ -178,6 +178,10 @@ that the user uses, and `app_list.rs` how the apps are set up.
 - **A web app runs in two versions at once.** `web_apps.rs` starts both from a copy, each on its own port. The browser is
   told to find both at the address the app normally has, because a sign-in and a backend often only accept that one. Both use
   the same backend.
+- **A version can be deployed instead.** `web_apps/deployed.rs` has its address (`Site`) and finds the commit it runs. It has no copy, no
+  server and no trust question, and only opens the address in the user's settings. `WebApp::with_code_of` makes the app without
+  that address, for a review in which the user wants the exact version. `web_pages/deployed.rs` in the window shows all of it,
+  and asks the user before an agent clicks there. When nobody answers at the address, that is told for that side alone.
 - **A page the user can use** runs in a browser without a window. `web_apps/live.rs` gets its pictures and passes on what
   the user does. They talk over a pipe that no other program can use, because the user is signed in there. The old and the new
   version each have a browser with a copy of the profile, because one profile can't be open twice.

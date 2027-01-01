@@ -3,6 +3,25 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · A deployed app tells its commit on a page of its own
+
+The setup names a page of the app, such as `/version.json`. Offleash reads it as the user who is signed in, and takes the first
+commit in it that the repository has. It only says how far that is, and never refuses a version.
+**Why:** every team tells its version in another way, and a pattern to find it is one more thing to fill in. A commit is easy to
+recognize without one. Asking a deployment service would need a sign-in and code for each of them.
+
+## 2026-12-31 · You sign in to a deployed app in the browser that Offleash already has
+
+There is one browser memory for all versions of an app. "Sign in" opens the address of the version that asks for it.
+**Why:** a browser keeps a sign-in for each address apart anyway, so a second memory adds nothing. When both versions
+have the same address, one time is enough.
+
+## 2026-12-31 · An agent needs a yes to click in a deployed app
+
+For each address, and for one review. It can always look, scroll and go back. Loading a page again is not looking, because that can
+send a form twice.
+**Why:** others use that app too, and what is saved there stays. A version that Offleash started belongs to the user alone.
+
 ## 2026-12-31 · Work in several repositories is several reviews in one tab
 
 They share the tab and the list of files, and groups with the same title become one group. Each review keeps its own comments,

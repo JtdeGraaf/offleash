@@ -18,6 +18,7 @@ use offleash_core::web_apps::shots::ShotPart;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::following::Following;
+use crate::web_pages::deployed::read_commit;
 use crate::web_pages::live_page::ShownPage;
 use crate::web_pages::pictures::Shown;
 use crate::web_pages::using::{OpenPages, UsedPages};
@@ -39,6 +40,10 @@ pub(in crate::web_pages) struct AgentRequests {
     wanted: Option<WantedPages>,
     waiting_for_pages: Vec<i64>,
     waiting_for_test: Vec<i64>,
+    /// Addresses of deployed versions in which the user lets an agent click and type, for this review.
+    pub(in crate::web_pages) may_use: Vec<String>,
+    /// Those that an agent waits for. The user sees the question.
+    pub(in crate::web_pages) wants_to_use: Vec<String>,
 }
 
 type OpenedRequests = (WorktreeKey, PageRequests, Duration);
@@ -60,6 +65,8 @@ fn no_steps() -> Sides<Option<Followed>> {
 async fn see(
     page: &Option<Entity<ShownPage>>,
     app: &WebApp,
+    side: Side,
+    source: &Source,
     cx: &mut AsyncApp,
 ) -> Option<SeenPage> {
     let page = page.as_ref()?;
@@ -69,8 +76,14 @@ async fn see(
         // Nothing can be read then.
         None => String::new(),
     };
+    let deployed = match cx.update(|cx| read_commit(page, app, side, source, cx)) {
+        Some(reading) => Some(reading.await),
+        None => None,
+    };
     // After reading, because the page can still be going somewhere before it.
-    Some(page.read_with(cx, |page, _| page.describe_for_agent(app, text)))
+    Some(page.read_with(cx, |page, _| {
+        page.describe_for_agent(app, side, deployed, text)
+    }))
 }
 
 impl WebPages {
@@ -189,7 +202,9 @@ impl WebPages {
             Some(UsedPages::Open(open)) if open.has_ended(cx) => {
                 return self.tell(id, &PageAnswer::Closed, cx);
             }
-            Some(UsedPages::Open(open)) => return self.see_for_agent(id, open, Vec::new(), cx),
+            Some(UsedPages::Open(open)) => {
+                return self.see_for_agent(id, open, PageAnswer::Open, cx);
+            }
             Some(UsedPages::Opening { .. }) => return self.tell_steps(id, None, cx),
             Some(UsedPages::Problem(reason)) => {
                 return self.tell_steps(id, Some(reason.to_string()), cx);
@@ -242,27 +257,31 @@ impl WebPages {
         &self,
         id: i64,
         open: &OpenPages,
-        problems: Vec<(Side, String)>,
+        answer: impl FnOnce(Sides<Option<SeenPage>>) -> PageAnswer + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(app) = self.app.clone() else {
-            return;
-        };
+        let (app, source) = (open.app.clone(), self.source.clone());
         let Sides { before, now } = &open.sides;
         let (before, now) = (before.clone(), now.clone());
         cx.spawn(async move |pages, cx| {
             let seen = Sides {
-                before: see(&before, &app, cx).await,
-                now: see(&now, &app, cx).await,
+                before: see(&before, &app, Side::Old, &source, cx).await,
+                now: see(&now, &app, Side::New, &source, cx).await,
             };
-            let answer = if problems.is_empty() {
-                PageAnswer::Open(seen)
-            } else {
-                PageAnswer::NotDone(problems, seen)
-            };
+            let answer = answer(seen);
             let _ = pages.update(cx, |pages, cx| pages.tell(id, &answer, cx));
         })
         .detach();
+    }
+
+    /// The user has the question now.
+    fn refuse_for_agent(&self, id: i64, cx: &mut Context<Self>) {
+        match &self.used {
+            Some(UsedPages::Open(open)) if !open.has_ended(cx) => {
+                self.see_for_agent(id, open, PageAnswer::NeedsYesToUse, cx);
+            }
+            _ => self.look_for_agent(id, cx),
+        }
     }
 
     fn open_for_agent(
@@ -292,7 +311,9 @@ impl WebPages {
             if let Some(page) = &wanted.page {
                 self.go_to_in_both(page, cx);
             }
-            self.show_as_wanted(&wanted, cx);
+            if !self.show_as_wanted(&wanted, cx) {
+                return self.refuse_for_agent(id, cx);
+            }
             return self.look_for_agent(id, cx);
         }
         self.agents.waiting_for_pages.push(id);
@@ -305,15 +326,17 @@ impl WebPages {
     /// After the pages opened, or didn't.
     pub(super) fn tell_opened(&mut self, cx: &mut Context<Self>) {
         let is_open = matches!(self.used, Some(UsedPages::Open(_)));
+        let mut may_all = true;
         if let Some(wanted) = self.agents.wanted.take_if(|_| is_open) {
             if let Some(page) = &wanted.page {
                 self.go_to_in_both(page, cx);
             }
-            self.show_as_wanted(&wanted, cx);
+            may_all = self.show_as_wanted(&wanted, cx);
         }
         let needs_yes = matches!(self.shown, Shown::Question(_));
         for id in std::mem::take(&mut self.agents.waiting_for_pages) {
             match &self.used {
+                Some(_) if !may_all => self.refuse_for_agent(id, cx),
                 Some(_) => self.look_for_agent(id, cx),
                 None if needs_yes => self.tell(id, &PageAnswer::NeedsYes, cx),
                 None => self.tell(id, &PageAnswer::Stopped, cx),
@@ -329,7 +352,8 @@ impl WebPages {
         }
     }
 
-    fn show_as_wanted(&mut self, wanted: &WantedPages, cx: &mut Context<Self>) {
+    /// False when the user has to say yes to a part of it first.
+    fn show_as_wanted(&mut self, wanted: &WantedPages, cx: &mut Context<Self>) -> bool {
         if let Some(width) = wanted.width {
             let known = &self.programs.read(cx).settings.web.live_widths;
             let known = known.iter().find(|known| known.width == width).cloned();
@@ -349,24 +373,41 @@ impl WebPages {
             };
             self.show_only(only, cx);
         }
+        // What the user clicks would count in a deployed version then, without them knowing.
+        let wants_same = wanted.does_same == Some(true);
+        if wants_same && !self.may_agent_use(&[Side::Old, Side::New], cx) {
+            cx.notify();
+            return false;
+        }
         if let (Some(does_same), Some(UsedPages::Open(open))) = (wanted.does_same, &mut self.used) {
             open.does_same = does_same;
             open.share_mouse(cx);
         }
         cx.notify();
+        true
     }
 
-    fn act_for_agent(&self, id: i64, versions: Versions, action: Action, cx: &mut Context<Self>) {
+    fn act_for_agent(
+        &mut self,
+        id: i64,
+        versions: Versions,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted: &[Side] = match versions {
+            Versions::Both => &[Side::Old, Side::New],
+            Versions::Before => &[Side::Old],
+            Versions::Now => &[Side::New],
+        };
+        // Nothing is done in the other version either, so they stay the same.
+        if !action.only_looks() && !self.may_agent_use(wanted, cx) {
+            return self.refuse_for_agent(id, cx);
+        }
         let open = match &self.used {
             Some(UsedPages::Open(open)) if !open.has_ended(cx) => open,
             _ => return self.look_for_agent(id, cx),
         };
-        let is_wanted = |side| match versions {
-            Versions::Both => true,
-            Versions::Before => side == Side::Old,
-            Versions::Now => side == Side::New,
-        };
-        let pages = open.all().filter(|(side, _)| is_wanted(*side));
+        let pages = open.all().filter(|(side, _)| wanted.contains(side));
         // Both start before the first one is ready.
         let doing: Vec<_> = pages
             .map(|(side, page)| (side, page.read(cx).act(action.clone())))
@@ -377,7 +418,16 @@ impl WebPages {
                 problems.extend(doing.await.err().map(|reason| (side, reason)));
             }
             let _ = pages.update(cx, |pages, cx| match &pages.used {
-                Some(UsedPages::Open(open)) => pages.see_for_agent(id, open, problems, cx),
+                Some(UsedPages::Open(open)) => {
+                    let answer = move |seen| {
+                        if problems.is_empty() {
+                            PageAnswer::Open(seen)
+                        } else {
+                            PageAnswer::NotDone(problems, seen)
+                        }
+                    };
+                    pages.see_for_agent(id, open, answer, cx);
+                }
                 // The user closed them in the meantime.
                 _ => pages.look_for_agent(id, cx),
             });

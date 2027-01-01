@@ -42,6 +42,13 @@ pub enum Action {
     Reload,
 }
 
+impl Action {
+    /// Whether it leaves the app as it is. Loading a page again can send a form for the second time.
+    pub fn only_looks(&self) -> bool {
+        matches!(self, Self::Hover { .. } | Self::Scroll(_) | Self::Back)
+    }
+}
+
 /// What `page.js` found for the text of an agent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

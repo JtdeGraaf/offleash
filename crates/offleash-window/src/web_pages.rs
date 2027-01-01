@@ -2,6 +2,7 @@
 
 mod app_list;
 mod asked_app;
+mod deployed;
 mod live_page;
 mod pictures;
 mod using;
@@ -18,7 +19,7 @@ use gpui_kit::{
 use offleash_core::changes::Changes;
 use offleash_core::comments::PagePlace;
 use offleash_core::look::Source;
-use offleash_core::running::progress::Working;
+use offleash_core::running::progress::{Sides, Working};
 use offleash_core::settings::{SettingsFile, WebApp};
 use offleash_core::web_apps::{
     OtherBrowser, UsedBy, WebApps, find_web_apps, first_to_look_at, repository_of,
@@ -59,6 +60,8 @@ pub struct WebPages {
     apps: Option<Vec<WebApp>>,
     /// The one to look at. Null when there is none.
     app: Option<WebApp>,
+    /// Where the user wants to see the exact version, instead of the one that is deployed.
+    runs_code: Sides<bool>,
     /// What changed in the review.
     paths: Vec<String>,
     /// To set up the app, or to change that.
@@ -126,6 +129,7 @@ impl WebPages {
             programs,
             apps: None,
             app: None,
+            runs_code: Sides::default(),
             paths: paths_of(changes),
             setting_up: None,
             left_setup: None,
