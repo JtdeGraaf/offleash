@@ -22,9 +22,9 @@ use crate::review::{Opened, Review, ShownPlace};
 
 /// Of the longest name that is shown whole.
 const PICKER_WIDTH_REMS: f32 = 20.;
-/// Of a letter on average, and of the arrow beside the name.
+/// Of a letter on average, and of the arrow beside the name with room for a short name of wide letters, such as main.
 const LETTER_REMS: f32 = 0.5;
-const ARROW_REMS: f32 = 2.;
+const ARROW_REMS: f32 = 2.75;
 const LIST_WIDTH_REMS: f32 = 26.;
 
 type BranchList = SearchableVec<SelectGroup<BranchName>>;
