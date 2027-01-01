@@ -427,6 +427,10 @@ GitHub tests and packs the program for Windows and Linux. Only when that worked,
 it and makes the release. When it fails earlier, nothing has changed and you can start it again. When only the last job
 fails, the version is already on `main`: choose **Re-run failed jobs**, not a new release.
 
+The release notes come from the files in `changelog/unreleased`, which each pull request adds to. To see what the next release
+will say, run `bash scripts/release-notes.sh unreleased`. You can change those files until you start the release. It moves
+them to a folder with its version. The note of a pull request that is merged during a release waits for the next one.
+
 Don't change the version, push a tag or make a release by hand. Releases are immutable: one made on the website gets no
 downloads, and its version number can't be used again, even after you delete it.
 

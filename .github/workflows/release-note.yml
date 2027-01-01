@@ -1,0 +1,36 @@
+name: Release note
+
+# A new feature or a fix tells users what they notice, in a file in changelog/unreleased.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  release-note:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Show the notes of the next release
+        shell: bash
+        run: bash scripts/release-notes.sh unreleased | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check that this pull request has one
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          TEXT: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ ! "$TITLE" =~ ^(feat|fix)[:\(] ]]; then exit 0; fi
+          if grep -qE '^No release note: *[^[:space:]]' <<< "$TEXT"; then exit 0; fi
+          changed=$(git diff --name-only --diff-filter=AM "$BASE_SHA...$HEAD_SHA" -- changelog/unreleased \
+            ':(exclude)changelog/unreleased/README.md')
+          if [ "$changed" != "" ]; then exit 0; fi
+          echo "::error title=Release note::Add a file to changelog/unreleased, as its README.md says, or write 'No release note: <reason>' in the text of this pull request."
+          exit 1
