@@ -15,6 +15,7 @@ use offleash_core::discussions::Discussions;
 use offleash_core::notes::{NewNote, NotePlace, NoteStore, Proposal, WrittenPattern};
 use offleash_core::open_tabs::{OpenTabs, SavedTab, SavedTabs};
 use offleash_core::page_requests::{Answer, PageRequest, PageRequests};
+use offleash_core::pull_requests::PullRequestMarks;
 use offleash_core::sessions::{LinkedSession, SessionStatus, Sessions};
 use offleash_core::settings::SettingsFile;
 use offleash_core::window::{WindowRequest, WindowRequests, claim_window};
@@ -50,6 +51,55 @@ fn an_ai_tool_reads_and_resolves_comments() {
     let answered = store.read(&key).unwrap().remove(0);
     assert_eq!(answered.answer.as_deref(), Some("Put it back"));
     assert!(answered.needs_user);
+}
+
+#[test]
+fn an_ai_tool_says_which_pull_requests_are_ready() {
+    let data = TempDir::new().unwrap();
+    let mut tool = AiTool::start(data.path());
+    let mark = |link: &str, is_ready: bool, reason: &str| {
+        let commit = "ABCDEF1";
+        json!({ "link": link, "commit": commit, "is_ready": is_ready, "reason": reason })
+    };
+
+    let nothing = tool.call("list_pull_requests", &json!({}));
+    assert!(nothing.starts_with("No open pull requests."), "{nothing}");
+    // One mistake saves nothing.
+    let marks = [
+        mark("https://a/1", true, "Fine"),
+        mark("https://a/2", false, " "),
+    ];
+    assert_eq!(
+        tool.call("mark_pull_requests", &json!({ "marks": marks })),
+        "give a reason, so the user knows why https://a/2 is not ready"
+    );
+    let read = || {
+        let marks = PullRequestMarks::open(data.path()).unwrap();
+        let marks = marks.read().unwrap().into_iter();
+        let marks = marks.map(|(link, mark)| (link, mark.is_ready, mark.reason, mark.head_commit));
+        let mut marks: Vec<_> = marks.collect();
+        marks.sort();
+        marks
+    };
+    assert_eq!(read(), []);
+
+    let marks = [
+        mark("https://a/1", true, "Both\nreviews are in"),
+        mark("https://a/2", false, "The build fails"),
+    ];
+    assert_eq!(
+        tool.call("mark_pull_requests", &json!({ "marks": marks })),
+        "The user sees it in Offleash. Ready: 1. Not yet: 1."
+    );
+    let saved = |link: &str, is_ready: bool, reason: &str| {
+        let commit = "abcdef1".to_owned();
+        (link.to_owned(), is_ready, reason.to_owned(), commit)
+    };
+    let expected = [
+        saved("https://a/1", true, "Both reviews are in"),
+        saved("https://a/2", false, "The build fails"),
+    ];
+    assert_eq!(read(), expected);
 }
 
 #[test]

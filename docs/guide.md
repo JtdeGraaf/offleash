@@ -277,6 +277,7 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `resolve_comment` | Answers a comment |
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
+| `list_pull_requests`, `mark_pull_requests` | Lists your open pull requests, and says which are ready for you |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
 | `propose_pattern` | Proposes what to look for, for a note you wrote without a pattern |
 | `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
@@ -343,6 +344,14 @@ Do you have a server of your own? Say in `settings.json` which host it is:
 
 The start page of the review shows the description, failed checks and approvals. It also says when there are newer commits or
 comments. "Get them" brings the code up to date.
+
+Do you have your own rules for when a pull request is ready for you? Give them to your agent, such as:
+
+> Check my pull requests in Offleash. One is ready for me when the build is green, someone else approved it and its ticket is
+> "In review". Mark the others as not ready, and say why.
+
+The ready ones then come first, with the reason below them. The number at the top counts only those. A mark no longer counts
+when there are newer commits. Ask your agent again, or let it look every so often. Nothing changes on the pull request itself.
 
 You can also give your agent the link of a pull request. It then sets it up for you, also on another host.
 

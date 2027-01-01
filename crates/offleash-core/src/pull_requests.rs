@@ -7,6 +7,7 @@
 mod asking;
 mod bitbucket;
 mod github;
+mod marks;
 mod moment;
 mod opened;
 mod place;
@@ -24,6 +25,7 @@ use crate::comments::Side;
 use crate::discussions::Message;
 use crate::settings::Settings;
 
+pub use crate::pull_requests::marks::{Mark, MarkProblem, Marks, PullRequestMarks, check_mark};
 pub use crate::pull_requests::opened::OpenedPullRequests;
 use crate::pull_requests::place::{Place, Remote, read_remotes};
 pub use crate::pull_requests::reading::{Code, ReadingError, ReviewedPullRequest, read_reviewed};

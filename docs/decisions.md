@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-31 · The user's agent says which pull requests are ready
+
+Offleash has no rules for when a pull request is ready to review. The user gives them to their agent, which reads the list
+through MCP and marks each one as ready or not, with a reason. A mark belongs to a commit, so it stops counting when there
+are newer ones. It only changes the order in Offleash, and nothing on the pull request.
+**Why:** everyone has other rules, often with a ticket system in them. Settings for that would never be enough, and an agent
+can look anywhere.
+
 ## 2026-12-31 · Offleash lists pull requests, and gets their code after a click
 
 The inbox lists the open pull requests of its repositories, and a review shows the description and what others said. Offleash

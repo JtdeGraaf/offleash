@@ -2,6 +2,7 @@
 
 mod notes;
 mod pages;
+mod pull_requests;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -582,7 +583,7 @@ impl OffleashTools {
     }
 }
 
-#[tool_handler(router = (Self::tool_router() + Self::notes_router() + Self::pages_router()))]
+#[tool_handler(router = (Self::tool_router() + Self::notes_router() + Self::pages_router() + Self::pull_requests_router()))]
 impl ServerHandler for OffleashTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
