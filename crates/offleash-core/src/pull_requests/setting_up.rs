@@ -149,6 +149,18 @@ pub(super) fn is_made_for(code: &Code, number: u64) -> bool {
     code.branch.is_none() && folder_for(&code.folder, number).is_ok_and(is_there)
 }
 
+/// Whether the code of its last commit is here already, so there is nothing new to look at.
+pub fn has_newest_code(repository: &Path, pull_request: &PullRequest) -> bool {
+    let Ok(folder) = folder_for(repository, pull_request.number) else {
+        return false;
+    };
+    let is_there = folder.join(".git").exists();
+    let shown = is_there
+        .then(|| find_commit(&folder, "HEAD").ok())
+        .flatten();
+    shown.is_some_and(|shown| shown.starts_with(&pull_request.head_commit))
+}
+
 /// Next to the main folder. The skill for agents uses the same name.
 fn folder_for(repository: &Path, number: u64) -> Result<PathBuf, GitError> {
     let main = find_main_folder(repository)?;

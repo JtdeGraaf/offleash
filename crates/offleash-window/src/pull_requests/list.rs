@@ -1,6 +1,7 @@
 //! The open pull requests of all repositories in the inbox. A click opens one for review.
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -35,6 +36,8 @@ pub struct PullRequestList {
     shows_others: bool,
     /// The one whose code is on its way.
     opening: Option<(SharedString, Task<()>)>,
+    /// The links of those that could not be opened, so the next one is another.
+    not_opened: HashSet<String>,
     /// Why the last one could not be opened.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
@@ -120,6 +123,7 @@ impl PullRequestList {
             repositories: Vec::new(),
             shows_others: false,
             opening: None,
+            not_opened: HashSet::new(),
             notice: None,
             reading: None,
             asked_at: None,
@@ -212,6 +216,10 @@ impl PullRequestList {
 
     /// With an agent that marks them, only what it calls ready.
     pub fn count_to_review(&self) -> usize {
+        self.to_review().count()
+    }
+
+    fn to_review(&self) -> impl Iterator<Item = (&Path, &PullRequest)> {
         let open = || self.repositories.iter().flat_map(ReadRepository::open);
         let has_marks = open().any(|one| self.mark_of(&one.pull_request).is_some());
         let counted = if has_marks {
@@ -219,7 +227,24 @@ impl PullRequestList {
         } else {
             Part::Of(Group::NeedsMyReview)
         };
-        open().filter(|one| self.part_of(one) == counted).count()
+        let repositories = self.repositories.iter();
+        repositories.flat_map(move |repository| {
+            let open = repository.open().iter();
+            let open = open.filter(move |one| self.part_of(one) == counted);
+            open.map(|one| (repository.folder.as_path(), &one.pull_request))
+        })
+    }
+
+    /// For the user, as they are on screen, with the repository each one is in. Those that could not be opened are last.
+    pub fn list_to_review(&self) -> Vec<(PathBuf, PullRequest)> {
+        let to_review = self.to_review();
+        let to_review = to_review.map(|(folder, one)| (folder.to_owned(), one.clone()));
+        let mut to_review: Vec<_> = to_review.collect();
+        to_review.sort_by_key(|(_, one)| {
+            let could_open = !self.not_opened.contains(&one.link);
+            Reverse((could_open, one.updated_at))
+        });
+        to_review
     }
 
     /// Null without one, and when it is about an older commit.
@@ -281,13 +306,14 @@ impl PullRequestList {
         problems.collect()
     }
 
-    fn open(&mut self, repository: PathBuf, pull_request: PullRequest, cx: &mut Context<Self>) {
+    pub fn open(&mut self, repository: PathBuf, pull_request: PullRequest, cx: &mut Context<Self>) {
         if self.opening.is_some() {
             return;
         }
         self.notice = None;
         cx.notify();
         let link = pull_request.link.clone();
+        let shown_link = SharedString::from(link.clone());
         let name = format!("#{} {}", pull_request.number, pull_request.title);
         let data_folder = self.data_folder.clone();
         let setting_up = run_in_background(cx, move || {
@@ -304,16 +330,18 @@ impl PullRequestList {
                 cx.notify();
                 match ready {
                     Ok(ReadyToReview { worktree, base }) => {
+                        list.not_opened.remove(&link);
                         cx.emit(PullRequestReady { worktree, base });
                     }
                     Err(reason) => {
                         let text = t!("pull_requests.not_opened", name = name, reason = reason);
                         list.notice = Some(text.to_string().into());
+                        list.not_opened.insert(link);
                     }
                 }
             });
         });
-        self.opening = Some((link.into(), opening));
+        self.opening = Some((shown_link, opening));
     }
 
     /// `search` is in small letters. Every word has to be in it.
@@ -326,7 +354,7 @@ impl PullRequestList {
                 let listed = listed.map(|one| (repository, &one.pull_request));
                 found.extend(listed.filter(|(repository, one)| has_words(repository, one, search)));
             }
-            found.sort_by_key(|(_, one)| std::cmp::Reverse(one.updated_at));
+            found.sort_by_key(|(_, one)| Reverse(one.updated_at));
             found
         };
         let show_part = |title: String, part: Part| {

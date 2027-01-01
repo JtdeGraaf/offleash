@@ -551,7 +551,6 @@ impl Render for Inbox {
     }
 }
 
-#[cfg(test)]
 impl Inbox {
     pub fn pull_requests(&self) -> &Entity<PullRequestList> {
         &self.pull_requests

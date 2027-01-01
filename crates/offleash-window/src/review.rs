@@ -393,7 +393,6 @@ impl Review {
         files.map(|file| file.path().to_string()).collect()
     }
 
-    #[cfg(test)]
     pub fn pull_request(&self) -> &Entity<PullRequestInReview> {
         &self.pull_request
     }

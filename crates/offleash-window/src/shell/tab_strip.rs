@@ -108,8 +108,9 @@ impl Shell {
 }
 
 impl Shell {
-    /// What the reviews in a tab are together, or what its session calls itself, or else the branch.
-    fn tab_titles(&self, cx: &App) -> Vec<SharedString> {
+    /// What the reviews in a tab are together, or what its session calls itself, or the title of someone else's pull
+    /// request, or else the branch.
+    pub(super) fn tab_titles(&self, cx: &App) -> Vec<SharedString> {
         let tabs = self.tabs.in_strip().into_iter();
         tell_apart(tabs.map(|tab| {
             let reviews = &self.tabs.reviews()[tab];
@@ -123,7 +124,12 @@ impl Shell {
             let session = review.session().and_then(|session| session.name.as_ref());
             match session {
                 Some(name) => (name.into(), review.name().clone()),
-                None => (review.name().clone(), review.repository().clone()),
+                None => {
+                    let title = review.pull_request().read(cx).title();
+                    let title = title.filter(|_| review.is_someone_elses(cx));
+                    let title = title.unwrap_or_else(|| review.name().clone());
+                    (title, review.repository().clone())
+                }
             }
         }))
     }
