@@ -286,6 +286,8 @@ impl RenderingSettings {
 pub struct WebSettings {
     /// Written like the programs of a renderer. The next one is used when one doesn't answer.
     pub browsers: Vec<String>,
+    /// What people call each program.
+    pub browser_names: HashMap<String, String>,
     /// The one of `browsers` to use before the others. Empty for their own order.
     pub first_browser: String,
     /// Of a page, in pixels.
@@ -647,6 +649,28 @@ impl SettingsFile {
 
     pub fn set_ask_for_explanations(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save_in("explanations", "ask", Value::Bool(is_on))
+    }
+
+    pub fn set_fewest_files_to_explain(&self, files: u64) -> Result<(), SettingsError> {
+        self.save_in("explanations", "fewestFiles", json!(files))
+    }
+
+    pub fn set_shortest_work_to_tell(&self, seconds: u64) -> Result<(), SettingsError> {
+        self.save_in("notifications", "shortestWorkSeconds", json!(seconds))
+    }
+
+    pub fn set_active_days(&self, days: u64) -> Result<(), SettingsError> {
+        self.save("activeDays", json!(days))
+    }
+
+    pub fn set_base_branches(&self, branches: &[String]) -> Result<(), SettingsError> {
+        self.save("baseBranches", json!(branches))
+    }
+
+    pub fn set_editor(&self, editor: &EditorSettings) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in("editor", "program", json!(editor.program))?;
+        self.write_in("editor", "arguments", json!(editor.arguments))
     }
 
     /// As in `browsers`, or empty for their own order.

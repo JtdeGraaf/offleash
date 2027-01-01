@@ -15,13 +15,14 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
 };
+use offleash_core::command_line::write_command;
 use offleash_core::comments::Side;
 use offleash_core::page_requests::PageRequests;
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{RenderingSettings, Settings, SettingsError, SettingsFile, WebApp};
 use offleash_core::trust::Trust;
-use offleash_core::web_apps::setup::{Mistake, WrittenApp, write_command};
+use offleash_core::web_apps::setup::{Mistake, WrittenApp};
 use offleash_core::web_apps::{
     FoundBrowser, PageProblem, TestAnswer, WebApps, find_browsers, find_same_app,
     only_of_repository,
@@ -734,20 +735,21 @@ impl Render for WebAppList {
             self.open_form(None, window, cx);
         }
         // Without an app there are no pages to go back to.
-        let back = (has_apps || !is_of_review).then(|| {
-            let text = if is_of_review {
-                t!("pages.title")
-            } else {
-                t!("web_apps.back")
-            };
-            let back = show_way_back("leave web apps", text.to_string(), cx).ghost();
+        let back = has_apps.then(|| {
+            let back = show_way_back("leave web apps", t!("pages.title").to_string(), cx).ghost();
             back.icon(IconName::ChevronLeft)
         });
-        let title = if is_of_review && !has_apps {
-            t!("web_apps.set_up")
-        } else {
+        let title = if has_apps {
             t!("web_apps.title")
+        } else {
+            t!("web_apps.set_up")
         };
+        // The settings page has its own title.
+        let heading = is_of_review.then(|| {
+            let title = div().text_base().child(title.to_string());
+            let heading = div().flex().items_center().gap_2();
+            heading.children(back).child(title)
+        });
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
         let nothing = (self.read.is_some() && !has_apps && self.form.is_none()).then(|| {
@@ -786,14 +788,7 @@ impl Render for WebAppList {
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(back)
-                            .child(div().text_base().child(title.to_string())),
-                    )
+                    .children(heading)
                     .children(problem)
                     .children(proposals)
                     .children(nothing)

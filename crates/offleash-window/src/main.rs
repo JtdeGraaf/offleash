@@ -24,6 +24,7 @@ mod review;
 mod reviewed_mark;
 mod sections;
 mod session;
+mod settings_page;
 mod setup;
 mod shell;
 mod side_by_side;

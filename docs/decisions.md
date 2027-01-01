@@ -3,6 +3,14 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2027-01-01 · Settings are a page in a tab, as in an editor
+
+Parts on the left with a search above them, and one row for each setting: its name, one line about it, and the control on the
+right. Notes, web apps, trusted repositories, the keys and the version are parts of it too, so the tab bar and the inbox have less
+on them. What people change most is there; the rest stays in `settings.json`.
+**Why:** the menu behind the gear had switches, a browser choice and three buttons to other pages in one small box. Developers know
+settings as a page from VS Code and IntelliJ.
+
 ## 2027-01-01 · What is rarely needed is in a menu, always in the same place
 
 "View" above the review has how to look at the code and where to go in it, with the keys. A file, a comment, a note and a web app

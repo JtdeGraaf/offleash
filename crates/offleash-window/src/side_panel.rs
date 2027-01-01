@@ -32,9 +32,9 @@ use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::side_panel::changed_files::{ChangeList, ShownChange};
 use crate::side_panel::comments::show_comment;
 use crate::side_panel::row_look::{
-    show_arrow, show_column, show_depth, show_heading, show_name_on_color, show_row,
-    show_row_button,
+    show_arrow, show_column, show_depth, show_heading, show_name_on_color,
 };
+pub use crate::side_panel::row_look::{show_row, show_row_button};
 use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};
 
 pub use crate::side_panel::listed::{

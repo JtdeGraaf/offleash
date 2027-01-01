@@ -190,6 +190,14 @@
         "${ProgramFiles}/Google/Chrome/Application/chrome.exe",
         "google-chrome", "chromium", "chromium-browser", "microsoft-edge"
       ],
+      "browserNames": {
+        "msedge": "Edge",
+        "microsoft-edge": "Edge",
+        "chrome": "Chrome",
+        "google-chrome": "Chrome",
+        "chromium": "Chromium",
+        "chromium-browser": "Chromium"
+      },
       "firstBrowser": "",
       "width": 1280,
       "height": 800,

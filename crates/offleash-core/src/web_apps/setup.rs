@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::command_line::{read_command, write_command};
 use crate::running::copies::find_inside;
 use crate::settings::{DeployedApp, WebApp, make_file_patterns};
 use crate::web_apps::repository_of;
@@ -129,16 +130,12 @@ impl WrittenApp {
         let app = WebApp {
             repository: value_or_mistake(repository, SetupField::Repository, &mut mistakes),
             folder: folder.trim_matches('/').to_owned(),
-            install: value_or_mistake(
-                read_command(&self.install),
-                SetupField::Install,
-                &mut mistakes,
-            ),
+            install: value_or_mistake(read_line(&self.install), SetupField::Install, &mut mistakes),
             install_when_changed: read_list(&self.install_when_changed),
-            build: value_or_mistake(read_command(&self.build), SetupField::Build, &mut mistakes),
+            build: value_or_mistake(read_line(&self.build), SetupField::Build, &mut mistakes),
             build_when_changed: read_list(&self.build_when_changed),
             built_folders: read_list(&self.built_folders),
-            start: value_or_mistake(read_command(&self.start), SetupField::Start, &mut mistakes),
+            start: value_or_mistake(read_line(&self.start), SetupField::Start, &mut mistakes),
             environment: value_or_mistake(
                 read_environment(&self.environment),
                 SetupField::Environment,
@@ -422,41 +419,8 @@ fn read_pages(text: &str) -> Vec<String> {
     pages.map(ToOwned::to_owned).collect()
 }
 
-/// Words with a space in them have quotes around them. A backslash is only a part of a path.
-fn read_command(text: &str) -> Result<Vec<String>, SetupProblem> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote = None;
-    for letter in text.chars() {
-        match (letter, quote) {
-            (_, Some(open)) if letter == open => quote = None,
-            ('"' | '\'', None) => {
-                quote = Some(letter);
-                word.get_or_insert_default();
-            }
-            (_, None) if letter.is_whitespace() => words.extend(word.take()),
-            _ => word.get_or_insert_default().push(letter),
-        }
-    }
-    if quote.is_some() {
-        return Err(SetupProblem::OpenQuote(text.to_owned()));
-    }
-    words.extend(word);
-    Ok(words)
-}
-
-pub fn write_command(words: &[String]) -> String {
-    let write = |word: &String| {
-        let is_special = |letter: char| letter.is_whitespace() || matches!(letter, '\'' | '"');
-        let needs_quotes = word.is_empty() || word.contains(is_special);
-        match (needs_quotes, word.contains('"')) {
-            (false, _) => word.clone(),
-            // A single quote can't be between single quotes, so it gets double ones.
-            (true, true) => format!("'{}'", word.replace('\'', r#"'"'"'"#)),
-            (true, false) => format!("\"{word}\""),
-        }
-    };
-    words.iter().map(write).collect::<Vec<_>>().join(" ")
+fn read_line(text: &str) -> Result<Vec<String>, SetupProblem> {
+    read_command(text).ok_or_else(|| SetupProblem::OpenQuote(text.to_owned()))
 }
 
 #[cfg(test)]

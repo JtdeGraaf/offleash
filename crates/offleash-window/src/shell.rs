@@ -29,33 +29,42 @@ use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::inbox::{Inbox, PullRequestOpened, TicketOpened, WorktreeOpened};
 use crate::jump::Step;
-use crate::notes::{ListLeft, NoteList};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
 use crate::pull_requests::PullRequestReady;
 use crate::review::{
     ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, ScreenWanted, WorktreeMoved,
 };
-use crate::setup::{NotesAsked, RestartAsked, Setup, WebAppsAsked};
+use crate::settings_page::{self, SettingsLeft, SettingsPage, UpdatesChosen};
+use crate::setup::{RestartAsked, Setup};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
 use crate::side_panel::SidePanel;
-use crate::web_pages::{AgentShows, Left, ListedApps, WebAppList};
+use crate::web_pages::AgentShows;
 
 actions!(
     shell,
-    [NextTab, PreviousTab, CloseTab, ReopenTab, NextForUser]
+    [
+        NextTab,
+        PreviousTab,
+        CloseTab,
+        ReopenTab,
+        NextForUser,
+        ShowSettings
+    ]
 );
 
 const KEY_CONTEXT: &str = "Shell";
 
 pub fn bind_keys(cx: &mut App) {
+    settings_page::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-tab", NextTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-t", ReopenTab, Some(KEY_CONTEXT)),
         KeyBinding::new("f8", NextForUser, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-,", ShowSettings, Some(KEY_CONTEXT)),
     ]);
 }
 
@@ -76,17 +85,23 @@ pub struct Shell {
     remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
     focus: FocusHandle,
-    /// Takes the place of what is on screen until another tab is chosen.
-    web_apps: Option<Entity<WebAppList>>,
-    /// One that the user left with something in it that isn't saved. It comes back like that.
-    left_web_apps: Option<Entity<WebAppList>>,
-    /// Takes the place of what is on screen too.
-    notes: Option<Entity<NoteList>>,
+    /// Null until the user opens them. What they typed there comes back with them.
+    settings: Option<Entity<SettingsPage>>,
+    settings_tab: SettingsTab,
     notice: Option<SharedString>,
     _listening: Task<()>,
     _notifying: Task<()>,
     /// Null while a new version takes over.
     lock: Option<WindowLock>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Closed,
+    /// Another tab is on screen.
+    Behind,
+    /// In the place of the review or the inbox.
+    Shown,
 }
 
 /// What the user closed at once.
@@ -131,8 +146,7 @@ impl Shell {
             };
             let opened = Opened::asked(worktree, request);
             // Getting the code can take a while. Whoever went on with something else stays there.
-            let is_elsewhere =
-                shell.tabs.shown().is_some() || shell.web_apps.is_some() || shell.notes.is_some();
+            let is_elsewhere = shell.tabs.shown().is_some() || shell.shows_settings();
             shell.open_asked(worktree, opened, base.is_some(), is_elsewhere, cx);
         })
         .detach();
@@ -152,9 +166,8 @@ impl Shell {
             remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
-            web_apps: None,
-            left_web_apps: None,
-            notes: None,
+            settings: None,
+            settings_tab: SettingsTab::Closed,
             notice: None,
             lock: Some(lock),
         };
@@ -182,12 +195,6 @@ impl Shell {
             shell.restart(asked.0.clone(), cx);
         })
         .detach();
-        cx.subscribe(&setup, |shell, _, _: &WebAppsAsked, cx| {
-            shell.show_web_apps(cx)
-        })
-        .detach();
-        cx.subscribe(&setup, |shell, _, _: &NotesAsked, cx| shell.show_notes(cx))
-            .detach();
         setup
     }
 
@@ -491,49 +498,53 @@ impl Shell {
         self.show(None, cx);
     }
 
-    fn show_web_apps(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        self.notes = None;
-        if self.web_apps.is_some() {
-            return;
-        }
-        if let Some(list) = self.left_web_apps.take() {
-            list.update(cx, |list, cx| list.read_again(cx));
-            self.web_apps = Some(list);
-            return;
-        }
-        let data_folder = self.data_folder.clone();
-        let list = cx.new(|cx| WebAppList::new(&data_folder, ListedApps::All, cx));
-        cx.subscribe(&list, |shell, _, _: &Left, cx| {
-            shell.show(shell.tabs.shown(), cx);
-        })
-        .detach();
-        self.web_apps = Some(list);
-    }
-
-    fn show_notes(&mut self, cx: &mut Context<Self>) {
-        self.leave_web_apps(cx);
-        let data_folder = self.data_folder.clone();
-        let list = cx.new(|cx| NoteList::new(&data_folder, cx));
-        cx.subscribe(&list, |shell, _, _: &ListLeft, cx| {
-            shell.show(shell.tabs.shown(), cx);
-        })
-        .detach();
-        self.notes = Some(list);
+    fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.settings.get_or_insert_with(|| {
+            let page = cx.new(|cx| SettingsPage::new(&self.data_folder, window, cx));
+            cx.subscribe(&page, |shell, _, _: &SettingsLeft, cx| {
+                shell.close_settings(cx);
+            })
+            .detach();
+            cx.subscribe(&page, |shell, _, chosen: &UpdatesChosen, cx| {
+                if let Some(setup) = &shell.setup {
+                    setup.update(cx, |setup, cx| setup.look_for_updates_again(chosen.0, cx));
+                }
+            })
+            .detach();
+            page
+        });
+        page.update(cx, |page, cx| page.enter(cx));
+        self.settings_tab = SettingsTab::Shown;
         cx.notify();
     }
 
-    fn leave_web_apps(&mut self, cx: &mut Context<Self>) {
-        if let Some(list) = self.web_apps.take() {
-            list.update(cx, |list, cx| list.leave(cx));
-            self.left_web_apps = Some(list);
+    fn shows_settings(&self) -> bool {
+        self.settings_tab == SettingsTab::Shown
+    }
+
+    /// Their tab stays.
+    fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_settings() {
+            return;
         }
+        self.settings_tab = SettingsTab::Behind;
+        if let Some(page) = &self.settings {
+            page.update(cx, |page, cx| page.leave(cx));
+        }
+    }
+
+    /// Back to what was on screen before them.
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.shows_settings() {
+            self.show(self.tabs.shown(), cx);
+        }
+        self.settings_tab = SettingsTab::Closed;
+        cx.notify();
     }
 
     /// Null for the inbox.
     fn show(&mut self, shown: Option<usize>, cx: &mut Context<Self>) {
-        self.leave_web_apps(cx);
-        self.notes = None;
+        self.leave_settings(cx);
         self.tabs.show(shown);
         self.inbox.update(cx, |inbox, cx| match shown {
             Some(_) => inbox.pause(cx),
@@ -634,7 +645,8 @@ fn open_requests(data_folder: &Path) -> Result<(Settings, WindowRequests), Strin
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Without focus somewhere, the keys would do nothing. A review takes it by itself.
-        if self.tabs.shown().is_none() && !self.focus.contains_focused(window, cx) {
+        let has_review = self.tabs.shown().is_some() && !self.shows_settings();
+        if !has_review && !self.focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
         }
         let close = cx.listener(|shell, _, _, cx| {
@@ -646,7 +658,8 @@ impl Render for Shell {
             notice.map(|text| show_closable_notice("close-window-notice", text, cx, close));
         let shown = self.tabs.shown().map(|shown| &self.tabs.reviews()[shown]);
         let shown = shown.map(|open| open.review.clone());
-        let shown = shown.filter(|_| self.web_apps.is_none() && self.notes.is_none());
+        let settings = self.settings.as_ref().filter(|_| self.shows_settings());
+        let shown = shown.filter(|_| settings.is_none());
         // Some Linux desktops, such as GNOME, leave the title bar to the program.
         let has_no_title_bar = matches!(window.window_decorations(), Decorations::Client { .. });
         let title_bar = has_no_title_bar.then(|| {
@@ -670,10 +683,9 @@ impl Render for Shell {
             Some(review) => div().flex_1().min_h_0().child(review.clone()),
             None => {
                 let page = div().flex_1().min_h_0();
-                match (&self.web_apps, &self.notes) {
-                    (Some(list), _) => page.child(list.clone()),
-                    (None, Some(list)) => page.child(list.clone()),
-                    (None, None) => page.child(self.inbox.clone()),
+                match settings {
+                    Some(settings) => page.child(settings.clone()),
+                    None => page.child(self.inbox.clone()),
                 }
             }
         });
@@ -693,8 +705,13 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &NextForUser, _, cx| shell.show_next_for_user(cx)))
             .on_action(cx.listener(|shell, _: &ReopenTab, _, cx| shell.reopen_review(cx)))
+            .on_action(cx.listener(|shell, _: &ShowSettings, window, cx| {
+                shell.show_settings(window, cx);
+            }))
             .on_action(cx.listener(|shell, _: &CloseTab, _, cx| {
-                if let Some(shown) = shell.tabs.shown() {
+                if shell.shows_settings() {
+                    shell.close_settings(cx);
+                } else if let Some(shown) = shell.tabs.shown() {
                     shell.close_review(shown, cx);
                 }
             }))

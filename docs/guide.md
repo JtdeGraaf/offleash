@@ -256,15 +256,19 @@ When an agent stopped before it saw your comments, the inbox says so. Tell the a
 
 ## Settings
 
-Click the gear at the top right to turn these on or off:
+Click the gear at the top right, or press Ctrl+Comma. The settings open in a tab of their own, with the parts on the left and a
+search above them. What you change counts at once, without saving.
 
-- **Let agents explain their changes.** An agent that opens a review with five files or more groups them, gives the groups
+- **Editor:** the command that F4 starts, such as `rider --line {line} {path}`.
+- **Main branches** and **Days in the inbox.**
+- **Explain changes.** An agent that opens a review with five files or more groups them, gives the groups
   names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
 - **Look for new versions.** Off means Offleash never asks for one.
 - **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
   agent stopped is only told after a minute of work or more.
 
-"All settings" opens `settings.json`, for everything else.
+Your notes, web apps and trusted repositories are there too, and so are all keys.
+"Open settings.json" is for everything else.
 
 ## MCP and hooks
 

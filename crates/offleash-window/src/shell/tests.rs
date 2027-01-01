@@ -135,6 +135,7 @@ fn offleash_puts_itself_in_the_start_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_problem_goes_to_a_form_with_the_version_in_it(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
+    program.open_settings("settings about");
     program.wait_for("the link", |window, _| {
         window.try_find("tell-about-problem").is_some()
     });
@@ -245,7 +246,7 @@ fn a_newer_version_is_offered_and_can_wait(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn looking_for_updates_can_be_turned_off_in_the_menu(cx: &mut TestAppContext) {
+fn looking_for_updates_can_be_turned_off_in_the_settings(cx: &mut TestAppContext) {
     let folder = TempDir::new().unwrap();
     let mut program = Program::start_installed_with(folder.path(), &serve_newer_version(), cx);
     let is_told = |window: &mut Window| {
@@ -254,7 +255,7 @@ fn looking_for_updates_can_be_turned_off_in_the_menu(cx: &mut TestAppContext) {
     program.wait_for("the offer", |window, _| is_told(window));
 
     program.click("settings");
-    program.wait_for("the menu", |window, _| {
+    program.wait_for("the switch", |window, _| {
         window.try_find("check-for-updates").is_some()
     });
     program.click("check-for-updates");
@@ -2080,7 +2081,7 @@ fn a_changed_node_of_a_scene_leads_to_its_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
+fn trust_is_taken_back_in_the_settings(cx: &mut TestAppContext) {
     let home = TempDir::new().unwrap();
     let mut program = Program::start_installed(home.path(), cx);
     let settings = SettingsFile::in_folder(program.data.path());
@@ -2088,7 +2089,7 @@ fn trust_is_taken_back_in_the_settings_menu(cx: &mut TestAppContext) {
     let trusted = || run_slow_work(|| settings.read().unwrap().rendering.trusted_repositories);
     assert_eq!(trusted(), [Path::new("shop")]);
 
-    program.click("settings");
+    program.open_settings("settings trusted");
     let first = ("take-back-trust", 0_usize);
     program.wait_for("the trusted repository", |window, _| {
         window.try_find(first).is_some()
@@ -2207,19 +2208,72 @@ fn an_app_is_set_up_in_the_review_that_needs_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_list_of_all_apps_leads_back_to_the_review(cx: &mut TestAppContext) {
+fn the_settings_are_a_tab_that_leads_back_to_the_review(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.open(&worktree);
-    program
-        .shell
-        .update(program.cx, |shell, cx| shell.show_web_apps(cx));
+    program.press("ctrl-,");
+    program.click("settings web apps");
     program.wait_until("the list", |program| program.shows("add app"));
+    assert!(!program.shows("view"));
 
-    program.click("leave web apps");
+    // The tab stays when the user looks at something else.
+    program.click("inbox");
+    assert!(!program.shows("add app") && program.shows("close-settings"));
+    program.press("ctrl-,");
+    assert!(program.shows("add app"));
+    program.click("close-settings");
+    assert!(!program.shows("close-settings") && !program.shows("add app"));
+}
 
-    assert!(!program.shows("add app"));
-    assert!(!program.shows("leave web apps"));
+#[gpui_kit::test]
+fn escape_first_ends_the_search_and_then_the_settings(cx: &mut TestAppContext) {
+    let worktree = worktree_on_branch("first");
+    let mut program = Program::start(cx);
+    program.open(&worktree);
+    program.press("ctrl-,");
+    program.wait_until("the switches", |program| program.shows("check-for-updates"));
+
+    // The search has the keys already.
+    program.cx.update(|window, cx| window.input("notif", cx));
+    assert!(program.shows("show-notifications") && program.shows("settings agents"));
+    assert!(!program.shows("check-for-updates") && !program.shows("settings trusted"));
+    program.press("escape");
+    assert!(program.shows("check-for-updates") && program.shows("settings trusted"));
+    program.press("escape");
+
+    assert!(!program.shows("close-settings") && program.shows("view"));
+}
+
+#[gpui_kit::test]
+fn what_the_user_types_in_the_settings_is_saved_or_told_about(cx: &mut TestAppContext) {
+    let home = TempDir::new().unwrap();
+    let mut program = Program::start_installed(home.path(), cx);
+    let settings = SettingsFile::in_folder(program.data.path());
+    let read = || run_slow_work(|| settings.read().unwrap());
+    program.click("settings");
+    program.wait_until("the settings", |program| program.shows("check-for-updates"));
+    let type_in = |program: &mut Program, field: &'static str, text: &str| {
+        program.click(field);
+        program.press("ctrl-a");
+        program.cx.update(|window, cx| window.input(text, cx));
+        program.press("enter");
+    };
+
+    type_in(&mut program, "active days", "never");
+    type_in(&mut program, "editor command", "rider --line {line} {path}");
+    program.wait_until("the editor", |_| read().editor.program == "rider");
+    assert_eq!(read().editor.arguments, ["--line", "{line}", "{path}"]);
+    assert_eq!(read().active_days, 7);
+
+    // Also without enter, when the user goes on with something else.
+    program.cx.update(|window, _| window.activate_window());
+    program.cx.run_until_parked();
+    program.click("active days");
+    program.press("ctrl-a");
+    program.cx.update(|window, cx| window.input("30", cx));
+    program.click("editor command");
+    program.wait_until("the days", |_| read().active_days == 30);
 }
 
 #[gpui_kit::test]
@@ -2431,9 +2485,7 @@ fn an_app_is_only_removed_after_a_second_click(cx: &mut TestAppContext) {
     fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
     let count = || run_slow_work(|| settings.read().unwrap().rendering.web.apps.len());
 
-    program.click("settings");
-    program.wait_until("the menu", |program| program.shows("open web apps"));
-    program.click("open web apps");
+    program.open_settings("settings web apps");
     let more = ("more for app", 0usize);
     program.wait_for("the app", move |window, _| window.try_find(more).is_some());
     program.choose(more, 2);
@@ -2575,7 +2627,7 @@ fn settings_that_change_during_a_review_count_right_away(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
+fn the_user_chooses_the_browser_in_the_settings(cx: &mut TestAppContext) {
     let home = TempDir::new().unwrap();
     let mut program = Program::start_installed(home.path(), cx);
     let settings = SettingsFile::in_folder(program.data.path());
@@ -2584,7 +2636,7 @@ fn the_user_chooses_the_browser_in_the_settings_menu(cx: &mut TestAppContext) {
     fs::write(program.data.path().join("settings.json"), own.to_string()).unwrap();
     let first = || run_slow_work(|| settings.read().unwrap().rendering.web.first_browser);
 
-    program.click("settings");
+    program.open_settings("settings web apps");
     program.wait_until("the browsers", |program| program.shows("browser cargo"));
     program.click("browser cargo");
     program.wait_until("the choice", |_| first() == "cargo");
@@ -3114,8 +3166,8 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
     assert_eq!(program.read_notes().len(), 1);
     program.click(("delete note", 1usize));
     program.wait_until("no note", |program| program.read_notes().is_empty());
-    program.click("leave notes");
-    assert!(!program.shows("leave notes"));
+    program.click("close-settings");
+    assert!(!program.shows("add note"));
 }
 
 #[gpui_kit::test]
@@ -3146,7 +3198,7 @@ fn a_note_is_added_without_a_pattern_and_gets_one_from_an_agent(cx: &mut TestApp
             .propose_pattern(2, &written("first", "*.txt"))
             .unwrap();
     });
-    program.click("leave notes");
+    program.click("close-settings");
     program.open_notes();
     program.wait_for("the pattern", |window, _| {
         window.try_find(("accept pattern", 2usize)).is_some()
@@ -3248,11 +3300,14 @@ impl<'a> Program<'a> {
         });
     }
 
+    fn open_settings(&mut self, part: &'static str) {
+        self.press("ctrl-,");
+        self.click(part);
+    }
+
     /// Until the first note is there.
     fn open_notes(&mut self) {
-        self.click("settings");
-        self.wait_until("the menu", |program| program.shows("open notes"));
-        self.click("open notes");
+        self.open_settings("settings notes");
         self.wait_for("the note", |window, _| {
             window.try_find(("more for note", 1usize)).is_some()
         });

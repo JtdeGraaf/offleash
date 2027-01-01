@@ -3,8 +3,6 @@
 mod crash;
 mod history;
 mod installing;
-pub mod keys;
-mod menu;
 mod updating;
 
 use std::path::{Path, PathBuf};
@@ -28,7 +26,6 @@ use semver::Version;
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::setup::installing::Install;
-use crate::setup::menu::Menu;
 use crate::setup::updating::Update;
 
 pub struct Setup {
@@ -41,7 +38,6 @@ pub struct Setup {
     /// What went wrong the last time.
     crash: Option<PathBuf>,
     install: Install,
-    menu: Menu,
     start_menu: StartMenu,
     update: Update,
     /// Stays after its pop-up is closed.
@@ -55,16 +51,6 @@ pub struct Setup {
 pub struct RestartAsked(pub PathBuf);
 
 impl EventEmitter<RestartAsked> for Setup {}
-
-/// To see all web apps that are set up.
-pub struct WebAppsAsked;
-
-impl EventEmitter<WebAppsAsked> for Setup {}
-
-/// To see all notes of the user.
-pub struct NotesAsked;
-
-impl EventEmitter<NotesAsked> for Setup {}
 
 enum StartMenu {
     /// Nothing to ask or tell.
@@ -95,7 +81,6 @@ impl Setup {
             installation,
             crash: None,
             install: Install::Quiet,
-            menu: Menu::default(),
             start_menu: StartMenu::Quiet,
             update: Update::None,
             newer: None,

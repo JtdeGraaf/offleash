@@ -6,6 +6,7 @@ pub mod arrangement;
 pub mod branches;
 pub mod change_size;
 pub mod changes;
+pub mod command_line;
 pub mod commented;
 pub mod comments;
 pub mod commits;

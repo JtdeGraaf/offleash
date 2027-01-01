@@ -6,9 +6,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{Context, Div, Entity, ParentElement as _, Styled as _, Window, div, rems};
+use offleash_core::command_line::write_command;
 use offleash_core::page_requests::PageRequests;
 use offleash_core::settings::{DeployedApp, WebApp};
-use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values, write_command};
+use offleash_core::web_apps::setup::{WrittenApp, check, with_own_values};
 use rust_i18n::t;
 
 use crate::background::run_in_background;

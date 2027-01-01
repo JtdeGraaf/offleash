@@ -76,8 +76,9 @@ them behind the bell in the tab bar, through `messages.rs` in the core. An outda
 
 ## Settings
 
-`setup/menu.rs` is the menu behind the gear: what is only on or off, the browser, and the trusted repositories. All others are in
-the file, which the menu opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
+`settings_page.rs` is the page behind the gear, in a tab of its own. `settings_page/setting.rs` has every setting on it: its text,
+its part of the page, and how it is read and saved. A new one is a line in each of those. Notes and web apps are parts of the page
+with their own view. All other settings are in the file, which the page opens. `SettingsFile` changes one value and leaves the rest of the file as the user wrote it.
 
 ## Notifications
 

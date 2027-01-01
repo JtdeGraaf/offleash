@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use offleash_core::settings::{SettingsError, SettingsFile, WebApp};
+use offleash_core::settings::{EditorSettings, SettingsError, SettingsFile, WebApp};
 use tempfile::TempDir;
 
 #[test]
@@ -77,6 +77,38 @@ fn remembers_how_to_look_next_to_the_users_own_settings() {
     let settings = settings_file.read().unwrap();
     assert!(settings.side_by_side && settings.hide_spaces);
     assert_eq!(settings.active_days, 30);
+}
+
+#[test]
+fn saves_what_the_user_types_next_to_their_other_settings() {
+    let folder = TempDir::new().unwrap();
+    let own = r#"{ "editor": { "program": "idea" }, "notifications": { "show": false } }"#;
+    fs::write(folder.path().join("settings.json"), own).unwrap();
+    let file = SettingsFile::in_folder(folder.path());
+
+    let editor = EditorSettings {
+        program: "rider".to_owned(),
+        arguments: vec![
+            "--line".to_owned(),
+            "{line}".to_owned(),
+            "{path}".to_owned(),
+        ],
+    };
+    file.set_editor(&editor).unwrap();
+    file.set_active_days(30).unwrap();
+    file.set_base_branches(&["trunk".to_owned()]).unwrap();
+    file.set_fewest_files_to_explain(9).unwrap();
+    file.set_shortest_work_to_tell(5).unwrap();
+
+    let settings = file.read().unwrap();
+    assert_eq!(settings.editor.program, "rider");
+    assert_eq!(settings.editor.arguments, ["--line", "{line}", "{path}"]);
+    assert_eq!(settings.active_days, 30);
+    assert_eq!(settings.base_branches, ["trunk"]);
+    assert_eq!(settings.explanations.fewest_files, 9);
+    assert!(settings.explanations.ask);
+    assert_eq!(settings.notifications.shortest_work_seconds, 5);
+    assert!(!settings.notifications.show);
 }
 
 #[test]
