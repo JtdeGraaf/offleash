@@ -374,6 +374,10 @@ impl LoadedReview {
             return;
         };
         self.seen_answer = Some(AnswerOrder::of(comment));
+        // What was asked about another comment is shown with that.
+        let asked_about = comment.asks_about.and_then(|about| comments.find(about));
+        let comment = asked_about.unwrap_or(comment);
+        let id = comment.id;
         if comments.is_about_shown_code(comment) {
             match comments.find_about(id) {
                 Some(ShownAbout::Everything) => self.show_overview(cx),

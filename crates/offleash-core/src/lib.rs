@@ -32,6 +32,7 @@ pub mod named_places;
 pub mod news;
 pub mod next_review;
 pub mod next_step;
+pub mod notes;
 pub mod open_tabs;
 pub mod origin;
 pub mod outline;

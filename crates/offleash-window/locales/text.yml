@@ -170,6 +170,8 @@ keys:
   clicks:
     en: Click a name to see its code, or Ctrl+click to go there. Click a line number to see why the line is there.
 settings:
+  notes_hint:
+    en: What you asked to change before. Change or delete it there.
   web_apps_hint:
     en: "Set up the apps whose pages you want to see in a review"
   title:
@@ -325,6 +327,12 @@ comment:
     en: Not seen yet. The agent stopped, so ask it to go on.
   session_closed:
     en: Not seen yet. The session is closed, so open it again.
+  remember:
+    en: Remember this
+  remembered:
+    en: Remembered
+  remember_reason:
+    en: So you don't have to ask for the same again
   close:
     en: Close
   discard:
@@ -671,6 +679,213 @@ overview:
     en: 1 more line
   hidden_lines:
     en: "%{count} more lines"
+notes:
+  add:
+    en: "Add note"
+  import:
+    en: "Import"
+  export:
+    en: "Export"
+  export_hint:
+    en: "Saves the notes you see now in a file"
+  all:
+    en: "All notes"
+  global:
+    en: "Global (all repositories)"
+  nothing_here:
+    en: "No notes here."
+  exported:
+    en: "Notes saved in %{file}: %{count}"
+  imported:
+    en: "Notes imported: %{count}"
+  import_title:
+    en: "New notes in this file: %{count}"
+  import_accept:
+    en: "Import these"
+  import_known:
+    en: "You have these already, so they are left out: %{count}"
+  import_unknown:
+    en: "Offleash doesn't know these repositories, so their notes are left out: %{names}. Choose a repository above to import everything into that one."
+  pattern_hint:
+    en: "Say what you want from now on. Leave the pattern empty, and your agent proposes one."
+  without_pattern:
+    en: "Without a pattern. Agents read it, but Offleash can't look for it."
+  waits_for_pattern:
+    en: "No pattern yet. Your agent proposes one after it opens a review."
+  proposed_pattern:
+    en: "Your agent proposes what to look for:"
+  accept_pattern:
+    en: "Use it"
+  decline_pattern:
+    en: "Don't use it"
+  patterns_wait:
+    en: "Your agent proposes what to look for, for notes without a pattern: %{count}. See \"Notes\" behind the gear."
+  finish_first:
+    en: "Save or cancel the note you are changing first."
+  lines:
+    en: "%{count} lines"
+  found_again:
+    en: "Same note: %{text}"
+  finds_one:
+    en: "It finds this line in the repository now:"
+  trying:
+    en: "Looking what it finds…"
+  ask_again:
+    en: "Try again"
+  refused_without_reason:
+    en: "Your agent answered, but proposed no note."
+  refused:
+    en: "Your agent proposed no note: %{reason}"
+  decline_hint:
+    en: "Your agent won't propose this again for this comment"
+  decline:
+    en: "Don't remember"
+  change_feedback:
+    en: "Change feedback"
+  keep_proposal:
+    en: "Keep this one"
+  feedback_misses:
+    en: "It has to find the line I commented on."
+  better_proposal:
+    en: "Better now? Remember this from now on?"
+  better_asked_with:
+    en: "You asked: %{wish}"
+  hide_pattern:
+    en: "Hide pattern"
+  show_pattern:
+    en: "Show pattern"
+  request_details:
+    en: "That comment is on %{place}, and says: %{text}"
+  title:
+    en: "Notes"
+  back:
+    en: "Back"
+  nothing:
+    en: "No notes yet. Add one, or click \"Remember this\" on a comment. Offleash looks for the same in later changes."
+  list_hint:
+    en: "What you asked to change before. Agents look for it in their changes, and a review shows what is left."
+  request:
+    en: "Propose a note to remember comment %{id}, with the Offleash tool propose_note."
+  request_better:
+    en: "The user wants a better one:"
+  accept:
+    en: "Remember"
+  improve:
+    en: "Improve"
+  improve_hint:
+    en: "Tell your agent what has to be better"
+  edit:
+    en: "Write it myself"
+  change_proposal:
+    en: "Change it myself"
+  feedback_example:
+    en: "What has to be better?"
+  send_feedback:
+    en: "Send to agent"
+  better_asked:
+    en: "Your agent is asked for a better one."
+  make_another:
+    en: "Make another note"
+  agent_asked:
+    en: "Your agent is asked to write a note for this. You decide before it is saved."
+  write_yourself:
+    en: "Write a pattern that finds such code."
+  proposed:
+    en: "This is what your agent proposes. Nothing is remembered until you save it."
+  proposal:
+    en: "Remember this from now on?"
+  same:
+    en: "You have a note that finds this already: %{text}"
+  count_with_same:
+    en: "Count it with that note"
+  change_hint:
+    en: "Change the pattern, so it only finds what you want to change."
+  text:
+    en: "Note"
+  pattern:
+    en: "Pattern"
+  pattern_example:
+    en: "A regular expression for one line, such as new Date\\("
+  files:
+    en: "Files"
+  files_example:
+    en: "Such as *.ts, web/**. Empty for all files"
+  no_text:
+    en: "Say what has to change."
+  misses_comment:
+    en: "This would not have found the line you commented on."
+  finds_nothing:
+    en: "Finds nothing in the repository now."
+  finds:
+    en: "It finds these %{count} lines in the repository now:"
+  finds_more:
+    en: "Finds more than %{count} lines in the repository now. These are the first ones."
+  for_all:
+    en: "Also in my other repositories"
+  save:
+    en: "Save note"
+  stop_changing:
+    en: "Cancel"
+  not_saved:
+    en: "The note was not saved: %{reason}"
+  not_read:
+    en: "The notes could not be read: %{reason}"
+  found:
+    en: "You asked to change this before:"
+  asked_once:
+    en: "Once, %{age}"
+  asked:
+    en: "%{count} times, last %{age}"
+  see_fix:
+    en: "See that change"
+  hide_fix:
+    en: "Hide that change"
+  does_not_fit:
+    en: "Your agent says that \"%{text}\" doesn't fit here: %{reason}"
+  show:
+    en: "Show"
+  send:
+    en: "Send as comment"
+  send_hint:
+    en: "Puts your comment on this line"
+  fine:
+    en: "Fine here"
+  fine_hint:
+    en: "Hides the note for this code"
+  doubted:
+    en: "You often say \"Fine here\" for this note: \"%{text}\". Should it look for something else?"
+  change:
+    en: "Change"
+  keep:
+    en: "Keep it"
+  delete:
+    en: "Delete"
+  surely_delete:
+    en: "Really delete"
+  not_checked:
+    en: "Your agent did not check these lines yet."
+  nothing_matched:
+    en: "Your agent checked your notes. No line matched."
+  matched_one:
+    en: "1 line matched a note: %{parts}"
+  matched:
+    en: "%{count} lines matched a note: %{parts}"
+  fixed:
+    en: "%{count} fixed"
+  not_fitting:
+    en: "%{count} doesn't fit"
+  left:
+    en: "%{count} still open"
+  outdated:
+    en: "The code changed after the check."
+  more:
+    en: "%{count} more"
+  all_files:
+    en: "All files"
+  all_repositories:
+    en: "All repositories"
+  fine_count:
+    en: "Times you said fine: %{count}"
 summary:
   title:
     en: Summary
@@ -773,7 +988,7 @@ window:
   not_shown:
     en: "The worktree could not be opened: %{reason}"
   nobody_waits:
-    en: Nothing else is waiting for you.
+    en: No other review or answer is waiting for you.
   asked_to_show:
     en: "An AI tool asked to show %{path}. The page stayed where it is, because you are writing."
   tabs_not_restored:
@@ -892,6 +1107,24 @@ review:
   file_not_read:
     en: "%{path} could not be read: %{reason}"
 error:
+  notes_file:
+    en: "The file could not be read or written: %{reason}"
+  not_notes:
+    en: "This is not a file with notes of Offleash: %{reason}"
+  notes_too_new:
+    en: "This file was made by a newer version of Offleash."
+  note_without_text:
+    en: "A note in the file has no text."
+  pattern_of_note:
+    en: "The pattern of \"%{text}\" can't be used. %{reason}"
+  pattern_empty:
+    en: The pattern is empty.
+  pattern_fits_everything:
+    en: This pattern fits every line.
+  pattern:
+    en: "This pattern can't be read: %{reason}"
+  pattern_files:
+    en: "The files can't be read: %{reason}"
   no_folder:
     en: "The repository has no folder %{folder}"
   cancelled:

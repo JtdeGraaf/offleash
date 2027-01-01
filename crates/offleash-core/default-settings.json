@@ -39,6 +39,11 @@
     "ask": true,
     "fewestFiles": 5
   },
+  "notes": {
+    "mostFound": 20,
+    "fineBeforeAsking": 3,
+    "linesAroundFix": 2
+  },
   "notifications": {
     "show": true,
     "shortestWorkSeconds": 60

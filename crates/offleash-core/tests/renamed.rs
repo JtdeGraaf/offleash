@@ -6,6 +6,7 @@ use offleash_core::arrangement::{ArrangedGroup, Arrangements};
 use offleash_core::changes::FileChange;
 use offleash_core::commented::{CommentedChanges, CommentedStore};
 use offleash_core::comments::{About, CommentPlace, CommentStore, NewComment, Side, WorktreeKey};
+use offleash_core::notes::{Check, NotePlace, NoteStore, find_in_changes};
 use offleash_core::renamed::follow_renames;
 use offleash_core::reviewed::{Progress, ReviewState, ReviewedStore, read_progress, save_progress};
 use tempfile::TempDir;
@@ -42,6 +43,26 @@ fn everything_moves_along_with_a_branch_that_gets_another_name() {
         commented.read().unwrap(),
         Some(CommentedChanges::new(&[change()]))
     );
+}
+
+#[test]
+fn a_check_of_the_notes_moves_along_with_the_branch() {
+    let (worktree, data) = (worktree_with_one_commit(), TempDir::new().unwrap());
+    let key = WorktreeKey::find(worktree.path()).unwrap();
+    run_git(worktree.path(), &["branch", "first"]);
+    let place = |branch: &str| NotePlace::find(worktree.path(), Some(branch.to_owned())).unwrap();
+    let mut notes = NoteStore::open(data.path()).unwrap();
+    notes.save_check(&place("first"), "main", &[], &[]).unwrap();
+    run_git(worktree.path(), &["branch", "-m", "first", "second"]);
+
+    follow_renames(data.path(), worktree.path(), &key, "second").unwrap();
+
+    let check_of = |branch| {
+        let found = find_in_changes(&notes, &place(branch), "main", &[]).unwrap();
+        found.check
+    };
+    assert_eq!(check_of("second"), Some(Check::default()));
+    assert_eq!(check_of("first"), None);
 }
 
 #[test]

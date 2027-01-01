@@ -99,7 +99,7 @@ impl LoadedReview {
             let request = request.clone();
             review
                 .comments
-                .update(cx, |comments, cx| comments.send(request, cx));
+                .update(cx, |comments, cx| comments.send(request, None, cx));
         });
         Some(
             Button::new("ask-for-summary")

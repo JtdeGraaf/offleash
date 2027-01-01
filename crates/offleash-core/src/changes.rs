@@ -126,6 +126,14 @@ impl FileChange {
         added
     }
 
+    /// Each new or changed line, with its number in the new code.
+    pub fn added_code(&self) -> impl Iterator<Item = (usize, &str)> {
+        let patch = Patch::read(&self.patch);
+        let added = patch.lines().filter(|line| line.kind == LineKind::Added);
+        let added = added.map(|line| (line.new, line.code().trim_end_matches(['\r', '\n'])));
+        added.collect::<Vec<_>>().into_iter()
+    }
+
     /// Added and removed lines, with their sign in front.
     pub fn changed_lines(&self) -> Vec<&str> {
         Patch::read(&self.patch)

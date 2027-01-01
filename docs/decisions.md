@@ -3,6 +3,21 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2026-12-30 · A comment can become a note with a pattern
+
+A note finds one line at a time with a regular expression, in the files the user chooses. An agent writes the text and
+the pattern, also without being asked, and the user accepts, declines or improves them. What the user declined is not proposed
+again. Only the user changes or deletes a note. It counts for one repository or for all, but the earlier fix is only
+shown in the repository where it was made.
+**Why:** Jan writes the same comment again and again. A pattern can be tried and read, so nobody has to trust that a program
+understood the comment, and Offleash stays without AI. Jan doesn't want to write patterns, only to decide about them. Code of one employer must not show up in the work for another.
+
+## 2026-12-30 · An agent is asked to check the notes, and never has to
+
+`open_review` asks an agent that said nothing about its matches to check them. No hook stops it, and a note never blocks a review.
+A match is gone only when the code no longer has it. What an agent says does not fit stays in the review, folded, with its reason.
+**Why:** a pattern is sometimes wrong, and an agent that must reach zero would change good code. Jan has to see what it left.
+
 ## 2026-12-28 · GPL-3.0 instead of Apache 2.0
 
 Offleash is under version 3 of the GPL. What was published before stays under Apache 2.0, because that can't be taken back.

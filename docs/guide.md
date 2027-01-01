@@ -165,6 +165,43 @@ When you send a new comment, only the files that you marked as reviewed leave it
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
 
+### Ask for something only once
+
+Click "Remember this" on a comment. Your agent writes a note: what you want from now on, and a pattern that finds code that goes
+against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what it finds in
+the repository, and decide:
+
+- **Remember** saves it. It counts for this repository, unless you tick "Also in my other repositories".
+- **Improve** sends your agent what has to be better, and it proposes another one.
+- **Don't remember** drops it. An agent can't propose it again for that comment.
+- **Change it myself** opens it in a form. The pattern is a regular expression that looks at one line at a time.
+
+Nothing is remembered until you say so. The start page shows every proposal that waits for you. When your agent can't write a note,
+you see why, and can ask again.
+
+This also works on someone else's pull request. Your agent gets the question at once, with the text of that one comment. It is never
+posted, and your comments still wait until you finish the review.
+
+From then on an agent can look for your notes in its changes, and it is asked to when it opens a review without having done that.
+In the review a note only shows at a new or changed line:
+
+- **See that change** shows what came of your comment the last time. Only in the repository where that was.
+- **Send as comment** asks your agent to change it here too.
+- **Fine here** hides the note for this code. After three times Offleash asks whether the pattern is right. That number is
+  `notes.fineBeforeAsking` in `settings.json`.
+
+When your agent says that a note doesn't fit, you see one line with its reason. The start page tells how the check went, and
+whether the code changed after it. A note never stops you or your agent.
+
+"Notes" behind the gear lists all of them, to change or delete. There you can also:
+
+- choose which ones you see: all notes, those for all repositories, or those of one repository
+- **Add note** without a comment. Leave the pattern empty, and your agent proposes one after it opens a review. You see what it
+  finds, and choose "Use it" or "Don't use it"
+- **Export** the notes you see to a file. It has the names of your repositories, but not where they are on your PC
+- **Import** a file. You see every new note before it is saved, and what you have already is left out. With all notes on screen each
+  one goes to your repository with the same name. Choose one repository, or all, to import everything into that
+
 ## What comes next
 
 The inbox is in the order of what to do: what needs you, what is ready to review, what an agent is working on, and the rest.
@@ -198,6 +235,9 @@ Your AI tool starts the MCP server itself, with `offleash mcp`. Your agent then 
 | `get_groups`, `set_groups` | Reads and changes the groups of a review |
 | `set_summary` | Puts a short summary above the review |
 | `set_pull_request_comments` | Shows comments from the pull request as notes |
+| `propose_pattern` | Proposes what to look for, for a note you wrote without a pattern |
+| `get_notes`, `check_notes`, `answer_note` | Reads what you asked to change before, looks for it in the changes, and says why a note doesn't fit |
+| `propose_note` | Proposes a note to remember a comment, for you to accept, decline or improve |
 | `get_web_app`, `propose_web_app`, `test_web_app` | Reads how a web app runs, fills it in for you to approve, and tests it |
 | `open_pages`, `close_pages` | Shows you the pages of a web app, before and now, and closes them |
 | `look_at_pages`, `use_pages` | Reads what is on those pages, and clicks, types and scrolls there |

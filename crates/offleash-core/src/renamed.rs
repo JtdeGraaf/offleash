@@ -60,6 +60,20 @@ pub fn follow_renames(
             "UPDATE discussions SET branch = ?3 WHERE worktree = ?1 AND branch = ?2",
             names,
         )?;
+        let has_check: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM note_check_times WHERE worktree = ?1 AND branch = ?2)",
+            params![worktree.as_str(), branch],
+            |row| row.get(0),
+        )?;
+        // The counts of two checks can't be mixed.
+        if !has_check {
+            for table in ["note_checks", "note_check_times"] {
+                transaction.execute(
+                    &format!("UPDATE OR REPLACE {table} SET branch = ?3 WHERE worktree = ?1 AND branch = ?2"),
+                    names,
+                )?;
+            }
+        }
         for table in ["reviewed_files", "commented_changes"] {
             transaction.execute(
                 &format!(

@@ -298,6 +298,20 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   again after an edit.
 - Hiding changes in spaces is only a way of looking (`without_spaces` in `review/live.rs`). Groups, marks, comments and
   AI tools keep the whole change.
+- `notes.rs` remembers what the user asked to change before. A note has a regular expression for one line
+  (`notes/patterns.rs`), and `notes/matching.rs` looks for it in new and changed lines only. Offleash never guesses what a
+  comment means: a pattern comes from an agent or the user, and counts only after the user approved it. `notes/checks.rs`
+  counts a match as fixed when the code no longer has it, whatever an agent says. It only counts compared with the same base. `notes/fixes.rs` keeps the change that
+  came of a comment, and shows it only in the repository where it was made.
+  `notes/sharing.rs` writes notes to a file and reads them. A note can be without a pattern: it finds nothing until the user
+  accepts the pattern an agent proposes for it.
+  The tools for it are in `mcp/notes.rs`, and `open_review` asks an agent to look at what it said nothing about.
+  `resolve_comment` asks an agent whether the comment is a rule for later, once for each comment that the user did not decide about.
+  In the window, `notes.rs` has the notes of one review and gives the review what to show between the code. The comments don't
+  know about notes: they only get what to do after a click on "Remember this", and for which comments that is done or going on.
+- What the user asks an agent with a button is a comment with `is_request`. It is for the agent, so it is never held back or
+  posted on a pull request, and `describe` in `agent.rs` keeps it apart from what is. With `asks_about` it is shown at the
+  comment that it is about, not on the start page.
 - What an AI tool reads is in `crates/offleash-core/agent-texts` and the tool descriptions in `mcp.rs` and `mcp/`.
 
 ## Using the window from a script
