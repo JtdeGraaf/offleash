@@ -34,9 +34,10 @@ pub fn find_browsers(web: &WebSettings) -> Vec<FoundBrowser> {
             continue;
         };
         if found.iter().all(|(known, _)| *known != program) {
-            let name = name_of(&program);
+            let file = name_of(&program);
+            let known = web.browser_names.iter().find(|one| one.program == file);
             let browser = FoundBrowser {
-                name: web.browser_names.get(&name).cloned().unwrap_or(name),
+                name: known.map_or(file, |one| one.name.clone()),
                 written: written.clone(),
             };
             found.push((program, browser));

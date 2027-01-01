@@ -16,7 +16,7 @@ use crate::live_file::{LiveFileView, ShownVersion, start_of_comment};
 pub(super) const KEY_CONTEXT: &str = "LiveFile";
 
 /// They mean something else in Offleash, but the program has to get them.
-const KEYS_FOR_THE_PROGRAM: [&str; 22] = [
+const KEYS_FOR_THE_PROGRAM: [&str; 23] = [
     "escape",
     "tab",
     "shift-tab",
@@ -39,6 +39,7 @@ const KEYS_FOR_THE_PROGRAM: [&str; 22] = [
     "ctrl-shift-f",
     "ctrl-shift-s",
     "ctrl-shift-t",
+    "ctrl-,",
 ];
 
 /// With Shift, a key gets the name of what it types then. The program has to hear about the key itself.

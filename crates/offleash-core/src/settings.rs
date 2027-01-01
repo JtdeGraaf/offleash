@@ -280,6 +280,14 @@ impl RenderingSettings {
     }
 }
 
+/// What people call a browser, by the name of its program.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserName {
+    pub program: String,
+    pub name: String,
+}
+
 /// Pages of web apps, before and now. Both versions run at the same time.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -287,7 +295,7 @@ pub struct WebSettings {
     /// Written like the programs of a renderer. The next one is used when one doesn't answer.
     pub browsers: Vec<String>,
     /// What people call each program.
-    pub browser_names: HashMap<String, String>,
+    pub browser_names: Vec<BrowserName>,
     /// The one of `browsers` to use before the others. Empty for their own order.
     pub first_browser: String,
     /// Of a page, in pixels.
