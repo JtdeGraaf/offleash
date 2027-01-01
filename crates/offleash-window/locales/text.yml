@@ -73,8 +73,12 @@ inbox:
     en: Hide the ones without recent changes
   repository_not_read:
     en: "%{path} could not be read: %{reason}"
-  pull_requests_not_read:
-    en: "The pull requests of %{path} could not be read: %{reason}"
+  worktrees:
+    en: Work
+  pull_requests:
+    en: Pull requests
+  pull_requests_to_review:
+    en: "Pull requests (%{count})"
 setup:
   messages:
     en: What Offleash told you
@@ -242,6 +246,57 @@ pull_request:
     en: This is my own work
   really_own:
     en: Agents will then change this code. Click again to confirm.
+  title:
+    en: "Pull request #%{number}"
+  not_read:
+    en: "The pull request could not be read: %{reason}"
+  newer_commits_short:
+    en: newer commits
+  newer_commits:
+    en: This pull request has newer commits than the code here.
+  catch_up:
+    en: Get them
+  catching_up:
+    en: Getting them…
+  new_comments:
+    en: "New comments: %{count}"
+  show_all:
+    en: Show all of it
+  show_less:
+    en: Show less
+  approved_by:
+    en: "Approved by %{names}"
+  changes_wanted_by:
+    en: "Changes requested by %{names}"
+pull_requests:
+  needs_review:
+    en: Needs my review
+  mine:
+    en: Mine
+  others:
+    en: Others
+  show_others:
+    en: "Show %{count} others"
+  hide_others:
+    en: Hide the others
+  loading:
+    en: Looking for pull requests…
+  nothing_open:
+    en: No open pull requests
+  no_host:
+    en: The remote of this repository is on no host that Offleash knows. For your own server, set pullRequestHosts in settings.json.
+  not_read:
+    en: "%{names}: %{reason}"
+  not_opened:
+    en: "The pull request could not be opened: %{reason}"
+  opening:
+    en: Getting the code…
+  approvals:
+    en: "approvals: %{count}"
+  open_comments:
+    en: "open comments: %{count}"
+  comments:
+    en: "comments: %{count}"
 session:
   open:
     en: Open the session
@@ -283,6 +338,8 @@ time:
   days:
     en: "%{count} d ago"
 comment:
+  yours:
+    en: Yours, in Offleash
   page_width:
     en: "%{width} wide"
   on_everything:
@@ -979,6 +1036,8 @@ outline:
   more:
     en: "%{count} more"
 panel:
+  your_comments:
+    en: "Yours, in Offleash: %{count}"
   options:
     en: "How the files look"
   folders:
@@ -1253,14 +1312,32 @@ error:
     en: "%{path} does not exist any more."
   editor_not_started:
     en: "The editor could not be started: %{reason}"
-  github_not_started:
-    en: "The GitHub CLI could not be started: %{reason}"
-  github_failed:
-    en: "The GitHub CLI says: %{reason}"
-  github_no_answer:
-    en: "GitHub gave no answer in %{seconds} seconds."
-  github_not_understood:
-    en: "The GitHub CLI gave an answer Offleash doesn't understand: %{reason}"
+  host_no_program:
+    en: "%{program} is not on this PC. Offleash asks it for pull requests, so it never needs your password."
+  host_not_logged_in:
+    en: "%{program} is not logged in. Run this in a terminal: %{log_in}"
+  host_not_started:
+    en: "%{program} could not be started: %{reason}"
+  host_failed:
+    en: "%{program} says: %{reason}"
+  host_no_answer:
+    en: "%{program} gave no answer in %{seconds} seconds."
+  host_not_understood:
+    en: "%{program} gave an answer Offleash doesn't understand: %{reason}"
+  host_unknown:
+    en: "pullRequestHosts in settings.json has a host that Offleash doesn't know: %{name}"
+  branch_in_copy:
+    en: "The branch %{branch} is in someone's own copy of the repository, and Offleash can't get it from there. Ask your AI tool to set up this pull request."
+  odd_branch_name:
+    en: "%{name} can't be the name of a branch."
+  folder_taken:
+    en: "%{folder} is there already, and it is not a worktree for this pull request."
+  pull_request_has_commits:
+    en: "%{folder} has commits that are on no branch. Make a branch for them first, so they don't get lost."
+  pull_request_unfinished:
+    en: "%{folder} is in the middle of a rebase, merge or search. Finish that first."
+  pull_request_has_edits:
+    en: "%{folder} has changes that are not committed. Offleash leaves it as it is."
   git_not_started:
     en: "Git could not be started: %{reason}"
   git_failed:

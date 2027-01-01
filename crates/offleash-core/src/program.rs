@@ -50,15 +50,37 @@ pub(crate) fn find_system_program(name: &str) -> Option<PathBuf> {
     programs.into_iter().find(|program| is_program(program))
 }
 
+/// How a program ended, for one that also explains itself when it fails.
+pub(crate) struct Finished {
+    pub is_success: bool,
+    pub answer: Vec<u8>,
+    /// What it says about what went wrong.
+    pub reason: String,
+}
+
 /// What a program prints, when it was started with both of its outputs piped.
 pub(crate) fn take_answer(running: Child) -> Result<Vec<u8>, ProgramError> {
     take_answer_within(running, LONGEST_WAIT)
 }
 
 pub(crate) fn take_answer_within(
-    mut running: Child,
+    running: Child,
     longest_wait: Duration,
 ) -> Result<Vec<u8>, ProgramError> {
+    let finished = take_all_within(running, longest_wait)?;
+    if finished.is_success {
+        Ok(finished.answer)
+    } else {
+        Err(ProgramError::Failed(finished.reason))
+    }
+}
+
+/// Never gives back that it failed as an error.
+pub(crate) fn take_all(running: Child) -> Result<Finished, ProgramError> {
+    take_all_within(running, LONGEST_WAIT)
+}
+
+fn take_all_within(mut running: Child, longest_wait: Duration) -> Result<Finished, ProgramError> {
     let answer = read_aside(running.stdout.take());
     let reason = read_aside(running.stderr.take());
     let Ok(answer) = answer.recv_timeout(longest_wait) else {
@@ -67,13 +89,17 @@ pub(crate) fn take_answer_within(
         return Err(ProgramError::NoAnswer(longest_wait.as_secs()));
     };
     let status = running.wait().map_err(ProgramError::NotStarted)?;
-    if !status.success() {
+    let reason = if status.success() {
+        String::new()
+    } else {
         let reason = reason.recv_timeout(longest_wait).unwrap_or_default();
-        let reason = String::from_utf8_lossy(&reason).trim().to_owned();
-        return Err(ProgramError::Failed(reason));
-    }
-
-    Ok(answer)
+        String::from_utf8_lossy(&reason).trim().to_owned()
+    };
+    Ok(Finished {
+        is_success: status.success(),
+        answer,
+        reason,
+    })
 }
 
 /// A program writes to two pipes, and waits when one of them is full.

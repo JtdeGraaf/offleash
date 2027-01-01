@@ -17,7 +17,7 @@ mod notice;
 mod notifying;
 mod other_programs;
 mod peek;
-mod pull_request;
+mod pull_requests;
 mod rendering;
 mod review;
 mod reviewed_mark;

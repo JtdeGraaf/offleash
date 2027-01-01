@@ -69,7 +69,9 @@ impl Review {
             .children(ways)
             .child(self.show_comparison(has_room, cx).into_any_element())
             .children(
-                self.show_pull_request(cx)
+                self.pull_request
+                    .read(cx)
+                    .show_link(cx)
                     .map(IntoElement::into_any_element),
             )
             .children(tools.into_iter().flatten())

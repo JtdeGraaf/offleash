@@ -9,8 +9,8 @@ use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
 use crate::comments::{
-    CommentChange, ShownDiscussion, show_author, show_comment_status, show_conversation,
-    show_messages, text_for_page,
+    CommentChange, ShownDiscussion, frame_discussion, show_author, show_comment_status,
+    show_conversation, show_messages, text_for_page,
 };
 use crate::side_panel::listed::{ListedReview, PanelEvent};
 use crate::side_panel::{SidePanel, tell};
@@ -138,15 +138,13 @@ pub(super) fn show_discussion(
         state.push(t!("discussion.resolved").to_string());
     }
     let state = (!state.is_empty()).then(|| div().text_color(quiet).child(state.join(" · ")));
-    div()
+    frame_discussion(div(), cx)
         .flex()
         .flex_col()
         .flex_none()
         .gap_1()
         .p_2()
         .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(cx.theme().border)
         .when(discussion.is_resolved, |card| card.text_color(quiet))
         .child(div().flex().child(place))
         .children(content)

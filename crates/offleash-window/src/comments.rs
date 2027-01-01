@@ -25,7 +25,8 @@ use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 pub use crate::comments::discussions::{
-    DiscussionMark, ShownDiscussion, show_author, show_messages,
+    DiscussionMark, ShownDiscussion, color_of_pull_request, frame_discussion, show_author,
+    show_messages,
 };
 use crate::comments::discussions::{find_marks, show_discussion};
 use crate::comments::line::CommentedLine;
@@ -50,6 +51,8 @@ pub struct Comments {
     saved: Vec<SavedComment>,
     /// Every comment ever written here.
     history: Vec<Comment>,
+    /// The number of the read it comes from.
+    last_read: usize,
     /// What others said on the pull request before.
     discussions: Vec<ShownDiscussion>,
     /// The page of someone else's pull request. Null for the user's own work.
@@ -173,6 +176,7 @@ impl Comments {
             store: BackgroundStore::new(saved_in, cx),
             saved: Vec::new(),
             history: Vec::new(),
+            last_read: 0,
             discussions: Vec::new(),
             pull_request: None,
             session: None,
@@ -337,6 +341,10 @@ impl Comments {
                 return;
             }
         };
+        if read.number < self.last_read {
+            return;
+        }
+        self.last_read = read.number;
         self.history = read.history;
         self.pull_request = read.pull_request.map(SharedString::from);
         let discussions = read.discussions.into_iter();
@@ -908,11 +916,7 @@ impl Comments {
             (ElementId::NamedInteger(name, number), _) if *name == DISCUSSION_ID => {
                 let content = self.show_open_discussion(*number as usize, cx);
                 // Not filled, so it looks different from the user's own comments.
-                return card
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(content)
-                    .into_any_element();
+                return frame_discussion(card, cx).child(content).into_any_element();
             }
             (ElementId::NamedInteger(_, number), _) => {
                 let saved = &self.saved[*number as usize];
@@ -933,7 +937,18 @@ impl Comments {
             (_, Some(draft)) => self.show_draft(draft, cx),
             (_, None) => return div().into_any_element(),
         };
-        card.bg(cx.theme().muted).child(content).into_any_element()
+        // Without comments of others, there is nothing to tell apart.
+        let whose = (!self.discussions.is_empty()).then(|| {
+            let text = t!("comment.yours").to_string();
+            div().text_color(cx.theme().muted_foreground).child(text)
+        });
+        card.bg(cx.theme().muted)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(whose)
+            .child(content)
+            .into_any_element()
     }
 
     fn show_open_discussion(&self, number: usize, cx: &Context<Self>) -> Div {
@@ -1499,6 +1514,7 @@ mod tests {
                 branch: None,
             },
             known_version: None,
+            reads: 0,
         }
     }
 

@@ -2,10 +2,11 @@
 
 use std::time::SystemTime;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::{App, Div, ElementId, ParentElement as _, SharedString, Styled as _, div};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::{App, Div, ElementId, Hsla, ParentElement as _, SharedString, Styled as _, div};
 use offleash_core::discussions::{Discussion, Message};
 use rust_i18n::t;
 
@@ -14,6 +15,8 @@ use crate::time::text_for_age;
 
 /// How much of a message the mark shows under the pointer.
 const LETTERS_IN_MARK: usize = 200;
+/// The words have to stand out, and not the frame.
+const FRAME_OPACITY: f32 = 0.45;
 
 #[derive(Clone)]
 pub struct ShownDiscussion {
@@ -132,7 +135,7 @@ pub(super) fn show_discussion(
     cx: &App,
 ) -> Div {
     let discussion = &shown.discussion;
-    let mut state = vec![t!("discussion.on_pull_request").to_string()];
+    let mut state = Vec::new();
     if shown.position().is_none() {
         state.push(t!("discussion.no_line").to_string());
     }
@@ -155,6 +158,10 @@ pub(super) fn show_discussion(
         .flex()
         .flex_col()
         .gap_2()
+        .child(show_source(
+            t!("discussion.on_pull_request").to_string(),
+            cx,
+        ))
         .children(show_messages(discussion, cx))
         .child(
             div()
@@ -171,6 +178,28 @@ pub(super) fn show_discussion(
                 .child(open)
                 .child(close),
         )
+}
+
+/// Everything from the pull request has this color, so nobody takes it for a comment of the user.
+pub fn color_of_pull_request(cx: &App) -> Hsla {
+    cx.theme().link
+}
+
+/// The frame of what others said. It is not filled, as the user's own comments are.
+pub fn frame_discussion(card: Div, cx: &App) -> Div {
+    let color = color_of_pull_request(cx).opacity(FRAME_OPACITY);
+    card.border_1().border_color(color)
+}
+
+fn show_source(text: String, cx: &App) -> Div {
+    let icon = Icon::from(IconName::MessageSquareText).small();
+    div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_color(color_of_pull_request(cx))
+        .child(icon)
+        .child(text)
 }
 
 pub fn show_messages(discussion: &Discussion, cx: &App) -> Vec<Div> {

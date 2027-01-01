@@ -16,7 +16,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Global, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Global, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
     div, rems, uniform_list,
@@ -27,6 +27,7 @@ use offleash_core::groups::GroupPlace;
 use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
+use crate::comments::color_of_pull_request;
 use crate::jump::Step;
 use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::side_panel::changed_files::{ChangeList, ShownChange};
@@ -1000,12 +1001,17 @@ fn show_comments_of(
     let show = |comment: &Comment| show_comment(review, comment, branch, listed.session, cx);
     let heading = |text: String, is_needed: bool| is_needed.then(|| show_quiet_text(text, cx));
     let closed_heading = heading(t!("panel.closed_comments").to_string(), !closed.is_empty());
-    let on_pull_request = t!("discussion.on_pull_request").to_string();
-    let discussions_heading = heading(on_pull_request, !discussed.is_empty());
+    let yours = t!("panel.your_comments", count = open.len()).to_string();
+    let yours = heading(yours, !open.is_empty() && !discussed.is_empty());
+    let on_pull_request = t!("overview.discussions", count = discussed.len()).to_string();
+    let color = color_of_pull_request(cx);
+    let on_pull_request =
+        (!discussed.is_empty()).then(|| show_text_between(on_pull_request, color));
     let discussed = discussed.into_iter();
-    open.into_iter()
-        .map(show)
-        .chain(discussions_heading)
+    yours
+        .into_iter()
+        .chain(open.into_iter().map(show))
+        .chain(on_pull_request)
         .chain(discussed.map(|(number, shown)| show_discussion(review, number, shown, cx)))
         .chain(closed_heading)
         .chain(closed.into_iter().map(show))
@@ -1051,11 +1057,15 @@ fn show_nothing_found(cx: &Context<SidePanel>) -> AnyElement {
 }
 
 fn show_quiet_text(text: String, cx: &Context<SidePanel>) -> AnyElement {
+    show_text_between(text, cx.theme().muted_foreground)
+}
+
+fn show_text_between(text: String, color: Hsla) -> AnyElement {
     div()
         // Below the names of the repositories.
         .px(rems(0.625))
         .py_1()
         .text_sm()
-        .child(Label::new(text).text_color(cx.theme().muted_foreground))
+        .child(Label::new(text).text_color(color))
         .into_any_element()
 }

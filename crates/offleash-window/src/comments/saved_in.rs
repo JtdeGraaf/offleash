@@ -16,10 +16,14 @@ pub struct SavedIn {
     pub code: ShownCode,
     /// Null until they were read.
     pub known_version: Option<i64>,
+    /// How often it was read.
+    pub reads: usize,
 }
 
 /// What is saved for a worktree.
 pub(super) struct ReadComments {
+    /// A higher one was read later. Two answers can reach the window in the other order.
+    pub number: usize,
     pub history: Vec<Comment>,
     /// The page of someone else's pull request. Null for the user's own work.
     pub pull_request: Option<String>,
@@ -46,9 +50,11 @@ impl ShownCode {
 }
 
 impl SavedIn {
-    pub(super) fn read(&self) -> Result<ReadComments, CommentError> {
+    pub(super) fn read(&mut self) -> Result<ReadComments, CommentError> {
+        self.reads += 1;
         let branch = self.code.branch.as_deref();
         Ok(ReadComments {
+            number: self.reads,
             history: self.store.read_all(&self.worktree)?,
             pull_request: self.store.pull_request_of(&self.worktree)?,
             discussions: self.discussions.read(&self.worktree, branch)?,

@@ -191,6 +191,39 @@ fn running_and_rendering_know_no_program_by_name() {
     }
 }
 
+/// The next host is a module and a line in a list, and the window never has to know.
+#[test]
+fn only_the_module_of_a_host_knows_its_name() {
+    let names = r"(?i)\b(github|bitbucket|gitlab|gh|twg)\b";
+    let hosts = [
+        // Has the address in it that every file kept by Git LFS starts with.
+        "previews/content.rs",
+        "pull_requests.rs",
+        "pull_requests/bitbucket.rs",
+        "pull_requests/github.rs",
+        // Where Offleash itself comes from.
+        "updates.rs",
+    ];
+    assert_only_in(CORE, names, &hosts);
+    assert_only_in(WINDOW, names, &[]);
+    let texts = fs::read_to_string(crate_folder(WINDOW).join("locales/text.yml")).unwrap();
+    let texts = Source {
+        path: "locales/text.yml".to_owned(),
+        code: texts,
+    };
+    let about_updates = "GitHub gave an answer Offleash doesn't understand";
+    let found = find_lines(&texts, names).into_iter();
+    let found: Vec<String> = found.filter(|line| !line.contains(about_updates)).collect();
+    assert_eq!(found, [""; 0]);
+}
+
+/// Everything else of git only reads.
+#[test]
+fn only_opening_a_pull_request_changes_a_repository() {
+    let allowed = ["git.rs", "pull_requests/setting_up.rs"];
+    assert_only_in(CORE, r"\bset_up_with_git\b", &allowed);
+}
+
 /// It has to work for every program, so what kind it is stays in its script and in the settings.
 #[test]
 fn live_programs_know_no_kind_of_program() {

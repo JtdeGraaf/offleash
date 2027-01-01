@@ -10,12 +10,12 @@ use gpui_kit::{
 };
 use offleash_core::inbox::{Entry, Worktree};
 use offleash_core::next_step::{NextStep, Standing};
-use offleash_core::pull_requests::PullRequest;
+use offleash_core::pull_requests::BranchPullRequest;
 use offleash_core::saved_reviews::ReviewSoFar;
 use rust_i18n::t;
 
 use crate::inbox::{Found, Inbox, TicketOpened, WorktreeOpened, ticket_text, worktree_name};
-use crate::pull_request::{pull_request_color, pull_request_text};
+use crate::pull_requests::{pull_request_color, pull_request_text};
 use crate::sections::show_section;
 use crate::session::{show_status, status_hint};
 use crate::side_panel::show_counts;
@@ -26,7 +26,7 @@ struct Row<'a> {
     worktree: &'a Worktree,
     review: Option<&'a ReviewSoFar>,
     standing: Standing,
-    pull_request: Option<&'a PullRequest>,
+    pull_request: Option<&'a BranchPullRequest>,
 }
 
 impl Inbox {
@@ -61,7 +61,7 @@ impl Inbox {
                 worktree,
                 review: found.review_of(worktree),
                 standing: found.standing_of(worktree),
-                pull_request: self.pull_request_of(worktree, found),
+                pull_request: self.pull_request_of(worktree, found, cx),
             };
             show_row(&row, has_room, cx)
         });

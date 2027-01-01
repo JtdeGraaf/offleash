@@ -259,7 +259,7 @@ Click the gear at the top right to turn these on or off:
 
 - **Let agents explain their changes.** An agent that opens a review with five files or more groups them, gives the groups
   names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
-- **Look for new versions.** Off means Offleash never asks GitHub for one.
+- **Look for new versions.** Off means Offleash never asks for one.
 - **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
   agent stopped is only told after a minute of work or more.
 
@@ -324,7 +324,27 @@ it there first. That link is not documented by Claude. If it changes, change `se
 
 ## Pull requests
 
-Give your agent the link. It gets the code in its own worktree and opens it. Your branches stay as they are.
+"Pull requests" at the top of the inbox lists the open ones of your repositories, with those that need your review first. Click one to
+review it. Offleash gets the code in a worktree of its own, next to your repository. Your branches stay as they are. Your
+own pull request opens where its branch is checked out.
+
+Offleash asks a program that you are logged in to, and never sees your password:
+
+| Host | Program | Log in once with |
+| --- | --- | --- |
+| GitHub | [GitHub CLI](https://cli.github.com) | `gh auth login` |
+| Bitbucket Cloud | [Teamwork Graph CLI](https://developer.atlassian.com/cloud/twg-cli/) | `twg login`, then `twg setup bitbucket` |
+
+Do you have a server of your own? Say in `settings.json` which host it is:
+
+```json
+"pullRequestHosts": { "git.example.com": "github" }
+```
+
+The start page of the review shows the description, failed checks and approvals. It also says when there are newer commits or
+comments. "Get them" brings the code up to date.
+
+You can also give your agent the link of a pull request. It then sets it up for you, also on another host.
 
 For someone else's pull request:
 
@@ -334,11 +354,8 @@ For someone else's pull request:
 - It is told not to change the code, and never to approve or ask for changes.
 - Is it your own work after all? Click the cross next to "Someone else's pull request".
 
-Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They are only
-as new as the last time your agent got them.
-
-With the [GitHub CLI](https://cli.github.com) you also see the status of pull requests, such as failed checks. Log in once
-with `gh auth login`. Offleash never sees your password.
+Comments that are already on the pull request show as a small mark next to the line. Click it to read them. They have a blue
+frame and "On the pull request" above them. Your own are filled, with "Yours, in Offleash".
 
 ## Branches
 

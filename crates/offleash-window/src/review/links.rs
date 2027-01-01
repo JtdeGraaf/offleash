@@ -1,47 +1,35 @@
-//! What a review is connected to outside the code: the AI session that opened it, and its pull request.
+//! The AI session that opened a review.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Task, div};
+use gpui_kit::{Context, Task};
 use offleash_core::comments::WorktreeKey;
-use offleash_core::pull_requests::{PullRequest, read_pull_request};
 use offleash_core::sessions::{LinkedSession, Sessions};
 use offleash_core::settings::SettingsFile;
-use rust_i18n::t;
 
 use crate::background::{BackgroundStore, run_in_background};
-use crate::pull_request::{pull_request_color, pull_request_text};
 use crate::review::Review;
 
 /// How often to see whether the session is still there.
 const PAUSE_BETWEEN_CHECKS: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
 pub(super) struct Links {
     pub(super) session: Option<LinkedSession>,
-    pull_request: Option<PullRequest>,
-    _updates: Vec<Task<()>>,
+    _updates: Task<()>,
 }
 
 impl Links {
-    /// Reads them now, and again for as long as the review is open. The review itself tells about settings with a
-    /// mistake.
+    /// Reads it now, and again for as long as the review is open. The review itself tells about settings with a mistake.
     pub(super) fn keep_reading(
         data_folder: &Arc<Path>,
         folder: PathBuf,
-        branch: Option<String>,
         cx: &mut Context<Review>,
     ) -> Self {
-        let session = keep_reading_session(data_folder.clone(), folder.clone(), cx);
-        let pull_request =
-            branch.map(|branch| keep_reading_pull_request(data_folder, folder, branch, cx));
         Self {
-            _updates: pull_request.into_iter().chain([session]).collect(),
-            ..Self::default()
+            session: None,
+            _updates: keep_reading_session(data_folder.clone(), folder, cx),
         }
     }
 }
@@ -93,36 +81,6 @@ fn keep_reading_session(
     })
 }
 
-fn keep_reading_pull_request(
-    data_folder: &Path,
-    folder: PathBuf,
-    branch: String,
-    cx: &mut Context<Review>,
-) -> Task<()> {
-    let settings = SettingsFile::in_folder(data_folder);
-    cx.spawn(async move |review, cx| {
-        let Ok(settings) = run_in_background(cx, move || settings.read()).await else {
-            return;
-        };
-        let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
-        loop {
-            let (folder, branch) = (folder.clone(), branch.clone());
-            let read = run_in_background(cx, move || read_pull_request(&folder, &branch));
-            // The inbox tells why GitHub can't be read. Until it can, the last answer stays.
-            if let Ok(pull_request) = read.await {
-                let shown = review.update(cx, |review, cx| {
-                    review.links.pull_request = pull_request;
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    return;
-                }
-            }
-            cx.background_executor().timer(pause).await;
-        }
-    })
-}
-
 impl Review {
     /// Each comment says whether that session will see it.
     pub(super) fn tell_comments_about_session(&self, cx: &mut Context<Self>) {
@@ -131,22 +89,5 @@ impl Review {
             let comments = loaded.read(cx).comments().clone();
             comments.update(cx, |comments, cx| comments.show_session(status, cx));
         }
-    }
-
-    pub(super) fn show_pull_request(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let pull_request = self.links.pull_request.as_ref()?;
-        let url = pull_request.url.clone();
-        let text = pull_request_text(pull_request);
-        let color = pull_request_color(pull_request.status, cx);
-        Some(
-            Button::new("pull-request")
-                .ghost()
-                .small()
-                .flex_none()
-                .tooltip(t!("pull_request.open_in_browser").to_string())
-                .accessibility_label(text.clone())
-                .child(div().text_color(color).child(text))
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-        )
     }
 }

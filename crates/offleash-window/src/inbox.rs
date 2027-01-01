@@ -9,11 +9,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, AsyncApp, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, rems,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div,
+    rems,
 };
 use offleash_core::change_size::ChangeSizes;
 use offleash_core::comments::{CommentCounts, WaitsForUser};
@@ -22,7 +24,7 @@ use offleash_core::inbox::{
     Entry, Ticket, Worktree, group_by_ticket, read_worktrees, without_doubles,
 };
 use offleash_core::next_step::{NextStep, Standing};
-use offleash_core::pull_requests::{PullRequest, PullRequestsByBranch, read_pull_requests};
+use offleash_core::pull_requests::BranchPullRequest;
 use offleash_core::saved_reviews::{ReviewSoFar, SavedReviews};
 use offleash_core::settings::{Settings, SettingsError, SettingsFile};
 use offleash_core::updates::{current_version, fill_in_problem_link};
@@ -30,6 +32,7 @@ use rust_i18n::t;
 
 use crate::background::{TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::pull_requests::{PullRequestList, PullRequestReady};
 
 const SEARCH_WIDTH_REMS: f32 = 26.;
 /// Without this much, the branch needs the room of what the tabs and the ticket tell too.
@@ -43,9 +46,9 @@ pub struct Inbox {
     /// Why the last chosen folder was not added.
     notice: Option<SharedString>,
     reading: Option<Task<()>>,
-    /// By the folder of the repository.
-    pull_requests: HashMap<PathBuf, ReadPullRequests>,
-    reading_pull_requests: Option<Task<()>>,
+    pull_requests: Entity<PullRequestList>,
+    /// Instead of the worktrees.
+    shows_pull_requests: bool,
     /// Made on the first draw, because it needs the window.
     search: Option<Entity<InputState>>,
 }
@@ -55,8 +58,12 @@ pub struct WorktreeOpened(pub Worktree);
 /// All work on one ticket, to review together.
 pub struct TicketOpened(pub Vec<Worktree>);
 
+/// The code of a pull request, to review.
+pub struct PullRequestOpened(pub PullRequestReady);
+
 impl EventEmitter<WorktreeOpened> for Inbox {}
 impl EventEmitter<TicketOpened> for Inbox {}
+impl EventEmitter<PullRequestOpened> for Inbox {}
 
 struct Found {
     settings: Settings,
@@ -70,14 +77,6 @@ struct ReadRepository {
     worktrees: Vec<Worktree>,
     reviews: HashMap<PathBuf, ReviewSoFar>,
     sizes: ChangeSizes,
-}
-
-/// What GitHub said the last time.
-#[derive(Default)]
-struct ReadPullRequests {
-    by_branch: PullRequestsByBranch,
-    /// Why there is nothing newer.
-    problem: Option<SharedString>,
 }
 
 impl Found {
@@ -178,55 +177,44 @@ impl Found {
 }
 
 impl Inbox {
-    pub fn new(data_folder: Arc<Path>) -> Self {
+    pub fn new(data_folder: Arc<Path>, cx: &mut Context<Self>) -> Self {
+        let pull_requests = cx.new(|_| PullRequestList::new(data_folder.clone()));
+        cx.observe(&pull_requests, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pull_requests, |_, _, ready: &PullRequestReady, cx| {
+            cx.emit(PullRequestOpened(ready.clone()));
+        })
+        .detach();
         Self {
             data_folder,
             found: None,
             shows_older: false,
             notice: None,
             reading: None,
-            pull_requests: HashMap::new(),
-            reading_pull_requests: None,
+            pull_requests,
+            shows_pull_requests: false,
             search: None,
         }
     }
 
-    pub fn pause(&mut self) {
+    pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.reading = None;
-        self.reading_pull_requests = None;
+        self.pull_requests.update(cx, |list, _| list.pause());
     }
 
-    fn keep_reading_pull_requests(&mut self, cx: &mut Context<Self>) {
-        let data_folder = self.data_folder.clone();
-        self.reading_pull_requests = Some(cx.spawn(async move |inbox, cx| {
-            loop {
-                let file = SettingsFile::in_folder(&data_folder);
-                let read = run_in_background(cx, move || file.read());
-                // Reading the worktrees tells about a mistake in the settings.
-                let Ok(settings) = read.await else {
-                    return;
-                };
-                let readings: Vec<Task<()>> = settings
-                    .repositories
-                    .iter()
-                    .map(|folder| read_pull_requests_aside(inbox.clone(), folder, cx))
-                    .collect();
-                for reading in readings {
-                    reading.await;
-                }
-                let pause = Duration::from_secs(settings.pull_request_refresh_seconds);
-                cx.background_executor().timer(pause).await;
-            }
-        }));
-    }
-
-    fn pull_request_of(&self, worktree: &Worktree, found: &Found) -> Option<&PullRequest> {
-        let read = self.pull_requests.get(found.repository_of(worktree)?)?;
-        read.by_branch.get(worktree.branch.as_ref()?)
+    fn pull_request_of<'a>(
+        &self,
+        worktree: &Worktree,
+        found: &Found,
+        cx: &'a App,
+    ) -> Option<&'a BranchPullRequest> {
+        let repository = found.repository_of(worktree)?;
+        let branch = worktree.branch.as_ref()?;
+        self.pull_requests.read(cx).of_branch(repository, branch)
     }
 
     pub fn keep_reading(&mut self, cx: &mut Context<Self>) {
-        self.keep_reading_pull_requests(cx);
+        self.pull_requests
+            .update(cx, |list, cx| list.keep_reading(cx));
         let data_folder = self.data_folder.clone();
         self.reading = Some(cx.spawn(async move |inbox, cx| {
             loop {
@@ -412,12 +400,41 @@ impl Inbox {
         search
     }
 
+    /// In small letters.
+    fn searched(&self, cx: &App) -> String {
+        let search = self.search.as_ref();
+        search.map_or(String::new(), |search| {
+            search.read(cx).value().trim().to_lowercase()
+        })
+    }
+
+    fn show_choice_of_list(&self, cx: &Context<Self>) -> TabBar {
+        let to_review = self.pull_requests.read(cx).count_to_review();
+        let pull_requests = if to_review > 0 {
+            t!("inbox.pull_requests_to_review", count = to_review)
+        } else {
+            t!("inbox.pull_requests")
+        };
+        TabBar::new("lists")
+            .small()
+            .selected_index(usize::from(self.shows_pull_requests))
+            .child(Tab::new().label(t!("inbox.worktrees").to_string()))
+            .child(Tab::new().label(pull_requests.to_string()))
+            .on_click(cx.listener(|inbox, index: &usize, _, cx| {
+                inbox.shows_pull_requests = *index == 1;
+                cx.notify();
+            }))
+    }
+
+    fn show_pull_requests(&self, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.searched(cx);
+        self.pull_requests
+            .update(cx, |list, cx| list.show(&search, cx))
+    }
+
     fn show_found(&self, found: &Found, has_room: bool, cx: &Context<Self>) -> AnyElement {
         let now = SystemTime::now();
-        let search = self.search.as_ref();
-        let search = search.map_or(String::new(), |search| {
-            search.read(cx).value().trim().to_lowercase()
-        });
+        let search = self.searched(cx);
         let is_nothing_found =
             !search.is_empty() && !found.entries.iter().any(|entry| is_found(entry, &search));
         let (active, older): (Vec<&Entry>, Vec<&Entry>) = found
@@ -440,10 +457,9 @@ impl Inbox {
         let shown_older = shown_older
             .into_iter()
             .map(|entry| self.show_entry(entry, found, has_room, cx));
-        let github_problems = found.repositories.iter().filter_map(|(folder, _)| {
-            let problem = self.pull_requests.get(folder)?.problem.clone()?;
-            Some(Label::new(problem).text_color(cx.theme().muted_foreground))
-        });
+        let not_asked = self.pull_requests.read(cx).problems(false).into_iter();
+        let not_asked =
+            not_asked.map(|text| Label::new(text).text_color(cx.theme().muted_foreground));
         let list = div()
             .id("worktrees")
             .flex()
@@ -454,7 +470,7 @@ impl Inbox {
             .pb_4()
             .overflow_y_scroll()
             .children(problems)
-            .children(github_problems)
+            .children(not_asked)
             .children(unread)
             .children(steps)
             .children(is_nothing_found.then(|| {
@@ -497,6 +513,7 @@ impl Render for Inbox {
             .py_2()
             .bg(cx.theme().sidebar)
             .gap_4()
+            .child(self.show_choice_of_list(cx))
             .child(
                 div()
                     .flex_1()
@@ -509,6 +526,7 @@ impl Render for Inbox {
         let body = match &self.found {
             None => show_message(t!("inbox.loading").to_string(), None, cx),
             Some(Err(problem)) => show_message(problem.to_string(), None, cx),
+            Some(Ok(_)) if self.shows_pull_requests => self.show_pull_requests(cx),
             Some(Ok(found)) if found.is_empty() && found.unread().next().is_some() => {
                 show_message(t!("inbox.loading").to_string(), None, cx)
             }
@@ -530,6 +548,18 @@ impl Render for Inbox {
             .children(notice)
             .child(body)
             .child(self.show_version(cx))
+    }
+}
+
+#[cfg(test)]
+impl Inbox {
+    pub fn pull_requests(&self) -> &Entity<PullRequestList> {
+        &self.pull_requests
+    }
+
+    pub fn choose_pull_requests(&mut self, cx: &mut Context<Self>) {
+        self.shows_pull_requests = true;
+        cx.notify();
     }
 }
 
@@ -605,36 +635,6 @@ fn read_aside(
                 found.take_over(&folder, read);
                 cx.notify();
             }
-        });
-    })
-}
-
-fn read_pull_requests_aside(inbox: WeakEntity<Inbox>, folder: &Path, cx: &AsyncApp) -> Task<()> {
-    let folder = folder.to_owned();
-    cx.spawn(async move |cx| {
-        let repository = folder.clone();
-        let read = run_in_background(cx, move || read_pull_requests(&repository)).await;
-        // The inbox is gone when the window closed in the meantime.
-        let _ = inbox.update(cx, |inbox, cx| {
-            let known = inbox.pull_requests.entry(folder.clone()).or_default();
-            match read {
-                Ok(by_branch) => {
-                    *known = ReadPullRequests {
-                        by_branch,
-                        problem: None,
-                    }
-                }
-                // What GitHub said before stays on screen.
-                Err(error) => {
-                    let text = t!(
-                        "inbox.pull_requests_not_read",
-                        path = folder.display(),
-                        reason = error.text()
-                    );
-                    known.problem = Some(text.to_string().into());
-                }
-            }
-            cx.notify();
         });
     })
 }

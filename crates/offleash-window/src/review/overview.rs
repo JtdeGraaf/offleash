@@ -28,6 +28,8 @@ const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
+        let has_pull_request = self.pull_request.read(cx).has_something_to_show();
+        let pull_request = has_pull_request.then(|| self.pull_request.clone());
         let groups = || live.listed_groups.iter().enumerate();
         let of_kind = |is_wanted: fn(GroupKind) -> bool| {
             groups()
@@ -77,6 +79,7 @@ impl LoadedReview {
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
+                    .children(pull_request)
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
@@ -367,7 +370,7 @@ impl LoadedReview {
         (!buttons.is_empty()).then(|| div().flex().gap_2().children(buttons))
     }
 
-    fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shows_files = Some(true);
         self.side_panel
             .update(cx, |panel, cx| panel.choose_comments(window, cx));

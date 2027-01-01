@@ -6,9 +6,10 @@ use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
 
-use crate::program::{ProgramError, hidden_command, take_answer};
+use crate::program::{ProgramError, hidden_command, take_answer, take_answer_within};
 
-/// Every command of git that Offleash uses. None of them can change a repository, and that is a promise to the user.
+/// Every command of git that Offleash uses by itself. None of them can change a repository, and that is a promise to the
+/// user.
 const READING: [&str; 17] = [
     "blame",
     "cat-file",
@@ -29,6 +30,17 @@ const READING: [&str; 17] = [
     "status",
     "worktree list",
 ];
+
+/// What it does after the user clicked on a pull request, only for `pull_requests/setting_up.rs`. None of them changes a
+/// branch, or a worktree with a branch.
+const SETTING_UP: [&str; 4] = [
+    "fetch --no-tags --no-prune",
+    "worktree add --detach --no-checkout",
+    "checkout --quiet --detach --no-overwrite-ignore",
+    "update-ref",
+];
+/// Getting a large repository up to date takes a while on a slow connection.
+const LONGEST_SETTING_UP: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Error)]
 pub enum GitError {
@@ -140,6 +152,40 @@ pub(crate) fn run_git(folder: &Path, arguments: &[&str]) -> Result<Vec<u8>, GitE
     Ok(take_answer(running)?)
 }
 
+/// Runs a git command that gets the code of a pull request.
+pub(crate) fn set_up_with_git(folder: &Path, arguments: &[&str]) -> Result<(), GitError> {
+    debug_assert!(
+        starts_with_one_of(&SETTING_UP, arguments),
+        "git {arguments:?} is not in SETTING_UP"
+    );
+    let running = hidden_git(folder)
+        // Scripts of the repository would run otherwise, and the pull request can bring its own along.
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "submodule.recurse=false"])
+        // The pull request can say from which server large files come, and nobody said yes to that.
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(GitError::NotStarted)?;
+    match take_answer_within(running, LONGEST_SETTING_UP) {
+        Ok(_) => Ok(()),
+        Err(ProgramError::Failed(reason)) => Err(GitError::Failed(without_warnings(&reason))),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Git warns about how the hooks are turned off, and the user can't do anything with that.
+fn without_warnings(reason: &str) -> String {
+    let lines = reason.lines().filter(|line| !line.starts_with("warning: "));
+    let lines: Vec<&str> = lines.collect();
+    if lines.is_empty() {
+        reason.to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
 /// For a git command that reads what to do from its input.
 pub(crate) fn run_git_with_input(
     folder: &Path,
@@ -168,14 +214,24 @@ fn only_reads(arguments: &[&str]) -> bool {
     if let ["symbolic-ref", "--quiet", _] | ["symbolic-ref", "--quiet", "--short", _] = words {
         return true;
     }
+    starts_with_one_of(&READING, words)
+}
+
+fn starts_with_one_of(known: &[&str], words: &[&str]) -> bool {
     let command = words.join(" ");
-    let mut known = READING.iter();
+    let mut known = known.iter();
     known.any(|start| format!("{command} ").starts_with(&format!("{start} ")))
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Command {
     // The tests run every command, so a new one that writes never gets into a release.
     debug_assert!(only_reads(arguments), "git {arguments:?} is not in READING");
+    let mut git = hidden_git(folder);
+    git.args(arguments);
+    git
+}
+
+fn hidden_git(folder: &Path) -> Command {
     let mut git = hidden_command("git");
     // Without the first two, even `git status` or `git diff` can lock the worktree and break an agent's commit.
     git.arg("--no-optional-locks")
@@ -185,9 +241,9 @@ fn git(folder: &Path, arguments: &[&str]) -> Command {
         // Reading can download in a repository without all its history. Nobody is there to type a password.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
+        .env("SSH_ASKPASS_REQUIRE", "never")
         .arg("-C")
         .arg(folder)
-        .args(arguments)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     git
@@ -196,6 +252,13 @@ fn git(folder: &Path, arguments: &[&str]) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_told_without_warnings_when_there_is_more() {
+        let reason = "warning: old style\nfatal: no such ref";
+        assert_eq!(without_warnings(reason), "fatal: no such ref");
+        assert_eq!(without_warnings("warning: only"), "warning: only");
+    }
 
     #[test]
     fn commands_that_write_are_refused() {
@@ -207,6 +270,8 @@ mod tests {
             &["symbolic-ref", "HEAD", "refs/heads/main"],
             &["hash-object", "-w", "file"],
             &["-c", "a=b", "switch", "main"],
+            &["fetch", "--no-tags", "--no-prune", "origin"],
+            &["reset", "--keep", "HEAD"],
         ] {
             assert!(!only_reads(writing), "{writing:?}");
         }
