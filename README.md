@@ -87,6 +87,13 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 - Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
 - It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
+## Yes, I see the irony
+
+I vibe coded this app in my own time, to make it easier to review code at my day job.
+
+Or maybe it is vibe coding light. Agents write the code, but I decide on the architecture, and on what it
+becomes. Without agents I would never have found the time to build it.
+
 ## Fork it, change it, make it yours
 
 Please do. Use Offleash at home or at work, and change whatever you like. As long as you keep your version to yourself, you
