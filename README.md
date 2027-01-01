@@ -89,13 +89,13 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 
 ## Yes, I see the irony
 
-I vibe coded this app in my own time, to make it easier to review code at my day job.
+I vibe coded this in my own time, so I can review code more easily at my day job.
 
-Or maybe it is vibe coding light. Agents wrote the code, but I decided on the architecture, and on what it became. Without
-agents I would never have found the time to build it.
+Not sure if it's true vibe coding though, more like a lite version. Agents wrote the code, but I kept the architecture
+decisions and the creative control to myself. I would never have found the time to build this otherwise.
 
-To be honest: I have not read all of the code thoroughly. If it looked semi-okay at first glance, it was good enough for me
-here. I feel safe doing that in this project, because it doesn't handle payments or anything like that.
+And no, I haven't read all the code thoroughly. If it looked semi okay at first glance, it was good enough for me here. I
+wouldn't do that with payments or people's personal info, but this app doesn't do anything with those, so I feel fine about it.
 
 ## Fork it, change it, make it yours
 
