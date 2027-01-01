@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffDecoration, DiffFileStatus, DiffHunkSeparator, DiffLinePosition,
     DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
@@ -24,6 +23,7 @@ use offleash_core::index::Place;
 use rust_i18n::t;
 
 use crate::comments::{BetweenCode, Comments};
+use crate::jump::Step;
 use crate::jump::jump_to_line;
 use crate::notes::ReviewNotes;
 use crate::notice::{show_closable_notice, show_notice};
@@ -36,7 +36,7 @@ use crate::review::marks::{mark_discussions, show_marks};
 use crate::review::moved::mark_ways_to_moved;
 use crate::review::navigation::MadeRoom;
 use crate::review::past::{show_commits, show_missing};
-use crate::review::stepping::Step;
+use crate::reviewed_mark::{Mark, show_reviewed_mark_with_text};
 
 actions!(
     review,
@@ -117,6 +117,9 @@ impl Render for LoadedReview {
             self.comments
                 .update(cx, |comments, cx| comments.focus_draft(window, cx));
         }
+        if let Some(step) = self.others.wants_stop.take() {
+            self.stop_at_end(step, window, cx);
+        }
         if std::mem::take(&mut self.wants_focus_on_code) {
             match self.live.shown_diff() {
                 Some(diff) => diff.focus_handle(cx).focus(window, cx),
@@ -155,6 +158,9 @@ impl Render for LoadedReview {
 }
 
 const OPENED_CODE: &str = "opened code";
+
+/// A narrower list has no room for names.
+const NARROWEST_PANEL: f32 = 240.;
 
 impl LoadedReview {
     /// Between the code, for a comment or a note.
@@ -505,9 +511,10 @@ impl LoadedReview {
         }
         let files = resizable_panel()
             .size(px(live.settings.side_panel_width as f32))
+            .size_range(px(NARROWEST_PANEL)..Pixels::MAX)
             // Drawn again only when it changes, not on every scroll through the code.
             .child(
-                AnyView::from(live.side_panel.clone())
+                AnyView::from(self.side_panel.clone())
                     .cached(StyleRefinement::default().size_full()),
             );
         h_resizable("files-and-code")
@@ -523,15 +530,14 @@ impl LoadedReview {
         };
         let group = live.listed_groups.get(shown.number)?;
         let quiet = cx.theme().muted_foreground;
-        let count = live
-            .listed_groups
-            .iter()
-            .filter(|group| group.number.is_some())
-            .count();
-        let position = group.number.map(|number| {
+        let panel = self.side_panel.read(cx);
+        let position = panel.position_of(&live.listed, shown.number);
+        let position = position.map(|(number, count)| {
             let text = t!("group.position", number = number, count = count);
             div().flex_none().text_color(quiet).child(text.to_string())
         });
+        let repository = panel.name_of(&live.listed);
+        let is_last = panel.is_last_group(&live.listed, shown.number);
         let overview = Button::new("overview")
             .ghost()
             .small()
@@ -550,7 +556,7 @@ impl LoadedReview {
             .icon(IconName::ArrowDown)
             .tooltip(t!("group.next").to_string())
             .accessibility_label(t!("group.next").to_string())
-            .disabled(shown.number + 1 == live.groups.len())
+            .disabled(is_last)
             .on_click(cx.listener(|review, _, _, cx| review.show_next_group(cx)));
         let finish = Button::new("finish-group")
             .primary()
@@ -570,6 +576,7 @@ impl LoadedReview {
                 .border_color(cx.theme().border)
                 .children(position)
                 .child(div().min_w_0().truncate().child(group.title.clone()))
+                .children(repository.map(|name| div().flex_none().child(name)))
                 .child(
                     div()
                         .flex_1()
@@ -701,7 +708,7 @@ impl LoadedReview {
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
             .decorations(marked_lines)
-            .render_header_suffix(move |file, _, _| {
+            .render_header_suffix(move |file, _, cx| {
                 let path = file.path().clone();
                 let is_since_review = since_review.contains(&path);
                 let choice = (is_since_review || shown_whole.contains(path.as_str()))
@@ -713,11 +720,9 @@ impl LoadedReview {
                 let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
                 let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
-                let checkbox = Checkbox::new(SharedString::from(format!("review {path}")))
-                    .small()
-                    .label(t!("review.reviewed").to_string())
-                    .checked(reviewed.contains(path.as_str()))
-                    .on_change(move |_, _, cx| {
+                let mark = Mark::of(reviewed.contains(path.as_str()));
+                let mark = show_reviewed_mark_with_text(format!("review {path}"), mark, cx)
+                    .on_click(move |_, _, cx| {
                         review.update(cx, |review, cx| review.toggle_seen(&path, cx));
                     });
                 div()
@@ -732,7 +737,7 @@ impl LoadedReview {
                     }))
                     .children(choice)
                     .child(buttons)
-                    .child(checkbox)
+                    .child(mark)
             });
         let discussed = mark_discussions(&self.comments, |line| live.place_on_page(line), cx);
         let review = cx.entity();

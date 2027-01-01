@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use async_channel::{Receiver, unbounded};
 use gpui_kit::component::diff::{
-    DiffFile, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
+    DiffFile, DiffFileStatus, DiffLinePosition, DiffMode, DiffParseError, DiffSide, DiffState,
 };
 use gpui_kit::{App, Context, Entity, SharedString, Window, px};
 use offleash_core::arrangement::ArrangedGroup;
@@ -39,7 +39,7 @@ use crate::comments::follow_line;
 use crate::error_text::ErrorText;
 use crate::review::groups::{EasyToMiss, Page};
 use crate::review::since_comments::SinceComments;
-use crate::side_panel::{ListedChange, ListedGroup, SidePanel};
+use crate::side_panel::{ListedChange, ListedGroup, ListedReview};
 
 /// The changes on screen, and everything known about them.
 pub(super) struct LiveChanges {
@@ -72,7 +72,8 @@ pub(super) struct LiveChanges {
     /// The files that git could not merge by itself.
     pub(super) conflicts: Vec<String>,
     pub(super) page: Page,
-    pub(super) side_panel: Entity<SidePanel>,
+    /// What the list beside the review shows of it.
+    pub(super) listed: Entity<ListedReview>,
     pub(super) reviewed: ReviewedFiles,
     /// The files that need no more attention, for the marks above them.
     pub(super) reviewed_paths: Rc<HashSet<String>>,
@@ -153,7 +154,7 @@ impl LiveChanges {
         read: ReadChanges,
         files: HashMap<String, DiffFile>,
         diff: Entity<DiffState>,
-        side_panel: Entity<SidePanel>,
+        listed: Entity<ListedReview>,
     ) -> Self {
         Self {
             source: read.source,
@@ -176,7 +177,7 @@ impl LiveChanges {
             easy_to_miss: Vec::new(),
             conflicts: Vec::new(),
             page: Page::Overview,
-            side_panel,
+            listed,
             reviewed: read.reviewed,
             reviewed_paths: Rc::default(),
             previewed_paths: HashSet::new(),
@@ -410,12 +411,16 @@ impl LiveChanges {
             .iter()
             .map(|change| {
                 let file = self.find_shown_file(&change.path);
+                let shown = self.find_shown_change(&change.path);
+                let has_lines = shown.is_some_and(|shown| !shown.change_starts().is_empty());
                 ListedChange {
                     path: change.path.clone().into(),
                     added: file.map_or(0, DiffFile::additions),
                     removed: file.map_or(0, DiffFile::deletions),
                     state: self.reviewed.state_of(change),
                     is_generated: change.is_generated,
+                    status: file.map_or(DiffFileStatus::Modified, DiffFile::status),
+                    has_stop: has_lines || self.previewed_paths.contains(&change.path),
                 }
             })
             .collect();
@@ -437,9 +442,9 @@ impl LiveChanges {
         let conflicts = files.filter(|change| change.has_conflict());
         self.conflicts = conflicts.map(|change| change.path.clone()).collect();
         let (groups, page) = (self.listed_groups.clone(), self.page.listed());
-        self.side_panel.update(cx, |panel, cx| {
-            panel.show_changes(listed, cx);
-            panel.show_groups(groups, page, cx);
+        self.listed.update(cx, |list, cx| {
+            list.show_changes(listed, cx);
+            list.show_groups(groups, page, cx);
         });
     }
 

@@ -23,7 +23,7 @@ use crate::comments::{CommentPlace, CommentStore, NewAnswer, WorktreeKey};
 use crate::discussions::{Discussions, read_discussions};
 use crate::git::find_commit;
 use crate::groups::group_changes;
-use crate::inbox::{add_to_inbox, find_worktree, read_all_worktrees, read_branch};
+use crate::inbox::{Worktree, add_to_inbox, find_worktree, read_all_worktrees, read_branch};
 use crate::index::Index;
 use crate::language::Languages;
 use crate::named_places::link_names;
@@ -124,6 +124,9 @@ struct OpenReview {
     /// The link to the pull request, when it is not the user's own. Its comments then stay in Offleash until the user
     /// finishes the review, and are for you to check and post, not to work on. Only the user can undo this.
     pull_request: Option<String>,
+    /// The absolute paths of worktrees in other repositories with the rest of the same work, such as the frontend of a
+    /// change in the backend. The user reviews them together with this one. Leave out when there are none.
+    together: Option<Vec<PathBuf>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -304,37 +307,32 @@ impl OffleashTools {
         if let Some(base) = &asked.base {
             find_commit(&worktree.path, base).map_err(as_text)?;
         }
-        let requests = [
-            self.ask_to_check(&asked),
-            self.ask_to_explain(&asked),
-            self.ask_for_patterns(&asked),
-        ];
+        let others = self.find_together(&asked, &worktree.path, &settings)?;
+        let requests = self.ask_for_work(&asked, &others);
         // Before the user can see it and write a comment.
         if let Some(link) = &asked.pull_request {
             self.start_pull_request_review(&worktree.path, link)?;
         }
-        // The hook does this as well, and knows it better after Claude Code continued an older session. But not every
-        // project has the hook.
         let key = find_key(&worktree.path)?;
-        Sessions::open(&self.data_folder)
-            .and_then(|mut sessions| match current_session() {
-                Some(session) => sessions.link(&session, Some(&asked.session_name), &key),
-                // This AI tool doesn't say which session it is. The comments are no longer for an earlier one.
-                None => sessions.unlink(&key),
-            })
-            .map_err(as_text)?;
+        self.link_session(&asked.session_name, &key)?;
+        for other in &others {
+            self.link_session(&asked.session_name, &find_key(&other.path)?)?;
+        }
         let request = WindowRequest {
             worktree: Some(worktree.path),
             base: asked.base.clone(),
             path: asked.file.map(|file| with_slashes(&file)),
             line: asked.line,
+            together: others.iter().map(|other| other.path.clone()).collect(),
         };
         ask_for_window(&self.data_folder, &request, &self.start_window).map_err(as_text)?;
         if let Some(base) = &asked.base {
             self.wait_until_compared_with(base, &key, &asked.folder);
         }
-        let shows = format!("Offleash shows {shown}.");
-        let answers = [Some(shows)].into_iter().chain(requests).flatten();
+        let others = others.iter().map(|other| other.path.display().to_string());
+        let shown: Vec<String> = [shown].into_iter().chain(others).collect();
+        let shows = format!("Offleash shows {}.", shown.join(" and "));
+        let answers = [shows].into_iter().chain(requests);
         Ok(answers.collect::<Vec<_>>().join("\n\n"))
     }
 
@@ -471,6 +469,67 @@ impl OffleashTools {
             }
             thread::sleep(PAUSE_BETWEEN_LOOKS);
         }
+    }
+
+    /// The worktrees to show together with the one that is asked for, each one once.
+    fn find_together(
+        &self,
+        asked: &OpenReview,
+        asked_for: &Path,
+        settings: &Settings,
+    ) -> Result<Vec<Worktree>, String> {
+        let mut found: Vec<Worktree> = Vec::new();
+        for folder in asked.together.iter().flatten() {
+            let other = find_worktree(folder, settings).map_err(as_text)?;
+            let is_known = |path: &Path| path == other.path;
+            if !is_known(asked_for) && !found.iter().any(|one| is_known(&one.path)) {
+                found.push(other);
+            }
+        }
+        if !found.is_empty() && asked.pull_request.is_some() {
+            return Err("Open the pull request of someone else on its own.".to_owned());
+        }
+        Ok(found)
+    }
+
+    /// What the agent still has to do, for each worktree.
+    fn ask_for_work(&self, asked: &OpenReview, others: &[Worktree]) -> Vec<String> {
+        let ask = |asked: &OpenReview| {
+            let requests = [
+                self.ask_to_check(asked),
+                self.ask_to_explain(asked),
+                self.ask_for_patterns(asked),
+            ];
+            requests.into_iter().flatten().collect::<Vec<_>>()
+        };
+        let mut requests = ask(asked);
+        for other in others {
+            let asked = OpenReview {
+                folder: other.path.clone(),
+                session_name: asked.session_name.clone(),
+                file: None,
+                line: None,
+                base: None,
+                pull_request: None,
+                together: None,
+            };
+            let folder = other.path.display();
+            let about = ask(&asked).into_iter();
+            requests.extend(about.map(|request| format!("For {folder}: {request}")));
+        }
+        requests
+    }
+
+    /// The hook does this as well, and knows it better after Claude Code continued an older session. But not every
+    /// project has the hook.
+    fn link_session(&self, name: &str, worktree: &WorktreeKey) -> Result<(), String> {
+        let sessions = Sessions::open(&self.data_folder);
+        let linked = sessions.and_then(|mut sessions| match current_session() {
+            Some(session) => sessions.link(&session, Some(name), worktree),
+            // This AI tool doesn't say which session it is. The comments are no longer for an earlier one.
+            None => sessions.unlink(worktree),
+        });
+        linked.map_err(as_text)
     }
 
     /// Null for a small change, and for one the agent explained already. The review opens just as well without it, so a

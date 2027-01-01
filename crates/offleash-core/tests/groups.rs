@@ -1,7 +1,8 @@
 use offleash_core::arrangement::ArrangedGroup;
 use offleash_core::changes::FileChange;
 use offleash_core::groups::{
-    Group, GroupKind, Grouping, find_next_to_review, group_changes, number_groups,
+    Group, GroupKind, GroupPlace, Grouping, find_next_to_review, group_changes, join_groups,
+    number_groups,
 };
 use offleash_core::index::Index;
 use offleash_core::language::Languages;
@@ -16,13 +17,40 @@ fn finishing_goes_on_to_what_still_needs_a_look() {
         GroupKind::Code,
         GroupKind::Generated,
     ];
-    let groups = kinds.map(group_of_kind);
     let is_reviewed = |number| number == 1;
 
-    assert_eq!(find_next_to_review(&groups, 1, is_reviewed), Some(2));
-    assert_eq!(find_next_to_review(&groups, 3, is_reviewed), Some(0));
-    assert_eq!(find_next_to_review(&groups[3..], 0, |_| false), None);
+    assert_eq!(find_next_to_review(&kinds, 1, is_reviewed), Some(2));
+    assert_eq!(find_next_to_review(&kinds, 3, is_reviewed), Some(0));
+    assert_eq!(find_next_to_review(&kinds[3..], 0, |_| false), None);
     assert_eq!(find_next_to_review(&[], 0, |_| false), None);
+}
+
+#[test]
+fn groups_with_the_same_title_in_two_repositories_are_one() {
+    let (code, arranged, docs) = (GroupKind::Code, GroupKind::Arranged, GroupKind::Docs);
+    let database = vec![(arranged, "Discounts"), (docs, "Documentation")];
+    let backend = vec![(code, "Order"), (arranged, "Discounts"), (code, "Order")];
+    let web = vec![(code, "Documentation"), (docs, "Documentation")];
+    let places = |joined: Vec<Vec<GroupPlace>>| -> Vec<Vec<(usize, usize)>> {
+        let joined = joined.iter();
+        let as_numbers = |place: &GroupPlace| (place.review, place.group);
+        joined
+            .map(|places| places.iter().map(as_numbers).collect())
+            .collect()
+    };
+
+    assert_eq!(
+        places(join_groups(&[database, backend.clone(), web])),
+        [
+            vec![(0, 0), (1, 1)],
+            vec![(1, 0)],
+            vec![(1, 2)],
+            vec![(2, 0)],
+            vec![(0, 1), (2, 1)],
+        ]
+    );
+    let alone = places(join_groups(&[backend]));
+    assert_eq!(alone, [vec![(0, 0)], vec![(0, 1)], vec![(0, 2)]]);
 }
 
 #[test]

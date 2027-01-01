@@ -35,7 +35,7 @@ use offleash_core::comments::CommentCounts;
 use offleash_core::git::GitError;
 use offleash_core::inbox::{Worktree, find_worktree};
 use offleash_core::look::Comparison;
-use offleash_core::open_tabs::SavedTab;
+use offleash_core::open_tabs::{SavedTab, SavedTogether};
 use offleash_core::sessions::LinkedSession;
 use offleash_core::settings::Settings;
 use offleash_core::version::Version;
@@ -49,11 +49,11 @@ use crate::review::comparing::Pickers;
 use crate::review::links::Links;
 use crate::review::live::{Opening, ReviewError, read_first};
 use crate::review::loaded::LoadedEvent;
+use crate::side_panel::{ListedReview, SidePanel};
 use crate::web_pages::AgentShows;
 
 pub use crate::review::comparing::ComparisonChosen;
 pub use crate::review::loaded::LoadedReview;
-pub use crate::review::stepping::Step;
 use crate::review::view::KEY_CONTEXT;
 pub use crate::review::view::bind_keys;
 
@@ -90,6 +90,10 @@ impl EventEmitter<ComparisonChosen> for Review {}
 impl EventEmitter<WorktreeMoved> for Review {}
 impl EventEmitter<NextReviewWanted> for Review {}
 impl EventEmitter<AgentShows> for Review {}
+impl EventEmitter<ScreenWanted> for Review {}
+
+/// The user chose something of this review in the list beside another one.
+pub struct ScreenWanted;
 
 /// The user is done here.
 pub struct NextReviewWanted;
@@ -271,6 +275,7 @@ impl Review {
                 review.choose_branch(name.clone(), place.clone(), cx);
             }
             LoadedEvent::NextReviewWanted => cx.emit(NextReviewWanted),
+            LoadedEvent::ScreenWanted => cx.emit(ScreenWanted),
             LoadedEvent::AgentShowsPages { is_reading } => cx.emit(AgentShows {
                 is_reading: *is_reading,
             }),
@@ -416,12 +421,26 @@ impl Review {
             && self.about.branch == opened.branch
     }
 
-    pub fn as_saved_tab(&self) -> SavedTab {
+    /// What it has for the list, and the list that it shares with others. Null until it is read.
+    pub fn list(&self, cx: &App) -> Option<(Entity<ListedReview>, Option<Entity<SidePanel>>)> {
+        let loaded = self.loaded()?.read(cx);
+        Some((loaded.live.listed.clone(), loaded.shared_list().cloned()))
+    }
+
+    /// Null for a list of its own.
+    pub fn share_list(&self, shared: Option<Entity<SidePanel>>, cx: &mut Context<Self>) {
+        if let Some(loaded) = self.loaded() {
+            loaded.update(cx, |loaded, cx| loaded.share_list(shared, cx));
+        }
+    }
+
+    pub fn as_saved_tab(&self, together: Option<SavedTogether>) -> SavedTab {
         SavedTab {
             folder: self.about.folder.clone(),
             branch: self.about.branch.clone(),
             is_checked_out: self.about.version == Version::Worktree,
             base: self.about.base.clone(),
+            together,
         }
     }
 

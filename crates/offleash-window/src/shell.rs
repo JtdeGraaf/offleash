@@ -4,6 +4,7 @@ mod tab_strip;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod together;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use gpui_kit::{
     FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render,
     ScrollHandle, SharedString, Styled as _, Task, WeakEntity, Window, actions, div,
 };
-use offleash_core::inbox::{Worktree, find_worktree};
+use offleash_core::inbox::{Worktree, find_worktree, title_together};
 use offleash_core::installation::Installation;
 use offleash_core::platform::start_alone;
 use offleash_core::sessions::LinkedSession;
@@ -26,16 +27,18 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::inbox::{Inbox, WorktreeOpened};
+use crate::inbox::{Inbox, TicketOpened, WorktreeOpened};
+use crate::jump::Step;
 use crate::notes::{ListLeft, NoteList};
 use crate::notice::show_closable_notice;
 use crate::notifying::keep_notifying;
 use crate::review::{
-    ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, Step, WorktreeMoved,
+    ComparisonChosen, NextReviewWanted, Opened, OpenedFrom, Review, ScreenWanted, WorktreeMoved,
 };
 use crate::setup::{NotesAsked, RestartAsked, Setup, WebAppsAsked};
 use crate::shell::restoring::{RememberedTabs, TabsBefore};
 use crate::shell::tabs::Tabs;
+use crate::side_panel::SidePanel;
 use crate::web_pages::{AgentShows, Left, ListedApps, WebAppList};
 
 actions!(
@@ -65,7 +68,9 @@ pub struct Shell {
     last_choices: HashMap<OpenedFrom, Opened>,
     tabs: Tabs<Entity<Review>>,
     /// What the user closed since the window opened, the last one at the end.
-    closed: Vec<(OpenedFrom, Opened)>,
+    closed: Vec<ClosedTab>,
+    /// The list of reviews that are together, by their number.
+    shared_lists: HashMap<usize, Entity<SidePanel>>,
     /// Null until the tabs of the last time are back, so they are never overwritten before that.
     remembered: Option<RememberedTabs>,
     tab_scroll: ScrollHandle,
@@ -81,6 +86,13 @@ pub struct Shell {
     _notifying: Task<()>,
     /// Null while a new version takes over.
     lock: Option<WindowLock>,
+}
+
+/// What the user closed at once.
+struct ClosedTab {
+    reviews: Vec<(OpenedFrom, Opened)>,
+    /// The title of what they were together.
+    together: Option<SharedString>,
 }
 
 impl Shell {
@@ -105,6 +117,11 @@ impl Shell {
             shell.show_review(index, cx);
         })
         .detach();
+        cx.subscribe(&inbox, |shell, _, opened: &TicketOpened, cx| {
+            let title = title_together(&opened.0).into();
+            shell.open_together(title, &opened.0, cx);
+        })
+        .detach();
 
         let setup =
             installation.map(|installation| Self::set_up(installation, data_folder.clone(), cx));
@@ -117,6 +134,7 @@ impl Shell {
             last_choices: HashMap::new(),
             tabs: Tabs::new(),
             closed: Vec::new(),
+            shared_lists: HashMap::new(),
             remembered: None,
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -272,7 +290,15 @@ impl Shell {
     ) -> bool {
         let found = match request.worktree.clone() {
             Some(folder) => {
-                Some(run_in_background(cx, move || find_worktree(&folder, &settings)).await)
+                let folders = [folder].into_iter().chain(request.together.clone());
+                let folders: Vec<PathBuf> = folders.collect();
+                let finding = run_in_background(cx, move || {
+                    let found = folders
+                        .iter()
+                        .map(|folder| find_worktree(folder, &settings));
+                    found.collect::<Result<Vec<_>, _>>()
+                });
+                Some(finding.await)
             }
             None => None,
         };
@@ -281,10 +307,13 @@ impl Shell {
             let is_reading = window.is_window_active() && shell.tabs.shown().is_some();
             window.activate_window();
             match found {
-                Some(Ok(worktree)) => {
+                Some(Ok(worktrees)) => {
                     let has_own_base = request.base.is_some();
-                    let opened = Opened::asked(&worktree, request);
-                    shell.open_asked(&worktree, opened, has_own_base, is_reading, cx);
+                    let opened = Opened::asked(&worktrees[0], request);
+                    shell.open_asked(&worktrees[0], opened, has_own_base, is_reading, cx);
+                    if worktrees.len() > 1 {
+                        shell.join_asked(&worktrees, is_reading, cx);
+                    }
                 }
                 Some(Err(error)) => {
                     let text = t!("window.not_shown", reason = error.text()).to_string();
@@ -356,7 +385,18 @@ impl Shell {
     fn open(&self, opened: Opened, cx: &mut Context<Self>) -> Entity<Review> {
         let review = cx.new(|cx| Review::open(opened, self.data_folder.clone(), cx));
         // The tab shows the session and the branch.
-        cx.observe(&review, |_, _, cx| cx.notify()).detach();
+        cx.observe(&review, |shell, _, cx| {
+            shell.share_lists(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&review, |shell, review, _: &ScreenWanted, cx| {
+            let index = shell.tabs.find(|open| open.review == review);
+            if index.is_some() {
+                shell.show(index, cx);
+            }
+        })
+        .detach();
         cx.subscribe(&review, |shell, review, chosen: &ComparisonChosen, cx| {
             // The tab can be closed while the choice was looked up.
             let Some(index) = shell.tabs.find(|open| open.review == review) else {
@@ -491,7 +531,10 @@ impl Shell {
                 .update(cx, |review, cx| review.set_on_screen(is_on_screen, cx));
         }
         if let Some(shown) = shown {
-            self.tab_scroll.scroll_to_item(shown);
+            let mut strip = self.tabs.in_strip().into_iter();
+            if let Some(tab) = strip.position(|tab| tab.contains(&shown)) {
+                self.tab_scroll.scroll_to_item(tab);
+            }
         }
         cx.notify();
     }
@@ -521,32 +564,46 @@ impl Shell {
         .detach();
     }
 
-    /// Never with a comment that isn't saved.
+    /// With all reviews that are in the same tab. Never with a comment that isn't saved.
     fn close_review(&mut self, index: usize, cx: &mut Context<Self>) {
-        let open = &self.tabs.reviews()[index];
-        let review = open.review.read(cx);
-        if review.is_writing(cx) {
-            self.show_review(index, cx);
-            self.ask_to_save(index, cx);
+        let tab = self.tabs.tab_of(index);
+        let mut reviews = tab.clone();
+        let is_writing = |index: &usize| self.tabs.reviews()[*index].review.read(cx).is_writing(cx);
+        if let Some(writing) = reviews.find(is_writing) {
+            self.show_review(writing, cx);
+            self.ask_to_save(writing, cx);
             return;
         }
-        self.closed
-            .push((open.from.clone(), review.opened().clone()));
-        self.tabs.close(index);
+        let closed = self.tabs.reviews()[tab.clone()].iter();
+        let closed = closed.map(|open| (open.from.clone(), open.review.read(cx).opened().clone()));
+        let together = self.tabs.reviews()[index].together.as_ref();
+        self.closed.push(ClosedTab {
+            reviews: closed.collect(),
+            together: together.map(|together| together.title.clone()),
+        });
+        for index in tab.rev() {
+            self.tabs.close(index);
+        }
         // Also when it was another one: the focus was on its button.
         self.show(self.tabs.shown(), cx);
     }
 
     fn reopen_review(&mut self, cx: &mut Context<Self>) {
-        let Some((from, opened)) = self.closed.pop() else {
+        let Some(closed) = self.closed.pop() else {
             return;
         };
-        let known = self.tabs.find(|open| open.review.read(cx).shows(&opened));
-        let index = known.unwrap_or_else(|| {
-            let review = self.open(opened, cx);
-            self.tabs.add(from, review)
+        let reviews = closed.reviews.into_iter().map(|(from, opened)| {
+            let known = self.tabs.find(|open| open.review.read(cx).shows(&opened));
+            known.unwrap_or_else(|| {
+                let review = self.open(opened, cx);
+                self.tabs.add(from, review)
+            })
         });
-        self.show_review(index, cx);
+        let reviews: Vec<usize> = reviews.collect();
+        match closed.together {
+            Some(title) => self.put_together(title, &reviews, reviews.first().copied(), cx),
+            None => self.show(reviews.first().copied(), cx),
+        }
     }
 }
 

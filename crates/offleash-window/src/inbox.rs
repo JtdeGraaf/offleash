@@ -52,7 +52,11 @@ pub struct Inbox {
 
 pub struct WorktreeOpened(pub Worktree);
 
+/// All work on one ticket, to review together.
+pub struct TicketOpened(pub Vec<Worktree>);
+
 impl EventEmitter<WorktreeOpened> for Inbox {}
+impl EventEmitter<TicketOpened> for Inbox {}
 
 struct Found {
     settings: Settings,
@@ -540,11 +544,7 @@ fn is_found(entry: &Entry, search: &str) -> bool {
 }
 
 fn ticket_text(entry: &Entry) -> String {
-    match &entry.ticket {
-        Some(Ticket::Key(key)) => key.clone(),
-        Some(Ticket::Issue { number, .. }) => format!("#{number}"),
-        None => String::new(),
-    }
+    entry.ticket.as_ref().map(Ticket::text).unwrap_or_default()
 }
 
 /// The branch, or the folder when a commit is checked out.

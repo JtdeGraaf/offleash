@@ -11,6 +11,8 @@ icon_assets!(
         Camera,
         Columns2,
         ExternalLink,
+        Globe,
+        LayoutList,
         MessageSquareText,
         MousePointer2,
         Pilcrow,

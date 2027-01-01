@@ -33,6 +33,10 @@ impl<T> History<T> {
         Some(place)
     }
 
+    pub fn steps_back(&self) -> usize {
+        self.back.len()
+    }
+
     pub fn has_back(&self) -> bool {
         !self.back.is_empty()
     }

@@ -2,6 +2,13 @@ use gpui_kit::Context;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide, DiffState};
 use offleash_core::comments::Side;
 
+/// To another change, group or tab.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Next,
+    Previous,
+}
+
 pub fn diff_side(side: Side) -> DiffSide {
     match side {
         Side::Old => DiffSide::Original,

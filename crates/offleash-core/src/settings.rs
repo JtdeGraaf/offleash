@@ -100,6 +100,7 @@ pub struct Settings {
     pub updates: UpdateSettings,
     pub explanations: ExplanationSettings,
     pub notes: NoteSettings,
+    pub file_list: FileListSettings,
     pub notifications: NotificationSettings,
     /// What opens a line of code outside Offleash.
     pub editor: EditorSettings,
@@ -157,6 +158,26 @@ pub struct NoteSettings {
     pub fine_before_asking: usize,
     /// How many lines to keep around the change that an agent made for a comment.
     pub lines_around_fix: usize,
+}
+
+/// How the changed files beside a review look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileListSettings {
+    /// Whether the files are in their folders. Otherwise the folder is behind the name.
+    pub folders: bool,
+    pub color_by: ColorBy,
+}
+
+/// What the colour in front of a changed file tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorBy {
+    Nothing,
+    /// Whether it is new, changed, renamed or deleted.
+    Change,
+    FileType,
+    Repository,
 }
 
 /// What the system tells while the user works in another program.
@@ -580,6 +601,12 @@ impl SettingsFile {
 
     pub fn set_hide_spaces(&self, is_on: bool) -> Result<(), SettingsError> {
         self.save("hideSpaces", Value::Bool(is_on))
+    }
+
+    pub fn set_file_list(&self, list: FileListSettings) -> Result<(), SettingsError> {
+        let _lock = self.lock()?;
+        self.write_in("fileList", "folders", Value::Bool(list.folders))?;
+        self.write_in("fileList", "colorBy", json!(list.color_by))
     }
 
     pub fn set_check_for_updates(&self, is_on: bool) -> Result<(), SettingsError> {

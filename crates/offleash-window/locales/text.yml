@@ -5,6 +5,10 @@ app:
   close_notice:
     en: Close this message
 inbox:
+  together:
+    en: "Open together"
+  together_hint:
+    en: "All repositories of this ticket in one tab"
   version:
     en: "Offleash %{version}"
   tell_about_problem:
@@ -641,6 +645,14 @@ overview:
     en: "%{count} files"
   finished:
     en: Everything is reviewed
+  finished_one:
+    en: "%{name} is reviewed"
+  progress_in:
+    en: "%{reviewed} of %{count} files reviewed in %{name}"
+  comment_in:
+    en: "Comment on all changes in %{name}"
+  tell_agent_of:
+    en: "Tell the agent of %{name}"
   tell_agent:
     en: Tell the agent
   reviewed_everything:
@@ -913,6 +925,20 @@ outline:
   more:
     en: "%{count} more"
 panel:
+  options:
+    en: "How the files look"
+  folders:
+    en: "Files in folders"
+  color_by:
+    en: "Colour by"
+  color_nothing:
+    en: "Nothing"
+  color_change:
+    en: "Kind of change"
+  color_type:
+    en: "Type of file"
+  color_repository:
+    en: "Repository"
   pages:
     en: "Pages"
   in_branch:
@@ -950,6 +976,10 @@ panel:
 search:
   placeholder:
     en: Search all changes
+  placeholder_in:
+    en: "Search the changes in %{name}"
+  placeholder_all_files_in:
+    en: "Search all files in %{name}"
   in_opened_code:
     en: Search this code
   placeholder_all_files:
@@ -981,6 +1011,8 @@ search:
   position_of_many:
     en: "%{number} of more than %{count}"
 window:
+  take_apart:
+    en: "Show each repository in its own tab"
   not_restarted:
     en: "The new version could not be started: %{reason}. Close Offleash and open it again."
   not_reachable:

@@ -44,6 +44,10 @@
     "fineBeforeAsking": 3,
     "linesAroundFix": 2
   },
+  "fileList": {
+    "folders": false,
+    "colorBy": "nothing"
+  },
   "notifications": {
     "show": true,
     "shortestWorkSeconds": 60

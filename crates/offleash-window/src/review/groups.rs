@@ -4,16 +4,16 @@ use std::rc::Rc;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use offleash_core::changes::FileChange;
-use offleash_core::groups::{Group, GroupKind, find_next_to_review, number_groups};
+use offleash_core::groups::{Group, GroupKind, number_groups};
 use offleash_core::look::GroupedChanges;
 use offleash_core::reviewed::ReviewState;
 use rust_i18n::t;
 
+use crate::jump::Step;
 use crate::peek::Peek;
 use crate::review::live::{LiveChanges, OnlyNew, new_diff, scroll_to_top};
 use crate::review::loaded::LoadedReview;
-use crate::review::stepping::Step;
-use crate::side_panel::{ListedChange, ListedGroup, ListedPage};
+use crate::side_panel::{GroupInList, ListedChange, ListedGroup, ListedPage, PanelEvent};
 
 /// What the main part of the review shows.
 pub(super) enum Page {
@@ -307,6 +307,25 @@ impl LoadedReview {
         live.fold(paths.iter().filter_map(|path| live.find_change(path)), cx);
         // Folding moves the view.
         scroll_to_top(&diff, cx);
+        self.tell_file(paths.first().map(String::as_str), cx);
+    }
+
+    /// The list marks the file the reader is at.
+    pub(super) fn tell_file(&self, path: Option<&str>, cx: &mut Context<Self>) {
+        let file = path.map(|path| SharedString::from(path.to_owned()));
+        let listed = &self.live.listed;
+        listed.update(cx, |listed, cx| listed.show_file(file, cx));
+    }
+
+    pub(super) fn tell_file_at_top(&self, cx: &mut Context<Self>) {
+        let Some(diff) = self.live.shown_diff() else {
+            return;
+        };
+        let top = diff.read(cx).top_visible_line(DiffSide::Modified);
+        // Null for a moment after the code changed.
+        if let Some(top) = top {
+            self.tell_file(Some(top.path()), cx);
+        }
     }
 
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -315,6 +334,7 @@ impl LoadedReview {
         let live = &mut self.live;
         live.page = page;
         live.list_changes(cx);
+        self.tell_file(None, cx);
         self.close_peek();
         self.link = None;
         self.hovered_links = None;
@@ -337,33 +357,52 @@ impl LoadedReview {
                 diff.set_file_collapsed(path, false, cx);
                 diff.scroll_to_file(path, cx);
             });
+            self.tell_file(Some(path), cx);
         }
     }
 
+    fn number_on_screen(&self) -> Option<usize> {
+        match &self.live.page {
+            Page::Group(shown) => Some(shown.number),
+            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => None,
+        }
+    }
+
+    /// Of this review, or of another one that is together with it.
+    fn go_to_group(&mut self, to: GroupInList, cx: &mut Context<Self>) {
+        if to.listed == self.live.listed {
+            self.show_group(to.group, cx);
+            return;
+        }
+        let event = PanelEvent::GroupChosen(to.group);
+        to.listed.update(cx, |_, cx| cx.emit(event));
+    }
+
     pub(super) fn show_next_group(&mut self, cx: &mut Context<Self>) {
-        let live = &self.live;
-        let next = match &live.page {
-            Page::Group(shown) => shown.number + 1,
-            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => 0,
-        };
-        if next < live.groups.len() {
-            self.show_group(next, cx);
+        let (panel, shown) = (self.side_panel.read(cx), self.number_on_screen());
+        if let Some(next) = panel.next_group(&self.live.listed, shown, cx) {
+            self.go_to_group(next, cx);
         }
     }
 
     /// Before the first group comes the overview.
     pub(super) fn show_previous_group(&mut self, cx: &mut Context<Self>) {
-        let live = &self.live;
-        match &live.page {
-            Page::Overview => {}
-            Page::Group(shown) if shown.number > 0 => self.show_group(shown.number - 1, cx),
-            Page::Group(_) | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => {
-                self.show_overview(cx);
-            }
+        let shown = self.number_on_screen();
+        let panel = self.side_panel.read(cx);
+        let previous = shown.and_then(|shown| panel.previous_group(&self.live.listed, shown, cx));
+        match previous {
+            Some(previous) => self.go_to_group(previous, cx),
+            None if matches!(self.live.page, Page::Overview) => {}
+            None => self.show_overview(cx),
         }
     }
 
-    pub(super) fn toggle_group_reviewed(&mut self, number: usize, cx: &mut Context<Self>) {
+    pub(super) fn toggle_group_reviewed(
+        &mut self,
+        number: usize,
+        click: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let live = &self.live;
         let (Some(group), Some(listed)) = (live.groups.get(number), live.listed_groups.get(number))
         else {
@@ -371,7 +410,7 @@ impl LoadedReview {
         };
         let paths = group.paths.clone();
         let is_reviewed = listed.is_reviewed();
-        self.set_reviewed(&paths, !is_reviewed, cx);
+        self.set_reviewed(&paths, !is_reviewed, click, cx);
     }
 
     /// Marks the group on screen and goes to the next one that still needs a look, or else to the overview.
@@ -388,7 +427,7 @@ impl LoadedReview {
         let number = shown.number;
         let paths = live.groups[number].paths.clone();
         self.finish(&paths, cx);
-        self.show_next_to_review(number, cx);
+        self.show_next_to_review(Some(number), cx);
     }
 
     /// Goes on with the next change, and after the last file of a group with the next group.
@@ -417,7 +456,7 @@ impl LoadedReview {
             _ => None,
         };
         match finished {
-            Some(number) => self.show_next_to_review(number, cx),
+            Some(number) => self.show_next_to_review(Some(number), cx),
             None => self.step(Step::Next, window, cx),
         }
     }
@@ -430,12 +469,17 @@ impl LoadedReview {
         };
         let new: Vec<String> = paths.iter().filter(is_new).cloned().collect();
         if !new.is_empty() {
-            self.set_reviewed(&new, true, cx);
+            self.set_reviewed(&new, true, None, cx);
         }
     }
 
-    /// Goes back to the files that were marked last, without their marks.
+    /// Goes back to the files that were marked last, without their marks. Also when that was in another review of the list.
     pub(super) fn undo_finish(&mut self, cx: &mut Context<Self>) {
+        self.side_panel
+            .update(cx, |panel, cx| panel.undo_marked(cx));
+    }
+
+    pub(super) fn undo_own_finish(&mut self, shows_files: bool, cx: &mut Context<Self>) {
         let Some(earlier) = self.finished.take() else {
             return;
         };
@@ -447,23 +491,20 @@ impl LoadedReview {
             move |store| store.put_back(&earlier),
             cx,
         );
-        if let Some(first) = paths.first() {
+        if let Some(first) = paths.first().filter(|_| shows_files) {
             self.show_file_in_group(first, cx);
         }
     }
 
     /// Goes on after the last group that is reviewed, so not back to one that was left for later.
     pub(super) fn continue_reviewing(&mut self, cx: &mut Context<Self>) {
-        let groups = &self.live.listed_groups;
-        let last = groups.iter().rposition(ListedGroup::is_reviewed);
-        self.show_next_to_review(last.map_or(0, |last| last + 1), cx);
+        self.show_next_to_review(None, cx);
     }
 
-    fn show_next_to_review(&mut self, start: usize, cx: &mut Context<Self>) {
-        let live = &self.live;
-        let is_reviewed = |number: usize| live.listed_groups[number].is_reviewed();
-        match find_next_to_review(&live.groups, start, is_reviewed) {
-            Some(next) => self.show_group(next, cx),
+    fn show_next_to_review(&mut self, finished: Option<usize>, cx: &mut Context<Self>) {
+        let panel = self.side_panel.read(cx);
+        match panel.next_to_review(&self.live.listed, finished, cx) {
+            Some(next) => self.go_to_group(next, cx),
             None => self.show_overview(cx),
         }
     }

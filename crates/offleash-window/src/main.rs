@@ -20,6 +20,7 @@ mod peek;
 mod pull_request;
 mod rendering;
 mod review;
+mod reviewed_mark;
 mod sections;
 mod session;
 mod setup;

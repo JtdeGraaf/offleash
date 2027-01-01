@@ -26,6 +26,7 @@ fn the_window_gets_every_request_once_and_in_order() {
         base: Some("main".to_owned()),
         path: Some("src/Page.java".to_owned()),
         line: Some(12),
+        together: vec![PathBuf::from("C:/web"), PathBuf::from("C:/shop-db")],
     };
 
     let second = WindowRequest {

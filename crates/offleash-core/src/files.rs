@@ -1,6 +1,6 @@
 //! The files of a repository, as a tree to look through.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::git::{GitError, read_git_names};
@@ -15,6 +15,21 @@ pub struct TreeRow {
     pub depth: usize,
     /// Null for a file.
     pub is_open: Option<bool>,
+}
+
+/// One line of files that are listed in their folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRow {
+    Folder {
+        /// The whole path, with slashes.
+        path: String,
+        /// What to show. Folders with nothing but one folder in them are on one line, such as `src/shop/orders`.
+        name: String,
+        depth: usize,
+        is_open: bool,
+    },
+    /// By its place in the list.
+    File { file: usize, depth: usize },
 }
 
 /// Every file git knows or would add, so ignored folders stay out.
@@ -43,6 +58,67 @@ pub fn show_tree(files: &[String], open_folders: &HashSet<String>) -> Vec<TreeRo
     let paths: Vec<&str> = files.iter().map(String::as_str).collect();
     add_folder(&paths, "", 0, open_folders, &mut rows);
     rows
+}
+
+/// The files in the order of the list, as far as their folders allow: the order can be the one to read them in.
+pub fn put_in_folders(files: &[&str], closed_folders: &HashSet<String>) -> Vec<FolderRow> {
+    let mut rows = Vec::new();
+    let all = (0..files.len()).collect();
+    add_listed(files, all, "", 0, closed_folders, &mut rows);
+    rows
+}
+
+/// `listed` are the files in `folder`, which ends with a slash.
+fn add_listed(
+    files: &[&str],
+    listed: Vec<usize>,
+    folder: &str,
+    depth: usize,
+    closed_folders: &HashSet<String>,
+    rows: &mut Vec<FolderRow>,
+) {
+    let name_of = |file: usize| files[file][folder.len()..].split_once('/');
+    let mut in_folders: HashMap<&str, Vec<usize>> = HashMap::new();
+    for &file in &listed {
+        if let Some((name, _)) = name_of(file) {
+            in_folders.entry(name).or_default().push(file);
+        }
+    }
+    for file in listed {
+        let Some((name, _)) = name_of(file) else {
+            rows.push(FolderRow::File { file, depth });
+            continue;
+        };
+        // Null when an earlier file already added it.
+        let Some(inside) = in_folders.remove(name) else {
+            continue;
+        };
+        let mut inner_folder = format!("{folder}{name}/");
+        while let Some(deeper) = only_folder_in(files, &inside, &inner_folder) {
+            inner_folder = deeper;
+        }
+        let path = inner_folder.trim_end_matches('/').to_owned();
+        let is_open = !closed_folders.contains(&path);
+        rows.push(FolderRow::Folder {
+            name: path[folder.len()..].to_owned(),
+            path,
+            depth,
+            is_open,
+        });
+        if is_open {
+            let depth = depth + 1;
+            add_listed(files, inside, &inner_folder, depth, closed_folders, rows);
+        }
+    }
+}
+
+/// Null when there is something else in the folder too.
+fn only_folder_in(files: &[&str], inside: &[usize], folder: &str) -> Option<String> {
+    let first = files[*inside.first()?];
+    let (name, _) = first[folder.len()..].split_once('/')?;
+    let deeper = format!("{folder}{name}/");
+    let is_only_one = inside.iter().all(|&file| files[file].starts_with(&deeper));
+    is_only_one.then_some(deeper)
 }
 
 /// The files with all searched words in their path. A match in the file name comes first.

@@ -17,6 +17,7 @@ use crate::review::ShownPlace;
 use crate::review::groups::Page;
 use crate::review::live::scroll_to_top;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
+use crate::side_panel::PanelEvent;
 
 /// A place in the code to come back to.
 pub(super) struct Spot {
@@ -322,6 +323,7 @@ impl LoadedReview {
                     self.show_whole_change(position.path(), true, cx);
                 }
             }
+            self.tell_file(Some(position.path()), cx);
             if let Some(diff) = self.live.shown_diff() {
                 let lines_above = self.live.settings.lines_above_edit;
                 diff.update(cx, |diff, cx| {
@@ -354,6 +356,7 @@ impl LoadedReview {
             diff.set_file_collapsed(path, false, cx);
             diff.scroll_to_file(path, cx);
         });
+        self.tell_file(Some(path), cx);
         self.close_peek();
         self.pause_following(cx);
         cx.notify();
@@ -489,6 +492,11 @@ impl LoadedReview {
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(before) = self.review_before().cloned() {
+            self.others.came_from = None;
+            before.update(cx, |_, cx| cx.emit(PanelEvent::ReturnWanted));
+            return;
+        }
         let Some(current) = self.current_spot(cx) else {
             return;
         };

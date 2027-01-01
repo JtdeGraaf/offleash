@@ -14,11 +14,12 @@ use offleash_core::look::Source;
 use offleash_core::search::SearchedText;
 use rust_i18n::t;
 
+use crate::jump::Step;
 use crate::jump::jump_to_line;
 use crate::peek::{PeekContent, ReadCode};
 use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
-use crate::review::stepping::{Step, TopOfScreen};
+use crate::review::stepping::TopOfScreen;
 
 const FIELD_WIDTH_REMS: f32 = 20.;
 
@@ -122,12 +123,13 @@ impl LoadedReview {
                 input
             }
         };
-        let placeholder = if is_in_all_files {
-            t!("search.placeholder_all_files")
-        } else if is_in_opened_code {
-            t!("search.in_opened_code")
-        } else {
-            t!("search.placeholder")
+        let repository = self.side_panel.read(cx).name_of(&self.live.listed);
+        let placeholder = match repository {
+            _ if is_in_opened_code && !is_in_all_files => t!("search.in_opened_code"),
+            Some(name) if is_in_all_files => t!("search.placeholder_all_files_in", name = name),
+            Some(name) => t!("search.placeholder_in", name = name),
+            None if is_in_all_files => t!("search.placeholder_all_files"),
+            None => t!("search.placeholder"),
         };
         input.update(cx, |input, cx| {
             input.set_placeholder(placeholder.to_string(), window, cx);

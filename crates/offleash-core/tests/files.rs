@@ -3,7 +3,9 @@ mod repository;
 use std::collections::HashSet;
 use std::fs;
 
-use offleash_core::files::{TreeRow, list_files, search_files, show_tree};
+use offleash_core::files::{
+    FolderRow, TreeRow, list_files, put_in_folders, search_files, show_tree,
+};
 
 use repository::worktree_with_one_commit;
 
@@ -88,4 +90,52 @@ fn shown(rows: &[TreeRow]) -> Vec<String> {
             format!("{}{sign}{}", "  ".repeat(row.depth), row.name)
         })
         .collect()
+}
+
+#[test]
+fn files_in_folders_keep_the_order_to_read_them() {
+    let files = [
+        "src/shop/orders/Page.java",
+        "README.md",
+        "src/shop/Dates.java",
+        "web/app/list/list.ts",
+        "src/shop/orders/PageTest.java",
+        "web/app/list/list.css",
+    ];
+    let rows = |closed: &[&str]| -> Vec<String> {
+        let closed = closed.iter().map(|&folder| folder.to_owned()).collect();
+        let rows = put_in_folders(&files, &closed).into_iter();
+        rows.map(|row| match row {
+            FolderRow::Folder {
+                name,
+                depth,
+                is_open,
+                ..
+            } => {
+                let mark = if is_open { "-" } else { "+" };
+                format!("{}{mark}{name}", " ".repeat(depth))
+            }
+            FolderRow::File { file, depth } => format!("{}{file}", " ".repeat(depth)),
+        })
+        .collect()
+    };
+
+    assert_eq!(
+        rows(&[]),
+        [
+            "-src/shop",
+            " -orders",
+            "  0",
+            "  4",
+            " 2",
+            "1",
+            "-web/app/list",
+            " 3",
+            " 5"
+        ]
+    );
+    assert_eq!(
+        rows(&["src/shop/orders", "web/app/list"]),
+        ["-src/shop", " +orders", " 2", "1", "+web/app/list"]
+    );
 }
