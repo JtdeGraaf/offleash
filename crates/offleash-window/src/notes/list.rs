@@ -25,8 +25,9 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::grid::{Grid, Width, show_grid, show_grid_row};
 use crate::menus::{menu_item, show_more};
-use crate::notes::cards::{show_card, show_delete};
+use crate::notes::cards::show_card;
 use crate::notes::choice::show_choice;
 use crate::notes::form::{FirstField, FormEvent, NoteForm};
 use crate::notes::text_for_times;
@@ -300,9 +301,21 @@ impl NoteList {
     fn show_note_menu(&self, note: &Note, cx: &Context<Self>) -> AnyElement {
         let (id, number, note) = (note.id, note.id as usize, note.clone());
         if self.deleting == Some(id) {
-            let delete = show_delete(("delete note", number).into(), true);
-            let delete = delete.on_click(cx.listener(move |list, _, _, cx| list.delete(id, cx)));
-            return delete.into_any_element();
+            let delete = Button::new(("delete note", number))
+                .danger()
+                .small()
+                .label(t!("notes.delete").to_string())
+                .on_click(cx.listener(move |list, _, _, cx| list.delete(id, cx)));
+            let keep = Button::new(("keep note", number))
+                .ghost()
+                .small()
+                .label(t!("comment.cancel").to_string())
+                .on_click(cx.listener(|list, _, _, cx| {
+                    list.deleting = None;
+                    cx.notify();
+                }));
+            let buttons = div().flex().gap_1();
+            return buttons.child(keep).child(delete).into_any_element();
         }
         let list = cx.entity();
         show_more(("more for note", number))
@@ -321,16 +334,10 @@ impl NoteList {
 
     fn show_note(&self, note: &Note, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border);
         let open = self.form.as_ref().filter(|open| open.note == Some(note.id));
         if let Some(open) = open {
-            return card.child(open.form.clone());
+            let form = div().flex_1().min_w_0().px_2().py_2();
+            return show_grid_row(cx).child(form.child(open.form.clone()));
         }
         let work = self.show_note_menu(note, cx);
         let files = if note.pattern.files.is_empty() {
@@ -341,22 +348,20 @@ impl NoteList {
         let repository = text_for_repository(note.repository.as_deref());
         let fine = (note.fine_count > 0)
             .then(|| t!("notes.fine_count", count = note.fine_count).to_string());
-        let details = [
-            Some(repository),
-            note.pattern.has_code().then_some(files),
-            Some(text_for_times(note).to_string()),
-            fine,
-        ];
-        let details = details
-            .into_iter()
-            .flatten()
-            .filter(|text| !text.is_empty());
-        let details = details.map(|text| div().child(text));
+        let line = || div().truncate();
+        let place = div()
+            .text_color(theme.muted_foreground)
+            .child(line().child(repository))
+            .children(note.pattern.has_code().then(|| line().child(files)));
+        let times = text_for_times(note).to_string();
+        let asked = div()
+            .text_color(theme.muted_foreground)
+            .whitespace_normal()
+            .child(times)
+            .children(fine.map(|fine| div().child(fine)));
         let texts = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
             .gap_1()
             .whitespace_normal()
             .child(note.text.clone())
@@ -367,18 +372,20 @@ impl NoteList {
                     .font_family(theme.mono_font_family.clone())
                     .child(note.pattern.code.clone())
             }))
-            .children(self.show_without_pattern(note, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x_4()
-                    .text_color(theme.muted_foreground)
-                    .children(details),
-            );
-        let work = div().flex().flex_none().child(work);
-        card.child(div().flex().gap_4().child(texts).child(work))
+            .children(self.show_without_pattern(note, cx));
+        let work = div().flex().justify_end().child(work);
+        let cells = note_grid().show_cells(0, [texts, place, asked, work], cx);
+        show_grid_row(cx).child(cells)
     }
+}
+
+fn note_grid() -> Grid {
+    Grid::new([
+        (t!("grid.note").to_string(), Width::Share(1.)),
+        (t!("grid.repository").to_string(), Width::Rems(11.)),
+        (t!("grid.asked").to_string(), Width::Rems(10.)),
+        (String::new(), Width::Rems(10.)),
+    ])
 }
 
 /// The folders of the repositories of these worktrees, and of those with a note.
@@ -521,7 +528,7 @@ impl Render for NoteList {
         let problem = self.problem.clone();
         let problem = problem.map(|text| div().text_color(cx.theme().danger).child(text));
         let told = self.told.clone();
-        let told = told.map(|text| div().text_color(cx.theme().success).child(text));
+        let told = told.map(|text| div().text_color(cx.theme().muted_foreground).child(text));
         let notes = self.read.as_ref().map(|read| &read.notes);
         let hint = match notes {
             Some(notes) if notes.is_empty() => t!("notes.nothing"),
@@ -533,6 +540,10 @@ impl Render for NoteList {
             .text_color(cx.theme().muted_foreground)
             .child(hint.to_string());
         let rows: Vec<Div> = self.shown().map(|note| self.show_note(note, cx)).collect();
+        let rows = (!rows.is_empty()).then(|| {
+            let heading = note_grid().show_heading(cx);
+            show_grid().child(heading).children(rows)
+        });
         let new = self.form.as_ref().filter(|open| open.note.is_none());
         let new = new.map(|open| show_card(div().child(open.form.clone()), cx).mx_0());
         div()
@@ -547,14 +558,16 @@ impl Render for NoteList {
                     .gap_4()
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
-                    .p_4()
+                    .px_4()
+                    .pt_2()
+                    .pb_4()
                     .children(problem)
                     .children(told)
                     .child(hint)
                     .child(self.show_tools(cx))
                     .children(self.show_import(cx))
                     .children(new)
-                    .child(div().flex().flex_col().children(rows)),
+                    .children(rows),
             )
     }
 }

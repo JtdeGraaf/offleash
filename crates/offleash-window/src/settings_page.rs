@@ -24,6 +24,7 @@ use rust_i18n::t;
 use crate::background::run_in_background;
 use crate::browser_choice::show_browser_choice;
 use crate::error_text::ErrorText as _;
+use crate::grid::{Grid, Width, line_color, show_grid, show_grid_row};
 use crate::notes::NoteList;
 use crate::sections::WIDEST_REMS;
 use crate::settings_page::keys::{all_keys, find_keys, show_keys};
@@ -360,7 +361,7 @@ impl SettingsPage {
             Section::Keys => {
                 let clicks = div()
                     .pt_2()
-                    .pb_1()
+                    .pb_3()
                     .whitespace_normal()
                     .text_color(cx.theme().muted_foreground)
                     .child(t!("keys.clicks").to_string());
@@ -423,9 +424,12 @@ impl SettingsPage {
             .flex()
             .items_center()
             .gap_6()
+            // As wide as the grids on the same page.
+            .mx(rems(-0.5))
+            .px_2()
             .py_3()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(line_color(cx))
             .child(text)
             .children(control)
     }
@@ -472,10 +476,14 @@ impl SettingsPage {
         };
         let hint = div()
             .pt_2()
-            .pb_1()
+            .pb_3()
             .whitespace_normal()
             .text_color(theme.muted_foreground)
             .child(hint.to_string());
+        let grid = Grid::new([
+            (t!("grid.repository").to_string(), Width::Share(1.)),
+            (String::new(), Width::Rems(9.)),
+        ]);
         let rows = folders.unwrap_or_default().iter().enumerate();
         let rows = rows.map(|(number, folder)| {
             let repository = folder.clone();
@@ -492,17 +500,15 @@ impl SettingsPage {
                     page.change(change, |_, _| {}, cx);
                 }));
             // In full, because two can differ only at the end.
-            let path = div().flex_1().min_w_0().whitespace_normal();
-            div()
-                .flex()
-                .items_center()
-                .gap_6()
-                .py_2()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(path.child(folder.display().to_string()))
-                .child(div().flex_none().child(take_back))
+            let path = div()
+                .whitespace_normal()
+                .child(folder.display().to_string());
+            let take_back = div().flex().justify_end().child(take_back);
+            show_grid_row(cx).child(grid.show_cells(0, [path, take_back], cx))
         });
+        let rows: Vec<Div> = rows.collect();
+        let rows =
+            (!rows.is_empty()).then(|| show_grid().child(grid.show_heading(cx)).children(rows));
         div().flex().flex_col().child(hint).children(rows)
     }
 

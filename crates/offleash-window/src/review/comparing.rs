@@ -2,10 +2,12 @@
 
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectGroup, SelectState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, rems,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    rems,
 };
 use offleash_core::branches::{BranchPlace, Branches, find_branch};
 use offleash_core::look::LookError;
@@ -14,14 +16,16 @@ use offleash_core::version::Version;
 use rust_i18n::t;
 
 use crate::background::run_in_background;
+use crate::branch_name::show_branch_name;
 use crate::error_text::ErrorText as _;
 use crate::review::{Opened, Review, ShownPlace};
 
-const PICKER_WIDTH_REMS: f32 = 16.;
+/// Of the longest name that is shown whole.
+const PICKER_WIDTH_REMS: f32 = 20.;
+/// Of a letter on average, and of the arrow beside the name.
+const LETTER_REMS: f32 = 0.5;
+const ARROW_REMS: f32 = 2.;
 const LIST_WIDTH_REMS: f32 = 26.;
-
-/// The end of a branch name, which stays in sight. In a stack the names differ only there.
-const LETTERS_AT_THE_END: usize = 12;
 
 type BranchList = SearchableVec<SelectGroup<BranchName>>;
 
@@ -37,19 +41,7 @@ impl SearchableListItem for BranchName {
     }
 
     fn display_title(&self) -> Option<AnyElement> {
-        let letters = self.0.char_indices().rev();
-        let split = letters
-            .map(|(start, _)| start)
-            .nth(LETTERS_AT_THE_END - 1)?;
-        let (start, end) = self.0.split_at(split);
-        Some(
-            div()
-                .flex()
-                .min_w_0()
-                .child(div().min_w_0().truncate().child(start.to_owned()))
-                .child(div().flex_none().child(end.to_owned()))
-                .into_any_element(),
-        )
+        Some(show_branch_name(&self.0).into_any_element())
     }
 
     fn value(&self) -> &SharedString {
@@ -62,9 +54,10 @@ pub(super) struct Pickers {
     base: Entity<SelectState<BranchList>>,
 }
 
-#[derive(Clone, Copy)]
+/// Which of the two lists.
 enum Picked {
-    Branch,
+    /// With the name of the worktree, when it is on no branch.
+    Branch(Option<SharedString>),
     Base,
 }
 
@@ -119,6 +112,15 @@ impl Review {
         let below = names(&branches.below);
         let mut stack = names(&branches.above);
         stack.extend(self.about.branch.iter().map(SharedString::from));
+        let name = self.about.name.clone();
+        let is_known = |known: &[SharedString]| known.contains(&name);
+        // Such as the folder of a pull request, which is not a branch to go to.
+        let is_own = self.about.branch.is_none()
+            && !is_known(&stack)
+            && !is_known(&below)
+            && !is_known(&others);
+        let own = is_own.then(|| name.clone());
+        stack.extend(own.clone());
         stack.extend(below.iter().cloned());
         let in_stack = t!("review.stack").to_string();
         let other = t!("review.other_branches").to_string();
@@ -135,7 +137,7 @@ impl Review {
         ];
         let to_compare = [group(in_stack, bases), group(other, others)];
         self.pickers = Some(Pickers {
-            branch: self.make_picker(to_review, Picked::Branch, window, cx),
+            branch: self.make_picker(to_review, Picked::Branch(own), window, cx),
             base: self.make_picker(to_compare, Picked::Base, window, cx),
         });
     }
@@ -150,7 +152,7 @@ impl Review {
         let groups: Vec<_> = groups.into_iter().flatten().collect();
         let list = SearchableVec::new(groups);
         let picker = cx.new(|cx| SelectState::new(list, None, window, cx).searchable(true));
-        self.show_picked(&picker, picked, window, cx);
+        self.show_picked(&picker, &picked, window, cx);
         cx.subscribe_in(
             &picker,
             window,
@@ -159,12 +161,13 @@ impl Review {
                     return;
                 };
                 if review.is_writing(cx) {
-                    review.show_picked(picker, picked, window, cx);
+                    review.show_picked(picker, &picked, window, cx);
                     review.ask_to_save(cx);
                     return;
                 }
-                match picked {
-                    Picked::Branch => review.choose_branch(Some(name.to_string()), None, cx),
+                match &picked {
+                    Picked::Branch(Some(own)) if own == name => {}
+                    Picked::Branch(_) => review.choose_branch(Some(name.to_string()), None, cx),
                     Picked::Base => review.choose_base(name, cx),
                 }
             },
@@ -176,17 +179,18 @@ impl Review {
     fn show_picked(
         &self,
         picker: &Entity<SelectState<BranchList>>,
-        picked: Picked,
+        picked: &Picked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let branch = || self.about.branch.as_ref().map(SharedString::from);
         let shown = match picked {
-            Picked::Branch => self.about.branch.as_ref(),
-            Picked::Base => Some(&self.about.base),
+            Picked::Branch(own) => own.clone().or_else(branch),
+            Picked::Base => Some(SharedString::from(&self.about.base)),
         };
         if let Some(name) = shown {
             picker.update(cx, |picker, cx| {
-                picker.set_selected_value(&name.into(), window, cx);
+                picker.set_selected_value(&name, window, cx);
             });
         }
     }
@@ -262,16 +266,24 @@ impl Review {
                 div()
                     .flex_none()
                     .text_color(quiet)
-                    .child(self.about.repository.clone())
+                    .child(format!("{} /", self.about.repository))
             }));
         let compared_with = t!("review.compared_with").to_string();
+        let hint = compared_with.clone();
+        let arrow = div()
+            .id("compared-with")
+            .flex_none()
+            .text_color(quiet)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .child("←");
         let Some(pickers) = &self.pickers else {
             return bar
                 .child(div().truncate().child(self.about.name.clone()))
-                .child(div().flex_none().text_color(quiet).child(compared_with))
+                .child(arrow)
                 .child(div().truncate().child(self.about.base.clone()));
         };
-        let picker = |state: &Entity<SelectState<BranchList>>, label: String| {
+        let picker = |state: &Entity<SelectState<BranchList>>, name: &str, label: String| {
+            let width = name.chars().count() as f32 * LETTER_REMS + ARROW_REMS;
             let select = Select::new(state)
                 .small()
                 .appearance(false)
@@ -280,18 +292,13 @@ impl Review {
                 .search_placeholder(t!("review.search_branches").to_string())
                 .accessibility_label(label);
             div()
-                .flex_1()
+                .w(rems(width.min(PICKER_WIDTH_REMS)))
                 .min_w_0()
-                .max_w(rems(PICKER_WIDTH_REMS))
                 .child(select)
         };
-        bar.child(picker(&pickers.branch, t!("review.branch").to_string()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(quiet)
-                    .child(compared_with.clone()),
-            )
-            .child(picker(&pickers.base, compared_with))
+        let branch = t!("review.branch").to_string();
+        bar.child(picker(&pickers.branch, &self.about.name, branch))
+            .child(arrow)
+            .child(picker(&pickers.base, &self.about.base, compared_with))
     }
 }

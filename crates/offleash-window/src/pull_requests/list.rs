@@ -8,11 +8,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AsyncApp, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
+    AnyElement, App, AsyncApp, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakEntity, div, relative, rems,
+    WeakEntity, div, rems,
 };
 use offleash_core::inbox::Worktree;
 use offleash_core::pull_requests::{
@@ -25,8 +25,8 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
+use crate::grid::{Grid, Width, show_grid, show_grid_group, show_grid_row};
 use crate::pull_requests::{about_text, pull_request_color, status_text};
-use crate::sections::show_section;
 use crate::time::text_for_age;
 
 pub struct PullRequestList {
@@ -204,6 +204,18 @@ impl PullRequestList {
         self.repositories = repositories.collect();
     }
 
+    /// Whether there is no repository to have any.
+    pub fn is_empty(&self) -> bool {
+        self.repositories.is_empty()
+    }
+
+    /// Null for one that is not open any more, or not read yet.
+    pub fn of_link(&self, link: &str) -> Option<&PullRequest> {
+        let open = self.repositories.iter().flat_map(ReadRepository::open);
+        let mut open = open.map(|listed| &listed.pull_request);
+        open.find(|one| one.link == link)
+    }
+
     /// The one that matters most for a branch in this repository.
     pub fn of_branch(&self, repository: &Path, branch: &str) -> Option<&BranchPullRequest> {
         let mut repositories = self.repositories.iter();
@@ -344,28 +356,35 @@ impl PullRequestList {
         self.opening = Some((shown_link, opening));
     }
 
+    /// The last changed first.
+    fn find_in(&self, part: Part, search: &str) -> Vec<(&ReadRepository, &PullRequest)> {
+        let mut found = Vec::new();
+        for repository in &self.repositories {
+            let listed = repository.open().iter();
+            let listed = listed.filter(|one| self.part_of(one) == part);
+            let listed = listed.map(|one| (repository, &one.pull_request));
+            found.extend(listed.filter(|(repository, one)| has_words(repository, one, search)));
+        }
+        found.sort_by_key(|(_, one)| Reverse(one.updated_at));
+        found
+    }
+
     /// `search` is in small letters. Every word has to be in it.
     pub fn show(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let in_part = |part: Part| -> Vec<(&ReadRepository, &PullRequest)> {
-            let mut found = Vec::new();
-            for repository in &self.repositories {
-                let listed = repository.open().iter();
-                let listed = listed.filter(|one| self.part_of(one) == part);
-                let listed = listed.map(|one| (repository, &one.pull_request));
-                found.extend(listed.filter(|(repository, one)| has_words(repository, one, search)));
-            }
-            found.sort_by_key(|(_, one)| Reverse(one.updated_at));
-            found
-        };
+        let in_part = |part: Part| self.find_in(part, search);
         let show_part = |title: String, part: Part| {
             let found = in_part(part);
             let rows = found
                 .into_iter()
                 .map(|(repository, one)| self.show_row(repository, one, cx));
             let rows: Vec<Div> = rows.collect();
-            (!rows.is_empty()).then(|| show_section(title, cx).pt_3().children(rows))
+            (!rows.is_empty()).then(|| show_grid().child(show_grid_group(title, cx)).children(rows))
         };
         let others = in_part(Part::Of(Group::Other)).len();
+        let parts = [Group::NeedsMyReview, Group::Mine].map(Part::Of);
+        let mut not_others = parts.into_iter().chain([Part::Ready]);
+        let has_rows = not_others.any(|part| !in_part(part).is_empty())
+            || others > 0 && (self.shows_others || !search.is_empty());
         let parts = [Group::NeedsMyReview, Group::Mine, Group::Other].map(Part::Of);
         let mut parts = parts.into_iter().chain([Part::Ready]);
         let has_found = parts.any(|part| !in_part(part).is_empty());
@@ -381,7 +400,8 @@ impl PullRequestList {
             let told = div().flex().flex_col().gap_1().children(told);
             told.pt_3()
         });
-        div()
+        let heading = has_rows.then(|| show_grid().child(pull_request_grid().show_heading(cx)));
+        let list = div()
             .id("pull-requests")
             .flex()
             .flex_col()
@@ -414,7 +434,14 @@ impl PullRequestList {
                     })
                     .flatten(),
             )
-            .children((others > 0 && search.is_empty()).then(|| self.show_toggle(others, cx)))
+            .children((others > 0 && search.is_empty()).then(|| self.show_toggle(others, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().flex_none().px_4().children(heading))
+            .child(list)
             .into_any_element()
     }
 
@@ -487,25 +514,6 @@ impl PullRequestList {
                 pull_request_color(one.status(), cx),
             )
         };
-        let first = div()
-            .flex()
-            .w_full()
-            .gap_4()
-            .child(div().flex_1().min_w_0().truncate().child(one.title.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(quiet)
-                    .children(count_text(one)),
-            )
-            .child(
-                div()
-                    .w_40()
-                    .flex_none()
-                    .truncate()
-                    .text_color(color)
-                    .child(state),
-            );
         let about = format!(
             "{} #{} · {}",
             repository.name(),
@@ -513,41 +521,43 @@ impl PullRequestList {
             text_about(one)
         );
         let age = text_for_age(Some(one.updated_at), SystemTime::now());
-        let second = div()
-            .flex()
-            .w_full()
-            .gap_4()
-            .text_color(quiet)
-            .child(div().flex_1().min_w_0().truncate().child(about))
-            .child(div().w_40().flex_none().child(age));
         let mark = self.text_of_mark(one);
         let mark = mark.map(|text| div().w_full().truncate().text_color(quiet).child(text));
+        let line = || div().truncate();
+        let title = div()
+            .child(line().child(one.title.clone()))
+            .child(line().text_color(quiet).child(about))
+            .children(mark);
+        let counts = count_texts(one).into_iter().map(|text| line().child(text));
+        let cells = [
+            title,
+            div().text_color(quiet).children(counts),
+            line().text_color(color).child(state),
+            line().text_color(quiet).child(age),
+        ];
         let chosen = (repository.folder.clone(), one.clone());
-        let open = Button::new(SharedString::from(format!("review {}", one.link)))
-            .ghost()
-            .small()
-            .flex_1()
-            .min_w_0()
-            .h_auto()
-            .py_1p5()
+        let id = SharedString::from(format!("review {}", one.link));
+        let open = pull_request_grid()
+            .show_button(id, cells, cx)
             .accessibility_label(one.title.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    // A button has lines without room for a tail, such as the one of a g.
-                    .line_height(relative(1.3))
-                    .child(first)
-                    .child(second)
-                    .children(mark),
-            )
+            .tooltip(one.title.clone())
             .on_click(cx.listener(move |list, _, _, cx| {
                 let (repository, pull_request) = chosen.clone();
                 list.open(repository, pull_request, cx);
             }));
-        show_with_link(open, one)
+        show_with_link(open, one, cx)
     }
+}
+
+fn pull_request_grid() -> Grid {
+    Grid::new([
+        (t!("grid.pull_request").to_string(), Width::Share(1.)),
+        (t!("grid.reviews").to_string(), Width::Rems(10.)),
+        (t!("grid.state").to_string(), Width::Rems(11.)),
+        (t!("grid.updated").to_string(), Width::Rems(7.)),
+        // The link to the website.
+        (String::new(), Width::Rems(2.75)),
+    ])
 }
 
 /// Whether every word is in what tells it apart. `search` is in small letters.
@@ -572,56 +582,46 @@ fn text_about(one: &PullRequest) -> String {
     about_text(&one.author, &one.branch, &one.target)
 }
 
-fn show_with_link(open: Button, one: &PullRequest) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        // The title starts where the heading does.
-        .ml(rems(-0.5))
-        .group("pull request")
+fn show_with_link(open: Button, one: &PullRequest, cx: &App) -> Div {
+    let link = pull_request_grid().show_cells(4, [show_link(one, cx)], cx);
+    show_grid_row(cx)
         .child(open)
-        // The same icon on every row would ask for attention.
-        .child(
-            div()
-                .opacity(0.3)
-                .group_hover("pull request", |link| link.opacity(1.))
-                .child(show_link(one)),
-        )
+        .child(link.w_auto().flex_none())
 }
 
 /// To the page on the website.
-fn show_link(one: &PullRequest) -> Button {
+fn show_link(one: &PullRequest, cx: &App) -> Button {
+    // The same icon on every row would ask for attention.
+    let color = cx.theme().muted_foreground.opacity(0.6);
     let link = one.link.clone();
     let website = t!("pull_request.open_in_browser").to_string();
     Button::new(SharedString::from(format!("website {}", one.link)))
         .ghost()
         .small()
-        .icon(IconName::ExternalLink)
+        .icon(Icon::new(IconName::ExternalLink).text_color(color))
         .tooltip(website.clone())
         .accessibility_label(website)
         .on_click(move |_, _, cx| cx.open_url(&link))
 }
 
-/// Approvals and comments. Null when there are none.
-fn count_text(one: &PullRequest) -> Option<String> {
+/// Approvals and comments.
+fn count_texts(one: &PullRequest) -> Vec<String> {
     let approvals = one.approved_by.len();
     // The status says so already.
     let is_told = one.status() == PullRequestStatus::Approved && approvals == 1;
-    let approvals =
-        (approvals > 0 && !is_told).then(|| t!("pull_requests.approvals", count = approvals));
+    let approvals = (approvals > 0 && !is_told).then(|| match approvals {
+        1 => t!("pull_requests.approval"),
+        count => t!("pull_requests.approvals", count = count),
+    });
     let comments = match one.comments {
         CommentCount::Open(0) | CommentCount::All(0) => None,
+        CommentCount::Open(1) => Some(t!("pull_requests.open_comment")),
+        CommentCount::All(1) => Some(t!("pull_requests.comment")),
         CommentCount::Open(count) => Some(t!("pull_requests.open_comments", count = count)),
         CommentCount::All(count) => Some(t!("pull_requests.comments", count = count)),
     };
-    let counts: Vec<String> = [approvals, comments]
-        .into_iter()
-        .flatten()
-        .map(|text| text.to_string())
-        .collect();
-    (!counts.is_empty()).then(|| counts.join(" · "))
+    let counts = [approvals, comments].into_iter().flatten();
+    counts.map(|text| text.to_string()).collect()
 }
 
 /// An agent can mark them at any moment.

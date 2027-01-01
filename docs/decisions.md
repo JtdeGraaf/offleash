@@ -3,6 +3,25 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2027-01-01 · One look for everything, and nothing told twice
+
+- **Headings** are stronger than what is below them, with room above and no line. Lines only separate parts of the window.
+- **Tabs:** those of the window have a background, also the inbox. Tabs inside a page have a line below them.
+- **Rows** in both lists of the inbox have two lines: what it is with its state, and below it what tells it apart.
+- **Lists with columns** are all the same grid: the names of the columns above it, and quiet lines between rows and columns.
+- **Numbers** look like "Answers · 2", so they read well for one too. How far the review is, is on the overview and beside each
+  group, and no longer in the tabs as well.
+- **Green and red words** are only for what passed or failed. Amber is for what needs the user.
+- **Words** are short: "Mark reviewed", "Save as draft", "Update". The explanation is in the tooltip. Only what can run code or change
+  someone else's work still has whole sentences.
+- **Links** go somewhere. What opens more on the same page is a button.
+
+"This is my own work" is in the menu of the pull request. That agents don't change someone else's work is said when it matters: with the
+question whether it is the user's own.
+This adds to "What is rarely needed is in a menu".
+**Why:** Jan wants it to look professionally designed. Each part was fine, but they did not look like one program, and the same number
+was on the screen up to five times.
+
 ## 2027-01-01 · Settings are a page in a tab, as in an editor
 
 Parts on the left with a search above them, and one row for each setting: its name, one line about it, and the control on the

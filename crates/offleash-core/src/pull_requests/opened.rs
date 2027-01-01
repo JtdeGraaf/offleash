@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::OptionalExtension as _;
@@ -19,6 +20,17 @@ impl OpenedPullRequests {
             [worktree.as_str(), link],
         )?;
         Ok(())
+    }
+
+    pub fn links(&self) -> Result<HashMap<WorktreeKey, String>, DatabaseError> {
+        let links = self
+            .0
+            .prepare("SELECT worktree, link FROM opened_pull_requests")?
+            .query_map([], |row| {
+                Ok((WorktreeKey::from_saved(row.get(0)?), row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(links)
     }
 
     /// The link. Null for a worktree that Offleash didn't make.

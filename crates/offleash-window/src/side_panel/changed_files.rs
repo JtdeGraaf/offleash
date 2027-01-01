@@ -38,6 +38,8 @@ pub(super) struct ShownChange<'a> {
     pub(super) review: usize,
     pub(super) depth: usize,
     pub(super) list: ChangeList,
+    /// Every file of the group is in the same folder, so its row tells that one.
+    pub(super) is_in_folder_of_group: bool,
 }
 
 impl SidePanel {
@@ -61,7 +63,7 @@ impl SidePanel {
         let letters = name.chars().count() as f32;
         let least_room = (letters * LETTER_IN_NAME_REMS).min(NAME_REMS);
         // The rows above it tell the folder already.
-        let folder = if Self::file_list(cx).folders {
+        let folder = if Self::file_list(cx).folders || shown.is_in_folder_of_group {
             ""
         } else {
             folder

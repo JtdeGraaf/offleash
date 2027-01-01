@@ -140,7 +140,7 @@ impl LoadedReview {
                 .ghost()
                 .small()
                 .flex_none()
-                .label(t!("review.since_comments", count = count).to_string())
+                .label(t!("review.since_comments").to_string())
                 .tooltip(t!("review.since_comments_hint").to_string())
                 .selected(is_shown)
                 .on_click(cx.listener(move |review, _, _, cx| {

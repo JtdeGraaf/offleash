@@ -170,7 +170,7 @@ impl LoadedReview {
         let undo = Button::new("undo-reviewed")
             .ghost()
             .small()
-            .label(t!("review.undo_reviewed", count = count).to_string())
+            .label(t!("review.undo_reviewed").to_string())
             .tooltip(t!("review.undo_reviewed_hint").to_string())
             .on_click(cx.listener(|review, _, _, cx| review.undo_finish(cx)));
         Some(undo)
@@ -183,14 +183,14 @@ impl LoadedReview {
         if comments.pull_request().is_some() {
             let held = comments.counts().held;
             let button = button
-                .label(t!("review.send_comments", count = held).to_string())
+                .label(send_text(held))
                 .tooltip(t!("review.send_to_check").to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.finish_pull_request(cx)));
             return (held > 0).then_some(button);
         }
         let held = self.side_panel.read(cx).count_held(cx);
         let count: usize = held.iter().map(|(_, count)| count).sum();
-        let label = t!("review.send_comments", count = count).to_string();
+        let label = send_text(count);
         let places = held.iter().map(|(name, count)| format!("{name}: {count}"));
         let places = places.collect::<Vec<_>>().join(", ");
         let button = button
@@ -207,14 +207,13 @@ impl LoadedReview {
     /// One that was opened from the list has no agent yet, so the user gets the words to ask one.
     fn finish_pull_request(&mut self, cx: &mut Context<Self>) {
         let comments = self.comments.read(cx);
-        let link = comments.pull_request().cloned();
+        let is_someone_elses = comments.pull_request().is_some();
+        let request = comments.request_for_agent();
         let has_agent = comments.session().is_some();
         self.comments
             .update(cx, |comments, cx| comments.send_held(cx));
-        if let Some(link) = link.filter(|_| !has_agent) {
-            let folder = self.live.source.root.display();
-            let request = t!("review.request_to_check", link = link, folder = folder);
-            cx.write_to_clipboard(ClipboardItem::new_string(request.to_string()));
+        if is_someone_elses && !has_agent {
+            cx.write_to_clipboard(ClipboardItem::new_string(request));
             self.notify_about(t!("review.request_copied").to_string(), cx);
         }
     }
@@ -314,4 +313,12 @@ fn show_icon(id: &'static str, icon: impl Into<Icon>, text: impl ToString) -> Bu
         .icon(icon)
         .tooltip(text.clone())
         .accessibility_label(text)
+}
+
+fn send_text(count: usize) -> String {
+    let text = match count {
+        1 => t!("review.send_comment"),
+        count => t!("review.send_comments", count = count),
+    };
+    text.to_string()
 }

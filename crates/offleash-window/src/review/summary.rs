@@ -3,9 +3,7 @@
 use std::time::SystemTime;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::{Context, Div, ParentElement as _, Styled as _, div};
+use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, div};
 use offleash_core::commits::CommitTitles;
 use offleash_core::summary::Summary;
 use rust_i18n::t;
@@ -76,11 +74,7 @@ impl LoadedReview {
     }
 
     /// Null when no agent would write one, or when there is a good one.
-    pub(super) fn show_ask_for_summary(
-        &self,
-        live: &LiveChanges,
-        cx: &Context<Self>,
-    ) -> Option<Button> {
+    pub(super) fn text_to_ask_for_summary(&self, live: &LiveChanges, cx: &App) -> Option<String> {
         let comments = self.comments.read(cx);
         let request = t!("summary.request").to_string();
         // An agent never works on the pull request of someone else.
@@ -95,18 +89,12 @@ impl LoadedReview {
             }
             Some(_) => return None,
         };
-        let ask = cx.listener(move |review, _, _, cx| {
-            let request = request.clone();
-            review
-                .comments
-                .update(cx, |comments, cx| comments.send(request, None, cx));
-        });
-        Some(
-            Button::new("ask-for-summary")
-                .link()
-                .small()
-                .label(label.to_string())
-                .on_click(ask),
-        )
+        Some(label.to_string())
+    }
+
+    pub(super) fn ask_for_summary(&self, cx: &mut Context<Self>) {
+        let request = t!("summary.request").to_string();
+        self.comments
+            .update(cx, |comments, cx| comments.send(request, None, cx));
     }
 }

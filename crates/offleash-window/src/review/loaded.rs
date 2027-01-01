@@ -368,8 +368,9 @@ impl LoadedReview {
             let shown = comments.read(cx);
             let (history, session) = (shown.history(), shown.session());
             let is_someone_elses = shown.pull_request().is_some();
+            let request = shown.request_for_agent();
             review.live.listed.update(cx, |listed, cx| {
-                listed.show_comments(history, session, is_someone_elses, cx);
+                listed.show_comments(history, session, request, is_someone_elses, cx);
             });
             review.start_at_pull_request(cx);
             let has_draft = comments.read(cx).draft_about().is_some();

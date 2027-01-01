@@ -209,7 +209,7 @@ impl LoadedReview {
                 review.close_opened(cx);
             } else if review.search.is_some() {
                 review.close_search(cx);
-            } else {
+            } else if !review.close_question(cx) {
                 cx.propagate();
             }
         }))
@@ -302,6 +302,8 @@ impl LoadedReview {
         let hits = self.mark_hits(state, cx);
         Diff::new(state)
             .size_full()
+            // What is around it has lines already.
+            .border_0()
             // Git's own `@@` lines say nothing now the code around a change can be unfolded.
             .hunk_separator(DiffHunkSeparator::Simple)
             .span_highlights(hits.into_iter().chain(hovered_links).chain(link))
@@ -464,7 +466,7 @@ impl LoadedReview {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .px_3()
+                    .px_4()
                     .py_1()
                     .bg(cx.theme().sidebar)
                     .child(title)
@@ -536,6 +538,7 @@ impl LoadedReview {
         let quiet = cx.theme().muted_foreground;
         let panel = self.side_panel.read(cx);
         let position = panel.position_of(&live.listed, shown.number);
+        let position = position.filter(|(_, count)| *count > 1);
         let position = position.map(|(number, count)| {
             let text = t!("group.position", number = number, count = count);
             div().flex_none().text_color(quiet).child(text.to_string())
@@ -553,7 +556,7 @@ impl LoadedReview {
                 .flex_none()
                 .items_center()
                 .gap_3()
-                .px_3()
+                .px_4()
                 .py_1()
                 .text_sm()
                 .border_b_1()
@@ -763,7 +766,7 @@ fn show_group_note(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<imp
         div()
             .flex_none()
             .w_full()
-            .px_3()
+            .px_4()
             .py_1()
             .border_b_1()
             .border_color(cx.theme().border)

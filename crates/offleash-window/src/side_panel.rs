@@ -542,6 +542,8 @@ impl SidePanel {
                     review: place.review,
                     depth: *depth,
                     list: ChangeList::Group,
+                    is_in_folder_of_group: listing.group_at(*place)?.is_in_one_folder()
+                        && !listing.has_more_reviews(),
                 };
                 Some(self.in_review(place.review, self.show_change(&shown, listing, cx)))
             }
@@ -756,6 +758,7 @@ impl SidePanel {
                     review: *review,
                     depth: *depth,
                     list: ChangeList::AllChanges,
+                    is_in_folder_of_group: false,
                 };
                 self.in_review(*review, self.show_change(&shown, listing, cx))
             }
@@ -887,48 +890,23 @@ impl SidePanel {
             })
     }
 
-    fn show_views(&self, listing: &Listing, cx: &Context<Self>) -> TabBar {
-        let changes = listing
-            .reviews
-            .iter()
-            .flat_map(|review| review.changes.iter());
-        let to_review: Vec<&ListedChange> = changes.filter(|change| !change.is_generated).collect();
-        let reviewed = to_review.iter().filter(|change| change.is_reviewed());
-        let changes = t!(
-            "panel.changes",
-            reviewed = reviewed.count(),
-            count = to_review.len()
-        );
-        let groups = 0..listing.groups.len();
-        let groups: Vec<usize> = groups.filter(|&group| listing.count(group) > 0).collect();
-        let reviewed = groups.iter().filter(|&&group| listing.is_reviewed(group));
-        let review = t!(
-            "panel.review",
-            reviewed = reviewed.count(),
-            count = groups.len()
-        );
+    fn show_views(&self, cx: &Context<Self>) -> TabBar {
         let comments = self.reviews.iter();
         let comments = comments.flat_map(|one| &one.listed.read(cx).comments);
-        let comments = match CommentCounts::of(comments) {
-            CommentCounts {
-                needs_user: count @ 1..,
-                ..
-            } => t!("panel.comments_need_user", count = count),
-            CommentCounts {
-                answered: count @ 1..,
-                ..
-            } => t!("panel.comments_answered", count = count),
-            counts => {
-                let count = counts.held + counts.waiting;
-                t!("panel.comments", count = count)
-            }
+        let counts = CommentCounts::of(comments);
+        // An answer that needs the user is one of the answers.
+        let comments = match counts.held + counts.waiting + counts.answered {
+            0 => t!("panel.no_comment"),
+            count => t!("panel.comments", count = count),
         };
         let shown = VIEWS.iter().position(|view| *view == self.view);
         TabBar::new("views")
+            .underline()
             .small()
+            .px_2()
             .selected_index(shown.unwrap_or(0))
-            .child(Tab::new().label(review.to_string()))
-            .child(Tab::new().label(changes.to_string()))
+            .child(Tab::new().label(t!("panel.review").to_string()))
+            .child(Tab::new().label(t!("panel.changes").to_string()))
             .child(Tab::new().label(t!("panel.all_files").to_string()))
             .child(Tab::new().label(comments.to_string()))
             .on_click(cx.listener(|panel, index: &usize, window, cx| {
@@ -942,7 +920,7 @@ impl Render for SidePanel {
         let search = self.search_input(window, cx);
         let searched = search.read(cx).value().trim().to_owned();
         let listing = self.listing.clone();
-        let tabs = self.show_views(&listing, cx);
+        let tabs = self.show_views(cx);
         let list = match self.view {
             View::Review => self.show_group_list(listing, &searched, cx),
             View::Changes => self.show_change_list(listing, &searched, cx),
@@ -1012,7 +990,7 @@ fn show_comments_of(
     let (closed, open): (Vec<&Comment>, Vec<&Comment>) =
         comments.partition(|comment| comment.is_closed);
     let branch = listed.branch.as_deref();
-    let show = |comment: &Comment| show_comment(review, comment, branch, listed.session, cx);
+    let show = |comment: &Comment| show_comment(review, comment, branch, cx);
     let heading = |text: String, is_needed: bool| is_needed.then(|| show_quiet_text(text, cx));
     let closed_heading = heading(t!("panel.closed_comments").to_string(), !closed.is_empty());
     open.into_iter()

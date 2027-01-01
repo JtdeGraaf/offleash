@@ -37,6 +37,8 @@ pub struct ListedReview {
     pub(super) pull_request: Option<ListedPullRequest>,
     /// What the session that gets the comments does. Null when that is not known.
     pub(super) session: Option<SessionStatus>,
+    /// What the user can say to an agent that doesn't know about the comments yet.
+    pub(super) request: String,
     /// Whether the comments are for a pull request of someone else.
     pub(super) is_someone_elses: bool,
     /// Empty until the reader asks for them.
@@ -140,6 +142,17 @@ impl ListedChange {
 }
 
 impl ListedGroup {
+    pub(super) fn is_in_one_folder(&self) -> bool {
+        let folder_of = |file: &ListedChange| {
+            file.path
+                .rsplit_once('/')
+                .map(|(folder, _)| folder.to_owned())
+        };
+        let mut folders = self.files.iter().map(folder_of);
+        let first = folders.next();
+        folders.all(|folder| Some(folder) == first)
+    }
+
     /// Nobody has to read generated files, so they don't count.
     fn to_review(&self) -> impl Iterator<Item = &ListedChange> {
         self.files.iter().filter(|file| !file.is_generated)
@@ -196,6 +209,7 @@ impl ListedReview {
             comments: Vec::new(),
             pull_request: None,
             session: None,
+            request: String::new(),
             is_someone_elses: false,
             files: Rc::new([]),
             lists_files: false,
@@ -244,12 +258,14 @@ impl ListedReview {
         &mut self,
         comments: Vec<Comment>,
         session: Option<SessionStatus>,
+        request: String,
         is_someone_elses: bool,
         cx: &mut Context<Self>,
     ) {
         self.is_someone_elses = is_someone_elses;
         self.comments = comments;
         self.session = session;
+        self.request = request;
         cx.notify();
     }
 

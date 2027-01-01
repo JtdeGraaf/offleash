@@ -4,17 +4,19 @@ use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollAnchor, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, rems,
+    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollAnchor, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, rems,
 };
 use offleash_core::comments::About;
 use rust_i18n::t;
 
 use crate::comments::{Comments, ShownDiscussion, show_message};
+use crate::menus::{menu_item, show_more};
 use crate::pull_requests::{PullRequestDescription, PullRequestInReview, show_way_to_website};
 use crate::review::live::LiveChanges;
 use crate::review::loaded::LoadedReview;
@@ -58,7 +60,8 @@ impl Render for PullRequestPage {
         self.scroll_to_said(window, cx);
         let shown = self.pull_request.read(cx);
         let has_top = shown.has_something_to_show();
-        let top = has_top.then(|| self.pull_request.clone());
+        let top = div().flex_1().min_w_0();
+        let top = top.children(has_top.then(|| self.pull_request.clone()));
         let reading = shown.is_being_read().then(|| {
             let text = t!("pull_request.reading").to_string();
             div().text_color(cx.theme().muted_foreground).child(text)
@@ -75,13 +78,13 @@ impl Render for PullRequestPage {
             }));
             div().flex().child(start)
         });
-        let about = div()
+        let top = div()
             .flex()
-            .flex_col()
-            .gap_3()
-            .children(top)
-            .children(reading);
-        let about = about.children(self.show_whose_work(cx)).children(start);
+            .items_start()
+            .child(top.children(reading))
+            .children(self.show_rest(cx));
+        let about = div().flex().flex_col().gap_3().child(top);
+        let about = about.children(self.show_warning(cx)).children(start);
         div()
             .id("pull-request-page")
             .size_full()
@@ -134,6 +137,12 @@ impl PullRequestPage {
         })
     }
 
+    /// Null for the user's own work, or until the host answers.
+    pub(super) fn title(&self, cx: &App) -> Option<SharedString> {
+        self.comments.read(cx).pull_request()?;
+        self.pull_request.read(cx).title()
+    }
+
     /// Someone else's work starts with what it is for. Only once, and never away from what the reader does.
     pub(super) fn take_start(&mut self, cx: &App) -> bool {
         let comments = self.comments.read(cx);
@@ -162,6 +171,9 @@ impl PullRequestPage {
             self.pull_request
                 .update(cx, |shown, cx| shown.see_messages(cx));
         }
+        if !is_on_page {
+            self.close_question(cx);
+        }
         let comments = self.comments.read(cx);
         let discussions = comments.discussions();
         let has_one = self.pull_request.read(cx).has_something_to_show()
@@ -189,34 +201,71 @@ impl PullRequestPage {
         }
     }
 
-    /// Null for the user's own work.
-    fn show_whose_work(&self, cx: &Context<Self>) -> Option<Div> {
+    /// The website, and for someone else's work that it is the user's own after all.
+    fn show_rest(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let someone_elses = self.comments.read(cx).pull_request();
+        let read = self.pull_request.read(cx);
+        let link = read.link().map(str::to_owned);
+        let link = link.or_else(|| someone_elses.map(ToString::to_string));
+        let website = link.map(|link| show_way_to_website(link).into_any_element());
+        let more = someone_elses.map(|_| {
+            let page = cx.entity();
+            let more = show_more("more for pull request");
+            let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                menu.item(menu_item(t!("pull_request.own"), &page, |page, _, cx| {
+                    let comments = page.comments.clone();
+                    comments.update(cx, |comments, cx| {
+                        comments.ask_to_end_pull_request_review(cx);
+                    });
+                }))
+            });
+            more.into_any_element()
+        });
+        website.into_iter().chain(more).collect()
+    }
+
+    /// False when there was no question.
+    pub(super) fn close_question(&self, cx: &mut Context<Self>) -> bool {
+        let asks = self.comments.read(cx).asks_to_end_pull_request();
+        if asks {
+            self.comments
+                .update(cx, |comments, cx| comments.keep_pull_request_review(cx));
+        }
+        asks
+    }
+
+    fn end_pull_request(&self, cx: &mut Context<Self>) {
+        self.comments
+            .update(cx, |comments, cx| comments.end_pull_request_review(cx));
+    }
+
+    /// Null until the user says that it is their own work.
+    fn show_warning(&self, cx: &Context<Self>) -> Option<Div> {
         let comments = self.comments.read(cx);
-        let link = comments.pull_request()?.clone();
-        // Without an answer of the host, this is the only place with the link.
-        let is_read = self.pull_request.read(cx).is_read();
-        let open = (!is_read).then(|| show_way_to_website(link.to_string()));
-        let text = if comments.has_tried_to_end_pull_request() {
-            t!("pull_request.really_own")
-        } else {
-            t!("pull_request.own")
-        };
+        if comments.pull_request().is_none() || !comments.asks_to_end_pull_request() {
+            return None;
+        }
+        let text = t!("pull_request.really_own").to_string();
         let end = Button::new("end-pull-request")
-            .link()
+            .outline()
             .small()
-            .label(text.to_string())
+            .label(t!("pull_request.confirm_own").to_string())
+            .on_click(cx.listener(|page, _, _, cx| page.end_pull_request(cx)));
+        let keep = Button::new("keep-pull-request")
+            .ghost()
+            .small()
+            .label(t!("comment.cancel").to_string())
             .on_click(cx.listener(|page, _, _, cx| {
-                page.comments.update(cx, |comments, cx| {
-                    comments.end_pull_request_review(cx);
-                });
+                page.close_question(cx);
             }));
-        let quiet = cx.theme().muted_foreground;
-        let whose = t!("pull_request.of_someone_else").to_string();
-        let row = div().flex().flex_wrap().items_center().gap_x_3();
+        let buttons = div().flex().gap_2().child(end).child(keep);
+        let warning = div().flex().flex_col().gap_2().p_3();
         Some(
-            row.child(div().text_color(quiet).child(whose))
-                .children(open)
-                .child(end),
+            warning
+                .rounded(cx.theme().radius_lg)
+                .bg(cx.theme().muted)
+                .child(text)
+                .child(buttons),
         )
     }
 
@@ -265,8 +314,9 @@ impl PullRequestPage {
                 t!("conversation.show_all")
             };
             let toggle = Button::new("whole-conversation")
-                .link()
+                .ghost()
                 .small()
+                .ml(rems(-0.5))
                 .label(label.to_string())
                 .on_click(cx.listener(|page, _, _, cx| {
                     page.shows_all = !page.shows_all;
@@ -391,7 +441,8 @@ pub(super) fn show_way_to_said(
         .ghost()
         .small()
         .accessibility_label(label.clone())
-        .child(div().text_color(color).child(label))
+        .child(Icon::from(IconName::MessageSquareText).text_color(color))
+        .child(div().text_xs().text_color(color).child(count.to_string()))
         .tooltip(t!("conversation.in_file_hint").to_string())
         .on_click(move |_, _, cx| {
             review.update(cx, |review, cx| review.show_said_in(&path, cx));

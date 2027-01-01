@@ -275,7 +275,7 @@ pub(super) fn show_missing(
             .items_center()
             .gap_x_3()
             .w_full()
-            .px_3()
+            .px_4()
             .py_1()
             .border_b_1()
             .border_color(cx.theme().border)

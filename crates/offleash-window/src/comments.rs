@@ -16,6 +16,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity,
     EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, RenderOnce, SharedString, Styled as _, Subscription, Task, Window, div,
+    rems,
 };
 use offleash_core::comments::{
     About, AnswerOrder, Comment, CommentCounts, CommentError, CommentPlace, PagePlace, Side,
@@ -40,6 +41,8 @@ const SAVED_ID: &str = "comment";
 
 /// The text field grows with its text up to here, and scrolls after that.
 const MOST_LINES_IN_FIELD: usize = 8;
+/// Longer lines are hard to read.
+const WIDEST_CARD_REMS: f32 = 52.;
 
 /// The comments on the worktree of a review.
 pub struct Comments {
@@ -54,10 +57,12 @@ pub struct Comments {
     discussions: Vec<ShownDiscussion>,
     /// The page of someone else's pull request. Null for the user's own work.
     pull_request: Option<SharedString>,
+    /// Of the worktree, for who has to find it.
+    folder: String,
     /// What the session that gets the comments does. Null when that is not known.
     session: Option<SessionStatus>,
-    /// The next try makes it the user's own work.
-    has_tried_to_end_pull_request: bool,
+    /// The question is on screen whether it is the user's own work after all.
+    asks_to_end_pull_request: bool,
     /// Closed on this screen, so it can still be undone.
     closed: Vec<i64>,
     draft: Option<Draft>,
@@ -174,6 +179,7 @@ impl Comments {
             }
         });
         Self {
+            folder: saved_in.root.display().to_string(),
             code: saved_in.code.clone(),
             store: BackgroundStore::new(saved_in, cx),
             saved: Vec::new(),
@@ -182,7 +188,7 @@ impl Comments {
             discussions: Vec::new(),
             pull_request: None,
             session: None,
-            has_tried_to_end_pull_request: false,
+            asks_to_end_pull_request: false,
             closed: Vec::new(),
             draft: None,
             files,
@@ -333,7 +339,7 @@ impl Comments {
         self.discussions = discussions
             .map(|one| ShownDiscussion::update(&self.discussions, one, &self.files))
             .collect();
-        self.has_tried_to_end_pull_request = false;
+        self.asks_to_end_pull_request = false;
         self.problem = None;
         let shown = std::mem::take(&mut self.saved);
         let open = self
@@ -646,17 +652,32 @@ impl Comments {
         self.pull_request.as_ref()
     }
 
-    pub fn has_tried_to_end_pull_request(&self) -> bool {
-        self.has_tried_to_end_pull_request
+    /// What the user can say to an agent that doesn't know about the comments yet.
+    pub fn request_for_agent(&self) -> String {
+        let request = match &self.pull_request {
+            Some(link) => t!("review.request_to_check", link = link, folder = self.folder),
+            None => t!("comment.request"),
+        };
+        request.to_string()
     }
 
-    /// From then on an agent changes the code for a comment, so the first try only warns.
+    pub fn asks_to_end_pull_request(&self) -> bool {
+        self.asks_to_end_pull_request
+    }
+
+    /// The answer is no.
+    pub fn keep_pull_request_review(&mut self, cx: &mut Context<Self>) {
+        self.asks_to_end_pull_request = false;
+        cx.notify();
+    }
+
+    /// Shows the question first, because from then on an agent changes the code for a comment.
+    pub fn ask_to_end_pull_request_review(&mut self, cx: &mut Context<Self>) {
+        self.asks_to_end_pull_request = true;
+        cx.notify();
+    }
+
     pub fn end_pull_request_review(&mut self, cx: &mut Context<Self>) {
-        if !self.has_tried_to_end_pull_request {
-            self.has_tried_to_end_pull_request = true;
-            cx.notify();
-            return;
-        }
         self.change_saved(
             |saved_in| saved_in.store.end_pull_request_review(&saved_in.worktree),
             |_, _, _| {},
@@ -883,8 +904,9 @@ impl Comments {
     fn show(&self, id: &ElementId, cx: &Context<Self>) -> AnyElement {
         let card = div()
             .mx_4()
-            .my_2()
-            .p_3()
+            .my_1()
+            .p_2p5()
+            .max_w(rems(WIDEST_CARD_REMS))
             .rounded(cx.theme().radius_lg)
             .font_family(cx.theme().font_family.clone())
             .text_sm();
@@ -895,7 +917,14 @@ impl Comments {
                 if self.closed.contains(&comment.id) {
                     show_closed(comment, cx)
                 } else {
-                    show_saved(saved, self.session, self.way_to_remember(comment), cx)
+                    let request = self.request_for_agent();
+                    show_saved(
+                        saved,
+                        self.session,
+                        &request,
+                        self.way_to_remember(comment),
+                        cx,
+                    )
                 }
             }
             (_, Some(draft)) => self.show_draft(draft, cx),
@@ -1020,7 +1049,13 @@ pub fn text_for_page(place: &PagePlace) -> String {
 }
 
 /// What happened to a comment, and how long ago. It stands out when nothing more happens without the user.
-pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx: &App) -> Div {
+/// `request` is for an agent that doesn't know about it.
+pub fn show_comment_status(
+    comment: &Comment,
+    session: Option<SessionStatus>,
+    request: &str,
+    cx: &App,
+) -> Div {
     let (text, needs_user) = text_for_status(comment, session);
     let color = if needs_user {
         cx.theme().warning
@@ -1028,7 +1063,7 @@ pub fn show_comment_status(comment: &Comment, session: Option<SessionStatus>, cx
         cx.theme().muted_foreground
     };
     let copy = waits_for_a_word(comment, session).then(|| {
-        let request = t!("comment.request").to_string();
+        let request = request.to_owned();
         Button::new(("copy-request", comment.id as usize))
             .link()
             .xsmall()
@@ -1081,7 +1116,7 @@ pub fn show_conversation(
     cx: &App,
 ) -> Vec<AnyElement> {
     let earlier = comment.earlier.iter();
-    let quiet = cx.theme().success;
+    let quiet = cx.theme().border;
     let earlier = earlier.map(|exchange| (&exchange.text, Some(&exchange.answer), quiet));
     let last_color = if comment.needs_user {
         cx.theme().warning
@@ -1139,6 +1174,7 @@ fn show_closed(comment: &Comment, cx: &Context<Comments>) -> AnyElement {
 fn show_saved(
     saved: &SavedComment,
     session: Option<SessionStatus>,
+    request: &str,
     remember: Option<WayToRemember>,
     cx: &Context<Comments>,
 ) -> AnyElement {
@@ -1205,7 +1241,7 @@ fn show_saved(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(show_comment_status(comment, session, cx))
+                .child(show_comment_status(comment, session, request, cx))
                 .children(remembered)
                 .children(edit)
                 .children(reply)
@@ -1238,7 +1274,7 @@ impl Rest {
 }
 
 /// One that was never sent asks nothing of anyone.
-fn close_text(comment: &Comment) -> String {
+pub fn close_text(comment: &Comment) -> String {
     let text = if comment.is_held {
         t!("comment.delete")
     } else {
@@ -1354,12 +1390,7 @@ mod tests {
 
         for (comment, session, text, needs_user) in [
             (&new, None, &*t!("comment.ask_agent"), false),
-            (
-                &new,
-                Some(SessionStatus::Waiting),
-                "Not seen by an agent yet",
-                false,
-            ),
+            (&new, Some(SessionStatus::Waiting), "Sent", false),
             (
                 &new,
                 Some(SessionStatus::Stopped),
@@ -1372,13 +1403,8 @@ mod tests {
                 &*t!("comment.session_closed"),
                 true,
             ),
-            (&held, Some(SessionStatus::Closed), "Not sent yet", false),
-            (
-                &seen,
-                Some(SessionStatus::Stopped),
-                "Seen just now, no answer yet",
-                false,
-            ),
+            (&held, Some(SessionStatus::Closed), "Draft", false),
+            (&seen, Some(SessionStatus::Stopped), "Seen just now", false),
             (&done, None, "Handled just now", false),
             (&doubted, None, "Needs you, answered just now", true),
         ] {

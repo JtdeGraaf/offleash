@@ -10,6 +10,7 @@ use offleash_core::pull_requests::{
     ChecksState, CommentCount, OpenedPullRequests, PullRequest, ReadyToReview, SetUpError, Stage,
     get_newest_commits, has_newest_code, set_up_pull_request,
 };
+use offleash_core::saved_reviews::SavedReviews;
 use offleash_core::settings::SettingsFile;
 use tempfile::TempDir;
 
@@ -142,6 +143,8 @@ fn someone_elses_opens_in_a_worktree_of_its_own_and_changes_no_branch() {
     let opened = OpenedPullRequests::open(shop.data.path()).unwrap();
     let worktree = WorktreeKey::find(&folder).unwrap();
     assert_eq!(opened.link_of(&worktree).unwrap().as_deref(), Some(LINK));
+    let review = SavedReviews::read(shop.data.path()).of(&ready.worktree);
+    assert_eq!(review.unwrap().pull_request.as_deref(), Some(LINK));
 }
 
 #[test]

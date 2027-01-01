@@ -2,11 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod background;
+mod branch_name;
 mod browser_choice;
 mod command;
 mod comments;
 mod error_text;
 mod following;
+mod grid;
 mod history;
 mod icons;
 mod inbox;
