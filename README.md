@@ -4,7 +4,8 @@
 
 **Your agents write the code. You still read it.**
 
-Offleash shows what coding agents change, while they work. You comment on a line, and the agent fixes it.
+Offleash shows what coding agents change, while they work: the code, and how the app looks before and now. You comment on a
+line or a button, and the agent fixes it.
 
 ![An agent adds discount codes to a webshop while Offleash shows every file. A comment on a line is fixed and answered.](docs/images/demo.webp)
 
@@ -12,9 +13,10 @@ Offleash shows what coding agents change, while they work. You comment on a line
 
 ## Who it is for
 
-AI-first developers: agents write your code, and you check it.
+AI-first developers: agents write your code, and you check it. Both your own work and the pull requests of others.
 
-Not for vibe coders. If you don't look at the code, you don't need this.
+**And vibe coders?** Probably not. You can skip the code, and only compare the pages of your web app and comment on what
+looks wrong. But most of Offleash is about reading code. If you never do that, you don't need it.
 
 ## Install
 
@@ -30,6 +32,7 @@ Not for vibe coders. If you don't look at the code, you don't need this.
 3. **Review.** Click "Start reviewing". Changes are in the order the code runs. Click a name to see its code.
 4. **Comment.** Click the plus next to a line. Enter sends it. Ctrl+Enter keeps it until you send them all.
 5. **Fix.** The agent changes the code and answers your comment.
+6. **Next.** F8 goes to what waits for you: a question, an answer, or the next review.
 
 More to ask:
 
@@ -37,21 +40,40 @@ More to ask:
 - "group this review by feature"
 - "review https://github.com/a/b/pull/7 in Offleash"
 
-## Not only code
+## See how it looks
 
-- **Pictures, 3D models, Godot scenes and HTML pages:** see how they were and how they are now. Play a
-  Godot scene in both versions at once.
-- **Web apps:** Offleash starts the old and the new version of your app, and shows which pages changed. Click and type in
-  both, next to each other. Click "Comment" to tell your agent what is wrong on a page.
+**Web apps:** Offleash starts the old and the new version of your app, and shows which pages changed. Click and type in both, next
+to each other. Click "Comment", and then the button or text that is wrong. A version that already runs somewhere, such as
+in a test environment, can be one of the two.
 
 ![A page of a webshop before and now, next to each other, with a comment on the button "Place order".](docs/images/pages.png)
 
+**Pictures, 3D models, Godot scenes and HTML pages:** see how they were and how they are now. Play a Godot scene in both
+versions at once.
+
 Offleash uses the Blender, Godot and browser on your PC. It asks you first, because this can run code from the repository.
-[How to set it up](docs/guide.md#the-start-page).
+[How to set it up](docs/guide.md#the-overview).
+
+## Review pull requests
+
+The inbox lists the open pull requests of your repositories on GitHub and Bitbucket Cloud, with those that need your review
+first. Click one to read its description, checks and conversation, and then its code.
+
+![A pull request with its checks, its description, and the conversation with the code it is about.](docs/images/pull-request.png)
+
+Your comments stay on your PC until you send them to your agent. It checks them, and posts the good ones from your account.
+Offleash never approves or merges. [How to connect GitHub or Bitbucket](docs/guide.md#pull-requests).
+
+## Also good at
+
+- **Work in several repositories:** review the backend and the frontend of one ticket
+  [in one tab](docs/guide.md#work-in-more-than-one-repository).
+- **Asking only once:** save a comment as a note, and your agent checks later changes for the same thing. It proposes what to
+  look for, and [you decide](docs/guide.md#ask-for-something-only-once).
 
 ## How it works with your AI tool
 
-- **MCP server:** lets it open reviews, and read and answer your comments. You need this.
+- **MCP server:** lets it open reviews, read and answer your comments, and use the pages of your web app. You need this.
 - **Hooks:** bring your comments to it by themselves. Optional. Without them, say "handle my Offleash comments".
 
 The install guide sets up both. [More about MCP and hooks](docs/guide.md#mcp-and-hooks).
@@ -62,6 +84,8 @@ that one. [Set up another tool](docs/guide.md#other-ai-tools).
 ## Good to know
 
 - There is no AI in Offleash, and it never changes your code.
+- It sends nothing about you or your code over the internet. Your AI tool does get your comments.
+  [What it does ask online](docs/install.md#good-to-know).
 - Clicking a name works in Java, TypeScript, C# and Rust. Other files show up too.
 - It is a prototype. Something wrong? [Tell us](https://github.com/JtdeGraaf/offleash/issues/new/choose).
 
