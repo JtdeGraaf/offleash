@@ -402,8 +402,6 @@ comment:
     en: Remember this
   remembered:
     en: Remembered
-  remember_reason:
-    en: So you don't have to ask for the same again
   close:
     en: Resolve
   discard:
@@ -444,9 +442,9 @@ group:
   generated:
     en: Generated files
   previous:
-    en: Previous group (Alt+Up)
+    en: Previous group
   next:
-    en: Next group (Alt+Down)
+    en: Next group
   finish_key:
     en: Marks these files as reviewed and goes on (Alt+Enter)
   finish:
@@ -896,7 +894,7 @@ notes:
   back:
     en: "Back"
   nothing:
-    en: "No notes yet. Add one, or click \"Remember this\" on a comment. Offleash looks for the same in later changes."
+    en: "No notes yet. Add one, or choose \"Remember this\" in the menu of a comment. Offleash looks for the same in later changes."
   list_hint:
     en: "What you asked to change before. Agents look for it in their changes, and a review shows what is left."
   request:
@@ -1142,6 +1140,8 @@ search:
   position_of_many:
     en: "%{number} of more than %{count}"
 window:
+  more:
+    en: More
   take_apart:
     en: "Show each repository in its own tab"
   not_restarted:
@@ -1180,9 +1180,7 @@ review:
   not_seen_yet:
     en: "You have not reviewed %{path} before, so here is the whole change. Mark it as reviewed here."
   comment:
-    en: Comment
-  comment_reason:
-    en: On the whole file
+    en: Comment on this file
   loading:
     en: Reading the changes…
   empty:
@@ -1205,8 +1203,6 @@ review:
     en: Jump to every edit while the agent makes it
   edit:
     en: Open in editor
-  edit_reason:
-    en: The key is F4
   not_opened:
     en: "The file was not opened: %{reason}"
   send_comments:
@@ -1215,6 +1211,8 @@ review:
     en: Not live
   not_live_reason:
     en: This branch has no worktree, so you see it as it is in git. Choose it again to see newer commits.
+  view:
+    en: View
   side_by_side:
     en: Side by side
   hide_spaces:
@@ -1232,13 +1230,13 @@ review:
   go_forward:
     en: Forward (Alt+Right)
   previous_change:
-    en: Previous change (Shift+F7)
+    en: Previous change
   undo_reviewed:
     en: "Reviewed: %{count}. Undo"
   undo_reviewed_hint:
     en: Takes back the last files you marked as reviewed, and goes back to them (Ctrl+Z)
   next_change:
-    en: Next change (F7)
+    en: Next change
   no_text:
     en: "%{path} has no text to show"
   gone:

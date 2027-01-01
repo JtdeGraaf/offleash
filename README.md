@@ -26,7 +26,7 @@ Not for vibe coders. If you don't look at the code, you don't need this.
 ## Use it
 
 1. **Open.** Ask your agent: "open this in Offleash".
-2. **Watch.** Click "Follow agent" to see every edit as it happens.
+2. **Watch.** Choose "Follow agent" in the "View" menu to see every edit as it happens.
 3. **Review.** Click "Start reviewing". Changes are in the order the code runs. Click a name to see its code.
 4. **Comment.** Click the plus next to a line. Enter sends it. Ctrl+Enter keeps it until you send them all.
 5. **Fix.** The agent changes the code and answers your comment.

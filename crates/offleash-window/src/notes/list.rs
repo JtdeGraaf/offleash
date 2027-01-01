@@ -9,9 +9,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, rems,
+    Anchor, AnyElement, AppContext as _, Context, Div, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, rems,
 };
 use offleash_core::database::DatabaseError;
 use offleash_core::notes::{
@@ -25,6 +25,7 @@ use rust_i18n::t;
 
 use crate::background::run_in_background;
 use crate::error_text::ErrorText as _;
+use crate::menus::{menu_item, show_more};
 use crate::notes::cards::{show_card, show_delete};
 use crate::notes::choice::show_choice;
 use crate::notes::form::{FirstField, FormEvent, NoteForm};
@@ -290,6 +291,29 @@ impl NoteList {
         cx.notify();
     }
 
+    /// The question whether it can go takes the place of the menu.
+    fn show_note_menu(&self, note: &Note, cx: &Context<Self>) -> AnyElement {
+        let (id, number, note) = (note.id, note.id as usize, note.clone());
+        if self.deleting == Some(id) {
+            let delete = show_delete(("delete note", number).into(), true);
+            let delete = delete.on_click(cx.listener(move |list, _, _, cx| list.delete(id, cx)));
+            return delete.into_any_element();
+        }
+        let list = cx.entity();
+        show_more(("more for note", number))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let note = note.clone();
+                let change = menu_item(t!("notes.change"), &list, move |list, window, cx| {
+                    list.change_note(&note, window, cx);
+                });
+                let delete = menu_item(t!("notes.delete"), &list, move |list, _, cx| {
+                    list.delete(id, cx);
+                });
+                menu.item(change).item(delete)
+            })
+            .into_any_element()
+    }
+
     fn show_note(&self, note: &Note, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let card = div()
@@ -303,16 +327,7 @@ impl NoteList {
         if let Some(open) = open {
             return card.child(open.form.clone());
         }
-        let (id, number, edited) = (note.id, note.id as usize, note.clone());
-        let change = Button::new(("change note", number))
-            .outline()
-            .small()
-            .label(t!("notes.change").to_string())
-            .on_click(cx.listener(move |list, _, window, cx| {
-                list.change_note(&edited, window, cx);
-            }));
-        let delete = show_delete(("delete note", number).into(), self.deleting == Some(id))
-            .on_click(cx.listener(move |list, _, _, cx| list.delete(id, cx)));
+        let work = self.show_note_menu(note, cx);
         let files = if note.pattern.files.is_empty() {
             t!("notes.all_files").to_string()
         } else {
@@ -356,7 +371,7 @@ impl NoteList {
                     .text_color(theme.muted_foreground)
                     .children(details),
             );
-        let work = div().flex().flex_none().gap_2().child(change).child(delete);
+        let work = div().flex().flex_none().child(work);
         card.child(div().flex().gap_4().child(texts).child(work))
     }
 }

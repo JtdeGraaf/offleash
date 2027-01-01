@@ -197,7 +197,7 @@ the ticket. It opens all of it in one tab. An agent that worked in more than one
 ## Comments
 
 - **On a line:** click the plus next to it.
-- **On a whole file:** click "Comment" above the file.
+- **On a whole file:** click the three dots above the file, and then "Comment on this file".
 - **On a page of a web app:** open the page, and click "Comment" above it.
 - **On all changes:** click "Comment on all changes" on the start page.
 
@@ -210,7 +210,7 @@ When everything is reviewed, "Tell the agent" fills in a comment that says so. Y
 
 ### Ask for something only once
 
-Click "Remember this" on a comment. Your agent writes a note: what you want from now on, and a pattern that finds code that goes
+Click the three dots on a comment, and then "Remember this". Your agent writes a note: what you want from now on, and a pattern that finds code that goes
 against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what it finds in
 the repository, and decide:
 

@@ -3,6 +3,15 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2027-01-01 · What is rarely needed is in a menu, always in the same place
+
+"View" above the review has how to look at the code and where to go in it, with the keys. A file, a comment, a note and a web app
+have three dots at the end of their row. In sight are only what most people do there, and what tells something: at most
+two buttons for each. Nothing has two buttons on one screen, so what is in the list on the left is not above the code too.
+"Follow agent" only has a button while it is on.
+This adds to "One next step on each screen".
+**Why:** Jan still saw too many buttons above the code. Icons without a word also said nothing to somebody new.
+
 ## 2026-12-31 · F8 also opens the next pull request
 
 Only when no review here waits for the user. It takes the first one that needs their review, or that their agent calls ready, and
