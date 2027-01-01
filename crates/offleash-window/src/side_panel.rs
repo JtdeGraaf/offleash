@@ -27,11 +27,10 @@ use offleash_core::groups::GroupPlace;
 use offleash_core::settings::{ColorBy, FileListSettings};
 use rust_i18n::t;
 
-use crate::comments::color_of_pull_request;
 use crate::jump::Step;
 use crate::reviewed_mark::{Mark, show_reviewed_mark};
 use crate::side_panel::changed_files::{ChangeList, ShownChange};
-use crate::side_panel::comments::{show_comment, show_discussion};
+use crate::side_panel::comments::show_comment;
 use crate::side_panel::row_look::{
     show_arrow, show_column, show_depth, show_heading, show_name_on_color, show_row,
     show_row_button,
@@ -39,7 +38,7 @@ use crate::side_panel::row_look::{
 use crate::side_panel::rows::{ChangeRow, FileRow, GroupRow, ListedNow, Listing, file_rows};
 
 pub use crate::side_panel::listed::{
-    ListedChange, ListedGroup, ListedPage, ListedReview, PanelEvent,
+    ListedChange, ListedGroup, ListedPage, ListedPullRequest, ListedReview, PanelEvent,
 };
 
 /// So the names after 1 and 2 start at the same place.
@@ -203,6 +202,7 @@ impl SidePanel {
                 groups: listed.groups.clone(),
                 page: listed.page,
                 file: listed.file.clone(),
+                pull_request: listed.pull_request,
                 has_pages: listed.has_pages,
                 changes: listed.changes.clone(),
                 closed_folders: one.closed_folders.clone(),
@@ -492,13 +492,17 @@ impl SidePanel {
                 .has_more_reviews()
                 .then(|| self.show_name(review, cx));
             let (id, icon) = match page {
+                ListedPage::PullRequest => ("pull-request-row", assets::IconName::GitPullRequest),
                 ListedPage::WebPages => ("pages-row", assets::IconName::Globe),
                 _ => ("overview-row", assets::IconName::LayoutList),
             };
             let icon = Icon::new(icon)
                 .small()
                 .text_color(cx.theme().muted_foreground);
+            let said = now.pull_request.filter(|_| page == ListedPage::PullRequest);
+            let said = said.and_then(|said| show_said(said, cx));
             let shown = div().gap_2().child(text.clone()).children(name);
+            let shown = shown.children(said);
             let button = show_row_button(id, shown, cx)
                 .accessibility_label(text)
                 .on_click(tell(&self.reviews[review].listed, event));
@@ -509,6 +513,11 @@ impl SidePanel {
             self.in_review(review, row)
         };
         match row {
+            GroupRow::PullRequest(review) => {
+                let text = t!("panel.pull_request").to_string();
+                let event = || PanelEvent::PullRequestChosen;
+                Some(page_row(*review, ListedPage::PullRequest, text, event))
+            }
             GroupRow::Overview(review) => {
                 let text = t!("panel.overview").to_string();
                 let event = || PanelEvent::OverviewChosen;
@@ -910,10 +919,7 @@ impl SidePanel {
                 ..
             } => t!("panel.comments_answered", count = count),
             counts => {
-                let discussed = self.reviews.iter();
-                let discussed = discussed.map(|one| one.listed.read(cx).discussions.len());
-                let discussed: usize = discussed.sum();
-                let count = counts.held + counts.waiting + discussed;
+                let count = counts.held + counts.waiting;
                 t!("panel.comments", count = count)
             }
         };
@@ -971,6 +977,22 @@ impl Render for SidePanel {
     }
 }
 
+/// What is new goes first. Null when nothing is left to answer there.
+fn show_said(said: ListedPullRequest, cx: &App) -> Option<Div> {
+    let (text, color) = match said {
+        ListedPullRequest { new: 0, open: 0 } => return None,
+        ListedPullRequest { new: 0, open } => {
+            let text = t!("panel.conversation_open", count = open);
+            (text, cx.theme().muted_foreground)
+        }
+        ListedPullRequest { new, .. } => {
+            let text = t!("panel.conversation_new", count = new);
+            (text, cx.theme().link)
+        }
+    };
+    Some(div().flex_none().text_color(color).child(text.to_string()))
+}
+
 /// The latest first, and what the user closed last.
 fn show_comments_of(
     review: &Entity<ListedReview>,
@@ -989,36 +1011,12 @@ fn show_comments_of(
     });
     let (closed, open): (Vec<&Comment>, Vec<&Comment>) =
         comments.partition(|comment| comment.is_closed);
-    // Resolved ones last.
-    let (resolved, discussed): (Vec<_>, Vec<_>) = listed
-        .discussions
-        .iter()
-        .enumerate()
-        .filter(|(_, shown)| {
-            let messages = shown.discussion.messages.iter();
-            messages
-                .flat_map(|message| [message.author.as_str(), &message.text])
-                .chain(shown.path())
-                .any(is_found)
-        })
-        .partition(|(_, shown)| shown.discussion.is_resolved);
-    let discussed: Vec<_> = discussed.into_iter().chain(resolved).collect();
     let branch = listed.branch.as_deref();
     let show = |comment: &Comment| show_comment(review, comment, branch, listed.session, cx);
     let heading = |text: String, is_needed: bool| is_needed.then(|| show_quiet_text(text, cx));
     let closed_heading = heading(t!("panel.closed_comments").to_string(), !closed.is_empty());
-    let yours = t!("panel.your_comments", count = open.len()).to_string();
-    let yours = heading(yours, !open.is_empty() && !discussed.is_empty());
-    let on_pull_request = t!("overview.discussions", count = discussed.len()).to_string();
-    let color = color_of_pull_request(cx);
-    let on_pull_request =
-        (!discussed.is_empty()).then(|| show_text_between(on_pull_request, color));
-    let discussed = discussed.into_iter();
-    yours
-        .into_iter()
-        .chain(open.into_iter().map(show))
-        .chain(on_pull_request)
-        .chain(discussed.map(|(number, shown)| show_discussion(review, number, shown, cx)))
+    open.into_iter()
+        .map(show)
         .chain(closed_heading)
         .chain(closed.into_iter().map(show))
         .collect()

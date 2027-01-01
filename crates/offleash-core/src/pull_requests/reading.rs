@@ -184,7 +184,7 @@ fn find_places(
 
 /// Null when nothing is left of it.
 fn clean_message(message: Message) -> Option<Message> {
-    let text = clean(&message.text);
+    let text = without_pictures(&clean(&message.text));
     // The window opens the link in the browser.
     let is_shown = !text.is_empty() && message.link.starts_with("https://");
     is_shown.then_some(Message { text, ..message })
@@ -303,6 +303,8 @@ mod tests {
 
         let kept = clean_message(message(" Why? <!-- id -->", "https://a/1")).unwrap();
         assert_eq!(kept.text, "Why?");
+        let kept = clean_message(message("![x](https://a/1.png)", "https://a/1")).unwrap();
+        assert_eq!(kept.text, "[x](https://a/1.png)");
         assert_eq!(clean_message(message("<!-- id -->", "https://a/1")), None);
         assert_eq!(clean_message(message("Why?", "file:///a")), None);
     }

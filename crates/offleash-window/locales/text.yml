@@ -220,6 +220,10 @@ notification:
   stopped:
     en: The agent stopped.
 pull_request:
+  reading:
+    en: Reading the pull request…
+  description:
+    en: Description
   merged:
     en: merged
   closed:
@@ -237,7 +241,7 @@ pull_request:
   open:
     en: open
   open_in_browser:
-    en: Open the pull request in your browser
+    en: Open in your browser
   of_someone_else:
     en: "This is someone else's work, so agents don't change it."
   own:
@@ -256,8 +260,6 @@ pull_request:
     en: Get them
   catching_up:
     en: Getting them…
-  new_comments:
-    en: "New comments: %{count}"
   show_all:
     en: Show all of it
   show_less:
@@ -348,8 +350,6 @@ time:
   days:
     en: "%{count} d ago"
 comment:
-  yours:
-    en: Yours, in Offleash
   page_width:
     en: "%{width} wide"
   on_everything:
@@ -712,19 +712,25 @@ pages:
     en: "Sign in…"
   signing_in:
     en: "Sign in in the window that opens, and close it. Then the pictures are made again."
-discussion:
-  on_pull_request:
-    en: On the pull request
+conversation:
+  open:
+    en: "Conversation: %{count} open"
+  with_resolved:
+    en: "Conversation: %{count} open, %{resolved} resolved"
+  show_all:
+    en: Show the whole conversation
+  left_out:
+    en: "Replies in between: %{count}"
+  on_everything:
+    en: About the whole pull request
   no_line:
     en: its line is not among the changes
   resolved:
     en: resolved
-  replies:
-    en: "replies: %{count}"
-  open:
-    en: Read it all
-  close:
-    en: Hide
+  in_file:
+    en: "Conversation: %{count}"
+  in_file_hint:
+    en: What others said about this file on the pull request
 moved:
   from:
     en: "Moved from %{path}:%{line}"
@@ -788,8 +794,6 @@ overview:
     en: "Answers to read: %{count}"
   waiting:
     en: "Waiting for an agent: %{count}"
-  discussions:
-    en: "On the pull request: %{count}"
   questions:
     en: Needs your answer
   easy_to_miss:
@@ -1046,8 +1050,12 @@ outline:
   more:
     en: "%{count} more"
 panel:
-  your_comments:
-    en: "Yours, in Offleash: %{count}"
+  pull_request:
+    en: Pull request
+  conversation_open:
+    en: "%{count} open"
+  conversation_new:
+    en: "%{count} new"
   options:
     en: "How the files look"
   folders:

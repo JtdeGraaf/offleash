@@ -56,21 +56,15 @@ impl Review {
                 loaded.show_ways(window, cx).into_any_element()
             })
         });
-        let is_on_overview = loaded
-            .as_ref()
-            .is_some_and(|loaded| matches!(loaded.read(cx).live.page, Page::Overview));
-        let loaded_too = loaded.clone();
+        // That page has all of it.
+        let is_on_page = |page: &Page| matches!(page, Page::PullRequest);
+        let away = loaded.clone();
+        let away = away.filter(|loaded| !is_on_page(&loaded.read(cx).live.page));
         let tools =
             loaded.map(|loaded| loaded.update(cx, |loaded, cx| loaded.show_tools(has_room, cx)));
-        // The overview starts with all of it.
-        let pull_request = self
-            .pull_request
-            .read(cx)
-            .show_link(cx)
-            .filter(|_| !is_on_overview)
-            .map(IntoElement::into_any_element);
-        let has_newer = !is_on_overview && self.pull_request.read(cx).has_newer_commits();
-        let newer = loaded_too.filter(|_| has_newer).map(|loaded| {
+        let shown = self.pull_request.read(cx);
+        let state = shown.show_state(cx);
+        let newer = shown.has_newer_commits().then(|| {
             let text = t!("pull_request.newer_commits_short").to_string();
             Button::new("newer-commits")
                 .ghost()
@@ -79,9 +73,16 @@ impl Review {
                 .tooltip(t!("pull_request.newer_commits").to_string())
                 .accessibility_label(text.clone())
                 .child(div().text_color(cx.theme().warning).child(text))
-                .on_click(move |_, _, cx| {
-                    loaded.update(cx, |loaded, cx| loaded.show_overview(cx));
+        });
+        let ways_to_it = away.map(|loaded| {
+            let ways = [state, newer].into_iter().flatten();
+            ways.map(move |way| {
+                let loaded = loaded.clone();
+                way.on_click(move |_, _, cx| {
+                    loaded.update(cx, |loaded, cx| loaded.show_pull_request(cx));
                 })
+            })
+            .collect::<Vec<_>>()
         });
         div()
             .flex()
@@ -94,8 +95,7 @@ impl Review {
             .bg(cx.theme().sidebar)
             .children(ways)
             .child(self.show_comparison(has_room, cx).into_any_element())
-            .children(pull_request)
-            .children(newer)
+            .children(ways_to_it.into_iter().flatten())
             .children(tools.into_iter().flatten())
             .children(self.about.version.branch().map(|_| {
                 div()

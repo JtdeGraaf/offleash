@@ -113,7 +113,7 @@ impl LoadedReview {
         }
         let from = match (&self.live.page, step) {
             (Page::Group(shown), _) => Some(shown.number),
-            (Page::Overview | Page::WebPages, Step::Next) => None,
+            (Page::PullRequest | Page::Overview | Page::WebPages, Step::Next) => None,
             _ => return,
         };
         let panel = self.side_panel.read(cx);

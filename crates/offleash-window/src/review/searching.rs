@@ -298,7 +298,11 @@ impl LoadedReview {
     fn shown_group(&self) -> Option<usize> {
         match &self.live.page {
             Page::Group(shown) => Some(shown.number),
-            Page::Overview | Page::WebPages | Page::AllChanges | Page::SinceComments(_) => None,
+            Page::PullRequest
+            | Page::Overview
+            | Page::WebPages
+            | Page::AllChanges
+            | Page::SinceComments(_) => None,
         }
     }
 

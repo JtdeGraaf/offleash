@@ -6,11 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
-    ClickEvent, Context, Div, EventEmitter, FontWeight, ImageSource, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+    App, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render, RenderOnce,
+    SharedString, Styled as _, Task, Window, div,
 };
 use offleash_core::pull_requests::{
     Code, PullRequestStatus, ReviewedPullRequest, get_newest_commits, read_reviewed,
@@ -20,7 +19,9 @@ use rust_i18n::t;
 
 use crate::background::{TIME_UNTIL_RETRY, run_in_background};
 use crate::error_text::ErrorText as _;
-use crate::pull_requests::{about_text, pull_request_color, pull_request_text, status_text};
+use crate::pull_requests::{
+    about_text, pull_request_color, pull_request_text, show_written, status_text,
+};
 use crate::sections::show_section;
 
 /// Of a long description, until the reader wants all of it.
@@ -42,12 +43,18 @@ pub struct PullRequestInReview {
     reading: Option<Task<()>>,
 }
 
-/// The user wants to see what others wrote.
-pub struct NewCommentsWanted;
+/// What the author wrote about it, below the first step on its page.
+#[derive(IntoElement)]
+pub struct PullRequestDescription(pub Entity<PullRequestInReview>);
 
-impl EventEmitter<NewCommentsWanted> for PullRequestInReview {}
+impl RenderOnce for PullRequestDescription {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let description = self.0.update(cx, |shown, cx| shown.show_description(cx));
+        div().w_full().children(description)
+    }
+}
 
-/// For the start page of the review.
+/// For the top of its own page.
 impl Render for PullRequestInReview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.problem_to_show().map(|reason| {
@@ -180,26 +187,36 @@ impl PullRequestInReview {
     }
 
     /// For the bar above the review. Null without a pull request.
-    pub fn show_link(&self, cx: &gpui_kit::App) -> Option<Button> {
-        let read = self.read.as_ref()?;
-        let one = read.pull_request.as_of_branch();
+    pub fn show_state(&self, cx: &App) -> Option<Button> {
+        let one = self.read.as_ref()?.pull_request.as_of_branch();
         let color = pull_request_color(one.status, cx);
         let text = pull_request_text(&one);
-        let link = one.link;
         let label = div().text_color(color).child(text.clone());
-        Some(
-            Button::new("pull-request")
-                .ghost()
-                .small()
-                .flex_none()
-                .tooltip(t!("pull_request.open_in_browser").to_string())
-                .accessibility_label(text)
-                .child(label)
-                .on_click(move |_, _, cx| cx.open_url(&link)),
-        )
+        let button = Button::new("pull-request").ghost().small().flex_none();
+        Some(button.accessibility_label(text).child(label))
     }
 
-    /// Getting them is on the overview, so the code never changes under the reader.
+    /// Since the user last looked.
+    pub fn new_messages(&self) -> usize {
+        self.new_messages
+    }
+
+    pub fn see_messages(&mut self, cx: &mut Context<Self>) {
+        self.new_messages = 0;
+        cx.notify();
+    }
+
+    /// Its page has the way to the website then.
+    pub fn is_read(&self) -> bool {
+        self.read.is_some()
+    }
+
+    /// The host has not answered yet.
+    pub fn is_being_read(&self) -> bool {
+        self.asked_at.is_none() && self.read.is_none()
+    }
+
+    /// Getting them is on the page of the pull request, so the code never changes under the reader.
     pub fn has_newer_commits(&self) -> bool {
         self.read
             .as_ref()
@@ -240,10 +257,11 @@ impl PullRequestInReview {
             .child(about)
             .children(state)
             .children(show_failed_checks(read))
-            .children(show_people(read, cx));
+            .children(show_people(read, cx))
+            .child(show_way_to_website(one.link.clone()));
         let name = div()
             .w_full()
-            .text_base()
+            .text_lg()
             .font_weight(FontWeight::SEMIBOLD)
             .child(one.title.clone());
         show_section(title, cx)
@@ -251,7 +269,6 @@ impl PullRequestInReview {
             .child(name)
             .child(about)
             .children(self.show_what_is_new(read, cx))
-            .children(self.show_description(read, cx))
     }
 
     fn show_what_is_new(&self, read: &ReviewedPullRequest, cx: &Context<Self>) -> Option<Div> {
@@ -279,42 +296,24 @@ impl PullRequestInReview {
                 .child(text)
                 .children(get)
         });
-        let comments = (self.new_messages > 0).then(|| {
-            let text = t!("pull_request.new_comments", count = self.new_messages);
-            let show = cx.listener(|shown, _: &ClickEvent, _, cx| {
-                shown.new_messages = 0;
-                cx.emit(NewCommentsWanted);
-                cx.notify();
-            });
-            Button::new("new-comments")
-                .link()
-                .small()
-                .label(text.to_string())
-                .on_click(show)
-        });
         let reason = self.not_caught_up.clone();
         let reason = reason.map(|reason| div().text_color(cx.theme().danger).child(reason));
-        let has_any = commits.is_some() || comments.is_some() || reason.is_some();
+        let has_any = commits.is_some() || reason.is_some();
         has_any.then(|| {
             let news = div().flex().flex_wrap().items_center().gap_x_4().gap_y_1();
-            let news = news.children(commits).children(comments);
+            let news = news.children(commits);
             div().flex().flex_col().gap_1().child(news).children(reason)
         })
     }
 
-    /// What someone wrote is only shown. Its links open in the browser, and it never loads anything.
-    fn show_description(&self, read: &ReviewedPullRequest, cx: &Context<Self>) -> Option<Div> {
-        if read.description.is_empty() {
-            return None;
-        }
-        let text = TextView::markdown("pull-request-description", read.description.clone())
-            .selectable(true)
-            .image_source(|_| ImageSource::from("no picture"))
-            .on_link_click(|link, _, _, cx| {
-                if link.starts_with("https://") {
-                    cx.open_url(link);
-                }
-            });
+    pub fn has_description(&self) -> bool {
+        let read = self.read.as_ref();
+        read.is_some_and(|read| !read.description.is_empty())
+    }
+
+    fn show_description(&self, cx: &Context<Self>) -> Option<Div> {
+        let read = self.read.as_ref().filter(|_| self.has_description())?;
+        let text = show_written("pull-request-description", &read.description, cx);
         let is_long = read.description.lines().count() > FIRST_LINES;
         let text = if is_long && !self.shows_all {
             text.max_lines(FIRST_LINES)
@@ -337,8 +336,21 @@ impl PullRequestInReview {
                 }))
         });
         let toggle = toggle.map(|toggle| div().flex().child(toggle));
-        Some(div().w_full().pt_1().child(text).children(toggle))
+        let section = show_section(t!("pull_request.description").to_string(), cx);
+        Some(
+            section
+                .child(div().w_full().pt_1().child(text))
+                .children(toggle),
+        )
     }
+}
+
+pub fn show_way_to_website(link: String) -> Button {
+    Button::new("pull-request-website")
+        .link()
+        .small()
+        .label(t!("pull_request.open_in_browser").to_string())
+        .on_click(move |_, _, cx| cx.open_url(&link))
 }
 
 /// Who approved it, and who wants something else.

@@ -36,10 +36,11 @@ use crate::jump::jump_to_line;
 use crate::notes::{NotesEvent, ReviewNotes};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::peek::Peek;
-use crate::pull_requests::{NewCommentsWanted, PullRequestInReview};
+use crate::pull_requests::PullRequestInReview;
 use crate::rendering::{Enlarged, RenderedFiles, Tried};
 use crate::review::ShownPlace;
 use crate::review::arranging::FromAgent;
+use crate::review::conversation::{PullRequestPage, PullRequestPageEvent};
 use crate::review::enlarging::LargePicture;
 use crate::review::live::{LiveChanges, ReviewError, diff_mode, in_order, new_diff};
 use crate::review::navigation::{MadeRoom, Spot};
@@ -93,7 +94,7 @@ pub struct LoadedReview {
     pub(super) rendered: Entity<RenderedFiles>,
     pub(super) pages: Entity<WebPages>,
     pub(super) notes: Entity<ReviewNotes>,
-    pub(super) pull_request: Entity<PullRequestInReview>,
+    pub(super) pull_request_page: Entity<PullRequestPage>,
     /// The picture that covers the page.
     pub(super) large: Option<LargePicture>,
     /// Jumps to every new edit, until the reader takes over.
@@ -199,6 +200,8 @@ impl LoadedReview {
         let (programs, rendered) = Self::connect_programs(&live, cx);
         let pages = Self::connect_pages(&live, programs, comments.clone(), cx);
         let notes = Self::connect_notes(&live, comments.clone(), cx);
+        let page = PullRequestPage::new(&live, &side_panel, &comments, pull_request, cx);
+        Self::connect_pull_request(&page, cx);
         Self {
             live,
             others: WithOthers::none(side_panel.clone()),
@@ -217,7 +220,7 @@ impl LoadedReview {
             rendered,
             pages,
             notes,
-            pull_request,
+            pull_request_page: page,
             large: None,
             is_following: false,
             notice,
@@ -316,12 +319,11 @@ impl LoadedReview {
         pages
     }
 
-    pub fn connect_pull_request(&self, cx: &mut Context<Self>) {
-        let shown = &self.pull_request;
-        cx.observe(shown, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(shown, |review, _, _: &NewCommentsWanted, cx| {
-            review.wants_comment_list = true;
-            cx.notify();
+    fn connect_pull_request(page: &Entity<PullRequestPage>, cx: &mut Context<Self>) {
+        cx.observe(page, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(page, |review, _, event, cx| match event {
+            PullRequestPageEvent::CodeChosen(link) => review.show_code_of_discussion(link, cx),
+            PullRequestPageEvent::ReviewWanted => review.continue_reviewing(cx),
         })
         .detach();
     }
@@ -365,12 +367,11 @@ impl LoadedReview {
         cx.observe(&comments, |review: &mut Self, comments, cx| {
             let shown = comments.read(cx);
             let (history, session) = (shown.history(), shown.session());
-            let discussions = shown.discussions().to_vec();
             let is_someone_elses = shown.pull_request().is_some();
             review.live.listed.update(cx, |listed, cx| {
                 listed.show_comments(history, session, is_someone_elses, cx);
-                listed.show_discussions(discussions, cx);
             });
+            review.start_at_pull_request(cx);
             let has_draft = comments.read(cx).draft_about().is_some();
             review.close_request_for_summary(cx);
             // The keys do nothing while the closed text field has the focus.
@@ -449,7 +450,7 @@ impl LoadedReview {
                 self.comments
                     .update(cx, |comments, cx| comments.change(*id, *change, cx));
             }
-            PanelEvent::DiscussionChosen(link) => self.show_discussion(link, cx),
+            PanelEvent::PullRequestChosen => self.show_pull_request(cx),
             PanelEvent::OverviewChosen => self.show_overview(cx),
             PanelEvent::PagesChosen => self.show_web_pages(cx),
             PanelEvent::GroupChosen(number) => self.show_group(*number, cx),

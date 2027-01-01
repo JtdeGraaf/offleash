@@ -11,6 +11,7 @@ icon_assets!(
         Camera,
         Columns2,
         ExternalLink,
+        GitPullRequest,
         Globe,
         LayoutList,
         MessageSquareText,

@@ -1,68 +1,71 @@
-//! What was said on the pull request before. It stays out of the way: a mark beside the line, until the reader opens it.
+//! What was said on the pull request before. It has a page of its own, so nobody takes it for a comment of the user.
 
 use std::time::SystemTime;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
-use gpui_kit::{App, Div, ElementId, Hsla, ParentElement as _, SharedString, Styled as _, div};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition};
+use gpui_kit::{App, Div, FontWeight, ParentElement as _, SharedString, Styled as _, div};
 use offleash_core::discussions::{Discussion, Message};
 use rust_i18n::t;
 
 use crate::comments::line::ShownAbout;
+use crate::pull_requests::show_written;
 use crate::time::text_for_age;
 
-/// How much of a message the mark shows under the pointer.
-const LETTERS_IN_MARK: usize = 200;
-/// The words have to stand out, and not the frame.
-const FRAME_OPACITY: f32 = 0.45;
+/// Around the line it is about, on the page of the pull request.
+const LINES_AROUND: usize = 2;
 
 #[derive(Clone)]
 pub struct ShownDiscussion {
     pub discussion: Discussion,
     about: ShownAbout,
-    pub is_open: bool,
+    code: Vec<CodeLine>,
 }
 
-/// The discussions that start at one line.
-pub struct DiscussionMark {
-    pub position: DiffLinePosition,
+/// With its number, and whether it is what was talked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeLine {
+    pub number: usize,
     pub text: SharedString,
-    pub links: Vec<String>,
+    pub is_meant: bool,
 }
 
 impl ShownDiscussion {
     pub(super) fn new(discussion: Discussion, files: &[DiffFile]) -> Self {
         let mut about = ShownAbout::from(&discussion.about);
         about.find_again(files);
+        let code = find_code(&about, files);
         Self {
             discussion,
             about,
-            is_open: false,
+            code,
         }
     }
 
-    /// The newest from the pull request, but as open and at the same line as it was on screen.
+    /// The newest from the pull request, but at the same line as it was on screen.
     pub(super) fn update(shown: &[Self], discussion: Discussion, files: &[DiffFile]) -> Self {
         let link = discussion.link();
-        let Some(before) = shown.iter().find(|one| one.discussion.link() == link) else {
-            return Self::new(discussion, files);
-        };
-        let about = if before.discussion.about == discussion.about {
-            before.about.clone()
-        } else {
-            Self::new(discussion.clone(), files).about
-        };
-        Self {
-            discussion,
-            about,
-            is_open: before.is_open,
+        let before = shown
+            .iter()
+            .find(|one| one.discussion.link() == link && one.discussion.about == discussion.about);
+        match before {
+            Some(before) => Self {
+                discussion,
+                about: before.about.clone(),
+                code: before.code.clone(),
+            },
+            None => Self::new(discussion, files),
         }
     }
 
     pub(super) fn follow_code(&mut self, before: &[DiffFile], now: &[DiffFile]) {
         self.about.follow_code(before, now);
+        self.code = find_code(&self.about, now);
+    }
+
+    /// Empty when its line is not among the changes.
+    pub fn code(&self) -> &[CodeLine] {
+        &self.code
     }
 
     /// Null when it is about the pull request as a whole.
@@ -75,148 +78,75 @@ impl ShownDiscussion {
         self.about.line()?.shown_position()
     }
 
-    /// Where it opens between the code. Null when it is about the pull request as a whole.
-    pub(super) fn annotation(
-        &self,
-        id: ElementId,
-        place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
-    ) -> Option<DiffAnnotation> {
-        self.about.annotation(id, place_on_page)
+    /// The file and line. Null when it is about the pull request as a whole.
+    pub fn place_text(&self) -> Option<String> {
+        let path = self.path()?;
+        let file = path.rsplit('/').next().unwrap_or(path);
+        Some(match self.position() {
+            Some(position) => format!("{file}:{}", position.line()),
+            None => file.to_owned(),
+        })
     }
 
-    /// The first message on one line.
-    pub fn start(&self) -> String {
-        let words = self.discussion.messages[0].text.split_whitespace();
-        words.collect::<Vec<_>>().join(" ")
-    }
-
-    fn text_in_mark(&self) -> String {
-        let text = self.start();
-        let start: String = text.chars().take(LETTERS_IN_MARK).collect();
-        let end = if start.len() < text.len() { "…" } else { "" };
-        format!("{}: {start}{end}", self.discussion.messages[0].author)
-    }
-}
-
-/// One mark for each line. Resolved discussions only have one while they are open.
-pub(super) fn find_marks(
-    discussions: &[ShownDiscussion],
-    place_on_page: impl Fn(&DiffLinePosition) -> Option<DiffLinePosition>,
-) -> Vec<DiscussionMark> {
-    let mut marks: Vec<DiscussionMark> = Vec::new();
-    let marked = discussions
-        .iter()
-        .filter(|one| one.is_open || !one.discussion.is_resolved);
-    for one in marked {
-        let Some(position) = one.position().and_then(&place_on_page) else {
-            continue;
-        };
-        let link = one.discussion.link().to_owned();
-        match marks.iter_mut().find(|mark| mark.position == position) {
-            Some(mark) => {
-                mark.text = format!("{}\n{}", mark.text, one.text_in_mark()).into();
-                mark.links.push(link);
-            }
-            None => marks.push(DiscussionMark {
-                position,
-                text: one.text_in_mark().into(),
-                links: vec![link],
-            }),
+    /// What the reader has to know before answering. Empty when there is nothing.
+    pub fn state_text(&self) -> String {
+        let mut state = Vec::new();
+        if self.path().is_some() && self.position().is_none() {
+            state.push(t!("conversation.no_line").to_string());
         }
+        if self.discussion.is_resolved {
+            state.push(t!("conversation.resolved").to_string());
+        }
+        state.join(" · ")
     }
-    marks
 }
 
-/// The whole discussion, between the code.
-pub(super) fn show_discussion(
-    shown: &ShownDiscussion,
-    number: usize,
-    close: impl Fn(&mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let discussion = &shown.discussion;
-    let mut state = Vec::new();
-    if shown.position().is_none() {
-        state.push(t!("discussion.no_line").to_string());
-    }
-    if discussion.is_resolved {
-        state.push(t!("discussion.resolved").to_string());
-    }
-    let link = discussion.link().to_owned();
-    let open = Button::new(("open-discussion-link", number))
-        .ghost()
-        .small()
-        .label(t!("comment.open_link").to_string())
-        .on_click(move |_, _, cx| cx.open_url(&link));
-    let close = Button::new(("close-discussion", number))
-        .ghost()
-        .small()
-        .label(t!("discussion.close").to_string())
-        .on_click(move |_, _, cx| close(cx));
-    let quiet = cx.theme().muted_foreground;
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(show_source(
-            t!("discussion.on_pull_request").to_string(),
-            cx,
-        ))
-        .children(show_messages(discussion, cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(quiet)
-                        .child(state.join(" · ")),
-                )
-                .child(open)
-                .child(close),
-        )
+fn find_code(about: &ShownAbout, files: &[DiffFile]) -> Vec<CodeLine> {
+    let Some(line) = about.line() else {
+        return Vec::new();
+    };
+    let Some(position) = line.shown_position() else {
+        return Vec::new();
+    };
+    let meant = line.first_line()..=position.line();
+    let shown = meant.start().saturating_sub(LINES_AROUND)..=meant.end() + LINES_AROUND;
+    let lines = line.lines_in(files).into_iter();
+    let lines = lines.filter(|(number, _)| shown.contains(number));
+    let lines = lines.map(|(number, text)| CodeLine {
+        number,
+        text,
+        is_meant: meant.contains(&number),
+    });
+    lines.collect()
 }
 
-/// Everything from the pull request has this color, so nobody takes it for a comment of the user.
-pub fn color_of_pull_request(cx: &App) -> Hsla {
-    cx.theme().link
-}
-
-/// The frame of what others said. It is not filled, as the user's own comments are.
-pub fn frame_discussion(card: Div, cx: &App) -> Div {
-    let color = color_of_pull_request(cx).opacity(FRAME_OPACITY);
-    card.border_1().border_color(color)
-}
-
-fn show_source(text: String, cx: &App) -> Div {
-    let icon = Icon::from(IconName::MessageSquareText).small();
-    div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .text_color(color_of_pull_request(cx))
-        .child(icon)
-        .child(text)
-}
-
-pub fn show_messages(discussion: &Discussion, cx: &App) -> Vec<Div> {
-    let messages = discussion.messages.iter();
-    messages
-        .map(|message| show_author(message, cx).child(div().w_full().child(message.text.clone())))
-        .collect()
+/// `lines` is null for all of it.
+pub fn show_message(message: &Message, lines: Option<usize>, cx: &App) -> Div {
+    let id = format!("message {}", message.link);
+    let text = show_written(id, &message.text, cx);
+    let text = match lines {
+        Some(lines) => text.max_lines(lines),
+        None => text,
+    };
+    show_author(message, cx).child(div().w_full().child(text))
 }
 
 /// Who wrote a message and when, with room for its text below.
-pub fn show_author(message: &Message, cx: &App) -> Div {
+fn show_author(message: &Message, cx: &App) -> Div {
     let age = text_for_age(Some(message.written_at), SystemTime::now());
-    div().flex().flex_col().child(
-        div()
-            .text_color(cx.theme().muted_foreground)
-            .child(format!("{} · {age}", message.author)),
-    )
+    let age = div().text_color(cx.theme().muted_foreground).child(age);
+    let who = div().flex().items_center().gap_2();
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(who.child(show_name(message)).child(age))
+}
+
+fn show_name(message: &Message) -> Div {
+    div()
+        .font_weight(FontWeight::MEDIUM)
+        .child(message.author.clone())
 }
 
 #[cfg(test)]
@@ -227,47 +157,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_line_has_one_mark_for_all_its_open_discussions() {
-        let files = files();
-        let shown = [
-            on_line(2, "https://a/1", false),
-            on_line(2, "https://a/2", false),
-            on_line(1, "https://a/3", true),
-            ShownDiscussion::new(discussion(About::Everything, "https://a/4", false), &files),
-            ShownDiscussion::new(
-                discussion(About::File("a.txt".to_owned()), "https://a/5", false),
-                &files,
-            ),
-        ];
+    fn it_says_where_it_is_and_when_its_line_is_gone() {
+        let shown = on_line(2, "https://a/1", false);
+        assert_eq!(shown.place_text().as_deref(), Some("a.txt:2"));
+        assert_eq!(shown.state_text(), "");
+        let code = shown.code().iter();
+        let code: Vec<_> = code.map(|line| (line.number, line.is_meant)).collect();
+        assert_eq!(code, [(1, false), (2, true)]);
 
-        let marks = find_marks(&shown, |line| Some(line.clone()));
-
-        assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].position, position(2));
-        assert_eq!(marks[0].text, "kim: Why this?\nkim: Why this?");
-        assert_eq!(marks[0].links, ["https://a/1", "https://a/2"]);
+        let file = About::File("src/b.txt".to_owned());
+        let file = ShownDiscussion::new(discussion(file, "https://a/2", false), &files());
+        assert_eq!(file.place_text().as_deref(), Some("b.txt"));
+        assert_eq!(file.state_text(), t!("conversation.no_line"));
+        assert!(file.code().is_empty());
     }
 
     #[test]
-    fn a_resolved_one_has_a_mark_while_it_is_open() {
-        let mut shown = on_line(1, "https://a/1", true);
-        shown.is_open = true;
-
-        let marks = find_marks(&[shown], |line| Some(line.clone()));
-
-        assert_eq!(marks[0].position, position(1));
-    }
-
-    #[test]
-    fn an_update_keeps_a_discussion_open_and_adds_the_replies() {
-        let mut shown = on_line(2, "https://a/1", false);
-        shown.is_open = true;
+    fn an_update_adds_the_replies() {
+        let shown = on_line(2, "https://a/1", false);
         let mut newest = shown.discussion.clone();
         newest.messages.push(message("https://a/2"));
 
         let updated = ShownDiscussion::update(&[shown], newest, &[]);
 
-        assert!(updated.is_open);
         assert_eq!(updated.discussion.messages.len(), 2);
         assert_eq!(updated.position(), Some(&position(2)));
     }
