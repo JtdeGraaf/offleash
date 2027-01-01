@@ -9,7 +9,7 @@ use rust_i18n::t;
 /// It goes away by itself, when it is no longer true.
 pub fn show_notice(text: &SharedString, cx: &App) -> Div {
     let text = Label::new(text.clone()).text_color(cx.theme().warning);
-    div().flex().flex_none().px_3().py_1().child(text)
+    div().flex().flex_none().px_3().py_1().text_sm().child(text)
 }
 
 /// It stays until the reader closes it, or something else has to be told.

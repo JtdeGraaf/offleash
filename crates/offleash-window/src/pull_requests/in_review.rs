@@ -185,13 +185,8 @@ impl PullRequestInReview {
         let one = read.pull_request.as_of_branch();
         let color = pull_request_color(one.status, cx);
         let text = pull_request_text(&one);
-        let newer = read.has_newer_commits.then(|| {
-            let newer = t!("pull_request.newer_commits_short").to_string();
-            div().text_color(cx.theme().warning).child(newer)
-        });
         let link = one.link;
         let label = div().text_color(color).child(text.clone());
-        let label = div().flex().gap_2().child(label).children(newer);
         Some(
             Button::new("pull-request")
                 .ghost()
@@ -202,6 +197,13 @@ impl PullRequestInReview {
                 .child(label)
                 .on_click(move |_, _, cx| cx.open_url(&link)),
         )
+    }
+
+    /// Getting them is on the overview, so the code never changes under the reader.
+    pub fn has_newer_commits(&self) -> bool {
+        self.read
+            .as_ref()
+            .is_some_and(|read| read.has_newer_commits)
     }
 
     pub fn has_something_to_show(&self) -> bool {

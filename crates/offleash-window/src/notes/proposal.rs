@@ -218,7 +218,7 @@ impl ProposalCard {
             .child(improve)
             .child(decline)
             .child(div().flex_1())
-            .child(edit)
+            .children(self.shows_pattern.then_some(edit))
     }
 
     /// Out of sight at first, because the lines it finds say more.

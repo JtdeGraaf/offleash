@@ -1,6 +1,6 @@
 //! The start page of a review.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
@@ -20,11 +20,8 @@ use crate::review::outline::show_outline;
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
 use crate::reviewed_mark::{Mark, show_reviewed_mark};
-use crate::sections::show_section;
+use crate::sections::{WIDEST_REMS, show_section};
 use crate::side_panel::{LINE_HEIGHT, ListedGroup, show_counts};
-
-/// Longer lines are hard to follow from the name to the counts.
-const WIDEST_REMS: f32 = 60.;
 
 impl LoadedReview {
     pub(super) fn show_start(&self, live: &LiveChanges, cx: &Context<Self>) -> AnyElement {
@@ -66,6 +63,12 @@ impl LoadedReview {
             (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
         };
 
+        let whose_work = self.show_whose_work(cx);
+        let has_top = pull_request.is_some() || whose_work.is_some();
+        let top = has_top.then(|| {
+            let top = div().flex().flex_col().gap_3();
+            top.children(pull_request).children(whose_work)
+        });
         div()
             .id("overview")
             .size_full()
@@ -79,7 +82,7 @@ impl LoadedReview {
                     .w_full()
                     .max_w(rems(WIDEST_REMS))
                     .p_4()
-                    .children(pull_request)
+                    .children(top)
                     .child(self.show_progress(live, cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(self.show_questions(cx))
@@ -216,8 +219,23 @@ impl LoadedReview {
         let reviewed: usize = groups().map(ListedGroup::reviewed).sum();
         let count: usize = groups().map(ListedGroup::count).sum();
         let generated = groups().map(|group| group.files.len()).sum::<usize>() - count;
+        let is_finished = count > 0 && reviewed == count;
+        let is_all_done = self.is_all_reviewed(cx);
+        // Only the next step stands out.
+        let send = self.show_send(cx).filter(|_| is_all_done);
+        let send = send.map(|send| send.primary());
+        let since_comments = self
+            .show_since_comments_choice(cx)
+            .filter(|_| send.is_none());
+        let since_comments = since_comments.map(|since| since.primary());
+        let has_step = send.is_some() || since_comments.is_some();
+        let variant = if has_step {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Primary
+        };
         let start = Button::new("start-review")
-            .primary()
+            .with_variant(variant)
             .small()
             .label(if reviewed == 0 {
                 t!("overview.start").to_string()
@@ -225,23 +243,13 @@ impl LoadedReview {
                 t!("overview.continue").to_string()
             })
             .on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
-        let is_finished = count > 0 && reviewed == count;
         let panel = self.side_panel.read(cx);
         let repository = panel.name_of(&live.listed);
         // In this review, or in one that is together with it.
         let has_more = panel.has_files_to_review();
-        let next = self.next_in_stack.as_ref().filter(|_| reviewed == count);
-        let next = next.map(|name| {
-            let chosen = name.clone();
-            Button::new("next-in-stack")
-                .primary()
-                .small()
-                .label(t!("overview.next_in_stack", name = name).to_string())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(LoadedEvent::BranchChosen(Some(chosen.clone()), None));
-                }))
-        });
-        let is_all_done = is_finished && !has_more;
+        let next = self
+            .show_next_in_stack(variant, cx)
+            .filter(|_| reviewed == count);
         let next_review = is_all_done.then(|| {
             Button::new("next-review")
                 .outline()
@@ -270,6 +278,8 @@ impl LoadedReview {
             .items_center()
             .gap_x_3()
             .gap_y_1()
+            .children(send)
+            .children(since_comments)
             .children(has_more.then_some(start))
             .children(self.show_way_to_pages(cx))
             .children(self.show_way_to_looks(cx))
@@ -285,6 +295,61 @@ impl LoadedReview {
             .child(progress)
             .children(left)
             .child(CommentsOnEverything(self.comments.clone()))
+    }
+
+    /// Null for the last one.
+    fn show_next_in_stack(&self, variant: ButtonVariant, cx: &Context<Self>) -> Option<Button> {
+        let name = self.next_in_stack.clone()?;
+        let label = t!("overview.next_in_stack", name = name).to_string();
+        let button = Button::new("next-in-stack").with_variant(variant).small();
+        Some(
+            button
+                .label(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(LoadedEvent::BranchChosen(Some(name.clone()), None));
+                })),
+        )
+    }
+
+    /// In this review, and in those that are together with it.
+    pub(super) fn is_all_reviewed(&self, cx: &App) -> bool {
+        let groups = || self.live.listed_groups.iter();
+        let has_files = groups().any(|group| group.count() > 0);
+        let is_reviewed = groups().all(|group| group.reviewed() == group.count());
+        has_files && is_reviewed && !self.side_panel.read(cx).has_files_to_review()
+    }
+
+    /// Null for the user's own work.
+    fn show_whose_work(&self, cx: &Context<Self>) -> Option<Div> {
+        let comments = self.comments.read(cx);
+        let link = comments.pull_request()?.clone();
+        let open = Button::new("others-pull-request")
+            .link()
+            .small()
+            .label(t!("pull_request.open_in_browser").to_string())
+            .on_click(move |_, _, cx| cx.open_url(&link));
+        let text = if comments.has_tried_to_end_pull_request() {
+            t!("pull_request.really_own")
+        } else {
+            t!("pull_request.own")
+        };
+        let end = Button::new("end-pull-request")
+            .link()
+            .small()
+            .label(text.to_string())
+            .on_click(cx.listener(|review, _, _, cx| {
+                review.comments.update(cx, |comments, cx| {
+                    comments.end_pull_request_review(cx);
+                });
+            }));
+        let quiet = cx.theme().muted_foreground;
+        let whose = t!("pull_request.of_someone_else").to_string();
+        let row = div().flex().flex_wrap().items_center().gap_x_3();
+        Some(
+            row.child(div().text_color(quiet).child(whose))
+                .child(open)
+                .child(end),
+        )
     }
 
     /// To read and write what is said about the changes as a whole.
@@ -346,7 +411,6 @@ impl LoadedReview {
                 counts.answered,
                 t!("overview.answers", count = counts.answered),
             ),
-            (counts.held, t!("overview.held", count = counts.held)),
             (
                 counts.waiting,
                 t!("overview.waiting", count = counts.waiting),

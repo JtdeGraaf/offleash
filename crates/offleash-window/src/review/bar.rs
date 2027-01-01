@@ -7,13 +7,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, assets, div,
+    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Window, assets, div,
 };
 use rust_i18n::t;
 
 use crate::jump::Step;
 use crate::notice::show_closable_notice;
+use crate::review::groups::Page;
 use crate::review::loaded::LoadedReview;
 use crate::review::view::show_message;
 use crate::review::{Content, Review};
@@ -55,8 +56,33 @@ impl Review {
                 loaded.show_ways(window, cx).into_any_element()
             })
         });
+        let is_on_overview = loaded
+            .as_ref()
+            .is_some_and(|loaded| matches!(loaded.read(cx).live.page, Page::Overview));
+        let loaded_too = loaded.clone();
         let tools =
             loaded.map(|loaded| loaded.update(cx, |loaded, cx| loaded.show_tools(has_room, cx)));
+        // The overview starts with all of it.
+        let pull_request = self
+            .pull_request
+            .read(cx)
+            .show_link(cx)
+            .filter(|_| !is_on_overview)
+            .map(IntoElement::into_any_element);
+        let has_newer = !is_on_overview && self.pull_request.read(cx).has_newer_commits();
+        let newer = loaded_too.filter(|_| has_newer).map(|loaded| {
+            let text = t!("pull_request.newer_commits_short").to_string();
+            Button::new("newer-commits")
+                .ghost()
+                .small()
+                .flex_none()
+                .tooltip(t!("pull_request.newer_commits").to_string())
+                .accessibility_label(text.clone())
+                .child(div().text_color(cx.theme().warning).child(text))
+                .on_click(move |_, _, cx| {
+                    loaded.update(cx, |loaded, cx| loaded.show_overview(cx));
+                })
+        });
         div()
             .flex()
             .flex_none()
@@ -68,12 +94,8 @@ impl Review {
             .bg(cx.theme().sidebar)
             .children(ways)
             .child(self.show_comparison(has_room, cx).into_any_element())
-            .children(
-                self.pull_request
-                    .read(cx)
-                    .show_link(cx)
-                    .map(IntoElement::into_any_element),
-            )
+            .children(pull_request)
+            .children(newer)
             .children(tools.into_iter().flatten())
             .children(self.about.version.branch().map(|_| {
                 div()
@@ -153,23 +175,32 @@ impl LoadedReview {
         .on_click(cx.listener(move |review, _, _, cx| {
             review.set_side_by_side(!is_split, cx);
         }));
-        let how_to_look = div()
-            .flex()
-            .flex_none()
-            .child(previous_change)
-            .child(next_change)
-            .child(hide_spaces)
-            .child(side_by_side);
-        let send = self.show_send(cx).map(IntoElement::into_any_element);
+        // Without code on screen they would do nothing.
+        let how_to_look = self.live.shown_diff().is_some().then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .child(previous_change)
+                .child(next_change)
+                .child(hide_spaces)
+                .child(side_by_side)
+        });
+        // The overview has the next step itself.
+        let is_elsewhere = !matches!(self.live.page, Page::Overview);
+        let send = self
+            .show_send(cx)
+            .filter(|_| is_elsewhere || !self.is_all_reviewed(cx));
+        let send = send.map(|send| send.outline().into_any_element());
         let since_comments = self.show_since_comments_choice(cx);
+        let since_comments = since_comments.filter(|_| is_elsewhere);
         let since_comments = since_comments.map(IntoElement::into_any_element);
-        let follow = self.is_live().then(|| self.show_follow(has_room, cx));
-        self.show_whose_work(cx)
-            .into_iter()
-            .chain(send)
+        let is_own = self.comments.read(cx).pull_request().is_none();
+        let can_follow = self.is_live() && is_own && !matches!(self.live.page, Page::WebPages);
+        let follow = can_follow.then(|| self.show_follow(has_room, cx));
+        send.into_iter()
             .chain(since_comments)
             .chain(self.show_undo(cx).map(IntoElement::into_any_element))
-            .chain([how_to_look.into_any_element()])
+            .chain(how_to_look.map(IntoElement::into_any_element))
             .chain(follow.map(IntoElement::into_any_element))
             .collect()
     }
@@ -189,53 +220,17 @@ impl LoadedReview {
         Some(undo)
     }
 
-    /// Null for the user's own work.
-    fn show_whose_work(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The next step, for whoever is done reading. Null when no comment is waiting.
+    pub(super) fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
         let comments = self.comments.read(cx);
-        let link = comments.pull_request()?.clone();
-        let whose = Button::new("others-pull-request")
-            .ghost()
-            .small()
-            .label(t!("pull_request.of_someone_else").to_string())
-            .tooltip(t!("pull_request.of_someone_else_hint").to_string())
-            .on_click(move |_, _, cx| cx.open_url(&link));
-        let end = Button::new("end-pull-request").ghost().small();
-        let end = if comments.has_tried_to_end_pull_request() {
-            end.label(t!("pull_request.really_own").to_string())
-        } else {
-            let text = t!("pull_request.own").to_string();
-            end.icon(IconName::Close)
-                .tooltip(text.clone())
-                .accessibility_label(text)
-        };
-        let end = end.on_click(cx.listener(|review, _, _, cx| {
-            review.comments.update(cx, |comments, cx| {
-                comments.end_pull_request_review(cx);
-            });
-        }));
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .child(whose)
-                .child(end)
-                .into_any_element(),
-        )
-    }
-
-    /// Null when no comment is waiting.
-    fn show_send(&self, cx: &Context<Self>) -> Option<Button> {
-        let comments = self.comments.read(cx);
-        let button = Button::new("send-comments").primary().small();
+        let button = Button::new("send-comments").small();
         if comments.pull_request().is_some() {
             let held = comments.counts().held;
-            let label = t!("review.finish", count = held).to_string();
-            let send = cx.listener(|review: &mut Self, _, _, cx| {
-                review
-                    .comments
-                    .update(cx, |comments, cx| comments.send_held(cx));
-            });
-            return (held > 0).then(|| button.label(label).on_click(send));
+            let button = button
+                .label(t!("review.send_comments", count = held).to_string())
+                .tooltip(t!("review.send_to_check").to_string())
+                .on_click(cx.listener(|review, _, _, cx| review.finish_pull_request(cx)));
+            return (held > 0).then_some(button);
         }
         let held = self.side_panel.read(cx).count_held(cx);
         let count: usize = held.iter().map(|(_, count)| count).sum();
@@ -251,6 +246,21 @@ impl LoadedReview {
                     .update(cx, |panel, cx| panel.send_held(cx));
             }));
         (count > 0).then_some(button)
+    }
+
+    /// One that was opened from the list has no agent yet, so the user gets the words to ask one.
+    fn finish_pull_request(&mut self, cx: &mut Context<Self>) {
+        let comments = self.comments.read(cx);
+        let link = comments.pull_request().cloned();
+        let has_agent = comments.session().is_some();
+        self.comments
+            .update(cx, |comments, cx| comments.send_held(cx));
+        if let Some(link) = link.filter(|_| !has_agent) {
+            let folder = self.live.source.root.display();
+            let request = t!("review.request_to_check", link = link, folder = folder);
+            cx.write_to_clipboard(ClipboardItem::new_string(request.to_string()));
+            self.notify_about(t!("review.request_copied").to_string(), cx);
+        }
     }
 
     fn show_follow(&self, has_room: bool, cx: &Context<Self>) -> Button {

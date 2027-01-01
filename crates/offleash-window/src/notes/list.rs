@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -29,9 +30,7 @@ use crate::notes::choice::show_choice;
 use crate::notes::form::{FirstField, FormEvent, NoteForm};
 use crate::notes::text_for_times;
 use crate::notes::tried::show_tried;
-
-/// Longer lines are hard to follow.
-const WIDEST_REMS: f32 = 60.;
+use crate::sections::WIDEST_REMS;
 
 /// The user wants to go back to where they were.
 pub struct ListLeft;
@@ -466,25 +465,34 @@ impl NoteList {
             .small()
             .label(t!("notes.add").to_string())
             .on_click(cx.listener(|list, _, window, cx| list.start_new(window, cx)));
-        let import = Button::new("import notes")
-            .outline()
+        let (list, has_notes) = (cx.weak_entity(), self.shown().next().is_some());
+        let more = t!("notes.more").to_string();
+        let more = Button::new("more for notes")
+            .ghost()
             .small()
-            .label(t!("notes.import").to_string())
-            .on_click(cx.listener(|list, _, _, cx| list.choose_import(cx)));
-        let export = Button::new("export notes")
-            .outline()
-            .small()
-            .label(t!("notes.export").to_string())
-            .tooltip(t!("notes.export_hint").to_string())
-            .disabled(self.shown().next().is_none())
-            .on_click(cx.listener(|list, _, _, cx| list.export(cx)));
+            .icon(IconName::Ellipsis)
+            .tooltip(more.clone())
+            .accessibility_label(more)
+            .dropdown_menu(move |menu, _, _| {
+                let (importing, exporting) = (list.clone(), list.clone());
+                let import = PopupMenuItem::new(t!("notes.import").to_string());
+                let export = PopupMenuItem::new(t!("notes.export_shown").to_string());
+                // The list can be gone by now.
+                menu.item(import.on_click(move |_, _, cx| {
+                    let _ = importing.update(cx, |list, cx| list.choose_import(cx));
+                }))
+                .item(export.disabled(!has_notes).on_click(move |_, _, cx| {
+                    let _ = exporting.update(cx, |list, cx| list.export(cx));
+                }))
+            });
+        // Its form has the main button then.
+        let is_adding = self.form.as_ref().is_some_and(|open| open.note.is_none());
         let tools = div().flex().flex_wrap().items_center().gap_2();
         tools
             .child(self.show_filter(cx))
             .child(div().flex_1())
-            .child(import)
-            .child(export)
-            .child(add)
+            .child(more)
+            .children((!is_adding).then_some(add))
     }
 }
 

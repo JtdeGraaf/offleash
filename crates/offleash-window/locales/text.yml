@@ -239,9 +239,7 @@ pull_request:
   open_in_browser:
     en: Open the pull request in your browser
   of_someone_else:
-    en: "Someone else's pull request"
-  of_someone_else_hint:
-    en: An agent gets your comments when you finish the review, to check and post them. Click to open the pull request.
+    en: "This is someone else's work, so agents don't change it."
   own:
     en: This is my own work
   really_own:
@@ -296,7 +294,7 @@ pull_requests:
   not_read:
     en: "%{names}: %{reason}"
   not_opened:
-    en: "The pull request could not be opened: %{reason}"
+    en: "%{name} could not be opened: %{reason}"
   opening:
     en: Getting the code…
   approvals:
@@ -305,6 +303,10 @@ pull_requests:
     en: "open comments: %{count}"
   comments:
     en: "comments: %{count}"
+  still_reading:
+    en: "Still looking in: %{names}"
+  not_found:
+    en: No pull request matches your search.
 session:
   open:
     en: Open the session
@@ -365,7 +367,7 @@ comment:
   save:
     en: Save
   save_reason:
-    en: Stays here until you finish the review (Enter)
+    en: Stays here until you send all of them to your agent (Enter)
   save_edit_reason:
     en: Saves your new text (Enter)
   edit:
@@ -385,7 +387,7 @@ comment:
   request:
     en: Handle my Offleash comments.
   copy_request:
-    en: Copy the question
+    en: Copy what to ask
   seen:
     en: "Seen %{age}, no answer yet"
   handled:
@@ -403,11 +405,11 @@ comment:
   remember_reason:
     en: So you don't have to ask for the same again
   close:
-    en: Close
+    en: Resolve
   discard:
     en: Discard text
   closed:
-    en: Comment closed
+    en: Comment resolved
   undo:
     en: Undo
   reply:
@@ -416,6 +418,10 @@ comment:
     en: "Your comment was not saved: %{reason}"
   not_read:
     en: "The comments could not be read: %{reason}"
+  delete:
+    en: Delete
+  deleted:
+    en: Comment deleted
 group:
   position:
     en: "%{number} of %{count}"
@@ -780,8 +786,6 @@ overview:
     en: To the next review (F8)
   answers:
     en: "Answers to read: %{count}"
-  held:
-    en: "Not sent yet: %{count}"
   waiting:
     en: "Waiting for an agent: %{count}"
   discussions:
@@ -815,10 +819,6 @@ notes:
     en: "Add note"
   import:
     en: "Import"
-  export:
-    en: "Export"
-  export_hint:
-    en: "Saves the notes you see now in a file"
   all:
     en: "All notes"
   global:
@@ -838,7 +838,7 @@ notes:
   import_unknown:
     en: "Offleash doesn't know these repositories, so their notes are left out: %{names}. Choose a repository above to import everything into that one."
   pattern_hint:
-    en: "Say what you want from now on. Leave the pattern empty, and your agent proposes one."
+    en: "Say what you want from now on. Your agent proposes how to find it, unless you do."
   without_pattern:
     en: "Without a pattern. Agents read it, but Offleash can't look for it."
   waits_for_pattern:
@@ -986,7 +986,7 @@ notes:
   doubted:
     en: "You often say \"Fine here\" for this note: \"%{text}\". Should it look for something else?"
   change:
-    en: "Change"
+    en: Edit
   keep:
     en: "Keep it"
   delete:
@@ -1010,13 +1010,15 @@ notes:
   outdated:
     en: "The code changed after the check."
   more:
-    en: "%{count} more"
+    en: More
   all_files:
     en: "All files"
   all_repositories:
     en: "All repositories"
   fine_count:
     en: "Times you said fine: %{count}"
+  export_shown:
+    en: Export the notes in this list
 summary:
   title:
     en: Summary
@@ -1162,7 +1164,7 @@ review:
   conflicts:
     en: "A merge or a rebase is not finished. Git could not merge: %{paths}"
   since_comments:
-    en: "Since your comments: %{count}"
+    en: "See what changed: %{count}"
   since_comments_hint:
     en: Shows only what changed after you sent them
   nothing_since_comments:
@@ -1190,19 +1192,17 @@ review:
   branches_not_read:
     en: "The branches could not be read: %{reason}"
   follow:
-    en: Follow
+    en: Follow agent
   follow_hint:
     en: Jump to every edit while the agent makes it
   edit:
-    en: Edit
+    en: Open in editor
   edit_reason:
-    en: Open in your editor (F4)
+    en: The key is F4
   not_opened:
     en: "The file was not opened: %{reason}"
-  finish:
-    en: "Finish review: %{count}"
   send_comments:
-    en: "Send comments: %{count}"
+    en: "Send to your agent: %{count}"
   not_live:
     en: Not live
   not_live_reason:
@@ -1259,6 +1259,12 @@ review:
     en: Close
   file_not_read:
     en: "%{path} could not be read: %{reason}"
+  send_to_check:
+    en: Your agent checks these comments and posts the good ones on the pull request, from your account. It never approves.
+  request_to_check:
+    en: "My review of %{link} is finished. Read my comments with the Offleash tool get_comments, for the folder %{folder}. Check each one, and post the ones that are right."
+  request_copied:
+    en: No agent is connected to this review. What to ask is copied, so paste it to yours.
 error:
   notes_file:
     en: "The file could not be read or written: %{reason}"

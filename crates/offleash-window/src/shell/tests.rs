@@ -757,6 +757,10 @@ fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
     program.wait_until("the sent comment", |program| {
         program.count_held(&worktree) == Some(0)
     });
+    // No agent opened this one, so the user gets the words to ask one.
+    let copied = program.cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(copied.contains("https://"), "{copied}");
+    assert!(copied.contains("get_comments"), "{copied}");
 }
 
 #[gpui_kit::test]
@@ -868,9 +872,10 @@ fn side_by_side_is_remembered(cx: &mut TestAppContext) {
     let mut program = Program::start(cx);
     program.open(&worktree);
 
-    program
-        .cx
-        .update(|window, cx| window.click("side-by-side", cx));
+    // There is no code on the start page.
+    assert!(!program.shows("side-by-side"));
+    program.click("start-review");
+    program.click("side-by-side");
 
     program.wait_until("the setting", |program| {
         let settings = SettingsFile::in_folder(program.data.path());
@@ -895,9 +900,10 @@ fn changes_in_spaces_can_be_hidden_and_come_back(cx: &mut TestAppContext) {
         base: Some("first".to_owned()),
         ..WindowRequest::default()
     });
-    program.wait_for("the button", |window, _| {
-        window.try_find("hide-spaces").is_some()
+    program.wait_for("the start page", |window, _| {
+        window.try_find("start-review").is_some()
     });
+    program.click("start-review");
     let count = |program: &mut Program| program.on_screen(Review::count_added_lines);
     let all = count(&mut program);
 
@@ -1403,11 +1409,15 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
         |window: &mut Window, number: usize| window.try_find(("comments-left", number)).is_some();
 
     program.press("alt-enter");
-    program.wait_for("the held comment", |window, _| left(window, 1));
-    program.cx.update(|window, cx| {
-        assert!(!left(window, 0) && !left(window, 2));
-        window.click(("comments-left", 1usize), cx);
+    // Sending it is the next step.
+    program.wait_until("the button", |program| program.shows("send-comments"));
+    program.cx.update(|window, _| {
+        assert!(!left(window, 0) && !left(window, 1));
     });
+    program.click("send-comments");
+    program.wait_for("the sent comment", |window, _| left(window, 1));
+    assert!(!program.shows("send-comments"));
+    program.click(("comments-left", 1usize));
 
     program.wait_for("the comment in the list", |window, _| {
         window.try_find(("comment place", 1usize)).is_some()
@@ -1631,7 +1641,13 @@ fn the_start_page_tells_what_is_new_on_the_pull_request(cx: &mut TestAppContext)
     program.wait_for("the pull request", |window, _| {
         window.try_find("catch-up").is_some()
     });
-    assert!(program.has("pull-request") && program.has("whole-description"));
+    assert!(program.has("whole-description"));
+    // Only elsewhere, because this page has all of it already.
+    assert!(!program.has("pull-request") && !program.has("newer-commits"));
+    program.click("start-review");
+    assert!(program.has("pull-request") && !program.has("catch-up"));
+    program.click("newer-commits");
+    assert!(program.has("catch-up"));
     assert!(program.has(("failed-check", 0usize)));
     program.click("new-comments");
     program.wait_for("the comments", |window, _| {
@@ -2645,6 +2661,7 @@ fn the_user_only_has_to_accept_the_note_of_an_agent(cx: &mut TestAppContext) {
         sent.iter().any(|text| text == request)
     });
     // The form shows which one it is.
+    program.click("show pattern");
     program.click("edit proposal");
     program.wait_until("the form", |program| program.shows("note pattern"));
     program.propose("first$");
@@ -2831,7 +2848,9 @@ fn a_proposal_is_declined_or_changed_by_hand(cx: &mut TestAppContext) {
     program.press("f7");
     program.ask_to_remember();
     program.propose("first");
-    program.wait_until("the proposal", |program| program.shows("edit proposal"));
+    program.wait_until("the proposal", |program| program.shows("show pattern"));
+    assert!(!program.shows("edit proposal"));
+    program.click("show pattern");
     program.click("edit proposal");
     program.wait_until("the form", |program| program.shows("note pattern"));
     program.cx.update(|window, cx| window.input("$", cx));
@@ -2993,7 +3012,9 @@ fn all_notes_are_changed_and_deleted_in_one_place(cx: &mut TestAppContext) {
 
     program.click(("change note", 1usize));
     program.cx.update(|window, cx| window.input(" now", cx));
-    program.press("tab");
+    assert!(!program.shows("note pattern"));
+    program.click("show note pattern");
+    program.click("note pattern");
     program.press("end");
     program.cx.update(|window, cx| window.input("$", cx));
     program.click("save note");
@@ -3061,7 +3082,7 @@ fn notes_are_exported_and_imported(cx: &mut TestAppContext) {
     program.open_notes();
     let file = home.path().join("shared.json");
 
-    program.click("export notes");
+    program.choose_for_notes(2);
     let to = file.clone();
     program.cx.simulate_new_path_selection(|_| Some(to));
     program.wait_until("the file", |_| {
@@ -3076,7 +3097,7 @@ fn notes_are_exported_and_imported(cx: &mut TestAppContext) {
     for key in ["down", "down", "enter"] {
         program.press(key);
     }
-    program.click("import notes");
+    program.choose_for_notes(1);
     let from = file.clone();
     program
         .cx
@@ -3328,6 +3349,15 @@ impl<'a> Program<'a> {
             window.click(id, cx);
         });
         self.cx.run_until_parked();
+    }
+
+    /// What is at this place in the menu with the rest.
+    fn choose_for_notes(&mut self, place: usize) {
+        self.click("more for notes");
+        for _ in 0..place {
+            self.press("down");
+        }
+        self.press("enter");
     }
 
     /// One on the first line, and one about the whole pull request.

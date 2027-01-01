@@ -11,13 +11,13 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, AsyncApp, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakEntity, div, relative,
+    WeakEntity, div, relative, rems,
 };
 use offleash_core::inbox::Worktree;
 use offleash_core::pull_requests::{
     BranchPullRequest, CommentCount, Group, ListedPullRequest, Mark, Marks, PullRequest,
-    PullRequestError, PullRequestMarks, PullRequests, ReadyToReview, read_pull_requests,
-    set_up_pull_request,
+    PullRequestError, PullRequestMarks, PullRequestStatus, PullRequests, ReadyToReview,
+    read_pull_requests, set_up_pull_request,
 };
 use offleash_core::settings::{Settings, SettingsFile};
 use rust_i18n::t;
@@ -288,6 +288,7 @@ impl PullRequestList {
         self.notice = None;
         cx.notify();
         let link = pull_request.link.clone();
+        let name = format!("#{} {}", pull_request.number, pull_request.title);
         let data_folder = self.data_folder.clone();
         let setting_up = run_in_background(cx, move || {
             let settings = SettingsFile::in_folder(&data_folder).read();
@@ -306,7 +307,7 @@ impl PullRequestList {
                         cx.emit(PullRequestReady { worktree, base });
                     }
                     Err(reason) => {
-                        let text = t!("pull_requests.not_opened", reason = reason);
+                        let text = t!("pull_requests.not_opened", name = name, reason = reason);
                         list.notice = Some(text.to_string().into());
                     }
                 }
@@ -317,25 +318,13 @@ impl PullRequestList {
 
     /// `search` is in small letters. Every word has to be in it.
     pub fn show(&self, search: &str, cx: &Context<Self>) -> AnyElement {
-        let is_found = |repository: &ReadRepository, one: &PullRequest| {
-            let text = format!(
-                "#{} {} {} {} {}",
-                one.number,
-                one.title,
-                one.author,
-                one.branch,
-                repository.name()
-            );
-            let text = text.to_lowercase();
-            search.split_whitespace().all(|word| text.contains(word))
-        };
         let in_part = |part: Part| -> Vec<(&ReadRepository, &PullRequest)> {
             let mut found = Vec::new();
             for repository in &self.repositories {
                 let listed = repository.open().iter();
                 let listed = listed.filter(|one| self.part_of(one) == part);
                 let listed = listed.map(|one| (repository, &one.pull_request));
-                found.extend(listed.filter(|(repository, one)| is_found(repository, one)));
+                found.extend(listed.filter(|(repository, one)| has_words(repository, one, search)));
             }
             found.sort_by_key(|(_, one)| std::cmp::Reverse(one.updated_at));
             found
@@ -349,6 +338,9 @@ impl PullRequestList {
             (!rows.is_empty()).then(|| show_section(title, cx).pt_3().children(rows))
         };
         let others = in_part(Part::Of(Group::Other)).len();
+        let parts = [Group::NeedsMyReview, Group::Mine, Group::Other].map(Part::Of);
+        let mut parts = parts.into_iter().chain([Part::Ready]);
+        let has_found = parts.any(|part| !in_part(part).is_empty());
         // Nobody searches for something to be told that it is hidden.
         let shows_others = self.shows_others || !search.is_empty();
         let quiet = cx.theme().muted_foreground;
@@ -371,7 +363,7 @@ impl PullRequestList {
             .pb_4()
             .overflow_y_scroll()
             .children(told)
-            .children(self.show_what_is_missing(search, cx))
+            .children(self.show_what_is_missing(search, has_found, cx))
             .children(show_part(
                 t!("pull_requests.ready").to_string(),
                 Part::Ready,
@@ -399,14 +391,28 @@ impl PullRequestList {
     }
 
     /// Null when there is something to show, or a problem that says why there isn't.
-    fn show_what_is_missing(&self, search: &str, cx: &Context<Self>) -> Option<Div> {
+    fn show_what_is_missing(
+        &self,
+        search: &str,
+        has_found: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let mut repositories = self.repositories.iter();
         let has_open = repositories.any(|one| !one.open().is_empty());
         let is = |wanted: fn(&State) -> bool| {
             let mut repositories = self.repositories.iter();
             repositories.any(|one| wanted(&one.state) && one.problem.is_none())
         };
-        let text = if has_open {
+        let reading = self.repositories.iter();
+        let reading = reading
+            .filter(|one| matches!(one.state, State::NotRead) && one.problem.is_none())
+            .map(ReadRepository::name);
+        let reading: Vec<String> = reading.collect();
+        let text = if has_open && !reading.is_empty() {
+            t!("pull_requests.still_reading", names = reading.join(", "))
+        } else if has_open && !has_found {
+            t!("pull_requests.not_found")
+        } else if has_open {
             return None;
         } else if self.repositories.is_empty() {
             t!("inbox.empty_hint")
@@ -437,7 +443,7 @@ impl PullRequestList {
                 list.shows_others = !list.shows_others;
                 cx.notify();
             }));
-        div().flex().pt_2().child(toggle)
+        div().flex().pt_2().ml(rems(-0.5)).child(toggle)
     }
 
     /// The title with how far it is, and below it what tells it apart from others.
@@ -476,7 +482,7 @@ impl PullRequestList {
             "{} #{} · {}",
             repository.name(),
             one.number,
-            about_text(&one.author, &one.branch, &one.target)
+            text_about(one)
         );
         let age = text_for_age(Some(one.updated_at), SystemTime::now());
         let second = div()
@@ -512,14 +518,49 @@ impl PullRequestList {
                 let (repository, pull_request) = chosen.clone();
                 list.open(repository, pull_request, cx);
             }));
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .child(open)
-            .child(show_link(one))
+        show_with_link(open, one)
     }
+}
+
+/// Whether every word is in what tells it apart. `search` is in small letters.
+fn has_words(repository: &ReadRepository, one: &PullRequest, search: &str) -> bool {
+    let text = format!(
+        "#{} {} {} {} {}",
+        one.number,
+        one.title,
+        one.author,
+        one.branch,
+        repository.name()
+    );
+    let text = text.to_lowercase();
+    search.split_whitespace().all(|word| text.contains(word))
+}
+
+/// Who wrote it, unless that is the user, and where it goes.
+fn text_about(one: &PullRequest) -> String {
+    if one.is_mine {
+        return format!("{} → {}", one.branch, one.target);
+    }
+    about_text(&one.author, &one.branch, &one.target)
+}
+
+fn show_with_link(open: Button, one: &PullRequest) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        // The title starts where the heading does.
+        .ml(rems(-0.5))
+        .group("pull request")
+        .child(open)
+        // The same icon on every row would ask for attention.
+        .child(
+            div()
+                .opacity(0.3)
+                .group_hover("pull request", |link| link.opacity(1.))
+                .child(show_link(one)),
+        )
 }
 
 /// To the page on the website.
@@ -538,7 +579,10 @@ fn show_link(one: &PullRequest) -> Button {
 /// Approvals and comments. Null when there are none.
 fn count_text(one: &PullRequest) -> Option<String> {
     let approvals = one.approved_by.len();
-    let approvals = (approvals > 0).then(|| t!("pull_requests.approvals", count = approvals));
+    // The status says so already.
+    let is_told = one.status() == PullRequestStatus::Approved && approvals == 1;
+    let approvals =
+        (approvals > 0 && !is_told).then(|| t!("pull_requests.approvals", count = approvals));
     let comments = match one.comments {
         CommentCount::Open(0) | CommentCount::All(0) => None,
         CommentCount::Open(count) => Some(t!("pull_requests.open_comments", count = count)),

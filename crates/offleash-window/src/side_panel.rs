@@ -909,7 +909,13 @@ impl SidePanel {
                 answered: count @ 1..,
                 ..
             } => t!("panel.comments_answered", count = count),
-            counts => t!("panel.comments", count = counts.held + counts.waiting),
+            counts => {
+                let discussed = self.reviews.iter();
+                let discussed = discussed.map(|one| one.listed.read(cx).discussions.len());
+                let discussed: usize = discussed.sum();
+                let count = counts.held + counts.waiting + discussed;
+                t!("panel.comments", count = count)
+            }
         };
         let shown = VIEWS.iter().position(|view| *view == self.view);
         TabBar::new("views")

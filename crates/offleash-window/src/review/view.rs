@@ -575,6 +575,7 @@ impl LoadedReview {
                 .gap_3()
                 .px_3()
                 .py_1()
+                .text_sm()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .children(position)
@@ -708,6 +709,7 @@ impl LoadedReview {
         let review = cx.entity();
         let commented = review.clone();
         let is_live = self.is_live();
+        let is_own = self.comments.read(cx).pull_request().is_none();
         let diff = self
             .show_code(state, LinkIn::Changes, cx)
             .decorations(marked_lines)
@@ -720,7 +722,7 @@ impl LoadedReview {
                     let text = t!("moved.count", count = count).to_string();
                     div().text_color(quiet).child(text)
                 });
-                let can_edit = is_live && file.status() != DiffFileStatus::Deleted;
+                let can_edit = is_live && is_own && file.status() != DiffFileStatus::Deleted;
                 let buttons = show_file_buttons(&path, can_edit, &review);
                 let review = review.clone();
                 let mark = Mark::of(reviewed.contains(path.as_str()));

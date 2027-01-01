@@ -206,16 +206,13 @@ impl LoadedReview {
 
     fn show_preview(&mut self, path: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         let pages = self.pages.read(cx);
-        let text = if pages.has_app() {
-            t!("pages.from_code")
-        } else {
-            t!("web_apps.set_up")
-        };
-        let pages = pages.has_code(path, cx).then(|| {
+        // Setting one up is on the page itself, and not above every file.
+        let has_pages = pages.has_app() && pages.has_code(path, cx);
+        let pages = has_pages.then(|| {
             Button::new(SharedString::from(format!("pages of {path}")))
                 .link()
                 .xsmall()
-                .label(text.to_string())
+                .label(t!("pages.from_code").to_string())
                 .on_click(cx.listener(|review, _, _, cx| review.show_web_pages(cx)))
         });
         let change = self.live.find_change(path);
