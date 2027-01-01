@@ -1,22 +1,25 @@
 //! The start page of a review.
 
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, relative, rems,
+    Anchor, AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    relative, rems,
 };
 use offleash_core::groups::GroupKind;
 use rust_i18n::t;
 
 use crate::comments::CommentsOnEverything;
+use crate::grid::{line_color, show_grid};
+use crate::menus::{menu_item, show_more};
 use crate::notes::ReviewNotes;
 use crate::review::groups::EasyToMiss;
 use crate::review::linked_text::show_linked_text;
 use crate::review::live::LiveChanges;
 use crate::review::loaded::{LoadedEvent, LoadedReview};
-use crate::review::outline::show_outline;
+use crate::review::outline::{outline_grid, show_outline};
 use crate::review::previews::Thumbnail;
 use crate::review::summary::show_what_it_is_about;
 use crate::reviewed_mark::{Mark, show_reviewed_mark};
@@ -41,7 +44,7 @@ impl LoadedReview {
         let easy_to_miss = (!live.easy_to_miss.is_empty()).then(|| {
             show_section(t!("overview.easy_to_miss").to_string(), cx)
                 .children(files(false))
-                .children(of_kind(|kind| kind == GroupKind::Settings))
+                .child(show_grid().children(of_kind(|kind| kind == GroupKind::Settings)))
                 .children(files(true))
         });
         let arranged = of_kind(|kind| kind == GroupKind::Arranged);
@@ -58,8 +61,22 @@ impl LoadedReview {
             )
         });
         let section = |title: String, rows: Vec<AnyElement>| {
-            (!rows.is_empty()).then(|| show_section(title, cx).children(rows))
+            (!rows.is_empty()).then(|| {
+                let grid = show_grid().children(rows);
+                show_section(title, cx).child(grid)
+            })
         };
+        let section_of_code = |title: String, rows: Vec<AnyElement>, kind: GroupKind| {
+            (!rows.is_empty()).then(|| {
+                let heading =
+                    lists_declarations(live, kind).then(|| outline_grid().show_heading(cx));
+                let grid = show_grid().children(heading).children(rows);
+                show_section(title, cx).child(grid)
+            })
+        };
+        let arranged_title = t!("overview.arranged").to_string();
+        let arranged = section_of_code(arranged_title, arranged, GroupKind::Arranged);
+        let code = section_of_code(code_title.to_string(), code, GroupKind::Code);
 
         div()
             .id("overview")
@@ -78,8 +95,8 @@ impl LoadedReview {
                     .children(self.show_questions(cx))
                     .children(show_what_it_is_about(live, cx))
                     .children(ReviewNotes::show_check(&self.notes, cx))
-                    .children(section(t!("overview.arranged").to_string(), arranged))
-                    .children(section(code_title.to_string(), code))
+                    .children(arranged)
+                    .children(code)
                     .children(easy_to_miss)
                     .children(section(t!("overview.rest").to_string(), rest)),
             )
@@ -107,10 +124,16 @@ impl LoadedReview {
                 path: path.clone(),
             })
             .collect();
-        let pictures = (!pictures.is_empty())
-            .then(|| div().flex().flex_wrap().gap_2().pb_2().children(pictures));
+        let pictures = (!pictures.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .pl_8()
+                .py_2()
+                .children(pictures)
+        });
         let content = div()
-            .pl_6()
             .w_full()
             .children(show_outline(live, paths, cx))
             .children(pictures);
@@ -204,88 +227,108 @@ impl LoadedReview {
         }
     }
 
-    /// How much is reviewed, with the buttons to go on.
+    /// What this is, how much of it is reviewed, and the buttons to go on.
     fn show_progress(&self, live: &LiveChanges, cx: &Context<Self>) -> Div {
+        let (progress, color) = self.text_of_progress(live, cx);
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_base()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(self.title(live, cx));
+        let top = div().flex().items_center().gap_2().child(title);
+        let steps = self.show_steps(live, cx);
+        let steps = (!steps.is_empty()).then(|| {
+            let row = div().flex().flex_wrap().items_center().gap_2().pt_3();
+            row.children(steps)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(top.child(self.show_rest(live, cx)))
+            .child(div().mt_1().text_color(color).child(progress))
+            .children(steps)
+            .child(CommentsOnEverything(self.comments.clone()))
+    }
+
+    /// The repository when there are more, because each has an overview of its own.
+    fn title(&self, live: &LiveChanges, cx: &App) -> SharedString {
+        let repository = self.side_panel.read(cx).name_of(&live.listed);
+        let title = || self.pull_request_page.read(cx).title(cx);
+        let branch = || live.source.branch.clone().map(SharedString::from);
+        let title = repository.or_else(title).or_else(branch);
+        // A commit that is checked out has no name.
+        title.unwrap_or_else(|| t!("panel.overview").to_string().into())
+    }
+
+    fn text_of_progress(&self, live: &LiveChanges, cx: &App) -> (String, Hsla) {
         let groups = || live.listed_groups.iter();
         let reviewed: usize = groups().map(ListedGroup::reviewed).sum();
         let count: usize = groups().map(ListedGroup::count).sum();
         let generated = groups().map(|group| group.files.len()).sum::<usize>() - count;
-        let is_finished = count > 0 && reviewed == count;
+        if count > 0 && reviewed == count {
+            return (t!("overview.finished").to_string(), cx.theme().success);
+        }
+        let mut text = t!("overview.progress", reviewed = reviewed, count = count).to_string();
+        if generated > 0 {
+            text += &t!("overview.generated", count = generated);
+        }
+        (text, cx.theme().muted_foreground)
+    }
+
+    /// Only the first one stands out.
+    fn show_steps(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<AnyElement> {
+        let groups = || live.listed_groups.iter();
+        let is_untouched = groups().all(|group| group.reviewed() == 0);
+        let is_finished = groups().all(|group| group.reviewed() == group.count());
         let is_all_done = self.is_all_reviewed(cx);
-        // Only the next step stands out.
         let send = self.show_send(cx).filter(|_| is_all_done);
-        let send = send.map(|send| send.primary());
-        let since_comments = self
-            .show_since_comments_choice(cx)
-            .filter(|_| send.is_none());
-        let since_comments = since_comments.map(|since| since.primary());
-        let has_step = send.is_some() || since_comments.is_some();
-        let variant = if has_step {
-            ButtonVariant::Secondary
-        } else {
-            ButtonVariant::Primary
-        };
-        let start = show_start_button(reviewed == 0).with_variant(variant);
-        let start = start.on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)));
-        let panel = self.side_panel.read(cx);
-        let repository = panel.name_of(&live.listed);
-        // In this review, or in one that is together with it.
-        let has_more = panel.has_files_to_review();
-        let next = self
-            .show_next_in_stack(variant, cx)
-            .filter(|_| reviewed == count);
+        let since_comments = self.show_since_comments_choice(cx);
+        let since_comments = since_comments.filter(|_| send.is_none());
+        let has_more = self.side_panel.read(cx).has_files_to_review();
+        let start = has_more.then(|| {
+            let start = show_start_button(is_untouched);
+            start.on_click(cx.listener(|review, _, _, cx| review.continue_reviewing(cx)))
+        });
+        let next = self.show_next_in_stack(cx).filter(|_| is_finished);
         let next_review = is_all_done.then(|| {
             Button::new("next-review")
-                .outline()
                 .small()
                 .label(t!("overview.next_review").to_string())
+                .tooltip(t!("overview.next_review_key").to_string())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(LoadedEvent::NextReviewWanted)))
         });
-        let mut progress = match repository {
-            _ if is_all_done => t!("overview.finished"),
-            Some(name) if is_finished => t!("overview.finished_one", name = name),
-            repository => show_count_in(repository, reviewed, count).into(),
-        }
-        .to_string();
-        let color = if is_all_done {
-            cx.theme().success
-        } else {
-            cx.theme().muted_foreground
-        };
-        if generated > 0 && !is_finished {
-            progress += &t!("overview.generated", count = generated);
-        }
-        let left = is_finished.then(|| self.show_what_is_left(cx)).flatten();
-        let progress = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_3()
-            .gap_y_1()
-            .children(send)
-            .children(since_comments)
-            .children(has_more.then_some(start))
-            .children(self.show_way_to_pages(cx))
-            .children(self.show_way_to_looks(cx))
-            .child(div().text_color(color).child(progress))
-            .children(next)
-            .children(next_review)
-            .children(show_choice_of_groups(live, cx))
-            .children(self.show_ways_to_talk(live, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(progress)
-            .children(left)
-            .child(CommentsOnEverything(self.comments.clone()))
+        // Before it leads to another review.
+        let answers = self.show_answers(cx).filter(|_| is_finished);
+        let steps = [send, since_comments, start, answers, next, next_review];
+        let steps = steps.into_iter().flatten().enumerate();
+        let steps = steps.map(|(place, step)| {
+            let step = if place == 0 {
+                step.primary()
+            } else {
+                step.outline()
+            };
+            step.into_any_element()
+        });
+        let waiting = self.show_waiting(cx).filter(|_| is_finished);
+        let tell = self.show_way_to_tell_agent(live, cx);
+        steps
+            .chain(waiting.map(IntoElement::into_any_element))
+            .chain(tell.map(IntoElement::into_any_element))
+            .chain(
+                self.show_way_to_pages(cx)
+                    .map(IntoElement::into_any_element),
+            )
+            .chain(self.show_way_to_looks(cx))
+            .collect()
     }
 
     /// Null for the last one.
-    fn show_next_in_stack(&self, variant: ButtonVariant, cx: &Context<Self>) -> Option<Button> {
+    fn show_next_in_stack(&self, cx: &Context<Self>) -> Option<Button> {
         let name = self.next_in_stack.clone()?;
         let label = t!("overview.next_in_stack", name = name).to_string();
-        let button = Button::new("next-in-stack").with_variant(variant).small();
+        let button = Button::new("next-in-stack").small();
         Some(
             button
                 .label(label)
@@ -303,73 +346,69 @@ impl LoadedReview {
         has_files && is_reviewed && !self.side_panel.read(cx).has_files_to_review()
     }
 
-    /// To read and write what is said about the changes as a whole.
-    fn show_ways_to_talk(&self, live: &LiveChanges, cx: &Context<Self>) -> Vec<Button> {
-        let repository = self.side_panel.read(cx).name_of(&live.listed);
-        let comment = Button::new("comment-on-everything")
-            .link()
-            .small()
-            .label(match &repository {
-                Some(name) => t!("overview.comment_in", name = name).to_string(),
-                None => t!("overview.comment").to_string(),
-            })
-            .on_click(cx.listener(|review, _, window, cx| {
+    /// What is not needed for every review.
+    fn show_rest(&self, live: &LiveChanges, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let review = cx.entity();
+        let can_ask = self.text_to_ask_for_summary(live, cx);
+        let groups = live.has_arranged_groups().then(|| {
+            if live.shows_own_groups {
+                t!("overview.show_arranged")
+            } else {
+                t!("overview.show_own")
+            }
+        });
+        let more = show_more("more for review");
+        more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let comment = menu_item(t!("overview.comment"), &review, |review, window, cx| {
                 review.comment_on_everything(window, cx);
-            }));
-        let ask = self.show_ask_for_summary(live, cx);
+            });
+            let ask = can_ask.as_ref().map(|text| {
+                menu_item(text, &review, |review, _, cx| {
+                    review.ask_for_summary(cx);
+                })
+            });
+            let groups = groups
+                .as_ref()
+                .map(|text| menu_item(text, &review, |review, _, cx| review.toggle_own_groups(cx)));
+            let rest = ask.into_iter().chain(groups);
+            rest.fold(menu.item(comment), |menu, item| menu.item(item))
+        })
+    }
+
+    /// Null while something is left, or when no agent works on it.
+    fn show_way_to_tell_agent(&self, live: &LiveChanges, cx: &Context<Self>) -> Option<Button> {
         let groups = || live.listed_groups.iter();
         let is_finished = groups().all(|group| group.reviewed() == group.count());
         let can_tell = is_finished && groups().next().is_some() && self.is_live();
         let comments = self.comments.read(cx);
         let has_question = comments.counts().needs_user > 0;
         let can_tell = can_tell && !has_question && comments.pull_request().is_none();
-        let tell = can_tell.then(|| {
+        can_tell.then(|| {
             Button::new("tell-agent-finished")
-                .link()
+                .outline()
                 .small()
-                .label(match &repository {
-                    Some(name) => t!("overview.tell_agent_of", name = name).to_string(),
-                    None => t!("overview.tell_agent").to_string(),
-                })
+                .label(t!("overview.tell_agent").to_string())
                 .on_click(cx.listener(|review, _, window, cx| {
                     review.comments.update(cx, |comments, cx| {
                         let text = t!("overview.reviewed_everything").to_string();
                         comments.start_with_text(None, text, window, cx);
                     });
                 }))
-        });
-        tell.into_iter().chain([comment]).chain(ask).collect()
+        })
     }
 
-    /// The comments that still need something. Null when there are none.
-    fn show_what_is_left(&self, cx: &Context<Self>) -> Option<Div> {
-        let counts = self.comments.read(cx).counts();
-        let left = [
-            (
-                counts.answered,
-                t!("overview.answers", count = counts.answered),
-            ),
-            (
-                counts.waiting,
-                t!("overview.waiting", count = counts.waiting),
-            ),
-        ];
-        let buttons = left
-            .into_iter()
-            .enumerate()
-            .filter(|(_, (count, _))| *count > 0);
-        let buttons: Vec<Button> = buttons
-            .map(|(number, (_, text))| {
-                Button::new(("comments-left", number))
-                    .outline()
-                    .small()
-                    .label(text.to_string())
-                    .on_click(cx.listener(|review, _, window, cx| {
-                        review.list_comments(window, cx);
-                    }))
-            })
-            .collect();
-        (!buttons.is_empty()).then(|| div().flex().gap_2().children(buttons))
+    /// Null without answers to read.
+    fn show_answers(&self, cx: &Context<Self>) -> Option<Button> {
+        let count = self.comments.read(cx).counts().answered;
+        let text = t!("overview.answers", count = count).to_string();
+        (count > 0).then(|| show_way_to_comments("answers", text, cx))
+    }
+
+    /// Null when no comment is with an agent.
+    fn show_waiting(&self, cx: &Context<Self>) -> Option<Button> {
+        let count = self.comments.read(cx).counts().waiting;
+        let text = t!("overview.waiting", count = count).to_string();
+        (count > 0).then(|| show_way_to_comments("comments with agent", text, cx).outline())
     }
 
     pub(super) fn list_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,6 +419,15 @@ impl LoadedReview {
     }
 }
 
+fn show_way_to_comments(id: &'static str, text: String, cx: &Context<LoadedReview>) -> Button {
+    Button::new(id)
+        .small()
+        .label(text)
+        .on_click(cx.listener(|review, _, window, cx| {
+            review.list_comments(window, cx);
+        }))
+}
+
 pub(super) fn show_start_button(is_first: bool) -> Button {
     let label = if is_first {
         t!("overview.start")
@@ -387,6 +435,16 @@ pub(super) fn show_start_button(is_first: bool) -> Button {
         t!("overview.continue")
     };
     Button::new("start-review").small().label(label.to_string())
+}
+
+/// Whether a group of this kind shows what changed in its files.
+fn lists_declarations(live: &LiveChanges, kind: GroupKind) -> bool {
+    let groups = live.listed_groups.iter().zip(&live.groups);
+    let mut shown = groups.filter(|(listed, _)| listed.kind == kind && !listed.is_reviewed());
+    shown.any(|(_, group)| {
+        let mut declarations = group.paths.iter().filter_map(|path| live.outline.get(path));
+        declarations.any(|found| !found.is_empty())
+    })
 }
 
 fn show_group(
@@ -425,39 +483,13 @@ fn show_group(
         .flex()
         .w_full()
         .items_start()
-        .child(div().pt_1().child(mark))
+        .px_2()
+        .py_1()
+        .border_b_1()
+        .border_color(line_color(cx))
+        .child(div().pt_1().ml(rems(-0.2)).child(mark))
         .child(texts)
         .into_any_element()
-}
-
-/// Between the groups of the agent and those of Offleash. Null when an agent made none.
-fn show_choice_of_groups(live: &LiveChanges, cx: &Context<LoadedReview>) -> Option<Button> {
-    live.has_arranged_groups().then(|| {
-        let text = if live.shows_own_groups {
-            t!("overview.show_arranged")
-        } else {
-            t!("overview.show_own")
-        };
-        Button::new("toggle-own-groups")
-            .link()
-            .small()
-            .label(text.to_string())
-            .on_click(cx.listener(|review, _, _, cx| review.toggle_own_groups(cx)))
-    })
-}
-
-/// `repository` is null when there is only one.
-fn show_count_in(repository: Option<SharedString>, reviewed: usize, count: usize) -> String {
-    match repository {
-        Some(name) => t!(
-            "overview.progress_in",
-            reviewed = reviewed,
-            count = count,
-            name = name
-        ),
-        None => t!("overview.progress", reviewed = reviewed, count = count),
-    }
-    .to_string()
 }
 
 /// The number, name, folder and size of a group, on one line.
@@ -501,9 +533,9 @@ fn show_group_title(
                 .child(group.folder.clone()),
         )
         .children(changed_again)
-        .child(small(match group.count() {
-            0 => t!("overview.generated_files", count = group.files.len()).to_string(),
-            count => t!("overview.files", reviewed = group.reviewed(), count = count).to_string(),
+        .children((group.count() == 0).then(|| {
+            let text = t!("overview.generated_files", count = group.files.len());
+            small(text.to_string())
         }))
         .children(show_counts(group.added(), group.removed(), cx.theme()))
 }

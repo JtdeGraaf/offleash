@@ -12,7 +12,7 @@ The basics are in the [README](../README.md). This is the rest.
 | Ctrl+Z | Take back the last mark |
 | Alt+Up, Alt+Down | Previous and next group |
 | Alt+Left, Alt+Right | Back and forward |
-| Alt+C | Comment on this change or search result, or else on the first line you see. On the start page: on all changes |
+| Alt+C | Comment on this change or search result, or else on the first line you see. On the overview: on all changes |
 | F4 | Open the line in your editor |
 | Ctrl+F, then Enter or F3 | Search the changes |
 | Ctrl+Shift+F | Search all files, also the ones without changes |
@@ -25,12 +25,12 @@ The basics are in the [README](../README.md). This is the rest.
 | Ctrl+Tab, Ctrl+Shift+Tab | Next and previous tab |
 | Ctrl+W, Ctrl+Shift+T | Close a tab, open it again |
 
-## The start page
+## The overview
 
 A review opens with what to read first:
 
-- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Click "Let the
-  agent explain it" to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
+- **Summary:** what your agent wrote about the changes. Without one you see the titles of the commits. Choose "Explain with agent" behind
+  the three dots to get one, with clearer groups when they are hard to follow. It says so when files changed after it.
   The names of files and code in it, and in the notes of the groups, are links.
 - **Needs your answer:** questions from your agent. Click one to go to its line.
 - **The code:** each group, with the types and methods that are new, changed or gone. Click one to go there.
@@ -108,7 +108,7 @@ All of it is in the settings file too:
   development keep working. Your own app can run at the same time.
 - Open "Pages" in a review, and say yes to running the code. You see each step for both versions, with its time and what the
   program says, and you can stop it.
-- **A version that runs somewhere already**, such as in a test environment, can be one side. Fill in its address under "More", or
+- **A version that runs somewhere already**, such as in a test environment, can be one side. Fill in its address under "Advanced", or
   in the settings as below. Offleash opens it there and starts nothing for it. With both addresses nothing is copied, installed or
   started, and the commands can stay empty.
 
@@ -173,7 +173,7 @@ A Godot scene shows which nodes are new, changed, moved or gone, with the old an
 
 ## The list of files
 
-The button beside the search field changes how the files look, in "Review" and in "Changes":
+The button beside the search field changes how the files look, in "Review" and in "Files":
 
 - **Files in folders** puts them under their folders. Click a folder to close it.
 - **Colour by** gives the whole row of a file a colour for the kind of change, the type of file, or the repository. A kind of change also
@@ -183,15 +183,15 @@ Offleash remembers it, as `fileList` in `settings.json`.
 
 ## Work in more than one repository
 
-When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "Open together" under
-the ticket. It opens all of it in one tab. An agent that worked in more than one can open them together too.
+When a ticket has work in more than one repository, such as a backend and a frontend, the inbox has "Open together" beside
+that ticket. It opens all of it in one tab. An agent that worked in more than one can open them together too.
 
 - The list on the left has the files of every repository. Groups with the same title become one group, and the names of the
   repositories are under it.
 - You see the code of one repository at a time. The next group brings you to the other one by itself.
 - Each repository keeps its own comments, marks and agent. An agent only gets the comments on the repository it opened.
 - Alt+Left brings you back to the repository you came from. Ctrl+Z takes back your last mark, also in the other one.
-- "Send to your agent" sends the comments of all repositories, each to its own agent. Search looks in the repository on screen.
+- "Send comments" sends those of all repositories, each to its own agent. Search looks in the repository on screen.
 - To split them, right-click the tab and choose "Show each repository in its own tab".
 
 ## Comments
@@ -199,18 +199,18 @@ the ticket. It opens all of it in one tab. An agent that worked in more than one
 - **On a line:** click the plus next to it.
 - **On a whole file:** click the three dots above the file, and then "Comment on this file".
 - **On a page of a web app:** open the page, and click "Comment" above it.
-- **On all changes:** click "Comment on all changes" on the start page.
+- **On all changes:** click the three dots at the top of the overview, and then "Comment on all changes".
 
 An answer can have links to the lines the agent changed, such as `Cart.java:12`. Click one to go there.
 
-When the agent changed something after your comments, "See what changed" appears at the top. It shows only what is new.
+When the agent changed something after your comments, "Changes since comments" appears at the top. It shows only what is new.
 When you send a new comment, only the files that you marked as reviewed leave it.
 
 When everything is reviewed, "Tell the agent" fills in a comment that says so. You can change it before you send it.
 
 ### Ask for something only once
 
-Click the three dots on a comment, and then "Remember this". Your agent writes a note: what you want from now on, and a pattern that finds code that goes
+Click the three dots on a comment, and then "Save as note". Your agent writes a note: what you want from now on, and a pattern that finds code that goes
 against it. An agent also proposes one by itself, when a comment it handled is a rule for later work too. You see what it finds in
 the repository, and decide:
 
@@ -219,7 +219,7 @@ the repository, and decide:
 - **Don't remember** drops it. An agent can't propose it again for that comment.
 - **Change it myself** opens it in a form. The pattern is a regular expression that looks at one line at a time.
 
-Nothing is remembered until you say so. The start page shows every proposal that waits for you. When your agent can't write a note,
+Nothing is remembered until you say so. The overview shows every proposal that waits for you. When your agent can't write a note,
 you see why, and can ask again.
 
 This also works on someone else's pull request. Your agent gets the question at once, with the text of that one comment. It is never
@@ -230,10 +230,10 @@ In the review a note only shows at a new or changed line:
 
 - **See that change** shows what came of your comment the last time. Only in the repository where that was.
 - **Send as comment** asks your agent to change it here too.
-- **Fine here** hides the note for this code. After three times Offleash asks whether the pattern is right. That number is
+- **Ignore here** hides the note for this code. After three times Offleash asks whether the pattern is right. That number is
   `notes.fineBeforeAsking` in `settings.json`.
 
-When your agent says that a note doesn't fit, you see one line with its reason. The start page tells how the check went, and
+When your agent says that a note doesn't fit, you see one line with its reason. The overview tells how the check went, and
 whether the code changed after it. A note never stops you or your agent.
 
 "Notes" behind the gear lists all of them, to change or delete. There you can also:
@@ -262,10 +262,10 @@ search above them. What you change counts at once, without saving.
 - **Editor:** the command that F4 starts, such as `rider --line {line} {path}`.
 - **Main branches** and **Days in the inbox.**
 - **Explain changes.** An agent that opens a review with five files or more groups them, gives the groups
-  names and writes a summary. This costs the agent some extra work. The number of files is `fewestFiles` in `settings.json`.
+  names and writes a summary. This costs the agent some extra work. You choose how many files there have to be.
 - **Look for new versions.** Off means Offleash never asks for one.
-- **Show notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
-  agent stopped is only told after a minute of work or more.
+- **Notifications.** You get one when an agent answers, needs you or stops, while you are in another program. That an
+  agent stopped is only told after a minute of work, unless you choose another time.
 
 Your notes, web apps and trusted repositories are there too, and so are all keys.
 "Open settings.json" is for everything else.
@@ -348,9 +348,9 @@ Do you have a server of your own? Say in `settings.json` which host it is:
 ```
 
 "Pull request", above the overview, has everything that is on the pull request itself: the description, the checks, who approved
-it, and the conversation with the code it is about. Click a file name there to go to that code. In the code, "Conversation: 2"
-above a file leads back to what was said about it. Everywhere else, comments are your own. The page also says when there are
-newer commits, and "Get them" brings the code up to date.
+it, and the conversation with the code it is about. Click a file name there to go to that code. In the code, the speech
+bubble above a file leads back to what was said about it. Everywhere else, comments are your own. The page also says when there are
+newer commits, and "Update" brings the code up to date.
 
 Do you have your own rules for when a pull request is ready for you? Give them to your agent, such as:
 
@@ -364,12 +364,12 @@ You can also give your agent the link of a pull request. It then sets it up for 
 
 For someone else's pull request:
 
-- Your agent gets your comments only after you click "Send to your agent". When no agent is connected to the review, what to ask
+- Your agent gets your comments only after you click "Send comments". When no agent is connected to the review, what to ask
   is copied, so you can paste it to yours.
 - It checks them, and posts the good ones from your account. It answers the ones it doubts. To post one anyway, reply
   "post it anyway" and send it to your agent again.
 - It is told not to change the code, and never to approve or ask for changes.
-- Is it your own work after all? Click "This is my own work" on its page.
+- Is it your own work after all? Click the three dots on its page, and then "This is my own work".
 
 ## Branches
 

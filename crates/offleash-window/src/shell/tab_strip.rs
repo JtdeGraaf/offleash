@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{
+    Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
+};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
@@ -11,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    transparent_black,
 };
 use offleash_core::comments::CommentCounts;
 use rust_i18n::t;
@@ -28,12 +31,7 @@ impl Shell {
         let shell = cx.weak_entity();
         let shell_for_menu = shell.clone();
         // Not a tab, because it has to stay in sight when the tabs scroll.
-        let inbox = Button::new("inbox")
-            .ghost()
-            .small()
-            .label(t!("inbox.title").to_string())
-            .selected(self.tabs.shown().is_none() && !self.shows_settings())
-            .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
+        let inbox = self.show_inbox_tab(cx);
         let titles = self.tab_titles(cx);
         let strip = self.tabs.in_strip();
         // For each tab, the review to do something with.
@@ -56,7 +54,7 @@ impl Shell {
             .max_width(px(WIDEST_TAB))
             .when_some(self.show_tools(cx), TabBar::suffix)
             .track_scroll(&self.tab_scroll)
-            .prefix(div().flex().items_center().h_8().px_1().child(inbox))
+            .prefix(inbox)
             .children(tabs)
             .children(self.show_settings_tab(cx))
             .on_click(move |&clicked, window, cx| {
@@ -139,6 +137,32 @@ impl Shell {
                 }
             }
         }))
+    }
+
+    /// It looks like the other tabs.
+    fn show_inbox_tab(&self, cx: &Context<Self>) -> Div {
+        let is_shown = self.tabs.shown().is_none() && !self.shows_settings();
+        let theme = cx.theme();
+        let (behind, color) = if is_shown {
+            (theme.tab_active, theme.tab_active_foreground)
+        } else {
+            (transparent_black(), theme.tab_foreground)
+        };
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(color)
+            .hover_foreground(theme.tab_active_foreground)
+            .active(theme.tab_active);
+        let inbox = Button::new("inbox")
+            .custom(look)
+            .small()
+            .h_full()
+            .px_3()
+            .rounded(ButtonRounded::None)
+            .label(t!("inbox.title").to_string())
+            .selected(is_shown)
+            .on_click(cx.listener(|shell, _, _, cx| shell.show_inbox(cx)));
+        let tab = div().flex().h_8().bg(behind).child(inbox);
+        tab.border_r_1().border_color(theme.border)
     }
 
     /// Null when it is only tried out.
@@ -259,7 +283,7 @@ fn show_news(reviews: &[OpenReview<Entity<Review>>], cx: &App) -> Option<Div> {
         (text, cx.theme().warning)
     } else if counts.answered > 0 {
         let text = t!("window.answered", count = counts.answered);
-        (text, cx.theme().success)
+        (text, cx.theme().foreground)
     } else {
         return None;
     };

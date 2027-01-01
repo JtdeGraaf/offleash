@@ -276,7 +276,12 @@ impl ProposalCard {
         let status = match &self.asked {
             Asked::Nothing => return None,
             Asked::Sending => None,
-            Asked::Waiting(request, session) => Some(show_comment_status(request, *session, cx)),
+            Asked::Waiting(request, session) => Some(show_comment_status(
+                request,
+                *session,
+                &t!("comment.request"),
+                cx,
+            )),
         };
         let text = match &self.wish {
             Some(wish) => t!("notes.better_asked_with", wish = wish),

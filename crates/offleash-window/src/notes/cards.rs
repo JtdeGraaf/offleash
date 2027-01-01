@@ -251,7 +251,8 @@ impl ReviewNotes {
             .ghost()
             .on_click(stop);
         let session = self.comments.read(cx).session();
-        let status = request.map(|request| show_comment_status(request, session, cx));
+        let status = request
+            .map(|request| show_comment_status(request, session, &t!("comment.request"), cx));
         let text = div().child(t!("notes.agent_asked").to_string());
         let text = div().flex_1().min_w_0().text_color(quiet).child(text);
         let row = div().flex().items_center().gap_2();

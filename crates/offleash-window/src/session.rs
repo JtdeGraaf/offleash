@@ -20,7 +20,7 @@ fn status_text(status: SessionStatus) -> SharedString {
 
 fn status_color(status: SessionStatus, cx: &App) -> Hsla {
     match status {
-        SessionStatus::Waiting => cx.theme().success,
+        SessionStatus::Waiting => cx.theme().foreground,
         SessionStatus::Working | SessionStatus::Stopped | SessionStatus::Closed => {
             cx.theme().muted_foreground
         }

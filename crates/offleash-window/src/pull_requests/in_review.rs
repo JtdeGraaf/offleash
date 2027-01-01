@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render, RenderOnce,
-    SharedString, Styled as _, Task, Window, div,
+    SharedString, Styled as _, Task, Window, div, rems,
 };
 use offleash_core::pull_requests::{
     Code, PullRequestStatus, ReviewedPullRequest, get_newest_commits, read_reviewed,
@@ -202,6 +202,12 @@ impl PullRequestInReview {
         Some(read.pull_request.title.clone().into())
     }
 
+    /// Null until the host answers.
+    pub fn link(&self) -> Option<&str> {
+        let read = self.read.as_ref()?;
+        Some(&read.pull_request.link)
+    }
+
     /// Since the user last looked.
     pub fn new_messages(&self) -> usize {
         self.new_messages
@@ -210,11 +216,6 @@ impl PullRequestInReview {
     pub fn see_messages(&mut self, cx: &mut Context<Self>) {
         self.new_messages = 0;
         cx.notify();
-    }
-
-    /// Its page has the way to the website then.
-    pub fn is_read(&self) -> bool {
-        self.read.is_some()
     }
 
     /// The host has not answered yet.
@@ -241,7 +242,6 @@ impl PullRequestInReview {
 
     fn show(&self, read: &ReviewedPullRequest, cx: &Context<Self>) -> Div {
         let one = &read.pull_request;
-        let title = t!("pull_request.title", number = one.number).to_string();
         let status = one.status();
         // Then it says by whom.
         let is_told_with_names = match status {
@@ -254,26 +254,28 @@ impl PullRequestInReview {
             div().text_color(color).child(status_text(status))
         });
         let about = about_text(&one.author, &one.branch, &one.target);
-        let about = div()
+        let about = format!("#{} · {about}", one.number);
+        let about = div().text_color(cx.theme().muted_foreground).child(about);
+        let status = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x_3()
-            .text_color(cx.theme().muted_foreground)
-            .child(about)
             .children(state)
             .children(show_failed_checks(read))
-            .children(show_people(read, cx))
-            .child(show_way_to_website(one.link.clone()));
+            .children(show_people(read, cx));
         let name = div()
             .w_full()
-            .text_lg()
+            .text_base()
             .font_weight(FontWeight::SEMIBOLD)
             .child(one.title.clone());
-        show_section(title, cx)
+        div()
+            .flex()
+            .flex_col()
             .gap_1()
             .child(name)
             .child(about)
+            .child(status)
             .children(self.show_what_is_new(read, cx))
     }
 
@@ -333,8 +335,9 @@ impl PullRequestInReview {
                 t!("pull_request.show_all")
             };
             Button::new("whole-description")
-                .link()
+                .ghost()
                 .small()
+                .ml(rems(-0.5))
                 .label(label.to_string())
                 .on_click(cx.listener(|shown, _, _, cx| {
                     shown.shows_all = !shown.shows_all;
@@ -352,10 +355,13 @@ impl PullRequestInReview {
 }
 
 pub fn show_way_to_website(link: String) -> Button {
+    let text = t!("pull_request.open_in_browser").to_string();
     Button::new("pull-request-website")
-        .link()
+        .ghost()
         .small()
-        .label(t!("pull_request.open_in_browser").to_string())
+        .icon(IconName::ExternalLink)
+        .tooltip(text.clone())
+        .accessibility_label(text)
         .on_click(move |_, _, cx| cx.open_url(&link))
 }
 

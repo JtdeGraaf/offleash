@@ -4,6 +4,8 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Div, ParentElement as _, Styled as _, div};
 use rust_i18n::t;
 
+use crate::grid::{Grid, Width, show_grid, show_grid_row};
+
 /// Each key with what it does.
 pub(super) fn all_keys() -> Vec<(&'static str, String)> {
     let keys = [
@@ -37,20 +39,13 @@ pub(super) fn find_keys(search: &str) -> Vec<(&'static str, String)> {
 }
 
 pub(super) fn show_keys(keys: Vec<(&'static str, String)>, cx: &App) -> Div {
-    let theme = cx.theme();
+    let grid = Grid::new([
+        (t!("grid.does").to_string(), Width::Share(1.)),
+        (t!("grid.keys").to_string(), Width::Rems(12.)),
+    ]);
     let rows = keys.into_iter().map(|(key, does)| {
-        let key = div()
-            .flex_none()
-            .text_color(theme.muted_foreground)
-            .child(key);
-        div()
-            .flex()
-            .gap_6()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1().min_w_0().child(does))
-            .child(key)
+        let key = div().text_color(cx.theme().muted_foreground).child(key);
+        show_grid_row(cx).child(grid.show_cells(0, [div().child(does), key], cx))
     });
-    div().flex().flex_col().children(rows)
+    show_grid().child(grid.show_heading(cx)).children(rows)
 }

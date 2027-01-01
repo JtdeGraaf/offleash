@@ -398,6 +398,26 @@ impl Review {
     }
 
     #[cfg(test)]
+    pub fn has_choice_of_groups(&self, cx: &App) -> bool {
+        let loaded = self.loaded();
+        loaded.is_some_and(|loaded| loaded.read(cx).live.has_arranged_groups())
+    }
+
+    #[cfg(test)]
+    pub fn shows_own_groups(&self, cx: &App) -> bool {
+        let loaded = self.loaded();
+        loaded.is_some_and(|loaded| loaded.read(cx).live.shows_own_groups)
+    }
+
+    #[cfg(test)]
+    pub fn can_ask_for_summary(&self, cx: &App) -> bool {
+        self.loaded().is_some_and(|loaded| {
+            let loaded = loaded.read(cx);
+            loaded.text_to_ask_for_summary(&loaded.live, cx).is_some()
+        })
+    }
+
+    #[cfg(test)]
     pub fn has_failed(&self) -> bool {
         matches!(self.content, Content::Failed(_))
     }

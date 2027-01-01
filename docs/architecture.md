@@ -108,7 +108,7 @@ The inbox opens it, or `offleash open <folder> [<base branch or commit>]`. `shel
   changes in one page, the latest edit on top.
 - A file that changed again after its review shows only what is new since then, in its group. Its old lines are those
   of the review, so comments on lines of the base go to the top of the file. The reader can switch to the whole change.
-- "See what changed" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
+- "Changes since comments" is a page of its own (`review/since_comments.rs`). `commented.rs` in the core keeps every change as it
   was when the user sent a comment. Another comment replaces that only when the agent has none left to do, or the first
   fix would disappear from the page. A reply never replaces it, and neither does asking for a summary.
 - A link keeps the reader at their place: what it leads to opens under the line. It opens in a panel below the page when
@@ -337,7 +337,7 @@ Offleash passes comments on. It never starts an AI or chats with one. It wakes o
   The tools for it are in `mcp/notes.rs`, and `open_review` asks an agent to look at what it said nothing about.
   `resolve_comment` asks an agent whether the comment is a rule for later, once for each comment that the user did not decide about.
   In the window, `notes.rs` has the notes of one review and gives the review what to show between the code. The comments don't
-  know about notes: they only get what to do after a click on "Remember this", and for which comments that is done or going on.
+  know about notes: they only get what to do after a click on "Save as note", and for which comments that is done or going on.
 - What the user asks an agent with a button is a comment with `is_request`. It is for the agent, so it is never held back or
   posted on a pull request, and `describe` in `agent.rs` keeps it apart from what is. With `asks_about` it is shown at the
   comment that it is about, not on the start page.

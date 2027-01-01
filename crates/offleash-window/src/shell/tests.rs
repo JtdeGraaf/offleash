@@ -765,17 +765,32 @@ fn comments_on_someone_elses_pull_request_wait_until_the_review_is_finished(
 }
 
 #[gpui_kit::test]
-fn a_pull_request_only_becomes_own_work_after_a_second_click(cx: &mut TestAppContext) {
+fn a_pull_request_only_becomes_own_work_after_a_warning(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("whose it is", |window, _| {
-        window.try_find("end-pull-request").is_some()
+        window.try_find("more for pull request").is_some()
     });
 
-    program.click("end-pull-request");
+    program.choose("more for pull request", 1);
+    program.choose("more for pull request", 1);
+    assert!(program.has("end-pull-request"));
     assert!(program.is_pull_request(&worktree));
+    program.press("escape");
+    assert!(!program.has("end-pull-request"));
+    program.choose("more for pull request", 1);
+    program.click("overview-row");
+    program.click("pull-request-row");
+    assert!(!program.has("end-pull-request"));
+
+    program.choose("more for pull request", 1);
+    program.click("keep-pull-request");
+    assert!(!program.has("end-pull-request"));
+    assert!(program.is_pull_request(&worktree));
+
+    program.choose("more for pull request", 1);
     program.click("end-pull-request");
     program.wait_until("own work", |program| !program.is_pull_request(&worktree));
 }
@@ -983,11 +998,7 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
     let worktree = worktree_on_branch("first");
     let mut program = Program::start(cx);
     program.open(&worktree);
-    let has_choice =
-        |window: &mut Window, _: &mut App| window.try_find("toggle-own-groups").is_some();
-    program
-        .cx
-        .update(|window, cx| assert!(!has_choice(window, cx)));
+    assert!(!program.on_screen(Review::has_choice_of_groups));
 
     let group = ArrangedGroup {
         title: "Notes".to_owned(),
@@ -1001,7 +1012,13 @@ fn groups_of_an_ai_tool_show_at_once(cx: &mut TestAppContext) {
             .unwrap();
     });
 
-    program.wait_for("the choice between groups", has_choice);
+    program.wait_until("the choice between groups", |program| {
+        program.on_screen(Review::has_choice_of_groups)
+    });
+    assert!(!program.on_screen(Review::shows_own_groups));
+    // After the comment on everything and the explanation.
+    program.choose("more for review", 3);
+    assert!(program.on_screen(Review::shows_own_groups));
 }
 
 #[gpui_kit::test]
@@ -1406,19 +1423,17 @@ fn the_end_of_a_review_leads_to_the_comments_that_are_left(cx: &mut TestAppConte
     program.wait_until("the comment", |program| {
         program.count_held(&worktree) == Some(1) && !program.is_writing()
     });
-    let left =
-        |window: &mut Window, number: usize| window.try_find(("comments-left", number)).is_some();
 
     program.press("alt-enter");
     // Sending it is the next step.
     program.wait_until("the button", |program| program.shows("send-comments"));
-    program.cx.update(|window, _| {
-        assert!(!left(window, 0) && !left(window, 1));
-    });
+    assert!(!program.has("answers") && !program.has("comments with agent"));
     program.click("send-comments");
-    program.wait_for("the sent comment", |window, _| left(window, 1));
+    program.wait_until("the sent comment", |program| {
+        program.has("comments with agent")
+    });
     assert!(!program.shows("send-comments"));
-    program.click(("comments-left", 1usize));
+    program.click("comments with agent");
 
     program.wait_for("the comment in the list", |window, _| {
         window.try_find(("comment place", 1usize)).is_some()
@@ -1436,7 +1451,7 @@ fn what_others_said_has_a_page_of_its_own(cx: &mut TestAppContext) {
         window.try_find("pull-request-row").is_some()
     });
     // The user's own work starts with the overview.
-    assert!(program.has("comment-on-everything") && !program.has(said));
+    assert!(program.has("more for review") && !program.has(said));
 
     program.click("start-review");
     program.click("said in notes.txt");
@@ -1457,14 +1472,14 @@ fn someone_elses_pull_request_starts_at_its_own_page_once(cx: &mut TestAppContex
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("the page", |window, _| {
-        window.try_find("end-pull-request").is_some()
+        window.try_find("more for pull request").is_some()
     });
 
     program.click("overview-row");
     program.save_discussions(&worktree);
     program.cx.run_until_parked();
 
-    assert!(program.has("comment-on-everything") && !program.has("end-pull-request"));
+    assert!(program.has("more for review") && !program.has("more for pull request"));
 }
 
 #[gpui_kit::test]
@@ -1802,7 +1817,7 @@ fn an_answer_is_told_by_the_system_and_a_click_opens_its_review(cx: &mut TestApp
         notifications(program).len() == 1
     });
     let shown = notifications(&program).remove(0);
-    assert_eq!(shown.body, "Answers for you: 1");
+    assert_eq!(shown.body, "Answers · 1");
     assert_eq!(program.shown_tab(), Some(1));
     let clicked = SystemNotificationResponse {
         tag: shown.tag,
@@ -1922,7 +1937,7 @@ fn a_tab_has_the_title_of_someone_elses_pull_request(cx: &mut TestAppContext) {
     program.start_pull_request_review(&worktree);
     program.open(&worktree);
     program.wait_for("whose it is", |window, _| {
-        window.try_find("end-pull-request").is_some()
+        window.try_find("more for pull request").is_some()
     });
     let titles = |program: &mut Program| {
         let shell = program.shell.clone();
@@ -2665,15 +2680,16 @@ fn the_user_can_ask_for_a_summary_while_there_is_none(cx: &mut TestAppContext) {
             summaries.save(&key, Some("first"), text).unwrap();
         });
     };
-    let can_ask = |window: &Window| window.try_find("ask-for-summary").is_some();
+    let can_ask = |program: &mut Program| program.on_screen(Review::can_ask_for_summary);
 
     save(&program, "Short");
-    program.wait_for("the summary", |window, _| !can_ask(window));
+    program.wait_until("the summary", |program| !can_ask(program));
     save(&program, "");
-    program.wait_for("no summary", |window, _| can_ask(window));
-    program.click("ask-for-summary");
+    program.wait_until("no summary", can_ask);
+    // After the comment on everything.
+    program.choose("more for review", 2);
 
-    program.wait_for("asking once", |window, _| !can_ask(window));
+    program.wait_until("asking once", |program| !can_ask(program));
     let mut store = run_slow_work(|| CommentStore::open(program.data.path()).unwrap());
     let key = key_of(&worktree);
     let comments = run_slow_work(|| store.read(&key).unwrap());

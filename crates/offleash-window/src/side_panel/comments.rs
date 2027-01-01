@@ -5,10 +5,11 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, ParentElement as _, Styled as _, div};
 use offleash_core::comments::Comment;
-use offleash_core::sessions::SessionStatus;
 use rust_i18n::t;
 
-use crate::comments::{CommentChange, show_comment_status, show_conversation, text_for_page};
+use crate::comments::{
+    CommentChange, close_text, show_comment_status, show_conversation, text_for_page,
+};
 use crate::side_panel::listed::{ListedReview, PanelEvent};
 use crate::side_panel::{SidePanel, tell};
 
@@ -20,7 +21,6 @@ pub(super) fn show_comment(
     listed: &Entity<ListedReview>,
     comment: &Comment,
     shown_branch: Option<&str>,
-    session: Option<SessionStatus>,
     cx: &Context<SidePanel>,
 ) -> AnyElement {
     let branch = comment.branch.clone();
@@ -57,10 +57,7 @@ pub(super) fn show_comment(
             t!("comment.undo").to_string(),
         )]
     } else {
-        vec![button(
-            CommentChange::Close,
-            t!("comment.close").to_string(),
-        )]
+        vec![button(CommentChange::Close, close_text(comment))]
     };
     div()
         .flex()
@@ -68,6 +65,7 @@ pub(super) fn show_comment(
         .flex_none()
         .gap_1()
         .p_2()
+        .text_sm()
         .rounded(cx.theme().radius_lg)
         .bg(cx.theme().muted)
         .when(comment.is_closed, |card| card.text_color(quiet))
@@ -81,7 +79,12 @@ pub(super) fn show_comment(
             div()
                 .flex()
                 .items_center()
-                .child(show_comment_status(comment, session, cx))
+                .child(show_comment_status(
+                    comment,
+                    listed.read(cx).session,
+                    &listed.read(cx).request,
+                    cx,
+                ))
                 .children(buttons),
         )
         .into_any_element()

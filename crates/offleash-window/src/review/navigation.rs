@@ -456,6 +456,12 @@ impl LoadedReview {
         }
     }
 
+    /// False when the page of the pull request asked nothing.
+    pub(super) fn close_question(&self, cx: &mut Context<Self>) -> bool {
+        self.pull_request_page
+            .update(cx, |page, cx| page.close_question(cx))
+    }
+
     pub(super) fn show_said_in(&mut self, path: &str, cx: &mut Context<Self>) {
         self.pull_request_page
             .update(cx, |page, cx| page.go_to_said(path, cx));
