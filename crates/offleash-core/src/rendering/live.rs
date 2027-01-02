@@ -1,6 +1,7 @@
 //! Opens a file in both versions for the user to try, such as a scene of a game.
 
 use std::mem::replace;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,10 +57,10 @@ pub struct Copies {
     versions: Sides<KeptCopy>,
 }
 
-struct KeptCopy {
-    copy: Copy,
+pub(super) struct KeptCopy {
+    pub copy: Copy,
     /// The program that built it. Null while it has to be built.
-    built_with: Option<PathBuf>,
+    pub built_with: Option<PathBuf>,
     /// The files that something was added to, as they were. Null for one that was not there.
     added_to: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
@@ -77,6 +78,22 @@ impl Copies {
             now: copy_of(Side::New),
         };
         Ok(Self { folder, versions })
+    }
+
+    /// Opens both at the same time. Null for a version without it. `open` gets the folder that is only for this version.
+    pub(super) fn open_both<T: Send>(
+        &mut self,
+        open: impl Fn(Side, PathBuf, &mut KeptCopy) -> Option<T> + Sync,
+    ) -> Sides<Option<T>> {
+        let folder = self.folder.path();
+        let open = |side, kept: &mut KeptCopy| open(side, folder.join(folder_name(side)), kept);
+        let Sides { before, now } = &mut self.versions;
+        let (before, now) = thread::scope(|scope| {
+            let before = scope.spawn(|| open(Side::Old, before));
+            let now = open(Side::New, now);
+            (before.join().expect("opening never panics"), now)
+        });
+        Sides { before, now }
     }
 }
 
@@ -147,9 +164,15 @@ impl LiveFile {
         }
         let renderer = Renderer::find(name, own_settings, settings)?;
         let mut copies = kept.map_or_else(Copies::new, Ok)?;
-        let folder = copies.folder.path();
-        let open = |side, version: Option<&Version>, path: &str, kept: &mut KeptCopy| {
-            let version = version.filter(|version| version.has_file(code.root, path))?;
+        let (start, old_path) = (code.find_before()?, change.old_path());
+        let opened = copies.open_both(|side, work, kept| {
+            let (version, path) = match side {
+                Side::Old => (start.as_ref()?, old_path.as_ref()),
+                Side::New => (code.version, change.path.as_str()),
+            };
+            if !version.has_file(code.root, path) {
+                return None;
+            }
             let opening = Opening {
                 root: code.root,
                 version,
@@ -157,31 +180,32 @@ impl LiveFile {
                 side,
                 renderer: &renderer,
                 live,
-                work: folder.join(folder_name(side)),
+                work,
                 working,
             };
-            Some((opening.log_file(), opening.open(kept)))
-        };
-
-        let start = code.find_before()?;
-        let old_path = change.old_path();
-        let Sides {
-            before: kept_before,
-            now: kept_now,
-        } = &mut copies.versions;
-        let (before, now) = thread::scope(|scope| {
-            let before = scope.spawn(|| open(Side::Old, start.as_ref(), &old_path, kept_before));
-            let now = open(Side::New, Some(code.version), &change.path, kept_now);
-            (before.join().expect("opening never panics"), now)
+            Some((log_in(&opening.work), opening.open(kept)))
         });
         working.check()?;
+        let (speed, lines) = (live.steps_per_second, live.shown_log_lines);
+        let opened = Self::new(opened, copies, speed, lines);
+        Ok(LiveAnswer::Opened(Box::new(opened)))
+    }
+
+    /// Each version comes with its log.
+    pub(super) fn new(
+        opened: Sides<Option<(PathBuf, Result<Opened, RenderingError>)>>,
+        copies: Copies,
+        steps_per_second: NonZeroU32,
+        shown_log_lines: usize,
+    ) -> Self {
+        let Sides { before, now } = opened;
         let (before_log, before) = before.unzip();
         let (now_log, now) = now.unzip();
         let used = |opened: &Option<Result<Opened, _>>| {
             let opened = opened.as_ref()?.as_ref().ok()?;
             opened.version.clone()
         };
-        let opened = Self {
+        Self {
             used: Sides {
                 before: used(&before),
                 now: used(&now),
@@ -195,13 +219,12 @@ impl LiveFile {
                     before: before_log,
                     now: now_log,
                 },
-                most_lines: live.shown_log_lines,
+                most_lines: shown_log_lines,
             },
-            time_for_step: Duration::from_secs(1) / live.steps_per_second.get(),
+            time_for_step: Duration::from_secs(1) / steps_per_second.get(),
             next_step: Instant::now(),
             copies,
-        };
-        Ok(LiveAnswer::Opened(Box::new(opened)))
+        }
     }
 
     /// Stops both, and keeps what they opened for the next time.
@@ -283,6 +306,10 @@ impl Logs {
     }
 }
 
+pub(super) fn log_in(work: &Path) -> PathBuf {
+    work.join("said.log")
+}
+
 fn folder_name(side: Side) -> &'static str {
     match side {
         Side::Old => "before",
@@ -290,9 +317,10 @@ fn folder_name(side: Side) -> &'static str {
     }
 }
 
-struct Opened {
-    program: LiveProgram,
-    version: Option<UsedVersion>,
+pub(super) struct Opened {
+    pub program: LiveProgram,
+    /// Null when it doesn't matter, or nothing tells it.
+    pub version: Option<UsedVersion>,
 }
 
 /// One version that is on its way.
@@ -309,10 +337,6 @@ struct Opening<'a> {
 }
 
 impl Opening<'_> {
-    fn log_file(&self) -> PathBuf {
-        self.work.join("said.log")
-    }
-
     fn open(&self, kept: &mut KeptCopy) -> Result<Opened, RenderingError> {
         let opened = self.go_through_steps(kept);
         if opened.is_err() {
@@ -322,7 +346,7 @@ impl Opening<'_> {
     }
 
     fn go_through_steps(&self, kept: &mut KeptCopy) -> Result<Opened, RenderingError> {
-        let (renderer, log) = (self.renderer, self.log_file());
+        let (renderer, log) = (self.renderer, log_in(&self.work));
         let extracted = fs::create_dir_all(&self.work).and_then(|()| SCRIPTS.extract(&self.work));
         extracted.map_err(RunningError::Folder)?;
         // What was said the last time is no longer about this.
