@@ -5,7 +5,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Task,
+    Window, div,
 };
 use offleash_core::look::Source;
 use offleash_core::rendering::desktop::{DesktopProgram, find_desktop_programs};
@@ -19,6 +20,7 @@ pub struct DesktopPrograms {
     source: Source,
     programs: Entity<OtherPrograms>,
     found: Vec<DesktopProgram>,
+    _finding: Task<()>,
 }
 
 /// The user wants to try both versions of a program.
@@ -28,8 +30,21 @@ impl EventEmitter<Started> for DesktopPrograms {}
 
 impl DesktopPrograms {
     pub fn new(source: Source, programs: Entity<OtherPrograms>, cx: &mut Context<Self>) -> Self {
-        let (looked_in, settings) = (source.clone(), programs.read(cx).settings.desktop.clone());
-        cx.spawn(async move |view, cx| {
+        let mut shown = Self {
+            source,
+            programs,
+            found: Vec::new(),
+            _finding: Task::ready(()),
+        };
+        shown.look_again(cx);
+        shown
+    }
+
+    /// A change can add a program.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        let looked_in = self.source.clone();
+        let settings = self.programs.read(cx).settings.desktop.clone();
+        self._finding = cx.spawn(async move |view, cx| {
             let finding = run_in_background(cx, move || {
                 find_desktop_programs(&looked_in.root, &looked_in.version, &settings)
             });
@@ -40,13 +55,7 @@ impl DesktopPrograms {
                 view.found = found;
                 cx.notify();
             });
-        })
-        .detach();
-        Self {
-            source,
-            programs,
-            found: Vec::new(),
-        }
+        });
     }
 
     fn start(&self, number: usize, cx: &mut Context<Self>) {

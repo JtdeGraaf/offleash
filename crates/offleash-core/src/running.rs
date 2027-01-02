@@ -162,11 +162,14 @@ pub fn delete_after_stop(mut delete: impl FnMut() -> io::Result<()>) -> io::Resu
     }
 }
 
-/// Programs say a lot. The last error tells why they stopped, and otherwise the last line.
+/// Programs say a lot. The last error tells why they stopped, and otherwise the last line. How many there were tells nothing.
 pub fn failed(name: &str, said: &str) -> RunningError {
     let mut lines = said.lines().rev().filter(|line| !line.trim().is_empty());
     let last = lines.clone().next();
-    let error = lines.find(|line| line.to_lowercase().contains("error"));
+    let error = lines.find(|line| {
+        let line = line.to_lowercase();
+        line.contains("exception:") || line.contains("error") && !line.contains("error(s)")
+    });
     let reason = error.or(last).unwrap_or_default().trim().to_owned();
     RunningError::Failed(name.to_owned(), reason)
 }

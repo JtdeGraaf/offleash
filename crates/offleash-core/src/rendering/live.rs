@@ -5,7 +5,7 @@ use std::mem::replace;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
 use crate::changes::FileChange;
@@ -20,6 +20,11 @@ use crate::running::{RunningError, fill_in, run_and_log};
 use crate::settings::{LiveSettings, RendererSettings, RenderingSettings};
 use crate::trust::{Trust, find_missing_trust};
 use crate::version::{Compared, Version};
+
+/// Its time tells when the copies beside it were used last.
+const IN_USE: &str = "in-use";
+const LONGEST_CLOSE: Duration = Duration::from_secs(5);
+const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(50);
 
 pub enum LiveAnswer {
     Opened(Box<LiveFile>),
@@ -104,14 +109,24 @@ impl Copies {
             fs::create_dir_all(&folder)?;
             let mut options = File::options();
             options.create(true).truncate(false).write(true);
-            options.open(folder.join("in-use"))
+            options.open(folder.join(IN_USE))
         };
         let in_use = open().map_err(RunningError::Folder)?;
-        match in_use.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(RunningError::InUse),
-            Err(TryLockError::Error(error)) => return Err(RunningError::Folder(error)),
+        // One that the user just closed still has to stop.
+        let started = Instant::now();
+        loop {
+            match in_use.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if started.elapsed() < LONGEST_CLOSE => {
+                    thread::sleep(TIME_BETWEEN_TRIES);
+                }
+                Err(TryLockError::WouldBlock) => return Err(RunningError::InUse),
+                Err(TryLockError::Error(error)) => return Err(RunningError::Folder(error)),
+            }
         }
+        in_use
+            .set_modified(SystemTime::now())
+            .map_err(RunningError::Folder)?;
         let copy_of = |side| {
             let copy = Copy::in_used_folder(folder.join(folder_name(side)).join("code"), kept);
             copy.map(|copy| KeptCopy {
@@ -126,6 +141,10 @@ impl Copies {
         };
         let folder = CopiesFolder::Kept(folder, in_use);
         Ok(Self { folder, versions })
+    }
+
+    pub(super) fn are_in(&self, folder: &Path) -> bool {
+        self.folder.path() == folder
     }
 
     /// Opens both at the same time. Null for a version without it. `open` gets the folder that is only for this version.
@@ -143,6 +162,30 @@ impl Copies {
         });
         Sides { before, now }
     }
+}
+
+/// What was built takes a lot of room, so it goes when nobody tried that program for a while. Nothing waits for it.
+pub(super) fn delete_unused_copies(folder: PathBuf, longest_days: u64) {
+    let longest = Duration::from_secs(longest_days * 24 * 60 * 60);
+    thread::spawn(move || {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if is_unused(&entry.path(), SystemTime::now(), longest) {
+                // The next time is early enough when something still uses it.
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    });
+}
+
+fn is_unused(copies: &Path, now: SystemTime, longest: Duration) -> bool {
+    let in_use = File::options().write(true).open(copies.join(IN_USE));
+    if in_use.as_ref().is_ok_and(|file| file.try_lock().is_err()) {
+        return false;
+    }
+    // Without that file, deleting it stopped halfway.
+    let about = in_use.map_or_else(|_| fs::metadata(copies), |file| file.metadata());
+    let used_at = about.and_then(|about| about.modified());
+    used_at.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > longest))
 }
 
 impl KeptCopy {
@@ -441,5 +484,26 @@ impl Opening<'_> {
             program: LiveProgram::start(start, self.working)?,
             version: used,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn copies_are_only_deleted_when_nobody_used_them_for_a_while() {
+        let folder = TempDir::new().unwrap();
+        let (place, day) = (folder.path().join("copies"), Duration::from_secs(86400));
+        let later = SystemTime::now() + 2 * day;
+        let copies = Copies::in_kept_folder(place.clone(), &[]).unwrap();
+
+        assert!(!is_unused(&place, later, day), "they are in use");
+        drop(copies);
+
+        assert!(!is_unused(&place, SystemTime::now(), day));
+        assert!(is_unused(&place, later, day));
     }
 }

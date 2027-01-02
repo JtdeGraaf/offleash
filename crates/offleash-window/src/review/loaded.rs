@@ -660,6 +660,8 @@ impl LoadedReview {
         if !edits.is_empty() {
             self.show_edits(&edits, cx);
             self.tell_tried_file(cx);
+            self.desktop_programs
+                .update(cx, DesktopPrograms::look_again);
         }
         self.live.list_changes(cx);
         self.remember_progress();

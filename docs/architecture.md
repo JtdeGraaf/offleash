@@ -285,6 +285,8 @@ That one starts the program, uses its windows, and talks to Offleash in the same
   `renderers/wpf.cs` added, through `wpf.targets`. The code in the copy stays as it is.
 - `rendering/desktop.rs` finds the programs of a repository, and builds and opens both versions. How to find and start a
   kind of program is data, under `rendering.desktop.kinds`. A new kind needs no code.
+- What was built stays in `programs` in the data folder, for all worktrees of a repository. Work of others gets a place of
+  its own, because what it leaves behind would run again with the code of the user. Old ones are deleted by themselves.
 - **Each version has a folder of the user of its own**, which is empty at every start. `USERPROFILE` leads to it,
   because Windows looks at that when a program asks where to keep its data. What the program still needs from the real
   one is in `neededFolders`.

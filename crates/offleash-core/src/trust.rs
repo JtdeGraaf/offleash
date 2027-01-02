@@ -54,7 +54,11 @@ pub(crate) fn find_missing_trust(
     allowed: Option<Trust>,
 ) -> Result<Option<Trust>, TrustError> {
     let trust = find_trust(code, data_folder)?;
-    Ok((trust != Trust::Given && allowed != Some(trust)).then_some(trust))
+    Ok(needs_yes(trust, allowed).then_some(trust))
+}
+
+pub(crate) fn needs_yes(trust: Trust, allowed: Option<Trust>) -> bool {
+    trust != Trust::Given && allowed != Some(trust)
 }
 
 /// Whether the user means this repository, which comes from `find_repository`.

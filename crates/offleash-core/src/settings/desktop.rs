@@ -22,6 +22,8 @@ pub struct DesktopSettings {
     pub shown_log_lines: usize,
     /// A program gets a window as large as its picture, but not smaller than this.
     pub smallest_window: SmallestWindow,
+    /// What was built for a program stays this long after the user tried it.
+    pub longest_kept_days: u64,
     /// How Offleash finds a program by itself, by name. The user can add others.
     pub kinds: BTreeMap<String, DesktopKind>,
     /// What the user set up. A repository that has one here is not searched.
