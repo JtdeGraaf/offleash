@@ -213,7 +213,8 @@
             "environment": {
               "MSBUILDDISABLENODEREUSE": "1",
               "UseSharedCompilation": "false",
-              "DOTNET_NOLOGO": "1"
+              "DOTNET_NOLOGO": "1",
+              "CustomAfterMicrosoftCommonTargets": "{work}/wpf.targets"
             },
             "keptFolders": ["bin", "obj"],
             "neededFolders": { "NUGET_PACKAGES": ".nuget/packages" }

@@ -1,0 +1,6 @@
+<!-- The build of a .NET program reads this at the end, so that a WPF program gets one more file. -->
+<Project>
+  <ItemGroup Condition="'$(UseWPF)' == 'true' and '$(Language)' == 'C#' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
+    <Compile Include="$(MSBuildThisFileDirectory)wpf.cs" Visible="false" />
+  </ItemGroup>
+</Project>
