@@ -91,12 +91,16 @@ impl LoadedReview {
                 )
             }
         };
+        let text = match large {
+            LargePicture::Live(..) => t!("preview.stop"),
+            LargePicture::File(_) | LargePicture::Rendering(_) => t!("preview.close"),
+        };
         let close = Button::new("close large picture")
             .ghost()
             .small()
             .icon(IconName::Close)
-            .tooltip(t!("preview.close").to_string())
-            .accessibility_label(t!("preview.close").to_string())
+            .tooltip(text.to_string())
+            .accessibility_label(text.to_string())
             .on_click(cx.listener(|review, _, _, cx| {
                 review.close_large(cx);
             }));

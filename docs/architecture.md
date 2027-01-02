@@ -262,7 +262,8 @@ that the user uses, and `app_list.rs` how the apps are set up.
   others. What was added to a copy is taken out first, or it would be in there twice.
 - `live_file.rs` in the window shows both, also for a desktop program (`live_file/to_try.rs`), and `live_file/input.rs`
   passes on the mouse and the keys to both. Keys that mean something in Offleash go to the program while it has the focus.
-- Both stand still while nobody sees them, such as when another tab is open.
+- Both stand still while nobody sees them, such as when another tab is open. Of a desktop program only the picture does, and
+  the program itself goes on.
 - `finish_last_work` in `background.rs` waits when Offleash closes, so the programs are stopped and their copies deleted.
 - `godot_live.gd` is the script for Godot. It is added to the copy of a game with `godot_live.cfg`, and the game stays as it is.
 
@@ -272,10 +273,13 @@ A desktop program has no script inside of it, so Offleash starts itself once mor
 That one starts the program, uses its windows, and talks to Offleash in the same steps as a script.
 
 - `platform/program_windows.rs` finds the windows and draws them in one picture, and its `input.rs` sends them the
-  messages that a mouse and a keyboard would have caused. It works for every program, and only on Windows. The program
+  messages that a mouse and a keyboard would have caused. After a click on a title or a menu, Windows follows the real
+  mouse. So those never get the click: a button of a title does what it means, and a menu gets keys (`menus.rs`). It works for every program, and only on Windows. The program
   is on a desktop that is never on screen, so the user keeps their own mouse and keyboard.
 - Windows keeps for each thread which keys are down. The program shares that with ours, or Shift and dragging would not work.
   Every key waits until the program handled the one before, because a slow program would read it too late.
+- A second window is put in the middle of the main one. Windows would choose another place in each version, and then one click
+  would not hit the same thing in both.
 - The main window gets the size of its place in Offleash, so text is sharp, but not smaller than `smallestWindow`.
 - A program goes on by itself between two steps, so two versions can be a moment apart. A picture is only sent when
   something changed.
