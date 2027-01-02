@@ -1,3 +1,9 @@
+#[expect(
+    dead_code,
+    reason = "used as soon as Offleash can start such a program"
+)]
+mod program_windows;
+
 use std::fs::File;
 use std::io::{
     self, ErrorKind, PipeReader, PipeWriter, Seek as _, SeekFrom, Stdout, Write as _, pipe,
