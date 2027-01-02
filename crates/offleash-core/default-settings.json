@@ -190,6 +190,7 @@
       "longestStepSeconds": 10,
       "stepsPerSecond": 30,
       "shownLogLines": 12,
+      "smallestWindow": { "width": 900, "height": 600 },
       "kinds": {
         "Rust": {
           "project": ["Cargo.toml"],

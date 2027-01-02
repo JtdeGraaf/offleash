@@ -43,4 +43,9 @@ pub enum Input {
         text: String,
         is_down: bool,
     },
+    /// In pixels. Only a program without a script hears about this one.
+    Resize {
+        width: u32,
+        height: u32,
+    },
 }

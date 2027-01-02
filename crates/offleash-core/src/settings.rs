@@ -16,7 +16,9 @@ use thiserror::Error;
 
 use crate::platform::without_path_mark;
 use crate::screen_thread::expect_slow_work_allowed;
-pub use crate::settings::desktop::{DesktopKind, DesktopSettings, OwnDesktopProgram, RunSettings};
+pub use crate::settings::desktop::{
+    DesktopKind, DesktopSettings, OwnDesktopProgram, RunSettings, SmallestWindow,
+};
 pub use crate::settings::grouping::{
     DatabaseScripts, GroupNames, GroupSize, GroupingSettings, Likeness, MentionSettings,
     RepeatedEdits, TestSettings,

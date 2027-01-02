@@ -85,6 +85,10 @@ impl ProgramWindows {
                 text,
                 is_down,
             } => self.press_key(name, text, *is_down),
+            Input::Resize { width, height } => {
+                self.wanted_size = Some((width.cast_signed(), height.cast_signed()));
+                self.resize_main();
+            }
         }
     }
 

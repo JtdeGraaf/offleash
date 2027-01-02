@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Image, ImageFormat,
-    Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, px,
+    App, AppContext as _, Bounds, Context, DevicePixels, Entity, EventEmitter, FocusHandle, Image,
+    ImageFormat, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, px,
+    size,
 };
 use offleash_core::comments::Side;
 use offleash_core::live_programs::{Input, Step};
@@ -22,6 +23,7 @@ use offleash_core::rendering::UsedVersions;
 use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment, Logs};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Working};
+use offleash_core::settings::SmallestWindow;
 use offleash_core::spot::Spot;
 use offleash_core::trust::Trust;
 use rust_i18n::t;
@@ -29,7 +31,7 @@ use rust_i18n::t;
 use crate::background::{BackgroundStore, run_in_background};
 use crate::error_text::ErrorText as _;
 use crate::following::Following;
-use crate::live_file::input::Held;
+use crate::live_file::input::{Held, size_of_window};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent};
 use crate::side_by_side::is_larger_below;
 use crate::used_versions::tell_versions;
@@ -69,6 +71,10 @@ pub struct LiveFileView {
     only: Option<Side>,
     /// Where both are drawn.
     place: Bounds<Pixels>,
+    /// How many pixels of the screen one of the window is.
+    screen_scale: f32,
+    /// How large a program with a window was asked to be.
+    asked_size: Option<(u32, u32)>,
     /// The next click is to choose what a comment is about.
     is_picking: bool,
     /// What the user clicked on then, until the program tells what is there.
@@ -166,6 +172,8 @@ impl LiveFileView {
             is_paused: false,
             only: None,
             place: Bounds::default(),
+            screen_scale: 1.,
+            asked_size: None,
             is_picking: false,
             picked: None,
             wants_comment: None,
@@ -232,6 +240,7 @@ impl LiveFileView {
         self.forget_pictures(cx);
         (self.before, self.now) = Default::default();
         self.inputs.clear();
+        self.asked_size = None;
         self.has_code_changed = false;
         (self.is_paused, self.is_picking, self.picked) = (false, false, None);
 
@@ -312,7 +321,7 @@ impl LiveFileView {
                     continue;
                 };
                 waiting.await;
-                let stepping = view.update(cx, |view, _| view.take_step());
+                let stepping = view.update(cx, |view, cx| view.take_step(cx));
                 let Ok(Some((picked, stepping))) = stepping else {
                     continue;
                 };
@@ -352,10 +361,14 @@ impl LiveFileView {
     }
 
     /// With what the user picked, which the answer is about. Null when it is not open any more.
-    fn take_step(&mut self) -> Option<(Picked, impl Future<Output = Sides<LiveMoment>> + use<>)> {
+    fn take_step(
+        &mut self,
+        cx: &App,
+    ) -> Option<(Picked, impl Future<Output = Sides<LiveMoment>> + use<>)> {
         let State::Open { .. } = &self.state else {
             return None;
         };
+        self.ask_for_size(cx);
         self.steps_unseen += 1;
         let step = Step {
             inputs: take(&mut self.inputs),
@@ -426,13 +439,45 @@ impl LiveFileView {
         cx.notify();
     }
 
+    fn smallest_window(&self, cx: &App) -> Option<SmallestWindow> {
+        let settings = &self.programs.read(cx).settings;
+        self.to_try.smallest_window(settings)
+    }
+
+    /// A program with a window gets one that fills its place, so its text is as sharp as on the screen.
+    fn ask_for_size(&mut self, cx: &App) {
+        let Some(smallest) = self.smallest_window(cx) else {
+            return;
+        };
+        let place = self.version(self.only.unwrap_or(Side::New)).bounds.size;
+        let Some(wanted) = size_of_window(place, smallest, self.screen_scale) else {
+            return;
+        };
+        // What the user picked is on the last picture.
+        if self.asked_size == Some(wanted) || self.picked.is_some() {
+            return;
+        }
+        self.asked_size = Some(wanted);
+        let (width, height) = wanted;
+        self.inputs.push(Input::Resize { width, height });
+    }
+
     /// Whether the pictures are larger with one above the other.
-    fn is_stacked(&self) -> bool {
-        let mut pictures = [&self.before, &self.now].into_iter();
-        let picture = pictures.find_map(|version| version.picture.as_ref());
+    fn is_stacked(&self, cx: &App) -> bool {
+        let shape = match self.smallest_window(cx) {
+            // Its picture takes the shape of its place, so that can't decide it. It keeps its shape while it is paused.
+            Some(smallest) if !self.is_paused => Some(size(
+                DevicePixels(smallest.width.into()),
+                DevicePixels(smallest.height.into()),
+            )),
+            _ => [&self.before, &self.now]
+                .into_iter()
+                .find_map(|version| version.picture.as_ref())
+                .map(|picture| picture.size(0)),
+        };
         // A log needs the height too.
         let has_room = self.only.is_none() && self.reading_logs.is_none();
-        has_room && picture.is_some_and(|picture| is_larger_below(self.place.size, picture.size(0)))
+        has_room && shape.is_some_and(|shape| is_larger_below(self.place.size, shape))
     }
 
     fn pause(&mut self, is_paused: bool, cx: &mut Context<Self>) {
