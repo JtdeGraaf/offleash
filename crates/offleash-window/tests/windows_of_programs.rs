@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread;
@@ -61,11 +62,36 @@ fn the_frame_of_a_window_works_and_does_not_hold_on_to_the_mouse() {
     form.step(&json!([button(150, 12, true), button(150, 12, false)]));
     form.step(&json!([button(100, 120, true), button(100, 120, false)]));
     form.wait_for("up");
+    // A second window, which comes in the middle of the first one.
+    let right = |is_down| {
+        let mut input = button(100, 120, is_down);
+        input["button"] = json!("right");
+        input
+    };
+    form.step(&json!([right(true), right(false)]));
+    form.wait_for_step("second at 75");
+    form.step(&json!([button(205, 94, true), button(205, 94, false)]));
     // The menu, and the first thing in it.
     form.step(&json!([button(20, 42, true), button(20, 42, false)]));
     form.step(&json!([button(40, 66, true), button(40, 66, false)]));
     form.wait_for("chosen");
     // The cross.
+    form.step(&json!([button(285, 12, true), button(285, 12, false)]));
+    form.wait_for("closed");
+}
+
+#[test]
+fn a_program_that_another_one_starts_is_waited_for() {
+    // The first one is gone long before there is a window.
+    let does = r#"/c "start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "#;
+    let mut form = Form::start_with(|command| {
+        command
+            .arg("cmd")
+            .raw_arg(format!("{does}\"{FORM}\" -Framed\""));
+    });
+
+    assert!(!form.step(&json!([])).is_empty());
+    // Nothing else would stop it here, because the one that started it is gone.
     form.step(&json!([button(285, 12, true), button(285, 12, false)]));
     form.wait_for("closed");
 }
@@ -98,19 +124,22 @@ struct Form {
 
 impl Form {
     fn start(arguments: &[&str]) -> Self {
+        Self::start_with(|command| {
+            command
+                .args(["powershell", "-NoProfile"])
+                .args(["-ExecutionPolicy", "Bypass", "-File", FORM])
+                .args(arguments);
+        })
+    }
+
+    fn start_with(add_program: impl Fn(&mut Command)) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let folder = TempDir::new().unwrap();
         let log = folder.path().join("said.log");
-        let first = Command::new(PROGRAM)
-            .args([
-                "out-of-sight",
-                PROGRAM,
-                "use-windows",
-                "powershell",
-                "-NoProfile",
-            ])
-            .args(["-ExecutionPolicy", "Bypass", "-File", FORM])
-            .args(arguments)
+        let mut first = Command::new(PROGRAM);
+        first.args(["out-of-sight", PROGRAM, "use-windows"]);
+        add_program(&mut first);
+        let first = first
             .env(
                 "OFFLEASH_PORT",
                 listener.local_addr().unwrap().port().to_string(),
@@ -159,6 +188,15 @@ impl Form {
         while !self.said().lines().any(|said| said == line) {
             assert!(started.elapsed() < LONGEST_WAIT, "{}", self.said());
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// For what only happens when somebody looks.
+    fn wait_for_step(&mut self, line: &str) {
+        let started = Instant::now();
+        while !self.said().lines().any(|said| said == line) {
+            assert!(started.elapsed() < LONGEST_WAIT, "{}", self.said());
+            self.step(&json!([]));
         }
     }
 

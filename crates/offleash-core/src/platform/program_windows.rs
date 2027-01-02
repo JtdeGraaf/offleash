@@ -23,8 +23,8 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow, GetWindowLongW, GetWindowRect,
     IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync, WS_CAPTION,
-    WS_EX_NOACTIVATE, WS_MAXIMIZE, WS_THICKFRAME,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync,
+    WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_THICKFRAME,
 };
 use windows_sys::core::BOOL;
 
@@ -49,6 +49,8 @@ pub(crate) struct ProgramWindows {
     /// The part of the frame that the left button went down on, until it comes up.
     pressed_frame: Option<(HWND, u32)>,
     has_pressed_menu: bool,
+    /// Other windows that were put over the main one. That happens once, so a program can still move them.
+    placed: Vec<HWND>,
 }
 
 struct Window {
@@ -74,6 +76,7 @@ impl ProgramWindows {
             self.main = main.or(windows.last()).map(|window| window.handle);
             self.resize_main();
         }
+        self.place_others(&windows);
         let area = self.find_area(&windows)?;
         self.left_top = POINT {
             x: area.left,
@@ -95,17 +98,45 @@ impl ProgramWindows {
         let main = windows
             .iter()
             .find(|window| Some(window.handle) == self.main)?;
-        let has_title = |window: &&Window| {
-            style_of(window.handle, GWL_STYLE) & WS_CAPTION == WS_CAPTION
-                && !is_never_active(window.handle)
-        };
-        let titled = windows.iter().filter(has_title);
+        // One that was just put elsewhere is there the next time. Some programs hide one far away from the screen.
+        let titled = windows
+            .iter()
+            .filter(|window| has_title(window) && touch(&window.shown, &main.shown));
         Some(titled.fold(main.shown, |area, window| RECT {
             left: area.left.min(window.shown.left),
             top: area.top.min(window.shown.top),
             right: area.right.max(window.shown.right),
             bottom: area.bottom.max(window.shown.bottom),
         }))
+    }
+
+    /// Windows chooses where a second window comes, and that is another place in each version. In the middle of the main one,
+    /// a click is at the same spot in both.
+    fn place_others(&mut self, windows: &[Window]) {
+        let is_there = |handle: &HWND| windows.iter().any(|window| window.handle == *handle);
+        self.placed.retain(is_there);
+        let main = windows
+            .iter()
+            .find(|window| Some(window.handle) == self.main);
+        let Some(main) = main else {
+            return;
+        };
+        let others = windows
+            .iter()
+            .filter(|window| window.handle != main.handle && has_title(window));
+        for window in others {
+            if self.placed.contains(&window.handle) {
+                continue;
+            }
+            self.placed.push(window.handle);
+            let is_beside = style_of(window.handle, GWL_EXSTYLE) & WS_EX_TOOLWINDOW != 0;
+            if is_beside && touch(&window.shown, &main.shown) {
+                continue;
+            }
+            let (left, top) = in_middle(&whole_place(window.handle), &main.shown);
+            let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            unsafe { SetWindowPos(window.handle, null_mut(), left, top, 0, 0, how) };
+        }
     }
 
     /// Only one that the user could make larger with the mouse.
@@ -153,6 +184,24 @@ fn find_windows() -> Vec<Window> {
 fn find_front() -> Option<HWND> {
     let windows = find_windows().into_iter().map(|window| window.handle);
     windows.into_iter().find(|window| !is_never_active(*window))
+}
+
+fn has_title(window: &Window) -> bool {
+    style_of(window.handle, GWL_STYLE) & WS_CAPTION == WS_CAPTION && !is_never_active(window.handle)
+}
+
+fn touch(one: &RECT, other: &RECT) -> bool {
+    one.left < other.right
+        && other.left < one.right
+        && one.top < other.bottom
+        && other.top < one.bottom
+}
+
+/// The left and the top of a window then. Its title is always in sight.
+fn in_middle(window: &RECT, main: &RECT) -> (i32, i32) {
+    let left = i32::midpoint(main.left, main.right) - (window.right - window.left) / 2;
+    let top = i32::midpoint(main.top, main.bottom) - (window.bottom - window.top) / 2;
+    (left.max(main.left), top.max(main.top))
 }
 
 fn is_never_active(window: HWND) -> bool {
@@ -235,5 +284,32 @@ fn draw(window: &Window, area: &RECT, look: &mut Look) {
             DeleteObject(bitmap);
         }
         DeleteDC(canvas);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAIN: RECT = RECT {
+        left: 100,
+        top: 100,
+        right: 900,
+        bottom: 700,
+    };
+
+    #[test]
+    fn a_second_window_comes_in_the_middle_with_its_title_in_sight() {
+        let sized = |width, height| RECT {
+            left: -32000,
+            top: -32000,
+            right: width - 32000,
+            bottom: height - 32000,
+        };
+
+        assert_eq!(in_middle(&sized(200, 100), &MAIN), (400, 350));
+        assert_eq!(in_middle(&sized(2000, 100), &MAIN), (100, 350));
+        assert!(!touch(&sized(200, 100), &MAIN));
+        assert!(touch(&MAIN, &MAIN));
     }
 }

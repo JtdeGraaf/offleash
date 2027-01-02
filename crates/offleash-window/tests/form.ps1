@@ -28,5 +28,12 @@ if ($Framed) {
     [void]$top.MenuItems.Add($item)
     $form.Menu = New-Object Windows.Forms.MainMenu
     [void]$form.Menu.MenuItems.Add($top)
+    # Windows puts it somewhere else each time.
+    $second = New-Object Windows.Forms.Form -Property @{
+        ClientSize = '150,60'; StartPosition = 'Manual'; Location = '900,700'; Text = 'Second'; Owner = $form
+    }
+    $second.Add_FormClosing({ $_.Cancel = $true; $second.Hide() })
+    $second.Add_Move({ if ($second.Visible) { Tell "second at $($second.Left - $form.Left)" } })
+    $place.Add_MouseUp({ if ($_.Button -eq 'Right') { $second.Show() } })
 }
 [void]$form.ShowDialog()

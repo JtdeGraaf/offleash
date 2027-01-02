@@ -174,6 +174,10 @@ pub(crate) fn through_itself(_: &str, _: &Command) -> io::Result<Command> {
     Err(ErrorKind::Unsupported.into())
 }
 
+pub(crate) fn command_after(_: &str) -> io::Result<Command> {
+    Err(ErrorKind::Unsupported.into())
+}
+
 /// There is never one, because Linux has no way yet to use the windows of another program.
 #[derive(Default)]
 pub(crate) struct ProgramWindows;

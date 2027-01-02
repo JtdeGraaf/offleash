@@ -25,7 +25,8 @@ namespace OffleashAdded
         // WPF leaves out what the mouse does when that of the user is somewhere else, unless the window holds the mouse.
         private static void PassOnMouse(ref MSG message, ref bool isHandled)
         {
-            if (message.message < FirstOfMouse || message.message > LastOfMouse || GetCapture() != IntPtr.Zero)
+            // A library of the program can have this too.
+            if (isHandled || message.message < FirstOfMouse || message.message > LastOfMouse || GetCapture() != IntPtr.Zero)
             {
                 return;
             }
