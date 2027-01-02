@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::{env, fs, io};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -554,6 +555,13 @@ pub struct WatchSettings {
     pub longest_wait_milliseconds: u64,
     /// How often to look for a commit, another branch or a deleted worktree.
     pub check_milliseconds: u64,
+}
+
+/// A program that is Offleash itself would use the same data folder as this one, when it was started with another one.
+pub(crate) fn without_data_folder(command: &mut Command, environment: &BTreeMap<String, String>) {
+    if !environment.contains_key(FOLDER_VARIABLE) {
+        command.env_remove(FOLDER_VARIABLE);
+    }
 }
 
 /// `OFFLEASH_DATA` points to another data folder, for trying things out.

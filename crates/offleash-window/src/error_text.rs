@@ -274,6 +274,7 @@ impl ErrorText for RunningError {
             ),
             Self::Folder(reason) => t!("error.not_copied", reason = reason),
             Self::NotRunning => t!("error.not_running"),
+            Self::InUse => t!("error.in_use"),
             Self::NotUsable(program, reason) => {
                 t!("error.no_browser", program = program, reason = reason)
             }

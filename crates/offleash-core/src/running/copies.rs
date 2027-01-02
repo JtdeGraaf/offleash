@@ -129,7 +129,11 @@ impl Copy {
         };
         if *version == Version::Worktree {
             for path in paths {
-                fs::copy(root.join(&path), make_place(&path)?)?;
+                let file = make_place(&path)?;
+                fs::copy(root.join(&path), &file)?;
+                // Programs that build only look at what is newer than the last time. A file that can't change keeps its time.
+                let copied = fs::File::options().write(true).open(&file);
+                let _ = copied.and_then(|copied| copied.set_modified(SystemTime::now()));
             }
             return Ok(());
         }

@@ -185,6 +185,11 @@
       }
     },
     "desktop": {
+      "longestBuildSeconds": 1800,
+      "longestStartSeconds": 60,
+      "longestStepSeconds": 10,
+      "stepsPerSecond": 30,
+      "shownLogLines": 12,
       "kinds": {
         "Rust": {
           "project": ["Cargo.toml"],
@@ -194,7 +199,8 @@
             "prepare": [["cargo", "build"]],
             "start": ["cargo", "run"],
             "environment": { "CARGO_TARGET_DIR": "{copy}/target" },
-            "keptFolders": ["target"]
+            "keptFolders": ["target"],
+            "neededFolders": { "CARGO_HOME": ".cargo", "RUSTUP_HOME": ".rustup" }
           }
         },
         ".NET": {
@@ -209,7 +215,8 @@
               "UseSharedCompilation": "false",
               "DOTNET_NOLOGO": "1"
             },
-            "keptFolders": ["bin", "obj"]
+            "keptFolders": ["bin", "obj"],
+            "neededFolders": { "NUGET_PACKAGES": ".nuget/packages" }
           }
         },
         "Electron": {
@@ -220,7 +227,8 @@
             "prepare": [["npm", "install", "--no-audit", "--no-fund"]],
             "start": ["npm", "start"],
             "environment": {},
-            "keptFolders": ["node_modules"]
+            "keptFolders": ["node_modules"],
+            "neededFolders": {}
           }
         }
       },

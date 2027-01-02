@@ -1359,6 +1359,8 @@ error:
     en: "This needs %{program} %{needed}, and the newest one Offleash can find is %{newest}. Is it on this PC? Then add its folder to the programs of %{program} in settings.json."
   no_renderer:
     en: "%{program} was not found on this PC. If it is there, add its folder under rendering in settings.json."
+  in_use:
+    en: "Another review tries this program now. Close it there first, and try again."
   not_running:
     en: "The app does not run any more. Another review took it over, or it was closed. Open the page again."
   no_browser:
