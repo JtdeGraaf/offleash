@@ -13,8 +13,9 @@ pub use system::{
 };
 pub(crate) use system::{
     Family, ProgramWindows, START_MENU_ENTRY, START_MENU_FOLDER, add_arguments, file_names,
-    hide_console, is_program, open_at_end, out_of_sight, release_file, start_with_pipes,
-    system_folder, through_itself, with_slashes, without_path_mark, write_start_menu_entry,
+    hide_console, is_program, make_folders_of_user, open_at_end, out_of_sight, release_file,
+    start_with_pipes, system_folder, through_itself, with_slashes, without_path_mark,
+    write_start_menu_entry,
 };
 
 /// How the windows of a program look, with the pixels from the top left.

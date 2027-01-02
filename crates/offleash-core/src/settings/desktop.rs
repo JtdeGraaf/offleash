@@ -1,6 +1,7 @@
 //! Programs with a window of their own, which the user can try in both versions.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use globset::GlobSet;
@@ -12,6 +13,13 @@ use crate::settings::read_file_patterns;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DesktopSettings {
+    /// For each of the commands before it starts.
+    pub longest_build_seconds: u64,
+    /// Until it has a window.
+    pub longest_start_seconds: u64,
+    pub longest_step_seconds: u64,
+    pub steps_per_second: NonZeroU32,
+    pub shown_log_lines: usize,
     /// How Offleash finds a program by itself, by name. The user can add others.
     pub kinds: BTreeMap<String, DesktopKind>,
     /// What the user set up. A repository that has one here is not searched.
@@ -55,6 +63,9 @@ pub struct RunSettings {
     pub environment: BTreeMap<String, String>,
     /// Folders in the repository that stay when a copy is used again, such as what was built.
     pub kept_folders: Vec<String>,
+    /// The program gets a folder of the user that is empty. These are the ones that it still needs from the real one: the
+    /// variable that tells where it is, and its place when that is not set.
+    pub needed_folders: BTreeMap<String, String>,
 }
 
 fn read_patterns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Regex>, D::Error> {

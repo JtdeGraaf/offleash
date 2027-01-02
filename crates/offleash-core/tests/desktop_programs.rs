@@ -75,7 +75,7 @@ fn what_the_user_set_up_goes_before_what_is_found() {
     write(root, "src/main.rs", "");
     let own = |repository: &Path| {
         let run = json!({
-            "prepare": [], "start": ["python", "main.py"], "environment": {}, "keptFolders": []
+            "prepare": [], "start": ["python", "main.py"], "environment": {}, "keptFolders": [], "neededFolders": {}
         });
         let program = json!({ "repository": repository, "folder": "tools/paint", "run": run });
         let settings = settings(json!({ "programs": [program] }));

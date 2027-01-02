@@ -57,6 +57,8 @@ pub enum RunningError {
     /// Such as after another review took it over.
     #[error("it does not run any more")]
     NotRunning,
+    #[error("another review uses it")]
+    InUse,
     #[error("the repository has no folder {0}")]
     NoFolder(String),
     #[error("it was stopped")]

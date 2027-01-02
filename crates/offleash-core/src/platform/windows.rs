@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
-use std::{env, thread};
+use std::{env, fs, thread};
 
 use win32job::{ExtendedLimitInfo, Job};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
@@ -218,6 +218,25 @@ pub(crate) fn through_itself(own_command: &str, command: &Command) -> io::Result
 
 /// Whether a program without a script can be used in Offleash.
 pub const CAN_USE_WINDOWS: bool = true;
+
+/// Gives the variables that make this the folder of the user for a program. Windows itself looks at the first one, when a
+/// program asks where to keep its data. It tells nothing about a folder that is not there.
+pub(crate) fn make_folders_of_user(home: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    for folder in ["Desktop", "Documents", "Downloads"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    let variables = [
+        ("USERPROFILE", ""),
+        ("APPDATA", r"AppData\Roaming"),
+        ("LOCALAPPDATA", r"AppData\Local"),
+    ];
+    let variables = variables.into_iter().map(|(variable, folder)| {
+        let folder = home.join(folder);
+        fs::create_dir_all(&folder)?;
+        Ok((variable.to_owned(), folder))
+    });
+    variables.collect()
+}
 
 /// A command that Offleash only gives to itself, and how it ended. Null when it is not one.
 pub fn run_own_command(name: &str) -> Option<io::Result<u32>> {

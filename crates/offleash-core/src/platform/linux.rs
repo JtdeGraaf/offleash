@@ -152,6 +152,23 @@ pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
 /// Whether a program without a script can be used in Offleash.
 pub const CAN_USE_WINDOWS: bool = false;
 
+/// Gives the variables that make this the folder of the user for a program.
+pub(crate) fn make_folders_of_user(home: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let variables = [
+        ("HOME", ""),
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_STATE_HOME", ".local/state"),
+        ("XDG_CACHE_HOME", ".cache"),
+    ];
+    let variables = variables.into_iter().map(|(variable, folder)| {
+        let folder = home.join(folder);
+        fs::create_dir_all(&folder)?;
+        Ok((variable.to_owned(), folder))
+    });
+    variables.collect()
+}
+
 /// Linux can't do that yet.
 pub(crate) fn through_itself(_: &str, _: &Command) -> io::Result<Command> {
     Err(ErrorKind::Unsupported.into())

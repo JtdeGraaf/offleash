@@ -411,7 +411,7 @@ fn collect_names(settings: &Value, names: &mut BTreeSet<String>) {
     for (name, value) in settings.as_object().into_iter().flatten() {
         names.insert(name.clone());
         // These names are for other programs.
-        if name == "environment" {
+        if name == "environment" || name == "neededFolders" {
             continue;
         }
         // In here are names of file types, which `previews.rs` checks, and of programs.

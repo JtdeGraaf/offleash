@@ -1,5 +1,6 @@
 //! Opens a file in both versions for the user to try, such as a scene of a game.
 
+use std::fs::{File, TryLockError};
 use std::mem::replace;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -53,8 +54,24 @@ pub struct LiveFile {
 
 /// What the programs opened. Opening a file again goes faster with them, because only what changed is built.
 pub struct Copies {
-    folder: WorkFolder,
+    folder: CopiesFolder,
     versions: Sides<KeptCopy>,
+}
+
+/// Where the copies are.
+enum CopiesFolder {
+    Temporary(WorkFolder),
+    /// It stays, because building everything again takes long. The open file tells others that it is in use.
+    Kept(PathBuf, #[expect(dead_code, reason = "only held")] File),
+}
+
+impl CopiesFolder {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Temporary(folder) => folder.path(),
+            Self::Kept(folder, _) => folder,
+        }
+    }
 }
 
 pub(super) struct KeptCopy {
@@ -77,6 +94,37 @@ impl Copies {
             before: copy_of(Side::Old),
             now: copy_of(Side::New),
         };
+        let folder = CopiesFolder::Temporary(folder);
+        Ok(Self { folder, versions })
+    }
+
+    /// In a folder that an earlier review can have used. In the copies, folders with a name from `kept` stay.
+    pub(super) fn in_kept_folder(folder: PathBuf, kept: &[String]) -> Result<Self, RunningError> {
+        let open = || {
+            fs::create_dir_all(&folder)?;
+            let mut options = File::options();
+            options.create(true).truncate(false).write(true);
+            options.open(folder.join("in-use"))
+        };
+        let in_use = open().map_err(RunningError::Folder)?;
+        match in_use.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(RunningError::InUse),
+            Err(TryLockError::Error(error)) => return Err(RunningError::Folder(error)),
+        }
+        let copy_of = |side| {
+            let copy = Copy::in_used_folder(folder.join(folder_name(side)).join("code"), kept);
+            copy.map(|copy| KeptCopy {
+                copy,
+                built_with: None,
+                added_to: Vec::new(),
+            })
+        };
+        let versions = Sides {
+            before: copy_of(Side::Old).map_err(RunningError::Folder)?,
+            now: copy_of(Side::New).map_err(RunningError::Folder)?,
+        };
+        let folder = CopiesFolder::Kept(folder, in_use);
         Ok(Self { folder, versions })
     }
 
