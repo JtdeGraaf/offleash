@@ -1,4 +1,4 @@
-//! The mouse, as messages to a window.
+//! The mouse and the keyboard, as messages to a window.
 
 use std::ptr::null_mut;
 use std::time::Duration;
@@ -8,14 +8,18 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardState, SetActiveWindow, SetKeyboardState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    GetKeyboardState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, SetActiveWindow, SetKeyboardState,
+    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT,
+    VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_DBLCLKS, GA_ROOT, GCL_STYLE, GUITHREADINFO, GetAncestor, GetClassLongW,
     GetGUIThreadInfo, GetWindowThreadProcessId, HTCLIENT, PostMessageW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE,
-    WM_RBUTTONDOWN, WindowFromPoint,
+    SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WindowFromPoint,
 };
 
 use crate::platform::system::program_windows::{ProgramWindows, find_front, is_never_active};
@@ -24,11 +28,39 @@ use crate::user_input::{Input, MouseButton};
 
 /// In milliseconds. One that hangs is left alone.
 const LONGEST_ANSWER: u32 = 200;
-/// A window reads which buttons are down when it gets to a message, and not when that was sent.
+/// A window reads which keys are down when it gets to a message, and not when that was sent.
 const TIME_TO_HANDLE: Duration = Duration::from_millis(8);
+/// A program that is slower answers a question right before it takes its next message. So the second answer comes after the
+/// key, and the third one after the letter that it types. One more for a program that takes them in another order.
+const QUESTIONS_UNTIL_HANDLED: usize = 4;
 /// Windows counts one step of a wheel as 120, and most programs scroll about 60 pixels for it.
 const WHEEL_FOR_PIXEL: f32 = 2.;
 const DOWN: u8 = 0x80;
+const LONGEST_NAME_OF_F_KEY: u16 = 24;
+const NAMED_KEYS: [(&str, u16); 18] = [
+    ("shift", VK_SHIFT),
+    ("ctrl", VK_CONTROL),
+    ("alt", VK_MENU),
+    ("space", VK_SPACE),
+    ("backspace", VK_BACK),
+    ("enter", VK_RETURN),
+    ("tab", VK_TAB),
+    ("escape", VK_ESCAPE),
+    ("insert", VK_INSERT),
+    ("delete", VK_DELETE),
+    ("up", VK_UP),
+    ("down", VK_DOWN),
+    ("left", VK_LEFT),
+    ("right", VK_RIGHT),
+    ("home", VK_HOME),
+    ("end", VK_END),
+    ("pageup", VK_PRIOR),
+    ("pagedown", VK_NEXT),
+];
+/// On the part of the keyboard that came later, which a message tells.
+const LATER_KEYS: [u16; 10] = [
+    VK_INSERT, VK_DELETE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT,
+];
 
 impl ProgramWindows {
     /// Places are on the last picture.
@@ -48,7 +80,11 @@ impl ProgramWindows {
                 self.scroll(*at, WM_MOUSEHWHEEL, *right);
                 self.scroll(*at, WM_MOUSEWHEEL, -down);
             }
-            Input::Key { .. } => {}
+            Input::Key {
+                name,
+                text,
+                is_down,
+            } => self.press_key(name, text, *is_down),
         }
     }
 
@@ -128,7 +164,7 @@ impl ProgramWindows {
         }
     }
 
-    /// The buttons that are down, as a message about the mouse has them.
+    /// The buttons and keys that are down, as a message about the mouse has them.
     fn held(&self) -> WPARAM {
         let button = |button, mark| {
             if self.buttons_down.contains(&button) {
@@ -137,9 +173,18 @@ impl ProgramWindows {
                 0
             }
         };
+        let key = |key, mark| {
+            if self.keys_down.contains(&key) {
+                mark
+            } else {
+                0
+            }
+        };
         button(MouseButton::Left, 0x1)
             | button(MouseButton::Right, 0x2)
             | button(MouseButton::Middle, 0x10)
+            | key(VK_SHIFT, 0x4)
+            | key(VK_CONTROL, 0x8)
     }
 
     fn scroll(&mut self, at: Spot, message: u32, pixels: f32) {
@@ -153,7 +198,43 @@ impl ProgramWindows {
         self.send_while_held(window, message, self.held() | turned, place);
     }
 
-    /// Programs also ask Windows which buttons are down.
+    fn press_key(&mut self, name: &str, text: &str, is_down: bool) {
+        let Some(front) = find_front() else {
+            return;
+        };
+        let thread = thread_of(front);
+        let window = thread.has_focus.or(thread.is_active).unwrap_or(front);
+        let Some(key) = find_key(name) else {
+            // No key of this keyboard types it.
+            for unit in text.encode_utf16().filter(|_| is_down) {
+                send(window, WM_CHAR, usize::from(unit), 1);
+            }
+            return;
+        };
+        let was_down = self.keys_down.contains(&key);
+        self.keys_down.retain(|down| *down != key);
+        if is_down {
+            self.keys_down.push(key);
+        }
+        let has_alt = key == VK_MENU || self.keys_down.contains(&VK_MENU);
+        let message = match (has_alt && !self.keys_down.contains(&VK_CONTROL), is_down) {
+            (true, true) => WM_SYSKEYDOWN,
+            (true, false) => WM_SYSKEYUP,
+            (false, true) => WM_KEYDOWN,
+            (false, false) => WM_KEYUP,
+        };
+        let place = unsafe { MapVirtualKeyW(key.into(), MAPVK_VK_TO_VSC_EX) } & 0xFF;
+        let mark = |is_so: bool, bit: u32| u32::from(is_so) << bit;
+        let about = 1
+            | place << 16
+            | mark(LATER_KEYS.contains(&key), 24)
+            | mark(has_alt && key != VK_MENU, 29)
+            | mark(was_down, 30)
+            | mark(!is_down, 31);
+        self.send_while_held(window, message, key.into(), about as LPARAM);
+    }
+
+    /// Programs also ask Windows which keys and buttons are down.
     fn send_while_held(&mut self, window: HWND, message: u32, first: WPARAM, second: LPARAM) {
         self.share_keys_with(window);
         let mut keys = [0; 256];
@@ -164,15 +245,18 @@ impl ProgramWindows {
             MouseButton::Right => VK_RBUTTON,
             MouseButton::Middle => VK_MBUTTON,
         });
-        for key in buttons {
+        for key in buttons.chain(self.keys_down.iter().copied()) {
             keys[usize::from(key)] |= DOWN;
         }
         unsafe { SetKeyboardState(keys.as_ptr()) };
         send(window, message, first, second);
         thread::sleep(TIME_TO_HANDLE);
+        for _ in 0..QUESTIONS_UNTIL_HANDLED {
+            ask(window, WM_NULL, 0, 0);
+        }
     }
 
-    /// Windows keeps for each thread which keys and buttons are down. Sharing it for only a moment lets a program miss that one came up.
+    /// Windows keeps for each thread which keys are down. Sharing it for only a moment lets a program miss that one came up.
     fn share_keys_with(&mut self, window: HWND) {
         let (own, other) = (unsafe { GetCurrentThreadId() }, number_of_thread(window));
         if self.shares_keys_with == Some(other) {
@@ -200,6 +284,7 @@ impl ProgramWindows {
 
 struct AboutThread {
     holds_mouse: Option<HWND>,
+    has_focus: Option<HWND>,
     is_active: Option<HWND>,
 }
 
@@ -212,6 +297,7 @@ fn thread_of(window: HWND) -> AboutThread {
     unsafe { GetGUIThreadInfo(number_of_thread(window), &raw mut about) };
     AboutThread {
         holds_mouse: some(about.hwndCapture),
+        has_focus: some(about.hwndFocus),
         is_active: some(about.hwndActive),
     }
 }
@@ -257,9 +343,39 @@ fn as_pair(x: i32, y: i32) -> LPARAM {
     ((y as u16 as u32) << 16 | x as u16 as u32) as i32 as LPARAM
 }
 
+/// Keys are named as in GPUI. Null for one that this keyboard doesn't have.
+fn find_key(name: &str) -> Option<u16> {
+    if let Some((_, key)) = NAMED_KEYS.iter().find(|(known, _)| *known == name) {
+        return Some(*key);
+    }
+    let number = name
+        .strip_prefix('f')
+        .and_then(|number| number.parse().ok());
+    if let Some(number @ 1..=LONGEST_NAME_OF_F_KEY) = number {
+        return Some(VK_F1 + number - 1);
+    }
+    let mut units = name.encode_utf16();
+    let (Some(unit), None) = (units.next(), units.next()) else {
+        return None;
+    };
+    let found = unsafe { VkKeyScanW(unit) };
+    (found != -1).then(|| found.cast_unsigned() & 0xFF)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_have_the_names_that_the_window_gives_them() {
+        assert_eq!(find_key("a"), Some(0x41));
+        assert_eq!(find_key("1"), Some(0x31));
+        assert_eq!(find_key("pagedown"), Some(VK_NEXT));
+        assert_eq!(find_key("f"), Some(0x46));
+        assert_eq!(find_key("f12"), Some(0x7B));
+        assert_eq!(find_key("f25"), None);
+        assert_eq!(find_key("漢"), None);
+    }
 
     #[test]
     fn a_place_can_be_left_of_the_screen() {
