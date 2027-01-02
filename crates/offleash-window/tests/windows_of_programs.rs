@@ -19,7 +19,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(20);
 
 #[test]
 fn the_mouse_and_the_keys_arrive_in_a_program_without_a_script() {
-    let mut form = Form::start();
+    let mut form = Form::start(&[]);
 
     let first = form.step(&json!([]));
     assert_eq!(&first[..2], [0xFF, 0xD8], "it is a JPEG");
@@ -33,6 +33,11 @@ fn the_mouse_and_the_keys_arrive_in_a_program_without_a_script() {
         key("i", "", false),
     ]));
     form.wait_for("typed Hi");
+    form.wait_for("left shift");
+    // The window gives the symbol, and no Shift. Caps Lock only shows in what is typed.
+    form.step(&json!([key("!", "!", true), key("!", "", false)]));
+    form.step(&json!([key("a", "A", true), key("a", "", false)]));
+    form.wait_for("typed Hi!A");
     form.step(&json!([button(30, 70, true)]));
     form.step(&json!([{ "kind": "move", "to": { "x": 60, "y": 90 } }]));
     let released = form.step(&json!([button(60, 90, false)]));
@@ -48,8 +53,26 @@ fn the_mouse_and_the_keys_arrive_in_a_program_without_a_script() {
 }
 
 #[test]
+fn the_frame_of_a_window_works_and_does_not_hold_on_to_the_mouse() {
+    let mut form = Form::start(&["-Framed"]);
+    form.step(&json!([]));
+
+    // Its title, and then something else.
+    form.step(&json!([button(150, 12, true), button(150, 12, false)]));
+    form.step(&json!([button(100, 120, true), button(100, 120, false)]));
+    form.wait_for("up");
+    // The menu, and the first thing in it.
+    form.step(&json!([button(20, 42, true), button(20, 42, false)]));
+    form.step(&json!([button(40, 66, true), button(40, 66, false)]));
+    form.wait_for("chosen");
+    // The cross.
+    form.step(&json!([button(285, 12, true), button(285, 12, false)]));
+    form.wait_for("closed");
+}
+
+#[test]
 fn nothing_is_sent_while_it_looks_the_same() {
-    let mut form = Form::start();
+    let mut form = Form::start(&[]);
     form.step(&json!([]));
 
     let started = Instant::now();
@@ -74,7 +97,7 @@ struct Form {
 }
 
 impl Form {
-    fn start() -> Self {
+    fn start(arguments: &[&str]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let folder = TempDir::new().unwrap();
         let log = folder.path().join("said.log");
@@ -87,6 +110,7 @@ impl Form {
                 "-NoProfile",
             ])
             .args(["-ExecutionPolicy", "Bypass", "-File", FORM])
+            .args(arguments)
             .env(
                 "OFFLEASH_PORT",
                 listener.local_addr().unwrap().port().to_string(),
