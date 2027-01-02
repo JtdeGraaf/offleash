@@ -149,6 +149,9 @@ pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
     Ok(command)
 }
 
+/// Whether a program without a script can be used in Offleash.
+pub const CAN_USE_WINDOWS: bool = false;
+
 /// Linux can't do that yet.
 pub(crate) fn through_itself(_: &str, _: &Command) -> io::Result<Command> {
     Err(ErrorKind::Unsupported.into())

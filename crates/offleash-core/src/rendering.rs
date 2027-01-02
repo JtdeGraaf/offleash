@@ -2,6 +2,7 @@
 //!
 //! A renderer is only data: a program and what to ask it, under `rendering` in the settings.
 
+pub mod desktop;
 mod job;
 pub mod live;
 mod renderer;
