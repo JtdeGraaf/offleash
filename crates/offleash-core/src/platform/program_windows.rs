@@ -36,8 +36,9 @@ pub(crate) struct ProgramWindows {
     main: Option<HWND>,
     /// Where the last picture was on the desktop.
     left_top: POINT,
-    /// The thread that hears which buttons are down. Null until it is needed.
+    /// The thread that hears which keys are down. Null until it is needed.
     shares_keys_with: Option<u32>,
+    keys_down: Vec<u16>,
     buttons_down: Vec<MouseButton>,
 }
 

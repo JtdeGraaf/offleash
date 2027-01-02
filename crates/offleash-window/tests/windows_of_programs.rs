@@ -18,11 +18,21 @@ const SECRET: &str = "secret";
 const LONGEST_WAIT: Duration = Duration::from_secs(20);
 
 #[test]
-fn the_mouse_arrives_in_a_program_without_a_script() {
+fn the_mouse_and_the_keys_arrive_in_a_program_without_a_script() {
     let mut form = Form::start();
 
     let first = form.step(&json!([]));
     assert_eq!(&first[..2], [0xFF, 0xD8], "it is a JPEG");
+    form.step(&json!([button(20, 20, true), button(20, 20, false)]));
+    form.step(&json!([
+        key("shift", "", true),
+        key("h", "H", true),
+        key("h", "", false),
+        key("shift", "", false),
+        key("i", "i", true),
+        key("i", "", false),
+    ]));
+    form.wait_for("typed Hi");
     form.step(&json!([button(30, 70, true)]));
     form.step(&json!([{ "kind": "move", "to": { "x": 60, "y": 90 } }]));
     let released = form.step(&json!([button(60, 90, false)]));
@@ -50,6 +60,10 @@ fn nothing_is_sent_while_it_looks_the_same() {
 
 fn button(x: i32, y: i32, is_down: bool) -> Value {
     json!({ "kind": "button", "at": { "x": x, "y": y }, "button": "left", "isDown": is_down, "clicks": 1 })
+}
+
+fn key(name: &str, text: &str, is_down: bool) -> Value {
+    json!({ "kind": "key", "name": name, "text": text, "isDown": is_down })
 }
 
 struct Form {
