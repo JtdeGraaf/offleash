@@ -200,10 +200,17 @@ pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
 pub(crate) fn through_itself(own_command: &str, command: &Command) -> io::Result<Command> {
     let mut between = Command::new(env::current_exe()?);
     hide_console(&mut between);
-    between
-        .arg(own_command)
-        .arg(command.get_program())
-        .args(command.get_args());
+    between.arg(own_command).arg(command.get_program());
+    let arguments: Vec<_> = command.get_args().collect();
+    match arguments.as_slice() {
+        // `add_arguments` gave this one its quotes already.
+        [before @ .., does, text] if does.eq_ignore_ascii_case("/c") => {
+            between.args(before).arg(does).raw_arg(text);
+        }
+        _ => {
+            between.args(arguments);
+        }
+    }
     for (name, value) in command.get_envs() {
         match value {
             Some(value) => between.env(name, value),
@@ -214,6 +221,25 @@ pub(crate) fn through_itself(own_command: &str, command: &Command) -> io::Result
         between.current_dir(folder);
     }
     Ok(between)
+}
+
+/// The command that comes after one of its own, as it was written, so nothing in it gets other quotes.
+pub(crate) fn command_after(own_command: &str) -> io::Result<Command> {
+    let asked = text_after(own_command)?;
+    let (program, arguments) = match asked.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').ok_or(ErrorKind::InvalidInput)?,
+        None => asked.split_once(' ').unwrap_or((&asked, "")),
+    };
+    let mut command = Command::new(program);
+    hide_console(&mut command);
+    command.raw_arg(arguments.trim_start());
+    Ok(command)
+}
+
+fn text_after(own_command: &str) -> io::Result<String> {
+    let own = GetCommandLine();
+    let asked = own.split_once(&format!(" {own_command} "));
+    Ok(asked.ok_or(ErrorKind::InvalidInput)?.1.to_owned())
 }
 
 /// Whether a program without a script can be used in Offleash.
@@ -245,11 +271,7 @@ pub fn run_own_command(name: &str) -> Option<io::Result<u32>> {
 
 /// Runs the program after the command on a desktop that is never on screen. That is gone when nothing on it runs any more.
 fn run_out_of_sight() -> io::Result<u32> {
-    // As it was written, so nothing in it gets other quotes.
-    let own = GetCommandLine();
-    let (_, asked) = own
-        .split_once(&format!(" {OUT_OF_SIGHT} "))
-        .ok_or(ErrorKind::InvalidInput)?;
+    let asked = text_after(OUT_OF_SIGHT)?;
     let name = format!("offleash-{}", process::id());
     let _desktop = HDESK::CreateDesktop(&name, None, DESKTOP_RIGHTS::GENERIC_ALL, None)
         .map_err(io::Error::other)?;
@@ -263,7 +285,7 @@ fn run_out_of_sight() -> io::Result<u32> {
     start.hStdError = as_pipe(&io::stderr());
     let started = CreateProcess(
         None,
-        Some(asked),
+        Some(&asked),
         None,
         None,
         true,

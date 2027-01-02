@@ -1,6 +1,6 @@
-<!-- The build of a .NET program reads this at the end, so that a WPF program gets one more file. -->
+<!-- The build of a .NET program reads this at the end, so that a WPF program gets one more file. Older ones can't have it. -->
 <Project>
-  <ItemGroup Condition="'$(UseWPF)' == 'true' and '$(Language)' == 'C#' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
+  <ItemGroup Condition="'$(UseWPF)' == 'true' and '$(Language)' == 'C#' and '$(OutputType)' != 'Library' and '$(TargetFrameworkIdentifier)' == '.NETCoreApp' and $([MSBuild]::VersionGreaterThanOrEquals('$(TargetFrameworkVersion)', '5.0'))">
     <Compile Include="$(MSBuildThisFileDirectory)wpf.cs" Visible="false" />
   </ItemGroup>
 </Project>

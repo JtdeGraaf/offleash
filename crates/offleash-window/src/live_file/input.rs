@@ -12,7 +12,7 @@ use offleash_core::live_programs::{Input, MouseButton};
 use offleash_core::settings::SmallestWindow;
 use offleash_core::spot::Spot;
 
-use crate::live_file::{LiveFileView, ShownVersion, start_of_comment};
+use crate::live_file::{LiveFileView, ShownVersion, ToTry, start_of_comment};
 
 pub(super) const KEY_CONTEXT: &str = "LiveFile";
 
@@ -81,9 +81,16 @@ pub(super) struct Held {
     buttons: Vec<MouseButton>,
 }
 
-fn name_of_key(pressed: &Keystroke) -> &str {
+/// Windows then doesn't say that Shift is down, also when it is.
+fn is_symbol(key: &str) -> bool {
+    let mut letters = key.chars();
+    let only = letters.next().filter(|_| letters.next().is_none());
+    only.is_some_and(|letter| !letter.is_alphanumeric())
+}
+
+fn name_of_key(pressed: &Keystroke, has_shift: bool) -> &str {
     let mut known = WITH_SHIFT.iter();
-    let known = known.find(|(typed, _)| pressed.modifiers.shift && *typed == pressed.key);
+    let known = known.find(|(typed, _)| has_shift && *typed == pressed.key);
     known.map_or(&pressed.key, |(_, name)| name)
 }
 
@@ -104,6 +111,14 @@ impl LiveFileView {
             text: text.unwrap_or_default().to_owned(),
             is_down,
         });
+    }
+
+    fn name_for_it(&self, pressed: &Keystroke) -> String {
+        match &self.to_try {
+            // Windows knows which key types a symbol, on every keyboard.
+            ToTry::Program(_) => pressed.key.clone(),
+            ToTry::File(_) => name_of_key(pressed, self.held.modifiers.shift).to_owned(),
+        }
     }
 
     /// When the user goes elsewhere, the program doesn't hear any more that they let go.
@@ -136,8 +151,11 @@ impl LiveFileView {
         }
         let pressed = &event.keystroke;
         // They can be down since before this had the focus.
-        self.hold_modifiers(pressed.modifiers);
-        self.send_key(name_of_key(pressed), pressed.key_char.as_deref(), true);
+        let mut modifiers = pressed.modifiers;
+        modifiers.shift |= self.held.modifiers.shift && is_symbol(&pressed.key);
+        self.hold_modifiers(modifiers);
+        let name = self.name_for_it(pressed);
+        self.send_key(&name, pressed.key_char.as_deref(), true);
         cx.stop_propagation();
     }
 
@@ -147,7 +165,8 @@ impl LiveFileView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_key(name_of_key(&event.keystroke), None, false);
+        let name = self.name_for_it(&event.keystroke);
+        self.send_key(&name, None, false);
         cx.stop_propagation();
     }
 
@@ -384,13 +403,24 @@ mod tests {
 
     #[test]
     fn a_key_keeps_its_name_when_shift_changes() {
-        let name = |text| name_of_key(&Keystroke::parse(text).unwrap()).to_owned();
+        let name = |text, has_shift| {
+            let pressed = Keystroke::parse(text).unwrap();
+            name_of_key(&pressed, has_shift).to_owned()
+        };
 
-        assert_eq!(name("shift-!"), "1");
-        assert_eq!(name("1"), "1");
+        assert_eq!(name("!", true), "1");
+        assert_eq!(name("1", false), "1");
         // Some keyboards have a key for it.
-        assert_eq!(name("!"), "!");
-        assert_eq!(name("shift-a"), "a");
+        assert_eq!(name("!", false), "!");
+        assert_eq!(name("shift-a", true), "a");
+    }
+
+    #[test]
+    fn only_one_sign_is_a_symbol() {
+        assert!(is_symbol("!"));
+        assert!(!is_symbol("1"));
+        assert!(!is_symbol("a"));
+        assert!(!is_symbol("enter"));
     }
 
     #[test]

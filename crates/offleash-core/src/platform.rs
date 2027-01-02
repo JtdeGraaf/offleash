@@ -12,9 +12,9 @@ pub use system::{
     CAN_USE_WINDOWS, app_id, check_reader, check_screen, run_own_command, start_alone,
 };
 pub(crate) use system::{
-    Family, ProgramWindows, START_MENU_ENTRY, START_MENU_FOLDER, add_arguments, file_names,
-    hide_console, is_program, make_folders_of_user, open_at_end, out_of_sight, release_file,
-    start_with_pipes, system_folder, through_itself, with_slashes, without_path_mark,
+    Family, ProgramWindows, START_MENU_ENTRY, START_MENU_FOLDER, add_arguments, command_after,
+    file_names, hide_console, is_program, make_folders_of_user, open_at_end, out_of_sight,
+    release_file, start_with_pipes, system_folder, through_itself, with_slashes, without_path_mark,
     write_start_menu_entry,
 };
 

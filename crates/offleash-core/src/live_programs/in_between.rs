@@ -5,17 +5,18 @@
 
 use std::net::{Ipv4Addr, TcpStream};
 use std::process::{Child, Command};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use jpeg_encoder::{ColorType, Encoder};
 
 use crate::live_programs::{Step, Told, read_message, write_message};
-use crate::platform::{Look, ProgramWindows, through_itself};
-use crate::program::hidden_command;
+use crate::platform::{Look, ProgramWindows, command_after, through_itself};
 
 const USE_WINDOWS: &str = "use-windows";
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(20);
+/// Some only start another program, which then has the window.
+const LONGEST_FOR_ANOTHER: Duration = Duration::from_secs(10);
 /// Of 100. Letters get stains below this.
 const PICTURE_QUALITY: u8 = 92;
 
@@ -30,26 +31,26 @@ pub fn run_in_between(name: &str) -> Option<io::Result<u32>> {
 }
 
 fn run() -> io::Result<u32> {
-    let mut asked = env::args_os()
-        .skip_while(|word| word != USE_WINDOWS)
-        .skip(1);
-    let program = asked.next().ok_or(io::ErrorKind::InvalidInput)?;
     let read = |name| env::var(name).map_err(io::Error::other);
     let (port, secret) = (read("OFFLEASH_PORT")?, read("OFFLEASH_SECRET")?);
     let port = port.parse().map_err(io::Error::other)?;
-    let mut running = hidden_command(program)
-        .args(asked)
+    let mut running = command_after(USE_WINDOWS)?
         .env_remove("OFFLEASH_PORT")
         .env_remove("OFFLEASH_SECRET")
         .spawn()?;
 
     let mut windows = ProgramWindows::new();
+    let mut ended_at = None;
     let mut last = loop {
         if let Some(look) = windows.look() {
             break look;
         }
         if let Some(status) = running.try_wait()? {
-            return Ok(status.code().unwrap_or(1).cast_unsigned().max(1));
+            let waited = ended_at.get_or_insert_with(Instant::now).elapsed();
+            if !status.success() || waited > LONGEST_FOR_ANOTHER {
+                eprintln!("the program stopped without a window: {status}");
+                return Ok(status.code().unwrap_or(1).cast_unsigned().max(1));
+            }
         }
         thread::sleep(TIME_BETWEEN_TRIES);
     };
