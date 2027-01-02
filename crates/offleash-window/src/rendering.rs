@@ -20,7 +20,7 @@ use rust_i18n::t;
 
 use crate::background::BackgroundStore;
 use crate::error_text::ErrorText as _;
-use crate::live_file::LiveFileView;
+use crate::live_file::{LiveFileView, ToTry};
 use crate::other_programs::{OtherPrograms, OtherProgramsEvent, show_choices};
 use crate::side_by_side::{Pictures, show_clickable};
 use crate::used_versions::tell_versions;
@@ -186,7 +186,8 @@ impl RenderedFiles {
             .on_click(cx.listener(move |files, _, _, cx| {
                 let (source, programs) = (files.source.clone(), files.programs.clone());
                 let change = change.clone();
-                let view = cx.new(|cx| LiveFileView::new(source, programs, change, cx));
+                let view =
+                    cx.new(|cx| LiveFileView::new(source, programs, ToTry::File(change), cx));
                 cx.emit(Tried(view));
             }))
     }

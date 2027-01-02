@@ -134,6 +134,8 @@ impl LiveFileView {
             self.pick(false, cx);
         }
         let pressed = &event.keystroke;
+        // They can be down since before this had the focus.
+        self.hold_modifiers(pressed.modifiers);
         self.send_key(name_of_key(pressed), pressed.key_char.as_deref(), true);
         cx.stop_propagation();
     }
@@ -154,8 +156,11 @@ impl LiveFileView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
+        self.hold_modifiers(event.modifiers);
+    }
+
+    fn hold_modifiers(&mut self, now: Modifiers) {
         let before = self.held.modifiers;
-        let now = event.modifiers;
         self.held.modifiers = now;
         for (name, was_down, is_down) in [
             ("shift", before.shift, now.shift),

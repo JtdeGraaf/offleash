@@ -260,11 +260,37 @@ that the user uses, and `app_list.rs` how the apps are set up.
   version stops, the other goes on.
 - "Start again" keeps the copies (`Copies` in `rendering/live.rs`), and only builds a version when its files or the program are
   others. What was added to a copy is taken out first, or it would be in there twice.
-- `live_file.rs` in the window shows both, and `live_file/input.rs` passes on the mouse and the keys to both. Keys that mean
-  something in Offleash go to the program while it has the focus.
+- `live_file.rs` in the window shows both, also for a desktop program (`live_file/to_try.rs`), and `live_file/input.rs`
+  passes on the mouse and the keys to both. Keys that mean something in Offleash go to the program while it has the focus.
 - Both stand still while nobody sees them, such as when another tab is open.
 - `finish_last_work` in `background.rs` waits when Offleash closes, so the programs are stopped and their copies deleted.
 - `godot_live.gd` is the script for Godot. It is added to the copy of a game with `godot_live.cfg`, and the game stays as it is.
+
+### Programs with an ordinary window
+
+A desktop program has no script inside of it, so Offleash starts itself once more in between (`live_programs/in_between.rs`).
+That one starts the program, uses its windows, and talks to Offleash in the same steps as a script.
+
+- `platform/program_windows.rs` finds the windows and draws them in one picture, and its `input.rs` sends them the
+  messages that a mouse and a keyboard would have caused. It works for every program, and only on Windows. The program
+  is on a desktop that is never on screen, so the user keeps their own mouse and keyboard.
+- Windows keeps for each thread which keys are down. The program shares that with ours, or Shift and dragging would not work.
+  Every key waits until the program handled the one before, because a slow program would read it too late.
+- A program goes on by itself between two steps, so two versions can be a moment apart. A picture is only sent when
+  something changed.
+- A program that asks Windows itself where the mouse is, such as many games, hears about the real one. A window without a frame
+  that fades has black around it.
+- WPF draws nothing with the graphics card on such a desktop, and asks where the mouse is. So the build of a WPF program gets
+  `renderers/wpf.cs` added, through `wpf.targets`. The code in the copy stays as it is.
+- `rendering/desktop.rs` finds the programs of a repository, and builds and opens both versions. How to find and start a
+  kind of program is data, under `rendering.desktop.kinds`. A new kind needs no code.
+- **Each version has a folder of the user of its own**, which is empty at every start. `USERPROFILE` leads to it,
+  because Windows looks at that when a program asks where to keep its data. What the program still needs from the real
+  one is in `neededFolders`.
+- The copies with what was built are in `programs` in the data folder and stay there, because building everything again
+  takes long. One review uses them at a time.
+
+`cargo run -p offleash-core --release --example windows_trial -- <what to do> <folder for pictures> <program>` uses any program.
 
 `cargo run -p offleash-core --release --example live_trial -- <godot program> <copy of a game> <another copy>` plays one.
 

@@ -57,6 +57,22 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - **"Try both versions"** under the pictures of a Godot scene plays it, as it was and as it is now, next to each other. What you
   do with the mouse and keys happens in both. "Before", "Both" and "Now" choose which one you see, larger when it is alone. You can pause, start again with the newest code, and see the log of each version.
   To comment, click "Comment" and then what it is about; the name it has in the scene is filled in. There is no sound.
+- **Desktop programs, on Windows:** the start page of a review has "Try ... in both versions" when the repository has a
+  program with a window in Rust, .NET or Electron. Offleash builds the old and the new one and shows them next to each
+  other, and you use both at once. The first time builds everything, which can take minutes. Both start without your
+  settings and files, and can't change those in the usual places. What a program keeps in the Windows registry is not
+  apart. A WPF program has to be in C# and for .NET 5 or newer, or its window stays empty.
+- For another program, or to start it in another way, add it to `rendering.desktop.programs` in the settings file.
+  `startsWith` is a folder that each version gets as its folder of the user, such as one with
+  `AppData/Roaming/Paint/settings.json`. Leave it out to start with nothing. `{copy}` is the folder with the copy of the
+  repository. For Offleash itself, a folder with `AppData/Roaming/Offleash/settings.json` that names a repository gives
+  both versions something to review:
+
+  ```json
+  { "repository": "C:/code/paint", "folder": "", "startsWith": "C:/code/paint-example", "run": {
+    "prepare": [["{copy}/gradlew.bat", "build"]], "start": ["java", "-jar", "build/libs/paint.jar"],
+    "environment": {}, "keptFolders": ["build"], "neededFolders": {} } }
+  ```
 - When the code changes while it plays, "The code changed. Start again" appears above it.
 - A scene of a whole game has the picture of the whole window. Of a loose part, such as a button, the empty edges are cut off.
 - An HTML page gets no network.

@@ -1,0 +1,1 @@
+New: **Desktop programs:** try the old and the new version of a program with a window next to each other, with the same mouse and keys. On Windows, for programs in Rust, .NET and Electron, and for any other one after you tell how it starts.

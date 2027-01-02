@@ -42,9 +42,10 @@ Issue: [#134](https://github.com/JtdeGraaf/offleash/issues/134).
 
 ## Desktop programs
 
-On Windows a program can run on a hidden desktop while Offleash takes its picture and passes on clicks. Tried with Offleash
-itself: 14 ms for a picture, and the menu opened after a click. Each version needs its own data folder, or both write to the
-same files. Not tried: typing, dragging, and programs that read the mouse directly. Linux needs another way. Issue: [#138](https://github.com/JtdeGraaf/offleash/issues/138).
+Built for Windows: "Try ... in both versions" on the start page. Tried with Offleash itself, and with small programs in
+Windows Forms, WPF and Electron: clicks, hovering, typing with Shift and Ctrl, dragging and menus work. A program that
+asks Windows itself where the mouse is doesn't work, because that is the mouse of the user. Linux needs another way.
+Issue: [#138](https://github.com/JtdeGraaf/offleash/issues/138).
 
 ## Backend: only OpenAPI
 

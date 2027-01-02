@@ -313,6 +313,8 @@ impl LoadedReview {
         });
         let waiting = self.show_waiting(cx).filter(|_| is_finished);
         let tell = self.show_way_to_tell_agent(live, cx);
+        let programs = Some(&self.desktop_programs).filter(|programs| programs.read(cx).has_any());
+        let programs = programs.cloned();
         steps
             .chain(waiting.map(IntoElement::into_any_element))
             .chain(tell.map(IntoElement::into_any_element))
@@ -321,6 +323,7 @@ impl LoadedReview {
                     .map(IntoElement::into_any_element),
             )
             .chain(self.show_way_to_looks(cx))
+            .chain(programs.map(IntoElement::into_any_element))
             .collect()
     }
 

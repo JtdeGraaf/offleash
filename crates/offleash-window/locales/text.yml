@@ -600,6 +600,13 @@ live_file:
     en: "This runs code from the repository on your PC, as it was and as it is now. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
   work_of_others:
     en: "Others worked on this code. This runs it on your PC, as it was and as it is now. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+desktop_programs:
+  try:
+    en: "Try %{program} in both versions"
+  try_one:
+    en: Try a program in both versions
+  opening:
+    en: "Building and starting the program before and now. The first time can take minutes, and after that only what changed is built."
 pages:
   again:
     en: "Make the pictures again"
