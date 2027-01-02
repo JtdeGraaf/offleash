@@ -106,6 +106,7 @@ fn start(godot: &str, folder: &Path) -> Result<LiveProgram, Box<dyn Error>> {
         name: folder.display().to_string(),
         command,
         opens_window: true,
+        uses_windows: false,
         log: folder.join("said.log"),
         longest_start: Duration::from_secs(30),
         longest_step: Duration::from_secs(10),

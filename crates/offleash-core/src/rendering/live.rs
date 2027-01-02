@@ -360,6 +360,7 @@ impl Opening<'_> {
             name: renderer.name.to_owned(),
             command: renderer.make_command(&self.live.arguments, &job)?,
             opens_window: renderer.settings.opens_window,
+            uses_windows: false,
             log,
             longest_start: longest,
             longest_step: Duration::from_secs(self.live.longest_step_seconds),
