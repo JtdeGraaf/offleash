@@ -262,7 +262,7 @@ settings:
   trusted:
     en: "Trusted repositories"
   trusted_hint:
-    en: "Offleash opens files, scenes and web pages of these without asking. That can run their code."
+    en: "Offleash opens files, scenes, web pages and programs of these without asking. That can run their code."
   nothing_trusted:
     en: "None. Offleash asks before it runs code of a repository."
   take_back:
@@ -537,6 +537,8 @@ preview:
     en: Now
   close:
     en: "Back to the review (Escape)"
+  stop:
+    en: "Stop both and go back to the review"
   show_in_folder:
     en: Show in folder
   not_a_picture:
@@ -562,9 +564,9 @@ rendering:
   ask:
     en: Show how it looks
   not_trusted:
-    en: "%{program} opens this file on your PC to make a picture, and that can run code from the repository. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+    en: "%{program} opens this file on your PC to make a picture, and that can run code from the repository. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files, pages and programs in this review."
   work_of_others:
-    en: "Others worked on this code. %{program} opens this file on your PC to make a picture, and that can run their code. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+    en: "Others worked on this code. %{program} opens this file on your PC to make a picture, and that can run their code. Bad code can harm your PC, so read it first. A yes counts for all files, pages and programs, in this review only."
   only_now:
     en: "Yes, for now"
   always:
@@ -581,9 +583,17 @@ live_file:
   try:
     en: Try both versions
   changed:
-    en: "The code changed. Start again"
+    en: "Code changed. Start again"
   opening:
     en: "Opening the file before and now. The first time takes longer."
+  try_again:
+    en: Try again
+  has_keys:
+    en: "Mouse and keys go to both. Shift+Escape gives the keys back."
+  click_for_keys:
+    en: "Click in a version to use both."
+  paused:
+    en: "%{version} · paused"
   pause:
     en: Pause
   go_on:
@@ -595,18 +605,26 @@ live_file:
   log:
     en: Log
   stopped:
-    en: "This version stopped: %{reason}"
+    en: "This version stopped. The log below says more."
+  not_started:
+    en: "This version could not be built or started. The log below says more."
   not_trusted:
-    en: "This runs code from the repository on your PC, as it was and as it is now. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+    en: "This runs code from the repository on your PC, as it was and as it is now. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files, pages and programs in this review."
   work_of_others:
-    en: "Others worked on this code. This runs it on your PC, as it was and as it is now. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+    en: "Others worked on this code. This runs it on your PC, as it was and as it is now. Bad code can harm your PC, so read it first. A yes counts for all files, pages and programs, in this review only."
 desktop_programs:
   try:
     en: "Try %{program} in both versions"
   try_one:
     en: Try a program in both versions
   opening:
-    en: "Building and starting the program before and now. The first time can take minutes, and after that only what changed is built."
+    en: "Building and starting the program before and now. The first time can take minutes, and after that only what changed is built. It stops when you open something else in this review. Other tabs are fine."
+  pause_hint:
+    en: "Holds the pictures still. The programs themselves go on."
+  not_trusted:
+    en: "This builds %{program} and runs it on your PC, as it was and as it is now. It starts without your settings and files, but can still reach your PC and the internet. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files, pages and programs in this review."
+  work_of_others:
+    en: "Others worked on %{program}. This builds it and runs it on your PC, as it was and as it is now. It starts without your settings and files, but can still reach your PC and the internet. Bad code can harm your PC, so read it first. A yes counts for all files, pages and programs, in this review only."
 pages:
   again:
     en: "Make the pictures again"
@@ -621,9 +639,9 @@ pages:
   show:
     en: "Show before and now"
   not_trusted:
-    en: "This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files and pages in this review."
+    en: "This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so only say yes to code you trust. A yes counts for all files, pages and programs in this review."
   work_of_others:
-    en: "Others worked on this app. This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files and pages, in this review only."
+    en: "Others worked on this app. This runs on your PC, %{versions}: %{commands}. Bad code can harm your PC, so read it first. A yes counts for all files, pages and programs, in this review only."
   for_both:
     en: "for the app as it was and as it is now"
   for_before:
@@ -1367,7 +1385,7 @@ error:
   no_renderer:
     en: "%{program} was not found on this PC. If it is there, add its folder under rendering in settings.json."
   in_use:
-    en: "Another review tries this program now. Close it there first, and try again."
+    en: "Another review has this program open. Close it there first."
   not_running:
     en: "The app does not run any more. Another review took it over, or it was closed. Open the page again."
   no_browser:

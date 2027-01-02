@@ -20,21 +20,28 @@ use crate::other_programs::show_choices;
 use crate::side_by_side::{RING_OPACITY, show_ring, show_sides};
 
 const PRESSED_OPACITY: f32 = 0.6;
+const STOPPED_OPACITY: f32 = 0.5;
 const LOG_HEIGHT_REMS: f32 = 12.;
 
 impl LiveFileView {
-    fn show_bar(&self, cx: &Context<Self>) -> Div {
+    fn show_bar(&self, window: &Window, cx: &Context<Self>) -> Div {
         let pause = if self.is_paused {
             t!("live_file.go_on")
         } else {
             t!("live_file.pause")
         };
         let is_paused = self.is_paused;
-        let pause = Button::new("pause")
-            .outline()
-            .small()
-            .label(pause.to_string())
-            .on_click(cx.listener(move |view, _, _, cx| view.pause(!is_paused, cx)));
+        let pause = Button::new("pause").small().label(pause.to_string());
+        let pause = if is_paused {
+            pause.primary()
+        } else {
+            pause.outline()
+        };
+        let pause = match &self.to_try {
+            ToTry::File(_) => pause,
+            ToTry::Program(_) => pause.tooltip(t!("desktop_programs.pause_hint").to_string()),
+        };
+        let pause = pause.on_click(cx.listener(move |view, _, _, cx| view.pause(!is_paused, cx)));
         let text = if self.has_code_changed {
             t!("live_file.changed")
         } else {
@@ -74,20 +81,27 @@ impl LiveFileView {
                 view.wants_focus = true;
                 view.show_logs(!has_logs, cx);
             }));
-        let has_both = self.before.picture.is_some() && self.now.picture.is_some();
-        let sides = has_both.then(|| {
-            let choose = cx.listener(|view, only: &Option<Side>, _, cx| view.show_only(*only, cx));
-            show_sides(self.only, choose)
+        let choose = cx.listener(|view, only: &Option<Side>, _, cx| view.show_only(*only, cx));
+        let keys = if self.takes_keys(window) {
+            t!("live_file.has_keys")
+        } else {
+            t!("live_file.click_for_keys")
+        };
+        let goes_on = self.before.is_running() || self.now.is_running();
+        let keys = (goes_on && !is_paused).then(|| {
+            let quiet = div().text_color(cx.theme().muted_foreground);
+            quiet.child(keys.to_string())
         });
-        let bar = div().flex().flex_none().items_center().gap_2();
-        bar.children(sides)
+        let bar = div().flex().flex_wrap().flex_none().items_center().gap_2();
+        bar.child(show_sides(self.only, choose))
             .child(pause)
             .child(again)
             .child(comment)
             .child(logs)
+            .children(keys)
     }
 
-    fn show_version(&self, side: Side, cx: &Context<Self>) -> Div {
+    fn show_version(&self, side: Side, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let version = self.version(side);
         let title = match side {
@@ -98,10 +112,23 @@ impl LiveFileView {
             Some(made_with) => format!("{title}, {made_with}"),
             None => title.to_string(),
         };
+        let title = if self.is_paused {
+            t!("live_file.paused", version = title).to_string()
+        } else {
+            title
+        };
         let stopped = version.why_stopped.as_ref().map(|reason| {
-            let text = t!("live_file.stopped", reason = reason).to_string();
-            let line = div().text_color(theme.danger).whitespace_normal();
-            line.child(text)
+            // One that had a window can also be closed by the user.
+            let (text, color) = if version.picture.is_some() {
+                (t!("live_file.stopped"), theme.foreground)
+            } else {
+                (t!("live_file.not_started"), theme.danger)
+            };
+            let quiet = div().text_color(theme.muted_foreground);
+            div()
+                .whitespace_normal()
+                .child(div().text_color(color).child(text.to_string()))
+                .child(quiet.child(reason.clone()))
         });
         let log = version.log.as_ref().map(|log| {
             div()
@@ -129,14 +156,24 @@ impl LiveFileView {
             .gap_1()
             .child(div().text_color(theme.muted_foreground).child(title))
             .children(stopped)
-            .child(self.show_picture(side, cx))
+            .children(
+                version
+                    .has_place()
+                    .then(|| self.show_picture(side, window, cx)),
+            )
             .children(log)
     }
 
-    fn show_picture(&self, side: Side, cx: &Context<Self>) -> AnyElement {
+    fn show_picture(&self, side: Side, window: &Window, cx: &Context<Self>) -> AnyElement {
         let version = self.version(side);
         let picture = version.picture.clone();
-        let is_missing = picture.is_none() && version.why_stopped.is_none();
+        let is_missing = picture.is_none();
+        let has_stopped = version.why_stopped.is_some();
+        let edge = if self.takes_keys(window) {
+            cx.theme().ring
+        } else {
+            cx.theme().border
+        };
         // Both versions send their first picture together.
         let has_other = self.before.picture.is_some() || self.now.picture.is_some();
         let missing = (is_missing && has_other).then(|| {
@@ -153,7 +190,8 @@ impl LiveFileView {
         // Exactly as large as its place, or a wide one would be cut off below.
         let picture = picture.map(|picture| {
             let picture = img(picture).absolute().inset_0().size_full();
-            picture.object_fit(ObjectFit::Contain)
+            let picture = picture.object_fit(ObjectFit::Contain);
+            picture.when(has_stopped, |picture| picture.opacity(STOPPED_OPACITY))
         });
         div()
             .id(name_of(side, "picture"))
@@ -163,6 +201,8 @@ impl LiveFileView {
             .w_full()
             .overflow_hidden()
             .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(edge)
             .bg(cx.theme().sidebar)
             .when(self.is_picking, |shown| {
                 shown.cursor(CursorStyle::Crosshair)
@@ -223,9 +263,15 @@ impl LiveFileView {
     }
 
     fn show_question(&self, trust: Trust, cx: &Context<Self>) -> Div {
-        let text = match trust {
-            Trust::WorkOfOthers => t!("live_file.work_of_others"),
-            Trust::NotGiven | Trust::Given => t!("live_file.not_trusted"),
+        let text = match (&self.to_try, trust) {
+            (ToTry::File(_), Trust::WorkOfOthers) => t!("live_file.work_of_others"),
+            (ToTry::File(_), Trust::NotGiven | Trust::Given) => t!("live_file.not_trusted"),
+            (ToTry::Program(program), Trust::WorkOfOthers) => {
+                t!("desktop_programs.work_of_others", program = program.name)
+            }
+            (ToTry::Program(program), Trust::NotGiven | Trust::Given) => {
+                t!("desktop_programs.not_trusted", program = program.name)
+            }
         };
         let no = cx.listener(|_, _, _, cx| cx.emit(Closed));
         show_choices(&self.programs, "try", text.to_string(), trust, no)
@@ -267,11 +313,22 @@ impl Render for LiveFileView {
             State::Question(trust) => all.child(self.show_question(*trust, cx)).into_any_element(),
             State::Problem(reason) => all
                 .child(div().text_color(cx.theme().danger).child(reason.clone()))
+                .child(
+                    div().flex().child(
+                        Button::new("try again")
+                            .outline()
+                            .small()
+                            .label(t!("live_file.try_again").to_string())
+                            .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
+                    ),
+                )
                 .into_any_element(),
             State::Open { .. } => {
                 let shown = [Side::Old, Side::New].into_iter();
                 let shown = shown.filter(|side| self.only.is_none_or(|only| only == *side));
-                let shown: Vec<Div> = shown.map(|side| self.show_version(side, cx)).collect();
+                let shown: Vec<Div> = shown
+                    .map(|side| self.show_version(side, window, cx))
+                    .collect();
                 let view = cx.entity();
                 let place = canvas(
                     |_, _, _| (),
@@ -286,12 +343,12 @@ impl Render for LiveFileView {
                     .when(self.is_stacked(cx), |sides| sides.flex_col().gap_2())
                     .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
                     .children(shown);
-                all.key_context(KEY_CONTEXT)
+                all.when(self.takes_keys(window), |all| all.key_context(KEY_CONTEXT))
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::press_key))
                     .on_key_up(cx.listener(Self::release_key))
                     .on_modifiers_changed(cx.listener(Self::change_modifiers))
-                    .child(self.show_bar(cx))
+                    .child(self.show_bar(window, cx))
                     .child(sides)
                     .into_any_element()
             }

@@ -59,7 +59,9 @@ were and as they are now. Click "Show how it looks" under the name of the file.
   To comment, click "Comment" and then what it is about; the name it has in the scene is filled in. There is no sound.
 - **Desktop programs, on Windows:** the start page of a review has "Try ... in both versions" when the repository has a
   program with a window in Rust, .NET or Electron. Offleash builds the old and the new one and shows them next to each
-  other, and you use both at once. The first time builds everything, which can take minutes. Both start without your
+  other, or one below the other when that is larger, and you use both at once. Click in one of them, and your mouse and keys
+  go to both. Shift+Escape gives the keys back. Everything above about a scene also counts here, but Pause only holds
+  the pictures still, and a comment starts with the name of the program. The first time builds everything, which can take minutes. Both start without your
   settings and files: AppData, Documents, Desktop and Downloads lead to an empty folder that is only for that version. This
   stops mistakes, not bad code. A program that looks for your real folder finds it (a .NET program does with
   `SpecialFolder.UserProfile`). The Windows registry and the clipboard are also your own, and so is everything while it

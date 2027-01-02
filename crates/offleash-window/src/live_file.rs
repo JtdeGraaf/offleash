@@ -39,7 +39,7 @@ use crate::used_versions::tell_versions;
 pub use crate::live_file::input::bind_keys;
 pub use crate::live_file::to_try::ToTry;
 
-/// Both versions stand still while nobody looks, such as when another tab is open.
+/// Both versions stand still while nobody looks, such as when another tab is open. Of a desktop program only the picture does.
 const MOST_STEPS_UNSEEN: usize = 20;
 /// How long to wait before looking whether they have to go on.
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
@@ -239,6 +239,7 @@ impl LiveFileView {
         }
         self.forget_pictures(cx);
         (self.before, self.now) = Default::default();
+        self.only = None;
         self.inputs.clear();
         self.asked_size = None;
         self.has_code_changed = false;
@@ -391,21 +392,20 @@ impl LiveFileView {
         cx.notify();
         let mut goes_on = false;
         for (side, seen) in [(Side::Old, seen.before), (Side::New, seen.now)] {
-            let version = self.version_mut(side);
             match seen {
                 Some(Ok(seen)) => {
                     goes_on = true;
-                    if let Some(earlier) = version.show(seen.picture) {
+                    if let Some(earlier) = self.version_mut(side).show(seen.picture) {
                         cx.drop_image(earlier, None);
                     }
                     if picked.is_some_and(|(picked, _)| picked == side) {
-                        self.wants_comment = Some(start_of_comment(side, seen.pointed_at));
+                        self.wants_comment = Some(self.start_of_comment(side, seen.pointed_at));
                     }
                 }
                 Some(Err(error)) => {
-                    version.why_stopped = Some(error.text().into());
+                    self.version_mut(side).why_stopped = Some(error.text().into());
                     if picked.is_some_and(|(picked, _)| picked == side) {
-                        self.wants_comment = Some(start_of_comment(side, None));
+                        self.wants_comment = Some(self.start_of_comment(side, None));
                     }
                     // They tell more than the last line.
                     self.show_logs(true, cx);
@@ -414,6 +414,22 @@ impl LiveFileView {
             }
         }
         goes_on
+    }
+
+    /// Which version, and what the program calls the thing, or else its own name. The user can still change it.
+    fn start_of_comment(&self, side: Side, thing: Option<String>) -> String {
+        let version = match side {
+            Side::Old => t!("preview.before"),
+            Side::New => t!("preview.now"),
+        };
+        let program = match &self.to_try {
+            ToTry::File(_) => None,
+            ToTry::Program(program) => Some(program.name.clone()),
+        };
+        match thing.or(program) {
+            Some(thing) => format!("{version}, {thing}: "),
+            None => format!("{version}: "),
+        }
     }
 
     fn version(&self, side: Side) -> &ShownVersion {
@@ -449,7 +465,9 @@ impl LiveFileView {
         let Some(smallest) = self.smallest_window(cx) else {
             return;
         };
-        let place = self.version(self.only.unwrap_or(Side::New)).bounds.size;
+        let has_place = self.now.has_place() || !self.before.has_place();
+        let shown = if has_place { Side::New } else { Side::Old };
+        let place = self.version(self.only.unwrap_or(shown)).bounds.size;
         let Some(wanted) = size_of_window(place, smallest, self.screen_scale) else {
             return;
         };
@@ -526,6 +544,15 @@ impl LiveFileView {
 }
 
 impl ShownVersion {
+    fn is_running(&self) -> bool {
+        self.picture.is_some() && self.why_stopped.is_none()
+    }
+
+    /// There is nothing to draw of one that never had a window.
+    fn has_place(&self) -> bool {
+        self.picture.is_some() || self.why_stopped.is_none()
+    }
+
     /// Gives back the one before it, which stays in memory until it is let go of.
     fn show(&mut self, picture: Option<Arc<RenderImage>>) -> Option<Arc<RenderImage>> {
         // Without a new one, the last one stays.
@@ -556,16 +583,4 @@ fn read_moment(moment: LiveMoment, svg_renderer: SvgRenderer) -> SeenMoment {
             pointed_at: moment.pointed_at,
         }
     }))
-}
-
-/// Which version, and what the program calls the thing. The user can still change it.
-fn start_of_comment(side: Side, thing: Option<String>) -> String {
-    let version = match side {
-        Side::Old => t!("preview.before"),
-        Side::New => t!("preview.now"),
-    };
-    match thing {
-        Some(thing) => format!("{version}, {thing}: "),
-        None => format!("{version}: "),
-    }
 }

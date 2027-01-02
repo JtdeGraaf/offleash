@@ -12,7 +12,7 @@ use offleash_core::live_programs::{Input, MouseButton};
 use offleash_core::settings::SmallestWindow;
 use offleash_core::spot::Spot;
 
-use crate::live_file::{LiveFileView, ShownVersion, ToTry, start_of_comment};
+use crate::live_file::{LiveFileView, ShownVersion, ToTry};
 
 pub(super) const KEY_CONTEXT: &str = "LiveFile";
 
@@ -95,6 +95,12 @@ fn name_of_key(pressed: &Keystroke, has_shift: bool) -> &str {
 }
 
 impl LiveFileView {
+    /// Otherwise they do what they always do in Offleash, such as going to the next button.
+    pub(super) fn takes_keys(&self, window: &Window) -> bool {
+        let goes_on = self.before.is_running() || self.now.is_running();
+        self.focus.is_focused(window) && (goes_on && !self.is_paused || self.is_picking)
+    }
+
     fn send(&mut self, input: Input) {
         if !self.is_paused {
             add_input(&mut self.inputs, input);
@@ -143,9 +149,18 @@ impl LiveFileView {
     pub(super) fn press_key(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes_keys(window) {
+            return;
+        }
+        if event.keystroke.key == "escape" && event.keystroke.modifiers.shift {
+            self.let_go();
+            window.focus_next(cx);
+            cx.stop_propagation();
+            return cx.notify();
+        }
         if self.is_picking && event.keystroke.key == "escape" {
             self.pick(false, cx);
         }
@@ -162,9 +177,12 @@ impl LiveFileView {
     pub(super) fn release_key(
         &mut self,
         event: &KeyUpEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.takes_keys(window) {
+            return;
+        }
         let name = self.name_for_it(&event.keystroke);
         self.send_key(&name, None, false);
         cx.stop_propagation();
@@ -210,7 +228,7 @@ impl LiveFileView {
         if self.is_picking && self.version(side).why_stopped.is_some() {
             // It can't tell any more what is there.
             self.is_picking = false;
-            self.wants_comment = Some(start_of_comment(side, None));
+            self.wants_comment = Some(self.start_of_comment(side, None));
             cx.stop_propagation();
             return cx.notify();
         }
