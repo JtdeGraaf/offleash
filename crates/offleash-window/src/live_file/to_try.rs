@@ -7,6 +7,7 @@ use offleash_core::rendering::live::{Copies, LiveAnswer, LiveFile, steps_to_open
 use offleash_core::rendering::{RenderingError, find_renderer};
 use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::RenderingSettings;
+use offleash_core::settings::SmallestWindow;
 use offleash_core::trust::Trust;
 
 #[derive(Clone)]
@@ -30,6 +31,14 @@ impl ToTry {
                 let steps = desktop::steps_to_open(program);
                 Some((steps, settings.desktop.shown_log_lines))
             }
+        }
+    }
+
+    /// Null for what decides itself how large it is.
+    pub(super) fn smallest_window(&self, settings: &RenderingSettings) -> Option<SmallestWindow> {
+        match self {
+            Self::File(_) => None,
+            Self::Program(_) => Some(settings.desktop.smallest_window),
         }
     }
 

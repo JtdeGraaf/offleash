@@ -21,8 +21,9 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow, GetWindowLongW, GetWindowRect,
-    IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT, SW_SHOWNOACTIVATE, ShowWindowAsync,
-    WS_CAPTION, WS_EX_NOACTIVATE,
+    IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync, WS_CAPTION,
+    WS_EX_NOACTIVATE, WS_MAXIMIZE, WS_THICKFRAME,
 };
 use windows_sys::core::BOOL;
 
@@ -34,6 +35,8 @@ use crate::user_input::MouseButton;
 pub(crate) struct ProgramWindows {
     /// The first one that came. Others are drawn over it.
     main: Option<HWND>,
+    /// How large the main window has to be. Null until someone says so.
+    wanted_size: Option<(i32, i32)>,
     /// Where the last picture was on the desktop.
     left_top: POINT,
     /// The thread that hears which keys are down. Null until it is needed.
@@ -63,6 +66,7 @@ impl ProgramWindows {
             let mut main = windows.iter().rev();
             let main = main.find(|window| unsafe { GetWindow(window.handle, GW_OWNER) }.is_null());
             self.main = main.or(windows.last()).map(|window| window.handle);
+            self.resize_main();
         }
         let area = self.find_area(&windows)?;
         self.left_top = POINT {
@@ -96,6 +100,22 @@ impl ProgramWindows {
             right: area.right.max(window.shown.right),
             bottom: area.bottom.max(window.shown.bottom),
         }))
+    }
+
+    /// Only one that the user could make larger with the mouse.
+    fn resize_main(&self) {
+        let (Some(main), Some((width, height))) = (self.main, self.wanted_size) else {
+            return;
+        };
+        let style = style_of(main, GWL_STYLE);
+        if style & WS_THICKFRAME == 0 || style & WS_MAXIMIZE != 0 {
+            return;
+        }
+        let (whole, shown) = (whole_place(main), shown_part(main));
+        let width = width + (whole.right - whole.left) - (shown.right - shown.left);
+        let height = height + (whole.bottom - whole.top) - (shown.bottom - shown.top);
+        let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        unsafe { SetWindowPos(main, null_mut(), 0, 0, width, height, how) };
     }
 }
 

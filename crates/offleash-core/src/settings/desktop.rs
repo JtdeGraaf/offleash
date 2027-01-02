@@ -20,10 +20,20 @@ pub struct DesktopSettings {
     pub longest_step_seconds: u64,
     pub steps_per_second: NonZeroU32,
     pub shown_log_lines: usize,
+    /// A program gets a window as large as its picture, but not smaller than this.
+    pub smallest_window: SmallestWindow,
     /// How Offleash finds a program by itself, by name. The user can add others.
     pub kinds: BTreeMap<String, DesktopKind>,
     /// What the user set up. A repository that has one here is not searched.
     pub programs: Vec<OwnDesktopProgram>,
+}
+
+/// In pixels of a screen that isn't scaled.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SmallestWindow {
+    pub width: u16,
+    pub height: u16,
 }
 
 /// Programs that are all built and started in the same way.

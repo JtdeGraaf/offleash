@@ -243,6 +243,7 @@ fn name_of(side: Side, part: &str) -> SharedString {
 impl Render for LiveFileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.steps_unseen = 0;
+        self.screen_scale = window.scale_factor();
         if take(&mut self.wants_focus) {
             self.focus.focus(window, cx);
         }
@@ -282,7 +283,7 @@ impl Render for LiveFileView {
                     .flex_1()
                     .min_h_0()
                     .gap_4()
-                    .when(self.is_stacked(), |sides| sides.flex_col().gap_2())
+                    .when(self.is_stacked(cx), |sides| sides.flex_col().gap_2())
                     .child(place.absolute().size_full().top(px(0.)).left(px(0.)))
                     .children(shown);
                 all.key_context(KEY_CONTEXT)

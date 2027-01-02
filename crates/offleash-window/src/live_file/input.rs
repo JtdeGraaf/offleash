@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use offleash_core::comments::Side;
 use offleash_core::live_programs::{Input, MouseButton};
+use offleash_core::settings::SmallestWindow;
 use offleash_core::spot::Spot;
 
 use crate::live_file::{LiveFileView, ShownVersion, start_of_comment};
@@ -323,9 +324,43 @@ fn place_in(bounds: Bounds<Pixels>, picture: Size<f32>) -> (Point<Pixels>, f32) 
     (bounds.origin + point(px(left), px(top)), scale)
 }
 
+/// As large as its place, or the same shape and larger when that is too small to use. In pixels of the screen. Null before
+/// there is a place.
+pub(super) fn size_of_window(
+    place: Size<Pixels>,
+    smallest: SmallestWindow,
+    screen_scale: f32,
+) -> Option<(u32, u32)> {
+    let (width, height) = (f32::from(place.width), f32::from(place.height));
+    if width < 1. || height < 1. {
+        return None;
+    }
+    let larger = (f32::from(smallest.width) / width).max(f32::from(smallest.height) / height);
+    let scale = larger.max(1.) * screen_scale;
+    Some((
+        (width * scale).round() as u32,
+        (height * scale).round() as u32,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_fills_its_place_but_stays_large_enough_to_use() {
+        let smallest = SmallestWindow {
+            width: 900,
+            height: 600,
+        };
+        let size_in =
+            |width, height, scale| size_of_window(size(px(width), px(height)), smallest, scale);
+
+        assert_eq!(size_in(1000., 800., 1.), Some((1000, 800)));
+        assert_eq!(size_in(1000., 800., 1.5), Some((1500, 1200)));
+        assert_eq!(size_in(450., 600., 1.), Some((900, 1200)));
+        assert_eq!(size_in(0., 0., 1.), None);
+    }
 
     #[test]
     fn a_click_stays_between_the_moves_around_it() {

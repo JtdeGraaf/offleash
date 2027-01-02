@@ -276,6 +276,7 @@ That one starts the program, uses its windows, and talks to Offleash in the same
   is on a desktop that is never on screen, so the user keeps their own mouse and keyboard.
 - Windows keeps for each thread which keys are down. The program shares that with ours, or Shift and dragging would not work.
   Every key waits until the program handled the one before, because a slow program would read it too late.
+- The main window gets the size of its place in Offleash, so text is sharp, but not smaller than `smallestWindow`.
 - A program goes on by itself between two steps, so two versions can be a moment apart. A picture is only sent when
   something changed.
 - A program that asks Windows itself where the mouse is, such as many games, hears about the real one. A window without a frame
