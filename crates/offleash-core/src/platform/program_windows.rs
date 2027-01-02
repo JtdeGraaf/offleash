@@ -1,10 +1,15 @@
-//! Takes pictures of the windows of other programs on the desktop that this program runs on, also when that is never on screen.
+//! Uses the windows of other programs on the desktop that this program runs on, also when that is never on screen.
+//!
+//! The mouse and the keyboard of the user can't reach such a desktop, so a window gets the messages that they would have
+//! caused. The user's own mouse never moves. A program that asks Windows itself where the mouse is, hears about that one.
 #![expect(unsafe_code, reason = "no library offers these in a safe way")]
+
+mod input;
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
@@ -22,12 +27,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::BOOL;
 
 use crate::platform::Look;
+use crate::user_input::MouseButton;
 
 /// All windows on this desktop together, as if they were one.
 #[derive(Default)]
 pub(crate) struct ProgramWindows {
     /// The first one that came. Others are drawn over it.
     main: Option<HWND>,
+    /// Where the last picture was on the desktop.
+    left_top: POINT,
+    /// The thread that hears which buttons are down. Null until it is needed.
+    shares_keys_with: Option<u32>,
+    buttons_down: Vec<MouseButton>,
 }
 
 struct Window {
@@ -53,6 +64,10 @@ impl ProgramWindows {
             self.main = main.or(windows.last()).map(|window| window.handle);
         }
         let area = self.find_area(&windows)?;
+        self.left_top = POINT {
+            x: area.left,
+            y: area.top,
+        };
         let mut look = Look::new(
             (area.right - area.left) as usize,
             (area.bottom - area.top) as usize,
@@ -106,6 +121,11 @@ fn find_windows() -> Vec<Window> {
         (!is_empty).then_some(Window { handle, shown })
     });
     windows.collect()
+}
+
+fn find_front() -> Option<HWND> {
+    let windows = find_windows().into_iter().map(|window| window.handle);
+    windows.into_iter().find(|window| !is_never_active(*window))
 }
 
 fn is_never_active(window: HWND) -> bool {

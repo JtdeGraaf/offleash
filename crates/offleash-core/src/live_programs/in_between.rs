@@ -10,7 +10,7 @@ use std::{env, io, thread};
 
 use jpeg_encoder::{ColorType, Encoder};
 
-use crate::live_programs::{Told, read_message, write_message};
+use crate::live_programs::{Step, Told, read_message, write_message};
 use crate::platform::{Look, ProgramWindows, through_itself};
 use crate::program::hidden_command;
 
@@ -58,7 +58,11 @@ fn run() -> io::Result<u32> {
     io::Write::write_all(&mut line, secret.as_bytes())?;
     let mut is_first = true;
     // Offleash is done with it when nothing comes any more.
-    while read_message(&mut line).is_ok() {
+    while let Ok(step) = read_message(&mut line) {
+        let step: Step = serde_json::from_slice(&step)?;
+        for input in &step.inputs {
+            windows.act(input);
+        }
         let now = windows.look();
         if now.is_none() && has_stopped(&mut running)? {
             return Ok(1);

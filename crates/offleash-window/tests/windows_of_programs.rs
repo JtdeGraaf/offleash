@@ -1,13 +1,15 @@
 //! Starts the real program, which uses the window of another one on a desktop that is never on screen.
 #![cfg(windows)]
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_offleash");
@@ -16,20 +18,44 @@ const SECRET: &str = "secret";
 const LONGEST_WAIT: Duration = Duration::from_secs(20);
 
 #[test]
+fn the_mouse_arrives_in_a_program_without_a_script() {
+    let mut form = Form::start();
+
+    let first = form.step(&json!([]));
+    assert_eq!(&first[..2], [0xFF, 0xD8], "it is a JPEG");
+    form.step(&json!([button(30, 70, true)]));
+    form.step(&json!([{ "kind": "move", "to": { "x": 60, "y": 90 } }]));
+    let released = form.step(&json!([button(60, 90, false)]));
+    form.wait_for("up");
+
+    let said = form.said();
+    assert!(said.contains("down Left 20,20"), "{said}");
+    assert!(said.contains("dragged 50,40"), "{said}");
+    // A slow computer can have drawn the change already.
+    if released.is_empty() {
+        form.wait_for_picture();
+    }
+}
+
+#[test]
 fn nothing_is_sent_while_it_looks_the_same() {
     let mut form = Form::start();
-    let first = form.step();
-    assert_eq!(&first[..2], [0xFF, 0xD8], "it is a JPEG");
+    form.step(&json!([]));
 
     let started = Instant::now();
-    while !form.step().is_empty() {
+    while !form.step(&json!([])).is_empty() {
         assert!(started.elapsed() < LONGEST_WAIT);
     }
+}
+
+fn button(x: i32, y: i32, is_down: bool) -> Value {
+    json!({ "kind": "button", "at": { "x": x, "y": y }, "button": "left", "isDown": is_down, "clicks": 1 })
 }
 
 struct Form {
     line: TcpStream,
     first: Child,
+    log: PathBuf,
     _folder: TempDir,
 }
 
@@ -63,13 +89,14 @@ impl Form {
         Self {
             line,
             first,
+            log,
             _folder: folder,
         }
     }
 
     /// Gives the picture.
-    fn step(&mut self) -> Vec<u8> {
-        let step = json!({ "inputs": [], "pointAt": null }).to_string();
+    fn step(&mut self, inputs: &Value) -> Vec<u8> {
+        let step = json!({ "inputs": inputs, "pointAt": null }).to_string();
         self.line
             .write_all(&(step.len() as u32).to_le_bytes())
             .unwrap();
@@ -83,6 +110,26 @@ impl Form {
         };
         assert_eq!(read(), br#"{"pointedAt":null}"#);
         read()
+    }
+
+    fn said(&self) -> String {
+        fs::read_to_string(Path::new(&self.log)).unwrap()
+    }
+
+    fn wait_for(&self, line: &str) {
+        let started = Instant::now();
+        while !self.said().lines().any(|said| said == line) {
+            assert!(started.elapsed() < LONGEST_WAIT, "{}", self.said());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Of how it looks after something changed.
+    fn wait_for_picture(&mut self) {
+        let started = Instant::now();
+        while self.step(&json!([])).is_empty() {
+            assert!(started.elapsed() < LONGEST_WAIT);
+        }
     }
 }
 

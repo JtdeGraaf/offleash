@@ -11,6 +11,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::platform::Look;
+use crate::user_input::Input;
 
 const MAY_RUN: u32 = 0o111;
 /// Each of them names a screen.
@@ -165,6 +166,8 @@ impl ProgramWindows {
     pub(crate) fn look(&mut self) -> Option<Look> {
         None
     }
+
+    pub(crate) fn act(&mut self, _: &Input) {}
 }
 
 /// None is needed here.
