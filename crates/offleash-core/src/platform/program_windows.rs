@@ -5,6 +5,7 @@
 #![expect(unsafe_code, reason = "no library offers these in a safe way")]
 
 mod input;
+mod menus;
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -28,6 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::BOOL;
 
 use crate::platform::Look;
+use crate::platform::system::program_windows::input::Typed;
 use crate::user_input::MouseButton;
 
 /// All windows on this desktop together, as if they were one.
@@ -43,6 +45,10 @@ pub(crate) struct ProgramWindows {
     shares_keys_with: Option<u32>,
     keys_down: Vec<u16>,
     buttons_down: Vec<MouseButton>,
+    typed: Typed,
+    /// The part of the frame that the left button went down on, until it comes up.
+    pressed_frame: Option<(HWND, u32)>,
+    has_pressed_menu: bool,
 }
 
 struct Window {
@@ -165,16 +171,16 @@ fn whole_place(window: HWND) -> RECT {
 
 /// Most windows have an edge that nobody sees, to change their size with.
 fn shown_part(window: HWND) -> RECT {
-    let mut shown = RECT::default();
-    let size = size_of::<RECT>() as u32;
-    let about = DWMWA_EXTENDED_FRAME_BOUNDS as u32;
+    about_look(window, DWMWA_EXTENDED_FRAME_BOUNDS).unwrap_or_else(|| whole_place(window))
+}
+
+/// A place that only the part of Windows that draws the windows knows.
+fn about_look(window: HWND, which: i32) -> Option<RECT> {
+    let mut place = RECT::default();
+    let (size, which) = (size_of::<RECT>() as u32, which as u32);
     let answer =
-        unsafe { DwmGetWindowAttribute(window, about, (&raw mut shown).cast::<c_void>(), size) };
-    if answer == 0 {
-        shown
-    } else {
-        whole_place(window)
-    }
+        unsafe { DwmGetWindowAttribute(window, which, (&raw mut place).cast::<c_void>(), size) };
+    (answer == 0).then_some(place)
 }
 
 fn draw(window: &Window, area: &RECT, look: &mut Look) {
