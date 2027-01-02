@@ -60,11 +60,18 @@ were and as they are now. Click "Show how it looks" under the name of the file.
 - **Desktop programs, on Windows:** the start page of a review has "Try ... in both versions" when the repository has a
   program with a window in Rust, .NET or Electron. Offleash builds the old and the new one and shows them next to each
   other, and you use both at once. The first time builds everything, which can take minutes. Both start without your
-  settings and files, and can't change those in the usual places. What a program keeps in the Windows registry is not
-  apart. A WPF program has to be in C# and for .NET 5 or newer, or its window stays empty.
+  settings and files: AppData, Documents, Desktop and Downloads lead to an empty folder that is only for that version. This
+  stops mistakes, not bad code. A program that looks for your real folder finds it (a .NET program does with
+  `SpecialFolder.UserProfile`). The Windows registry and the clipboard are also your own, and so is everything while it
+  builds. A WPF program has to be in C# and for .NET 5 or newer, or its window stays empty.
+- What was built stays in the folder `programs` beside the settings file, so the next time is fast. It is deleted when you
+  didn't try the program for `longestKeptDays`. Work of others is built apart from your own, in each worktree.
 - For another program, or to start it in another way, add it to `rendering.desktop.programs` in the settings file.
   `startsWith` is a folder that each version gets as its folder of the user, such as one with
-  `AppData/Roaming/Paint/settings.json`. Leave it out to start with nothing. `{copy}` is the folder with the copy of the
+  `AppData/Roaming/Paint/settings.json`. Leave it out to start with nothing. Work of others
+  always starts with nothing. `folder` is where the program is in the repository, `prepare` has the commands that build it,
+  and `keptFolders` names the folders with what was built. `neededFolders` has the folders it still needs from your real
+  one: the variable that tells where it is, and its usual place, such as `"CARGO_HOME": ".cargo"`. `{copy}` is the folder with the copy of the
   repository. For Offleash itself, a folder with `AppData/Roaming/Offleash/settings.json` that names a repository gives
   both versions something to review:
 

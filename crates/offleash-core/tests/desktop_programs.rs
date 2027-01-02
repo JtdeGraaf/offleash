@@ -4,16 +4,18 @@
 mod repository;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use offleash_core::rendering::desktop::{find_desktop_programs, steps_to_open};
-use offleash_core::running::progress::Step;
+use offleash_core::rendering::desktop::{find_desktop_programs, open_program, steps_to_open};
+use offleash_core::rendering::live::LiveAnswer;
+use offleash_core::running::progress::{Step, Working};
 use offleash_core::settings::{Settings, SettingsFile};
-use offleash_core::version::Version;
+use offleash_core::trust::Trust;
+use offleash_core::version::{Compared, Version};
 use serde_json::json;
 use tempfile::TempDir;
 
-use repository::worktree_with_one_commit;
+use repository::{commit, run_git, worktree_with_one_commit};
 
 #[test]
 fn programs_with_a_window_are_found_by_their_project_file() {
@@ -95,6 +97,60 @@ fn what_the_user_set_up_goes_before_what_is_found() {
         steps_to_open(found),
         [Step::Copying, Step::Building, Step::Starting]
     );
+}
+
+#[test]
+fn work_of_others_gets_nothing_from_the_user_and_builds_apart() {
+    let worktree = worktree_with_one_commit();
+    let root = worktree.path();
+    run_git(root, &["switch", "--quiet", "--create", "feat/paint"]);
+    write(root, "main.py", "");
+    commit(root);
+    let (data, example) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    write(example.path(), "drawing.txt", "mine");
+    let run = json!({
+        "prepare": [], "start": ["cmd", "/c", "exit 1"], "environment": {}, "keptFolders": [], "neededFolders": {}
+    });
+    let own = json!({ "repository": root, "folder": "", "startsWith": example.path(), "run": run });
+    let settings = settings(json!({ "programs": [own] })).rendering;
+    let version = Version::Worktree;
+    let [program] = &*find_desktop_programs(root, &version, &settings.desktop).unwrap() else {
+        panic!("the user set up one");
+    };
+    let open = |trust| {
+        let (base, working) = ("main", Working::default());
+        let code = Compared {
+            root,
+            version: &version,
+            base,
+        };
+        let allowed = Some(trust);
+        let opened = open_program(
+            code,
+            data.path(),
+            program,
+            &settings,
+            allowed,
+            None,
+            &working,
+        );
+        assert!(matches!(opened, Ok(LiveAnswer::Opened(_))));
+        let copies = fs::read_dir(data.path().join("programs")).unwrap();
+        let copies = copies.map(|entry| entry.unwrap().path());
+        let has_drawing = |folder: &PathBuf| folder.join("now/home/drawing.txt").is_file();
+        copies
+            .map(|folder| has_drawing(&folder))
+            .collect::<Vec<_>>()
+    };
+
+    run_git(root, &["config", "user.email", "test@example.com"]);
+    assert_eq!(open(Trust::NotGiven), [true]);
+
+    // Now somebody else wrote it.
+    run_git(root, &["config", "user.email", "me@example.com"]);
+    let mut both = open(Trust::WorkOfOthers);
+    both.sort_unstable();
+    assert_eq!(both, [false, true]);
 }
 
 fn write(root: &Path, file: &str, content: &str) {

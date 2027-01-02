@@ -255,13 +255,27 @@ pub(crate) fn make_folders_of_user(home: &Path) -> io::Result<Vec<(String, PathB
         ("USERPROFILE", ""),
         ("APPDATA", r"AppData\Roaming"),
         ("LOCALAPPDATA", r"AppData\Local"),
+        ("TEMP", r"AppData\Local\Temp"),
+        ("TMP", r"AppData\Local\Temp"),
+        // Programs from other systems look at this one.
+        ("HOME", ""),
     ];
     let variables = variables.into_iter().map(|(variable, folder)| {
         let folder = home.join(folder);
         fs::create_dir_all(&folder)?;
         Ok((variable.to_owned(), folder))
     });
-    variables.collect()
+    let mut variables = variables.collect::<io::Result<Vec<_>>>()?;
+    // Old programs put these two behind each other.
+    let whole = home.to_string_lossy();
+    if let Some((drive, path)) = whole
+        .split_at_checked(2)
+        .filter(|(drive, _)| drive.ends_with(':'))
+    {
+        variables.push(("HOMEDRIVE".to_owned(), drive.into()));
+        variables.push(("HOMEPATH".to_owned(), path.into()));
+    }
+    Ok(variables)
 }
 
 /// A command that Offleash only gives to itself, and how it ended. Null when it is not one.

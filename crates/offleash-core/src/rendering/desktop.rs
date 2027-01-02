@@ -16,14 +16,16 @@ use crate::git::GitError;
 use crate::live_programs::{LiveProgram, Start};
 pub use crate::platform::CAN_USE_WINDOWS;
 use crate::platform::{make_folders_of_user, without_path_mark};
-use crate::rendering::live::{Copies, KeptCopy, LiveAnswer, LiveFile, Opened, log_in};
+use crate::rendering::live::{
+    Copies, KeptCopy, LiveAnswer, LiveFile, Opened, delete_unused_copies, log_in,
+};
 use crate::rendering::{RenderingError, SCRIPTS};
 use crate::running::copies::{Part, find_inside};
 use crate::running::programs::find_first;
 use crate::running::progress::{Log, Step, Working};
 use crate::running::{RunningError, Values, delete_after_stop, fill_in, make_command, run_and_log};
 use crate::settings::{DesktopSettings, RenderingSettings, RunSettings, without_data_folder};
-use crate::trust::{Trust, find_missing_trust, find_repository, is_at};
+use crate::trust::{Trust, find_repository, find_trust, is_at, needs_yes};
 use crate::version::{Compared, Version};
 
 const FOLDER: &str = "programs";
@@ -131,20 +133,26 @@ pub fn open_program(
     kept: Option<Copies>,
     working: &Working,
 ) -> Result<LiveAnswer, RenderingError> {
-    if let Some(trust) = find_missing_trust(code, data_folder, allowed)? {
+    let trust = find_trust(code, data_folder)?;
+    if needs_yes(trust, allowed) {
         return Ok(LiveAnswer::NeedsTrust(trust));
     }
     let folder = find_inside("", &program.folder)
         .ok_or_else(|| RunningError::NoFolder(program.folder.clone()))?;
+    let all_copies = data_folder.join(FOLDER);
+    let place = all_copies.join(name_of_copies(code.root, program, trust)?);
+    // The work can be that of others since the last time.
+    let kept = kept.filter(|kept| kept.are_in(&place));
     let mut copies = match kept {
         Some(kept) => kept,
         None => {
-            let place = data_folder
-                .join(FOLDER)
-                .join(name_of_copies(code.root, program)?);
+            delete_unused_copies(all_copies, settings.desktop.longest_kept_days);
             Copies::in_kept_folder(place, &program.run.kept_folders)?
         }
     };
+    // What the user keeps there is not for the code of somebody else.
+    let starts_with = program.starts_with.as_deref();
+    let starts_with = starts_with.filter(|_| trust != Trust::WorkOfOthers);
     let start = code.find_before()?;
     let opened = copies.open_both(|side, work, kept| {
         let version = match side {
@@ -157,6 +165,7 @@ pub fn open_program(
             side,
             program,
             folder: &folder,
+            starts_with,
             settings,
             work,
             working,
@@ -174,11 +183,15 @@ pub fn open_program(
     Ok(LiveAnswer::Opened(Box::new(opened)))
 }
 
-/// All worktrees of a repository share them, so building again goes fast.
-fn name_of_copies(root: &Path, program: &DesktopProgram) -> Result<String, GitError> {
+/// All worktrees of a repository share them, so building again goes fast. Not with the work of others, which could leave
+/// something behind in what was built.
+fn name_of_copies(root: &Path, program: &DesktopProgram, trust: Trust) -> Result<String, GitError> {
     let repository = find_repository(root)?;
     let repository = repository.to_string_lossy();
-    let place = format!("{}\0{}", without_path_mark(&repository), program.folder);
+    let mut place = format!("{}\0{}", without_path_mark(&repository), program.folder);
+    if trust == Trust::WorkOfOthers {
+        place += &format!("\0{}", root.display());
+    }
     let hash = Sha256::digest(place);
     // A build makes long paths of its own, and Windows has a limit for those.
     Ok(hash
@@ -196,6 +209,7 @@ struct Opening<'a> {
     program: &'a DesktopProgram,
     /// As in the program, and surely inside of the repository.
     folder: &'a Path,
+    starts_with: Option<&'a Path>,
     settings: &'a RenderingSettings,
     /// Only for this version, so both can run at the same time.
     work: PathBuf,
@@ -293,7 +307,7 @@ impl Opening<'_> {
             deleted => deleted,
         })?;
         fs::create_dir_all(&home)?;
-        if let Some(from) = &self.program.starts_with {
+        if let Some(from) = self.starts_with {
             copy_folder(from, &home)?;
         }
         let mut variables = make_folders_of_user(&home)?;
