@@ -184,6 +184,48 @@
         "environment": {}
       }
     },
+    "desktop": {
+      "kinds": {
+        "Rust": {
+          "project": ["Cargo.toml"],
+          "has": ["(?m)^\\s*(gpui|eframe|egui|iced|slint|winit|fltk|floem|gtk4?|relm4|druid|xilem|freya|dioxus|minifb|macroquad|bevy|sdl[23]|native-windows-gui)\\b"],
+          "beside": "src/main.rs",
+          "run": {
+            "prepare": [["cargo", "build"]],
+            "start": ["cargo", "run"],
+            "environment": { "CARGO_TARGET_DIR": "{copy}/target" },
+            "keptFolders": ["target"]
+          }
+        },
+        ".NET": {
+          "project": ["*.csproj", "*.fsproj", "*.vbproj"],
+          "has": ["(?i)<OutputType>\\s*WinExe", "(?i)<UseWPF>\\s*true|<UseWindowsForms>\\s*true|<UseWinUI>\\s*true|Include=\"Avalonia"],
+          "beside": "",
+          "run": {
+            "prepare": [["dotnet", "build"]],
+            "start": ["dotnet", "run", "--no-build"],
+            "environment": {
+              "MSBUILDDISABLENODEREUSE": "1",
+              "UseSharedCompilation": "false",
+              "DOTNET_NOLOGO": "1"
+            },
+            "keptFolders": ["bin", "obj"]
+          }
+        },
+        "Electron": {
+          "project": ["package.json"],
+          "has": ["\"electron\"\\s*:", "\"start\"\\s*:"],
+          "beside": "",
+          "run": {
+            "prepare": [["npm", "install", "--no-audit", "--no-fund"]],
+            "start": ["npm", "start"],
+            "environment": {},
+            "keptFolders": ["node_modules"]
+          }
+        }
+      },
+      "programs": []
+    },
     "web": {
       "browsers": [
         "${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",

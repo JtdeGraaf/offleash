@@ -1,3 +1,4 @@
+mod desktop;
 mod grouping;
 
 use std::collections::{BTreeMap, HashMap};
@@ -14,6 +15,7 @@ use thiserror::Error;
 
 use crate::platform::without_path_mark;
 use crate::screen_thread::expect_slow_work_allowed;
+pub use crate::settings::desktop::{DesktopKind, DesktopSettings, OwnDesktopProgram, RunSettings};
 pub use crate::settings::grouping::{
     DatabaseScripts, GroupNames, GroupSize, GroupingSettings, Likeness, MentionSettings,
     RepeatedEdits, TestSettings,
@@ -261,6 +263,7 @@ pub struct RenderingSettings {
     pub largest_copy: u64,
     /// By name. The user can add others.
     pub renderers: BTreeMap<String, RendererSettings>,
+    pub desktop: DesktopSettings,
     pub web: WebSettings,
 }
 

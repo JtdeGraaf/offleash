@@ -216,6 +216,9 @@ pub(crate) fn through_itself(own_command: &str, command: &Command) -> io::Result
     Ok(between)
 }
 
+/// Whether a program without a script can be used in Offleash.
+pub const CAN_USE_WINDOWS: bool = true;
+
 /// A command that Offleash only gives to itself, and how it ended. Null when it is not one.
 pub fn run_own_command(name: &str) -> Option<io::Result<u32>> {
     (name == OUT_OF_SIGHT).then(run_out_of_sight)

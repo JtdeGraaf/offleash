@@ -415,7 +415,7 @@ fn collect_names(settings: &Value, names: &mut BTreeSet<String>) {
             continue;
         }
         // In here are names of file types, which `previews.rs` checks, and of programs.
-        let is_by_name = name == "types" || name == "renderers";
+        let is_by_name = ["types", "renderers", "kinds"].contains(&name.as_str());
         let types = value.as_object().filter(|_| is_by_name);
         match types {
             Some(types) => types.values().for_each(|one| collect_names(one, names)),
