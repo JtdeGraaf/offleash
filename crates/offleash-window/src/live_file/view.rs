@@ -15,7 +15,7 @@ use offleash_core::trust::Trust;
 use rust_i18n::t;
 
 use crate::live_file::input::KEY_CONTEXT;
-use crate::live_file::{Closed, LiveFileView, State};
+use crate::live_file::{Closed, LiveFileView, State, ToTry};
 use crate::other_programs::show_choices;
 use crate::side_by_side::{RING_OPACITY, show_ring, show_sides};
 
@@ -257,7 +257,10 @@ impl Render for LiveFileView {
         let all = div().flex().flex_col().size_full().gap_2();
         match &self.state {
             State::Opening { following, .. } => all
-                .child(t!("live_file.opening").to_string())
+                .child(match &self.to_try {
+                    ToTry::File(_) => t!("live_file.opening").to_string(),
+                    ToTry::Program(_) => t!("desktop_programs.opening").to_string(),
+                })
                 .child(following.clone())
                 .into_any_element(),
             State::Question(trust) => all.child(self.show_question(*trust, cx)).into_any_element(),

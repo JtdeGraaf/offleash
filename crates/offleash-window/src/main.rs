@@ -6,6 +6,7 @@ mod branch_name;
 mod browser_choice;
 mod command;
 mod comments;
+mod desktop_programs;
 mod error_text;
 mod following;
 mod grid;

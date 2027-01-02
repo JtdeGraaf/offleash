@@ -19,14 +19,14 @@ pub(super) enum LargePicture {
     File(SharedString),
     /// What another program made of it.
     Rendering(SharedString),
-    /// The programs themselves, for the user to try. They stop when this is gone.
+    /// The programs themselves with a title, for the user to try. They stop when this is gone.
     Live(SharedString, Entity<LiveFileView>),
 }
 
 impl LargePicture {
-    fn path(&self) -> &SharedString {
+    fn title(&self) -> &SharedString {
         match self {
-            Self::File(path) | Self::Rendering(path) | Self::Live(path, _) => path,
+            Self::File(title) | Self::Rendering(title) | Self::Live(title, _) => title,
         }
     }
 }
@@ -43,12 +43,12 @@ impl LoadedReview {
     }
 
     pub(super) fn try_file(&mut self, view: &Entity<LiveFileView>, cx: &mut Context<Self>) {
-        let path = view.read(cx).path();
-        let (comments, about) = (self.comments().clone(), path.clone());
+        let (title, about) = (view.read(cx).title(), view.read(cx).file());
+        let comments = self.comments().clone();
         view.update(cx, |view, _| {
             view.set_on_comment(move |text, window, cx| {
                 comments.update(cx, |comments, cx| {
-                    comments.start_with_text(Some(about.clone()), text, window, cx);
+                    comments.start_with_text(about.clone(), text, window, cx);
                 });
             });
         });
@@ -56,7 +56,7 @@ impl LoadedReview {
             review.close_large(cx);
         })
         .detach();
-        self.enlarge(LargePicture::Live(path, view.clone()), cx);
+        self.enlarge(LargePicture::Live(title, view.clone()), cx);
     }
 
     /// It goes on with the code from before, until the user wants something else.
@@ -101,7 +101,7 @@ impl LoadedReview {
                 review.close_large(cx);
             }));
         let name = div().flex_1().min_w_0().truncate();
-        let name = name.child(large.path().clone());
+        let name = name.child(large.title().clone());
         let heading = div().flex().flex_none().items_center();
         let over = div().absolute().inset_0().occlude().flex().flex_col();
         Some(

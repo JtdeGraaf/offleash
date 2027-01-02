@@ -3,6 +3,15 @@
 Settled choices and why, so they aren't reopened by accident. Newest first. To change one, add a new entry that
 replaces it instead of editing the old one.
 
+## 2027-01-02 · Any program with a window can be used in both versions, through Windows itself
+
+Offleash sends a desktop program the messages of a mouse and a keyboard, and asks Windows for a picture of its windows.
+The program stays as it is. How to build and start a kind of program is in the settings. Each version gets an empty
+folder of the user.
+**Why:** Jan wants to review Offleash with Offleash, and the same for every other program. A script for each window
+library would be endless work. Without their own folder, both versions would write in the real settings. It needs unsafe
+calls in one place, because no library offers them.
+
 ## 2027-01-01 · Release notes are files that come with the pull request
 
 Each pull request that users notice adds a small file to `changelog/unreleased`, with lines that start with New, Better or

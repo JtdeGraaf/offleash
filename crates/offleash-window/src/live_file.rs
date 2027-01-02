@@ -1,7 +1,8 @@
-//! A file that the user tries in both versions, such as a scene of a game. The programs run out of sight. This shows their
-//! pictures, and passes on what the user does to both.
+//! A file or a program that the user tries in both versions, such as a scene of a game. The programs run out of sight.
+//! This shows their pictures, and passes on what the user does to both.
 
 mod input;
+mod to_try;
 mod view;
 
 use std::future::Future;
@@ -13,14 +14,12 @@ use gpui_kit::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Image, ImageFormat,
     Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, px,
 };
-use offleash_core::changes::FileChange;
 use offleash_core::comments::Side;
 use offleash_core::live_programs::{Input, Step};
 use offleash_core::look::Source;
 use offleash_core::rendering::RenderingError;
 use offleash_core::rendering::UsedVersions;
-use offleash_core::rendering::find_renderer;
-use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment, Logs, steps_to_open};
+use offleash_core::rendering::live::{LiveAnswer, LiveFile, LiveMoment, Logs};
 use offleash_core::running::RunningError;
 use offleash_core::running::progress::{Sides, Working};
 use offleash_core::spot::Spot;
@@ -36,6 +35,7 @@ use crate::side_by_side::is_larger_below;
 use crate::used_versions::tell_versions;
 
 pub use crate::live_file::input::bind_keys;
+pub use crate::live_file::to_try::ToTry;
 
 /// Both versions stand still while nobody looks, such as when another tab is open.
 const MOST_STEPS_UNSEEN: usize = 20;
@@ -54,7 +54,7 @@ type OnComment = dyn Fn(String, &mut Window, &mut App);
 pub struct LiveFileView {
     source: Source,
     programs: Entity<OtherPrograms>,
-    change: FileChange,
+    to_try: ToTry,
     state: State,
     before: ShownVersion,
     now: ShownVersion,
@@ -134,7 +134,7 @@ impl LiveFileView {
     pub fn new(
         source: Source,
         programs: Entity<OtherPrograms>,
-        change: FileChange,
+        to_try: ToTry,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&programs, |view, _, event, cx| {
@@ -154,7 +154,7 @@ impl LiveFileView {
         let mut view = Self {
             source,
             programs,
-            change,
+            to_try,
             // Until it opens, right below.
             state: State::Problem(SharedString::default()),
             before: ShownVersion::default(),
@@ -180,8 +180,19 @@ impl LiveFileView {
         view
     }
 
-    pub fn path(&self) -> SharedString {
-        self.change.path.clone().into()
+    pub fn title(&self) -> SharedString {
+        match &self.to_try {
+            ToTry::File(change) => change.path.clone().into(),
+            ToTry::Program(program) => program.name.clone().into(),
+        }
+    }
+
+    /// The file that a comment is about. Null when it can be about everything.
+    pub fn file(&self) -> Option<SharedString> {
+        match &self.to_try {
+            ToTry::File(change) => Some(change.path.clone().into()),
+            ToTry::Program(_) => None,
+        }
     }
 
     pub fn set_on_comment(&mut self, on_comment: impl Fn(String, &mut Window, &mut App) + 'static) {
@@ -212,9 +223,7 @@ impl LiveFileView {
     /// With the code as it is now.
     fn open(&mut self, cx: &mut Context<Self>) {
         let settings = self.programs.read(cx).settings.clone();
-        let found = find_renderer(&self.change.path, &settings);
-        let Some((renderer, live)) = found.and_then(|(_, own)| Some((own, own.live.as_ref()?)))
-        else {
+        let Some((steps, lines)) = self.to_try.steps(&settings) else {
             return cx.emit(Closed);
         };
         if let State::Opening { working, .. } = &self.state {
@@ -227,31 +236,21 @@ impl LiveFileView {
         (self.is_paused, self.is_picking, self.picked) = (false, false, None);
 
         let working = Working::default();
-        let steps = steps_to_open(renderer);
         let steps = Sides {
             before: steps.clone(),
             now: steps,
         };
-        let (looked_at, lines) = (working.clone(), live.shown_log_lines);
+        let looked_at = working.clone();
         let look = move || looked_at.look(lines, str::to_owned);
         let following = cx.new(|cx| Following::new(working.clone(), steps, look, cx));
 
         let allowed = self.programs.read(cx).allowed;
-        let (source, change) = (self.source.clone(), self.change.clone());
+        let (source, to_try) = (self.source.clone(), self.to_try.clone());
         let followed = working.clone();
         let opening = self.file.run(move |file| {
-            let (code, data_folder) = (source.compared(), &source.data_folder);
             // Only what changed is built again.
             let kept = file.take().map(LiveFile::close);
-            let answer = LiveFile::open(
-                code,
-                data_folder,
-                &change,
-                &settings,
-                allowed,
-                kept,
-                &followed,
-            )?;
+            let answer = to_try.open(&source, &settings, allowed, kept, &followed)?;
             Ok(match answer {
                 LiveAnswer::Opened(opened) => {
                     let shown = (opened.used_versions(), opened.logs());

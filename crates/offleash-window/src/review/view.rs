@@ -265,14 +265,14 @@ impl LoadedReview {
         let Some(about) = comments.draft_about() else {
             return false;
         };
-        let Some(path) = about.path() else {
-            // Without changes there is no start page.
-            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
-        };
         // It would be under what the user tries.
         if self.is_trying() {
             return true;
         }
+        let Some(path) = about.path() else {
+            // Without changes there is no start page.
+            return !matches!(live.page, Page::Overview) || live.changes.files().is_empty();
+        };
         let is_on_page = live.shown_diff().is_some_and(|diff| {
             let diff = diff.read(cx);
             let mut files = diff.files().iter();

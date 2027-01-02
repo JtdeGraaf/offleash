@@ -28,6 +28,7 @@ use rust_i18n::t;
 
 use crate::background::{BackgroundStore, TIME_UNTIL_RETRY, run_in_background};
 use crate::comments::{Comments, CommentsSent, PlaceChosen, SavedIn, ShownCode, follow_line};
+use crate::desktop_programs::{DesktopPrograms, Started};
 use crate::error_text::ErrorText as _;
 use crate::history::History;
 use crate::inbox::worktree_name;
@@ -92,6 +93,7 @@ pub struct LoadedReview {
     pub(super) search: Option<Search>,
     pub(super) previews: Previews,
     pub(super) rendered: Entity<RenderedFiles>,
+    pub(super) desktop_programs: Entity<DesktopPrograms>,
     pub(super) pages: Entity<WebPages>,
     pub(super) notes: Entity<ReviewNotes>,
     pub(super) pull_request_page: Entity<PullRequestPage>,
@@ -197,7 +199,7 @@ impl LoadedReview {
         let mut live = LiveChanges::new(read, files, diff, listed);
         live.show_first(cx);
         Self::clean_up_at_the_end(cx);
-        let (programs, rendered) = Self::connect_programs(&live, cx);
+        let (programs, rendered, desktop_programs) = Self::connect_programs(&live, cx);
         let pages = Self::connect_pages(&live, programs, comments.clone(), cx);
         let notes = Self::connect_notes(&live, comments.clone(), cx);
         let page = PullRequestPage::new(&live, &side_panel, &comments, pull_request, cx);
@@ -218,6 +220,7 @@ impl LoadedReview {
             search: None,
             previews: Previews::default(),
             rendered,
+            desktop_programs,
             pages,
             notes,
             pull_request_page: page,
@@ -259,7 +262,11 @@ impl LoadedReview {
     fn connect_programs(
         live: &LiveChanges,
         cx: &mut Context<Self>,
-    ) -> (Entity<OtherPrograms>, Entity<RenderedFiles>) {
+    ) -> (
+        Entity<OtherPrograms>,
+        Entity<RenderedFiles>,
+        Entity<DesktopPrograms>,
+    ) {
         let settings = live.settings.rendering.clone();
         let (data_folder, root) = (&live.source.data_folder, live.source.root.clone());
         let programs = cx.new(|cx| OtherPrograms::new(data_folder, root, settings, cx));
@@ -282,7 +289,23 @@ impl LoadedReview {
             review.try_file(view, cx)
         })
         .detach();
-        (programs, rendered)
+        let desktop_programs = Self::connect_desktop_programs(live, programs.clone(), cx);
+        (programs, rendered, desktop_programs)
+    }
+
+    fn connect_desktop_programs(
+        live: &LiveChanges,
+        programs: Entity<OtherPrograms>,
+        cx: &mut Context<Self>,
+    ) -> Entity<DesktopPrograms> {
+        let source = live.source.clone();
+        let found = cx.new(|cx| DesktopPrograms::new(source, programs, cx));
+        cx.observe(&found, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&found, |review, _, Started(view), cx| {
+            review.try_file(view, cx);
+        })
+        .detach();
+        found
     }
 
     fn connect_pages(
