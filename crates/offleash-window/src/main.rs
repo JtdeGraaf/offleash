@@ -44,6 +44,7 @@ use std::time::Duration;
 use gpui_kit::{AppContext as _, TitlebarOptions, WindowOptions, application, init, open_window};
 use offleash_core::crashes::{keep_crashes, keep_failure};
 use offleash_core::installation::Installation;
+use offleash_core::live_programs::in_between::run_in_between;
 use offleash_core::platform::{app_id, check_screen, run_own_command};
 use offleash_core::screen_thread::ScreenThread;
 use offleash_core::settings::find_data_folder;
@@ -67,7 +68,8 @@ fn main() {
         keep_crashes(&folder);
     }
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if let Some(ended) = words.first().and_then(|first| run_own_command(first)) {
+    let run_own = |first: &&str| run_own_command(first).or_else(|| run_in_between(first));
+    if let Some(ended) = words.first().and_then(run_own) {
         match ended {
             Ok(status) => exit(status as i32),
             Err(error) => fail(&error),

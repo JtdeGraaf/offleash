@@ -59,6 +59,7 @@ pub mod summary;
 pub mod symbols;
 pub mod trust;
 pub mod updates;
+mod user_input;
 pub mod version;
 pub mod watch;
 pub mod web_apps;

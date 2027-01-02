@@ -113,6 +113,7 @@ fn program(folder: &Path, name: &str) -> Start {
         name: name.to_owned(),
         command,
         opens_window: false,
+        uses_windows: false,
         log: folder.join(format!("{name}.log")),
         longest_start: Duration::from_secs(30),
         longest_step: Duration::from_secs(10),

@@ -10,6 +10,8 @@ use std::{env, thread};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::platform::Look;
+
 const MAY_RUN: u32 = 0o111;
 /// Each of them names a screen.
 const SCREEN_VARIABLES: [&str; 3] = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"];
@@ -144,6 +146,25 @@ pub fn app_id(_: &Path) -> String {
 /// Linux has no place for a window that is never on screen, so it opens as always.
 pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
     Ok(command)
+}
+
+/// Linux can't do that yet.
+pub(crate) fn through_itself(_: &str, _: &Command) -> io::Result<Command> {
+    Err(ErrorKind::Unsupported.into())
+}
+
+/// There is never one, because Linux has no way yet to use the windows of another program.
+#[derive(Default)]
+pub(crate) struct ProgramWindows;
+
+impl ProgramWindows {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn look(&mut self) -> Option<Look> {
+        None
+    }
 }
 
 /// None is needed here.

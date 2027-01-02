@@ -6,6 +6,11 @@
 //!
 //! The script connects to `OFFLEASH_PORT` on this PC, and first sends `OFFLEASH_SECRET`. Every message starts with its
 //! length, as four bytes with the lowest first. A step is JSON, and is answered with JSON and then a JPEG.
+//!
+//! A program without a script, such as one with an ordinary window, is used by `in_between.rs`. That talks to Offleash
+//! instead.
+
+pub mod in_between;
 
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::{self, Read as _, Write as _};
@@ -17,10 +22,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::live_programs::in_between::use_windows;
 use crate::platform::{Family, out_of_sight};
 use crate::running::progress::{Log, Working};
 use crate::running::{RunningError, failed, show_command};
 use crate::spot::Spot;
+pub use crate::user_input::{Input, MouseButton};
 
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(20);
 /// For another program on this PC that connects and says nothing.
@@ -35,6 +42,8 @@ pub struct Start {
     pub command: Command,
     /// Its window then never comes on screen.
     pub opens_window: bool,
+    /// For one without a script of Offleash. Then its windows are used instead.
+    pub uses_windows: bool,
     /// Where it writes what it says.
     pub log: PathBuf,
     /// Until its script connects.
@@ -52,48 +61,7 @@ pub struct LiveProgram {
     _family: Family,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MouseButton {
-    Left,
-    Right,
-    Middle,
-}
-
-/// What the user does with a program. Places are in pixels of its picture. Keys are named as in GPUI, such as `right` and
-/// `a`, with `shift`, `ctrl` and `alt` as keys of their own.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Input {
-    Move {
-        to: Spot,
-    },
-    Button {
-        at: Spot,
-        button: MouseButton,
-        is_down: bool,
-        /// Right after each other, from one.
-        clicks: usize,
-    },
-    /// How far, to the right and down.
-    Scroll {
-        at: Spot,
-        right: f32,
-        down: f32,
-    },
-    Key {
-        name: String,
-        /// What it types. Empty for a key such as `right`.
-        text: String,
-        is_down: bool,
-    },
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     pub inputs: Vec<Input>,
@@ -104,13 +72,13 @@ pub struct Step {
 /// How a program looks after a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moment {
-    /// A JPEG.
+    /// A JPEG. Empty when it still looks the same.
     pub picture: Vec<u8>,
     /// What the program calls the thing that was pointed at.
     pub pointed_at: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Told {
     pointed_at: Option<String>,
@@ -123,6 +91,7 @@ impl LiveProgram {
             name,
             mut command,
             opens_window,
+            uses_windows,
             log,
             longest_start,
             longest_step,
@@ -137,6 +106,9 @@ impl LiveProgram {
             .env("OFFLEASH_SECRET", &secret);
 
         let (said, log_start) = Log(&log).start(&show_command(&command)).map_err(wrong)?;
+        if uses_windows {
+            command = use_windows(&command).map_err(wrong)?;
+        }
         if opens_window {
             command = out_of_sight(command).map_err(wrong)?;
         }

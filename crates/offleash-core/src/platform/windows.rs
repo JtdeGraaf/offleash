@@ -1,7 +1,3 @@
-#[expect(
-    dead_code,
-    reason = "used as soon as Offleash can start such a program"
-)]
 mod program_windows;
 
 use std::fs::File;
@@ -23,6 +19,8 @@ use winsafe::{
     CoCreateInstance, CoInitializeEx, CreateProcess, GetCommandLine, HDESK, HPIPE, IPersistFile,
     IShellLink, IUnknown, STARTUPINFO, WString,
 };
+
+pub(crate) use program_windows::ProgramWindows;
 
 const OUT_OF_SIGHT: &str = "out-of-sight";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -195,10 +193,15 @@ pub fn app_id(program: &Path) -> String {
 /// The same command, for a program that opens a window. That window is never on screen, and never takes the keyboard from
 /// the user. Only who starts a program can put it on another desktop, and Rust can't, so this program does it in between.
 pub(crate) fn out_of_sight(command: Command) -> io::Result<Command> {
+    through_itself(OUT_OF_SIGHT, &command)
+}
+
+/// Starts this program once more with a command of its own, which starts the other one.
+pub(crate) fn through_itself(own_command: &str, command: &Command) -> io::Result<Command> {
     let mut between = Command::new(env::current_exe()?);
     hide_console(&mut between);
     between
-        .arg(OUT_OF_SIGHT)
+        .arg(own_command)
         .arg(command.get_program())
         .args(command.get_args());
     for (name, value) in command.get_envs() {
